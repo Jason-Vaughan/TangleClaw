@@ -492,8 +492,8 @@ describe('unready-launch monitor (Train 21, car 21.5)', () => {
       assert.deepEqual(askedFor(session), ['ordinary'], 'a refusal that is not the hold is not asked again');
     });
 
-    // An ordinary send clears such text away, and the idle gate lets it through for that reason. A
-    // launch's own send is refused at any input line that is not empty, so it must not be the first try.
+    // Every send clears such text away, and the idle gate lets it through for that reason. A launch's
+    // own send also goes past a model hold, so it is not the first try where nothing is held.
     describe('a session without a hold whose input line holds text nobody typed', () => {
       const HOLDS = {
         'the terminal\'s own reply': '[?1;2c',
@@ -514,14 +514,12 @@ describe('unready-launch monitor (Train 21, car 21.5)', () => {
 
       for (const [what, text] of Object.entries(HOLDS)) {
         it(`${what}: gets the nudge, once`, async () => {
-          const { project, session, sequence } = bindSequence(`unready-holds-${text.length}`);
+          const { session, sequence } = bindSequence(`unready-holds-${text.length}`);
           screen = holding(text);
           Object.assign(launchUnready._internal, {
             wakeProfiles: () => ({ claude: WAKE }), assessIdle: realSeams.assessIdle,
             capturePane: () => served(screen), cursorInfo: () => cursorOf(screen)
           });
-          assert.match(sessions.injectCommand(project.name, 'work', { sessionId: session.id, launchSend: true }).error, /empty input line/,
-            'precondition: a launch send is refused here');
           assert.equal(await verdictFor(sequence, 11 * MINUTE), 'pane-busy', 'one look is not yet rest');
           assert.equal(await verdictFor(sequence, 11 * MINUTE), 'nudged');
           assert.equal(await verdictFor(sequence, 12 * MINUTE), 'already-nudged');

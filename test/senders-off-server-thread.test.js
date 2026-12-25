@@ -45,6 +45,7 @@ const handback = require('../lib/wrap-handback');
 const kickoff = require('../lib/launch-kickoff');
 const launchSequence = require('../lib/launch-sequence');
 const master = require('../lib/master');
+const medusaWake = require('../lib/medusa-wake');
 const reconciler = require('../lib/profile-reconciler');
 const recoveryWake = require('../lib/launch-recovery-wake');
 const rotation = require('../lib/coordinator-rotation');
@@ -52,6 +53,7 @@ const sessions = require('../lib/sessions');
 const startupDialog = require('../lib/startup-dialog');
 const tmux = require('../lib/tmux');
 const unready = require('../lib/launch-unready');
+const wakeTransports = require('../lib/wake-transports');
 const workload = require('../lib/workload-nudge');
 const wrapRuns = require('../lib/wrap-run-registry');
 const { createServer } = require('../server');
@@ -583,6 +585,87 @@ describe('what was decided before the text is asked again right before it (#4139
       assert.equal(await nudged(l), undefined, 'it is not listed any more');
       assert.deepEqual([model.onCommand, l.sequence().nudgeCount], [null, 0], 'it had been about to be typed');
       nothingTyped(model, l);
+    });
+  });
+
+  // The one session whose only way in is a launch's own send: such a send was refused at any
+  // input line that is not empty, so with this text in it the session was never asked to begin.
+  describe('a launch held for its model, with something at its prompt (#4159)', () => {
+    const STRAY = {
+      'the terminal\'s own reply': '[?1;2c',
+      'a switchboard line that lost its Enter': wakeTransports.withNonce(
+        medusaWake._nudgeLineFor('/api/sessions/proj-a/medusa', 1, 'http://localhost:3102'), 'a1b2c3d4e5f6')
+    };
+    /** Such a launch. @param {PaneModel} model - The model @param {string} composer - What its input line holds @returns {object} From `lane` */
+    const held = (model, composer) => {
+      const l = lane(model, { steps: true });
+      reconciler.setDesiredProfile(`session:${l.session.id}`, { engine: 'claude', model: 'claude-opus-5-5' });
+      store.activity.log({
+        projectId: l.project.id, sessionId: l.session.id, eventType: 'session.model-launch-requested',
+        detail: { engine: 'claude', model: 'claude-opus-5-5', confirmedSelectableAtLaunch: true }
+      });
+      l.pane.composer = composer;
+      return l;
+    };
+    const launchSend = (l) => sessions.injectCommandAsync(l.project.name, 'read', { sessionId: l.session.id, launchSend: true });
+    const SENDERS = {
+      'the kickoff': async (l) => {
+        kickoff._internal.sleep = () => rest(1);
+        kickoff._internal.platform = () => 'linux';
+        assert.equal(await kickoff.kickoff({
+          sessionId: l.session.id, projectId: l.project.id, projectName: l.project.name, projectPath: l.project.path,
+          tmuxName: l.name, engineId: 'claude', silentPrime: true, hasSequence: true
+        }), 'sent');
+      },
+      'the reminder': async (l) => {
+        assert.equal((await unready.tick(Date.now() + HOUR))[l.sequence().id], 'pane-busy', 'one look is not yet rest');
+        assert.equal((await unready.tick(Date.now() + HOUR))[l.sequence().id], 'nudged');
+      },
+      'the operator\'s recovery wake': async (l) => {
+        const { id, recoveryRevision } = l.sequence();
+        const { items } = await recoveryWake.wakeBatch({ requestedBy: 'operator', items: [{ projectId: l.project.id, sessionId: l.session.id, sequenceId: id, recoveryRevision }] });
+        assert.equal(items[0].send.outcome, recoveryWake.SEND_OUTCOMES.SENT);
+      }
+    };
+
+    for (const [what, text] of Object.entries(STRAY)) {
+      for (const [who, send] of Object.entries(SENDERS)) {
+        it(`${what}: ${who} goes in, alone`, async () => {
+          const l = held(install(), text);
+          assert.equal((await sessions.injectCommandAsync(l.project.name, 'work', { sessionId: l.session.id })).code, 'MODEL_ADMISSION_HELD', 'precondition: no other line may go in');
+          await send(l);
+          assert.equal(l.pane.submitted.length, 1);
+          assert.match(l.pane.submitted[0], /^\[TangleClaw\] /);
+          assert.equal(l.pane.submitted[0].includes(text), false, 'the text that was there is gone, not submitted with it');
+        });
+      }
+
+      it(`${what}, which cannot be cleared away: nothing goes in`, async () => {
+        const model = install();
+        const l = held(model, text);
+        Object.defineProperty(l.pane, 'composer', { get: () => text, set: () => {} });
+        const got = await launchSend(l);
+        assert.equal(got.ok, false);
+        assert.deepEqual([l.pane.submitted, model.typed.filter((t) => /paste|Enter/.test(t))], [[], []]);
+      });
+    }
+
+    for (const [what, text] of Object.entries({ 'a person\'s draft': 'please wait', 'a draft after the terminal\'s reply': '[?1;2cplease wait' })) {
+      it(`${what}: nothing goes in, and it stays`, async () => {
+        const model = install();
+        const l = held(model, text);
+        const got = await launchSend(l);
+        assert.deepEqual([got.ok, got.startupDialog && got.startupDialog.code], [false, startupDialog.NOT_AT_PROMPT]);
+        assert.deepEqual([l.pane.submitted, l.pane.composer, model.typed], [[], text, []]);
+      });
+    }
+
+    it('a menu: nothing goes in', async () => {
+      const model = install();
+      const l = held(model, '');
+      l.pane.screen = [' Do you want to proceed?', ' ❯ 1. Yes', '   2. No', '', ' Esc to cancel'];
+      assert.equal((await launchSend(l)).startupDialog.code, startupDialog.NOT_AT_PROMPT);
+      assert.deepEqual(model.typed, []);
     });
   });
 
