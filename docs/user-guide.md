@@ -185,6 +185,10 @@ for example `degraded (low disk space)`; open Classic View for the details and t
 amber when it is anything but `healthy`. The footer refreshes about every 12 seconds and the conditions
 once a minute, while the tab is in view.
 
+On a phone the footer is one line across the full width, with Health first: swipe it sideways for the
+other readings and the AI usage meter. Tap the usage meter to open its breakdown above the footer, and
+tap it again to close it.
+
 ### PortHub Lease Import Banner
 
 If TangleClaw detects an existing PortHub installation with active leases that haven't been imported yet, a banner appears at the top of the landing page offering to import those leases into TangleClaw's built-in port registry. This is a one-time migration convenience — once imported, TangleClaw manages ports directly.

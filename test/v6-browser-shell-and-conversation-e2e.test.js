@@ -247,7 +247,7 @@ describe('v6 Stage 2 E2E: browser shell and conversation, against the live serve
    * @returns {Promise<string>} HTML from the footer on.
    */
   async function footerWithReadings(root) {
-    const footer = () => root.innerHTML.slice(root.innerHTML.indexOf('<footer class="v6-shell-watermark has-status">'));
+    const footer = () => root.innerHTML.slice(root.innerHTML.indexOf('<footer id="v6ShellFooter" class="v6-shell-watermark has-status">'));
     for (let i = 0; i < 200 && !/title="Health: /.test(footer()); i++) await new Promise((r) => setTimeout(r, 25));
     return footer();
   }
@@ -556,7 +556,7 @@ describe('v6 Stage 2 E2E: browser shell and conversation, against the live serve
       assert.ok(header.indexOf('class="v6-telemetry-header"') < header.indexOf('class="v6-chat-actions"'));
       const version = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'version.json'), 'utf8')).version;
       // Restated by #3079: Active sessions, Health and Version left the header for the footer status bar.
-      const footer = html.slice(html.indexOf('<footer class="v6-shell-watermark has-status">'));
+      const footer = html.slice(html.indexOf('<footer id="v6ShellFooter" class="v6-shell-watermark has-status">'));
       assert.ok(footer.length > 0 && footer.includes('id="v6ShellStatusBar"'), 'the footer is the status bar');
       assert.match(footer, /<span class="v6-telemetry-chip is-observed" title="Active sessions: \d+ — live sessions on this TangleClaw server \(observed\)">/);
       assert.match(footer, new RegExp(`<span class="v6-telemetry-chip is-observed" title="Version: ${version.replace(/\./g, '\\.')} — the TangleClaw version this server runs \\(observed\\)">`));

@@ -3251,7 +3251,7 @@
     // redraw it alone.
     const meter = typeof usage === 'string' && usage ? `<div id="v6EngineUsageSlot" class="v6-usage-slot">${usage}</div>` : '';
     if (!status && !meter) return showWatermark ? '<footer class="v6-shell-watermark" aria-hidden="true">TangleClaw</footer>' : '';
-    return `<footer class="v6-shell-watermark has-status">${status}${meter}${showWatermark ? '<span class="v6-shell-watermark-mark" aria-hidden="true">TangleClaw</span>' : ''}</footer>`;
+    return `<footer id="v6ShellFooter" class="v6-shell-watermark has-status">${status}${meter}${showWatermark ? '<span class="v6-shell-watermark-mark" aria-hidden="true">TangleClaw</span>' : ''}</footer>`;
   }
 
   /**
@@ -17020,6 +17020,7 @@
       const active = doc.activeElement;
       const focusId = active && typeof active.id === 'string' && /^v6(Usage|EngineUsage)/.test(active.id) ? active.id : null;
       const sideways = captureSidewaysScroll();
+      const down = usageScrollTop();
       slot.innerHTML = usageMarkupNow();
       restoreSidewaysScroll(sideways);
       Object.keys(typed).forEach((id) => {
@@ -17027,8 +17028,23 @@
         if (el) el.value = typed[id];
       });
       const back = focusId ? doc.getElementById(focusId) : null;
-      if (back && typeof back.focus === 'function') back.focus();
+      if (back && typeof back.focus === 'function') back.focus({ preventScroll: true });
       wireUsage();
+      restoreUsageScroll(down);
+    }
+
+    /** @returns {number} How far the open usage breakdown is scrolled down (#4184). */
+    function usageScrollTop() {
+      return (doc.getElementById('v6EngineUsagePopover') || {}).scrollTop || 0;
+    }
+
+    /**
+     * Scroll the usage breakdown back to where it was before a redraw (#4184).
+     * @param {number} top - From {@link usageScrollTop}.
+     */
+    function restoreUsageScroll(top) {
+      const popover = top ? doc.getElementById('v6EngineUsagePopover') : null;
+      if (popover) popover.scrollTop = top;
     }
 
     /**
@@ -17050,7 +17066,7 @@
           usageOpen = false;
           paintUsage();
           const m = doc.getElementById('v6EngineUsageMeter');
-          if (m && typeof m.focus === 'function') m.focus();
+          if (m && typeof m.focus === 'function') m.focus({ preventScroll: true });
         });
       }
       const meter = doc.getElementById('v6EngineUsageMeter');
@@ -17059,7 +17075,9 @@
           usageOpen = !usageOpen;
           paintUsage();
           const again = doc.getElementById('v6EngineUsageMeter');
-          if (again && typeof again.focus === 'function') again.focus();
+          // #4160: the meter is wider than a phone, so a plain focus would
+          // slide the footer strip away from where the finger is.
+          if (again && typeof again.focus === 'function') again.focus({ preventScroll: true });
         });
       }
       USAGE_ENGINES.forEach(({ key, name }) => {
@@ -17773,8 +17791,8 @@
       render();
     }
 
-    /** The rows a phone scrolls sideways (#4023): the workspace tabs, the status bar and its usage line. */
-    const SIDEWAYS_ROWS = ['v6WorkspaceModeBar', 'v6ShellStatusBar', 'v6EngineUsageMeter'];
+    /** The rows a phone scrolls sideways (#4023): the workspace tabs, and the footer as one strip (#4160). */
+    const SIDEWAYS_ROWS = ['v6WorkspaceModeBar', 'v6ShellFooter'];
 
     /** @returns {Array<[string, number]>} How far each of {@link SIDEWAYS_ROWS} is scrolled. */
     function captureSidewaysScroll() {
@@ -17797,7 +17815,7 @@
      * What a full re-render would otherwise lose: the sidebar's scroll
      * position, the Settings page's, and which shell control had focus (with
      * its caret), since replacing `innerHTML` replaces every element.
-     * @returns {{scrollTop: number, focusId: string|null, selection: Array<number>|null, settingsScroll: Object<string, number>|null, inputScrollTop: number|null, sideways: Array<[string, number]>}}
+     * @returns {{scrollTop: number, focusId: string|null, selection: Array<number>|null, settingsScroll: Object<string, number>|null, inputScrollTop: number|null, sideways: Array<[string, number]>, usageScroll: number}}
      */
     function captureViewState() {
       const sidebar = doc.getElementById('v6ShellSidebar');
@@ -17826,7 +17844,8 @@
         // long draft's scroll position must survive a background repoll
         // whether or not the composer currently has focus.
         inputScrollTop: inputEl ? inputEl.scrollTop : null,
-        sideways: captureSidewaysScroll()
+        sideways: captureSidewaysScroll(),
+        usageScroll: usageScrollTop()
       };
     }
 
@@ -18205,6 +18224,7 @@
       // expanding one of them has usually settled.
       pinIfPinned();
       restoreSidewaysScroll(saved.sideways); // after onRender, which moves the stats into the status bar
+      restoreUsageScroll(saved.usageScroll);
       restoreWorkspacePanelScroll(doc.getElementById('v6WorkspacePanel'), doc.getElementById('v6ShellMain'), panelState);
     }
 

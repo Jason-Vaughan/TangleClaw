@@ -177,25 +177,26 @@ describe('v6 Fleet View + Classic terminal mobile layout (#3452)', () => {
     assert.notEqual(decls.padding, '0', 'zero horizontal padding on a text (not icon) button is what caused the overlap');
   });
 
-  it('req 2: the footer status bar and usage meter are one scrollable row each, never multi-row wrap; the decorative watermark hides', () => {
-    P('.v6-shell-watermark.has-status', { 'flex-wrap': 'nowrap' });
-    P('.v6-shell-status-bar', { 'flex-wrap': 'nowrap', 'overflow-x': 'auto' });
-    P('.v6-usage-meter', { 'flex-wrap': 'nowrap', 'overflow-x': 'auto' });
+  it('req 2 (#4160): the footer is one row and the only thing in it that scrolls, never multi-row wrap; the decorative watermark hides', () => {
+    P('.v6-shell-watermark.has-status', { 'flex-wrap': 'nowrap', 'overflow-x': 'auto', 'overflow-y': 'hidden' });
+    for (const selector of ['.v6-shell-status-bar', '.v6-usage-slot', '.v6-usage-meter']) {
+      const { decls } = ruleIn(phone, PHONE_QUERY, selector);
+      assert.equal(decls['overflow-x'], undefined, `${selector} must not scroll by itself`);
+      assert.equal(decls.overflow, undefined, `${selector} must not scroll by itself`);
+    }
+    P('.v6-shell-status-bar', { 'flex-wrap': 'nowrap' });
+    P('.v6-usage-meter', { 'flex-wrap': 'nowrap' });
     assert.equal(ruleIn(phone, PHONE_QUERY, '.v6-shell-watermark-mark').decls.display, 'none');
   });
 
-  it('PRR-A browser Round 1 item 2 REGRESSION: the usage meter\'s own wrapper must be allowed to shrink below its content, and its pills must not wrap/shrink in its place', () => {
-    // A flex item with no min-width of its own defaults to min-width: auto
-    // -- refusing to shrink below its CONTENT's natural width (451px
-    // measured) regardless of the footer's real allocation (260px
-    // measured). Without this, .v6-usage-meter's own max-width/overflow-x
-    // (asserted in req 2 above) never gets tested against anything
-    // smaller than the content itself.
-    P('.v6-usage-slot', { 'min-width': '0' });
-    P('.v6-usage-meter', { 'min-width': '0' });
+  it('#4160: nothing in the footer strip shrinks, so every reading is reached by scrolling the strip', () => {
+    // A part that shrinks below its content hides the rest of it: it no
+    // longer has a scroller of its own to bring it back.
+    P('.v6-shell-status-bar', { 'flex-shrink': '0' });
+    P('.v6-usage-slot', { 'flex-shrink': '0' });
     // Each pill must neither wrap its own text nor shrink below it -- either
-    // would hide the overflow inside the pill instead of in the meter's
-    // own horizontal scroll.
+    // would hide the overflow inside the pill instead of in the footer's
+    // horizontal scroll.
     P('.v6-usage-pill', { 'white-space': 'nowrap', 'flex-shrink': '0' });
   });
 
@@ -212,6 +213,35 @@ describe('v6 Fleet View + Classic terminal mobile layout (#3452)', () => {
     // above does not reach it; its longer "up 3d 4h" text is the one most
     // likely to break onto a second line.
     P('.v6-shell-status-bar .dash-stat-up', { 'white-space': 'nowrap' });
+  });
+
+  it('#4160: on a phone the usage breakdown is placed from the screen, so the scrolling footer cannot clip it', () => {
+    const decls = P('.v6-usage-popover', { position: 'fixed', left: '8px', right: '8px', 'min-width': '0', 'max-width': 'none' });
+    // Above the 32px strip, and never taller than what is left of the page,
+    // which is what 100% measures (also while the keyboard is up).
+    const above = /^calc\((\d+)px \+ env\(safe-area-inset-bottom, 0px\)\)$/.exec(decls.bottom);
+    assert.ok(above && Number(above[1]) >= 40, `the breakdown must sit clear of the strip, got bottom: ${decls.bottom}`);
+    const kept = /^calc\(100% - (\d+)px - /.exec(decls['max-height']);
+    assert.ok(kept && Number(kept[1]) >= Number(above[1]), `its top must stay on the page, got max-height: ${decls['max-height']}`);
+    // A scroller clips a fixed child only when something between the two
+    // makes itself the child's frame.
+    for (const selector of ['.v6-shell-watermark.has-status', '.v6-usage-slot']) {
+      const phoneRule = ruleIn(phone, PHONE_QUERY, selector).decls;
+      for (const prop of ['transform', 'filter', 'backdrop-filter', 'perspective', 'contain', 'will-change']) {
+        assert.equal(phoneRule[prop], undefined, `${selector} must not set ${prop}`);
+      }
+    }
+  });
+
+  it('#4160: on a phone the breakdown\'s "Set % left" inputs take a line of their own instead of running off its side', () => {
+    P('.v6-usage-table', { display: 'grid', 'grid-template-columns': 'repeat(6, auto)' });
+    P('.v6-usage-table td:last-child', { 'grid-column': '1 / -1' });
+    assert.equal(ruleIn(phone, PHONE_QUERY, '.v6-usage-table tr').decls.display, 'contents');
+  });
+
+  it('#4160: on a phone an engine\'s reset times wrap, so a breakdown with real readings is no wider than the screen', () => {
+    P('.v6-usage-table .v6-usage-probe-reset', { 'white-space': 'normal' });
+    P('.v6-usage-window-row .v6-usage-reset', { 'grid-column': '1 / -1', 'white-space': 'normal' });
   });
 
   it('req 3: the Overview heading shrinks from the browser default so it does not crowd the pinned footer', () => {
