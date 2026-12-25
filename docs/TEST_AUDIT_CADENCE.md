@@ -1,13 +1,13 @@
 # The Every-10-Releases test-suite audit
 
-*Built for #3490. This page says what the audit covers, the four guards Stage 1 now runs for it
+*Built for #3490. This page says what the audit covers, the five guards Stage 1 now runs for it
 continuously, and the cadence for the parts those guards cannot automate — reading a sample of
 the suite by eye for the thing none of them can catch: a check that runs, asserts something, and
 proves nothing about the code it names.*
 
 ## Why a cadence, not just the guards
 
-The four guards below (`scripts/hygiene-guards.js`) catch *regrowth*: a new file that reintroduces
+The five guards below (`scripts/hygiene-guards.js`) catch *regrowth*: a new file that reintroduces
 a pattern this audit already worked to retire, or an existing file that grows past a line cap. They
 cannot catch the thing #928 R-1 named and #3490 fixed 23 instances of: a test that reads product
 source as text and asserts a property of the TEXT, which stays green whether or not the branch it
@@ -26,13 +26,13 @@ openclaw-detect and the others — `test/history-drawer-uploads.test.js` and
 convert cleanly (a lifted render function run against `test/_mini-dom.js` with real inputs; a `vm`
 sandbox loading the whole shared component with `test/_api-helper-globals.js`).
 
-## The four Stage 1 guards
+## The five Stage 1 guards
 
-All four are a `--check`/`--write-baseline` ratchet in the same style as the pre-existing
+The three with a baseline below are a `--check`/`--write-baseline` ratchet in the same style as the pre-existing
 `scripts/audit-dead-exports.js`: a growing list fails, a baseline entry that is now stale (the file
 converted, shrank, or is gone) also fails — the tracked list only ever gets smaller. Run any one
 directly (`node scripts/<name>.js` for the plain report, `--check` for the Stage 1 verdict), or all
-four together through the barrel:
+five together through the barrel:
 
 ```bash
 node scripts/hygiene-guards.js --check
@@ -42,6 +42,7 @@ node scripts/hygiene-guards.js --check
 |---|---|---|
 | `test-skip-static-guard.js` | A static `it.only`/`describe.only`/`it.todo`/`describe.todo`, or a static `it.skip`/`describe.skip` with no ledger comment (a `#<issue>` or the word "ledger" on its own or the preceding line) | None — zero-tolerance; none exist today |
 | `test-size-guard.js` | A `test/*.test.js` file over 1,500 lines | `test/test-size-baseline.json` |
+| `test-fragment-name-guard.js` | A file under `test/` that names a changelog fragment waiting in `changelog.d/`. A release deletes the fragment, and the test then fails on the release commit (#4116). Look the entry up by issue number instead, or invent a name for sample data | None — zero-tolerance |
 | `test-soak-duration-guard.js` | A real `setTimeout`/`setInterval` wait in a `small`/`medium` tier file (use `node:test`'s mock-timers API instead — `test/terminal-drag-copy.test.js`'s ghost-mouse-window and long-press tests are the worked example — or move a genuine real-time probe to the `large`/soak tier Lane A's `scripts/test-stage.js` hook owns) | `test/soak-duration-baseline.json` |
 | `public-behavior-guard.js` | A new `test/*.test.js` file that reads a `public/*.js` file as source text with no runtime proof (`scripts/audit-source-readers.js`'s own `regex` class, filtered to `public/`) | `test/public-behavior-baseline.json` |
 

@@ -32,6 +32,8 @@ const modelSwitch = require('../lib/model-switch');
 const lockfile = require('../lib/handoff-lockfile');
 const launchPreflightContext = require('../lib/launch-preflight-context');
 
+require('./_tmux-guard').installTmuxGuard();
+
 /**
  * The project's current published `tc.handoff/1` document.
  * @param {object} proj - Project record.

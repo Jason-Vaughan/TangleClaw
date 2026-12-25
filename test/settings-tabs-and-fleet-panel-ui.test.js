@@ -187,6 +187,25 @@ describe('#3463 the Edit Session modal has four tabs', () => {
     }
   });
 
+  it('the folder-trust hint says what the switch writes, when it starts on and what accepting allows, in that order, with neither stale claim (#3932)', () => {
+    const src = tabSource('advanced');
+    const at = src.indexOf('id="settingsAcceptFolderTrust"');
+    assert.ok(at > -1, 'the switch is on the advanced tab');
+    const hintAt = src.indexOf('<div class="form-hint">', at);
+    const hint = src.slice(hintAt, src.indexOf('</div>', hintAt));
+    const does = hint.indexOf('writes the engine\'s own trust record');
+    const on = hint.indexOf('created in TangleClaw or provisioned as a fleet seat starts with this on');
+    const caution = hint.indexOf('hooks, MCP servers and permission rules run');
+    assert.ok(does > -1 && on > does && caution > on, 'what it does, then when it is on, then the caution');
+    for (const claim of ['Before the engine starts', 'the moment this is turned on', 'only after positively seeing that dialog',
+      'an attached repository starts with it off', 'turn it off for a repository you do not trust']) {
+      assert.ok(hint.includes(claim), `the hint says: ${claim}`);
+    }
+    for (const stale of ['Off by default', 'never writes the engine\'s own trust file', 'created and manages']) {
+      assert.equal(hint.includes(stale), false, `the hint no longer says: ${stale}`);
+    }
+  });
+
   it('openSettings reads the fleet roles and the inherited Global Rules once the markup is in place', () => {
     const body = liftBody(UI_SRC, 'function openSettings(');
     const rulesAt = body.indexOf('loadProjectRules(project.id, project.name);');

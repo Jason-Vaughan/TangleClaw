@@ -27,6 +27,8 @@ const lockfile = require('../lib/handoff-lockfile');
 const tmux = require('../lib/tmux');
 const enginesModule = require('../lib/engines');
 
+require('./_tmux-guard').installTmuxGuard();
+
 /** A reconciliation long enough to be accepted. */
 const RECONCILIATION = 'The previous handoff cannot be trusted; I am rebuilding context from the plan and the git log.';
 

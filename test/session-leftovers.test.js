@@ -435,7 +435,6 @@ describe('session leftovers (#1544)', () => {
       initRepo(repo, ['-b', 'main']);
       git(repo, 'config', 'user.email', 't@example.com');
       git(repo, 'config', 'user.name', 'T');
-      git(repo, 'config', 'commit.gpgsign', 'false');
       fs.writeFileSync(path.join(repo, 'tracked.txt'), 'one\n');
       fs.writeFileSync(path.join(repo, 'before.txt'), 'one\n');
       git(repo, 'add', '.');
@@ -486,7 +485,6 @@ describe('session leftovers (#1544)', () => {
       initRepo(repo, ['-b', 'main']);
       git(repo, 'config', 'user.email', 't@example.com');
       git(repo, 'config', 'user.name', 'T');
-      git(repo, 'config', 'commit.gpgsign', 'false');
       fs.writeFileSync(path.join(repo, 'tracked.txt'), 'one\n');
       git(repo, 'add', '.');
       // An explicit past commit date, not "now": `_workElsewhere`'s

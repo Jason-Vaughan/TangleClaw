@@ -206,6 +206,9 @@ node scripts/qa-browser-helper.js list
 node scripts/qa-browser-helper.js close <targetId> [--port <n>]
 node scripts/qa-browser-helper.js cleanup
 node scripts/qa-browser-helper.js shutdown --port <n>
+node scripts/qa-browser-helper.js request-view --reason <text>
+node scripts/qa-browser-helper.js collect-view [--url <address>] [--port <n>]
+node scripts/qa-browser-helper.js end-view
 ```
 
 ### A typical mobile-breakpoint check
@@ -223,9 +226,67 @@ node scripts/qa-browser-helper.js cleanup
 
 `open` reuses the most recently launched instance if one is tracked and no
 `--port` is given, or launches a fresh headless instance automatically if
-none is. `shutdown --port <n>` kills the Chrome process itself and removes
-its scratch profile directory — `cleanup` alone only closes targets, it never
-kills the browser process.
+none is. `shutdown --port <n>` ends the browser and everything it
+started, including its crash handler, then removes its scratch profile
+directory. It reports `shutdown: true` only when nothing is left; `reaped`
+counts what it ended and lists any pid that would not stop. `cleanup` alone only
+closes targets, it never kills the browser process.
+
+### Looking at an install that asks for a login
+
+The helper's browser is not signed in, so on an install with a login it sees the
+login page and nothing else. For a check of the real pages after a release, a
+session can ask the operator for **view-only access** (#3836). It never gets the
+operator's password or login.
+
+```sh
+node scripts/qa-browser-helper.js request-view --reason "Check the dashboard after v6.8.24"
+# The operator opens Settings, "View-only access", reads who asks and why,
+# chooses for how long, and approves with their password.
+
+node scripts/qa-browser-helper.js collect-view --url "https://<your-host>:8443/"
+# -> {"port":9222,"expiresAt":"...","origin":"https://<your-host>:8443"}
+
+node scripts/qa-browser-helper.js open "https://<your-host>:8443/" --mobile
+node scripts/qa-browser-helper.js screenshot <targetId> --out /tmp/dashboard.png
+node scripts/qa-browser-helper.js cleanup     # also ends the view-only session
+```
+
+Run these in the session's own pane: its launch is what tells the server which
+project asks. `--url` is the address the pages will be opened at. Without it, it
+is the install's local address.
+
+**What the browser can do.** It can open the dashboard and the session pages,
+which say "View only" at the top. Those pages get a short list of facts about the
+server, the projects and their sessions. Everything else is refused: every
+change, every WebSocket (so no terminal), every other API route, and other
+services behind the same address. What is in a pane or a chat is not shown, and
+neither are file paths, account names or tokens. The list is in
+`lib/view-session.js`, and what each entry answers is in
+`lib/view-session-answers.js`.
+
+**How long it lasts.**
+
+| | |
+|---|---|
+| A request waits | up to 12 hours; a new one from the same project takes its place |
+| An approval | 1 hour unless the operator chooses otherwise, 12 hours at most |
+| A view-only session | 60 minutes, and never longer than the approval |
+
+Until the approval ends, the project's current session can run `collect-view`
+again; the new view-only session ends the one before. The operator can end an
+approval at any moment in the same place in Settings. It also ends when they
+change their password or sign out everywhere, and a view-only session ends with
+the session that collected it. Every step is in the activity log.
+
+**Where the secrets are.** What `request-view` makes to collect the session with
+is kept in a file in the temporary folder that only your user can read
+(`QA_VIEW_SECRET_FILE` names another place). The cookie goes from the server into
+the browser. Neither is printed, put on a command line, or written to the state
+file.
+
+This limits what can be asked of the server through that browser. It is not a
+sandbox for the session that runs the browser.
 
 ### A mid-command CDP disconnect never hangs
 

@@ -71,7 +71,7 @@ The important distinction is: **new or unattested launch = `tc start next`; alre
 | `tc docs` | Lists shared documents available through this pane's project groups, with this project's notice setting for each. The other `tc docs` forms are under [Shared documents](#shared-documents). |
 | `tc rules` | Lists this project's durable session rules and their review state. |
 | `tc learnings` | Lists the project's recorded cross-session learnings. |
-| `tc usage windows` | Multi-provider usage & quota window telemetry: rolling 5-hour/weekly/monthly token windows per provider/model parsed from each engine's own local transcript log, the weekly reset schedule, and a recommended Builder model-tier policy. |
+| `tc usage windows [--sprint-start <time>]` | Multi-provider usage & quota window telemetry: rolling 5-hour/weekly/monthly token windows per provider/model parsed from each engine's own local transcript log, the weekly reset schedule, and a recommended Builder model-tier policy. A model with no use since the earliest window began is not listed. While the server is still reading the logs, the answer is a partial one and says so. `--sprint-start` sets where the sprint window begins, at most 180 days back; without it that is the latest version tag. Every percentage it prints is remaining capacity and is labelled `% remaining` (a missing one prints `—`); the latest probe's remaining capacity, with one indented line per sub-tier such as Claude's `fable`, follows the calibration line when the probe can be read (#3570). |
 | `tc usage calibrate --provider <id>` | Records an operator's percentage correction against a provider's own reported remaining headroom. |
 | `tc usage refresh [--provider <id>]` | Runs the automated CLI `/usage`/`/status` probe now (one provider, or all three — `claude -p "/usage"`, `agy -p "/usage"`, a disposable Codex utility session's own status row), and feeds a successful reading into the same calibration `windows`/`calibrate` already read (#3132). |
 | `tc usage probe [--provider <id>]` | The probe's last-persisted reading per provider (or one), without forcing a new probe. |
@@ -324,8 +324,10 @@ This is an explicit recovery path, not a sweeper. Diagnosis changes nothing and 
 | --- | --- |
 | `tc decision ask --prompt "<text>" --choice <c> [--choice <c> ...] --gate <gate> --authority <human\|architect\|pm\|role-based\|autonomous-within-lease> --ttl <ms>` | Records a durable decision this lane is blocked on, bound to a prompt digest. `--recommendation`, `--head` and `--reversible` are optional; `--request-id` makes a retry idempotent. |
 | `tc decision list [--state waiting_decision\|answered\|expired\|superseded]` | Lists this session's decision requests, newest first. |
-| `tc decision show <decision-id>` | Shows one decision request, its choices, prompt digest and (once answered) its answer and rationale. |
+| `tc decision show <decision-id>` | Shows one decision request, its choices, prompt digest and (once answered) its answer and rationale, or why it was closed without one. |
 | `tc decision answer <decision-id> --answer "<text>" --digest <prompt-digest>` | Answers a decision bound to its exact prompt digest. The Operator alone may answer, for every authority class including `autonomous-within-lease` — no self-answer path exists today. `--rationale` records why, for the audit trail. |
+
+**A deploy decision closes by itself once its commit is installed (#4034).** Raise it with `--gate deploy --head <commit>`. The Operator may update from the dashboard instead of answering, so when TangleClaw installs that commit, or a version that newly brings it in, the request becomes `superseded` with the reason recorded and no answer. `tc decision show` prints the reason, and a later answer is refused (409 `DECISION_REQUEST_CLOSED`). A request that names no commit, or a commit of another repository, stays open until it is answered or its deadline passes.
 
 ## Managed coordinator rotation
 

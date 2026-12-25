@@ -859,6 +859,20 @@ describe('Setup Wizard', () => {
         assert.equal(resetLines().length, 1);
       });
 
+      it('resets the mode and keeps every other stored field of the Master, its API token included (#4013)', async () => {
+        const kept = {
+          accessLevel: 'write', apiTokenEnabled: true, apiToken: 'made-up-master-token', fleetProvisioningEnabled: true,
+          lifecycleGeneration: 4, lifecycleUpdatedAt: '2026-01-01T00:00:00.000Z', lifecycleUpdatedBy: 'operator'
+        };
+        given({ ...kept, launchMode: 'bypassPermissions', launchModeEngine: 'claude' });
+        const { status } = await request(server, 'POST', '/api/setup/complete', { defaultEngine: 'codex' });
+        assert.equal(status, 200);
+        const stored = store.config.load().master;
+        assert.equal(stored.launchMode, 'default', 'the reset still happens');
+        assert.equal(stored.launchModeEngine, null);
+        assert.deepEqual(Object.fromEntries(Object.keys(kept).map((key) => [key, stored[key]])), kept);
+      });
+
       it('does not touch a pinned Master', async () => {
         given({ engine: 'claude', launchMode: 'bypassPermissions', launchModeEngine: 'claude' });
         const { status, data } = await request(server, 'POST', '/api/setup/complete', { defaultEngine: 'codex' });

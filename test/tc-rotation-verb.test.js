@@ -11,6 +11,7 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { VERB_ROSTER, receiptVerbLabel, renderRotation, renderLaneLine } = require('../lib/tc-verbs');
+const { baseDir } = require('../lib/tangleclaw-home');
 
 const verb = VERB_ROSTER.find((v) => v.id === 'rotation');
 
@@ -156,7 +157,7 @@ describe('bin/tc forwards the engine thread (#2032, ruling A11)', () => {
     });
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     try {
-      const base = { PATH: process.env.PATH, HOME: process.env.HOME, TANGLECLAW_API: `http://127.0.0.1:${server.address().port}` };
+      const base = { PATH: process.env.PATH, HOME: process.env.HOME, TANGLECLAW_HOME: baseDir(), TANGLECLAW_API: `http://127.0.0.1:${server.address().port}` };
       await new Promise((resolve) => execFile(path.join(__dirname, '..', 'bin', 'tc'), ['rotation', 'show'], { env: { ...base, ...env } }, () => resolve()));
     } finally {
       await new Promise((resolve) => server.close(resolve));

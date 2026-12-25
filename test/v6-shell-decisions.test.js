@@ -169,18 +169,48 @@ describe('waitingOnModel/waitingOnMarkup: open decisions in the YOU panel (#3781
     assert.match(html, /YOU \(<span id="v6ChatWaitingOnYouCount">1<\/span>\)/);
   });
 
-  it('answered, expired, superseded and non-human-authority rows never render', () => {
+  it('answered, expired and superseded rows never render', () => {
     for (const row of [
       decisionRow({ state: 'answered' }),
       decisionRow({ state: 'expired' }),
-      decisionRow({ state: 'superseded' }),
-      decisionRow({ requiredAuthority: 'architect' }),
-      decisionRow({ requiredAuthority: 'pm' })
+      decisionRow({ state: 'superseded' })
     ]) {
       const m = model({ decisions: [row] });
-      assert.equal(m.decision.length, 0, JSON.stringify(row.state || row.requiredAuthority));
+      assert.equal(m.decision.length, 0, JSON.stringify(row.state));
       assert.doesNotMatch(G.tcV6WaitingOnMarkup(m, new Set()), /v6-waiting-on-decision-item/);
     }
+  });
+
+  it('a waiting decision of every other authority class renders too, labelled with its class, with its answer buttons, and counts toward YOU (#3910, Architect ruling W8-4)', () => {
+    // Only the Operator can answer a decision today (#2037); before #3910 these
+    // four classes were shown to nobody and expired unanswered.
+    const labels = { architect: 'Architect', pm: 'PM', 'role-based': 'role', 'autonomous-within-lease': 'lease' };
+    for (const [cls, label] of Object.entries(labels)) {
+      const m = model({ decisions: [decisionRow({ requiredAuthority: cls })] });
+      assert.equal(m.decision.length, 1, cls);
+      const html = G.tcV6WaitingOnMarkup(m, new Set());
+      assert.match(html, new RegExp(`<span class="v6-waiting-on-decision-gate v6-waiting-on-decision-asked-of"[^>]*>Asked of: ${label}</span>`), cls);
+      assert.match(html, /data-decision-answer="Operator schedules the refresh now"/, cls);
+      assert.match(html, /YOU \(<span id="v6ChatWaitingOnYouCount">1<\/span>\)/, cls);
+    }
+  });
+
+  it('a human decision carries no class chip, and a class the labels do not know is shown as written, escaped', () => {
+    const human = G.tcV6WaitingOnMarkup(model(), new Set());
+    assert.doesNotMatch(human, /Asked of:/);
+    const odd = G.tcV6WaitingOnMarkup(model({ decisions: [decisionRow({ requiredAuthority: '<b>x</b>' })] }), new Set());
+    assert.match(odd, /Asked of: &lt;b&gt;x&lt;\/b&gt;/);
+    assert.doesNotMatch(odd, /<b>x<\/b>/);
+  });
+
+  it('mixed classes all count: three waiting decisions of three classes make YOU read 3, oldest first', () => {
+    const m = model({ decisions: [
+      decisionRow({ decisionId: 'c', requiredAuthority: 'pm', createdAt: '2026-12-21T12:00:00.000Z' }),
+      decisionRow({ decisionId: 'b', requiredAuthority: 'human', createdAt: '2026-12-21T10:00:00.000Z' }),
+      decisionRow({ decisionId: 'a', requiredAuthority: 'architect', createdAt: '2026-12-21T09:00:00.000Z' })
+    ] });
+    assert.deepEqual(m.decision.map((d) => d.decisionId), ['a', 'b', 'c']);
+    assert.match(G.tcV6WaitingOnMarkup(m, new Set()), /YOU \(<span id="v6ChatWaitingOnYouCount">3<\/span>\)/);
   });
 
   it('an overdue decision shows "Overdue" instead of its deadline; a non-overdue one shows the deadline', () => {
@@ -477,6 +507,37 @@ describe('answering a decision is never silent (#3815)', () => {
     await answer;
     assert.equal(m.notices.length, 1);
     assert.match(m.notices[0].join(' '), /^warn Decision for TC-Lane-PM was not recorded: /);
+  });
+
+  // #4053: the refusal was written on the card, but the list read afterwards
+  // no longer held the request open, so the card left and took the reason
+  // with it -- indistinguishable from a recorded answer.
+  it('a refusal whose request has since closed is announced outside the card, which is gone (#4053)', async () => {
+    const m = mountChat({ onAnswer: () => { m.map['/api/sessions/TC-Lane-PM/decisions'] = { requests: [] }; return null; } });
+    await m.settle();
+    await m.live.answerDecision('dec_abc123', CHOICE, 'digest-abc123');
+    assert.equal(cards(m), '', 'the closed request has no card left');
+    assert.deepEqual(m.notices, [['warn', 'Decision for TC-Lane-PM was not recorded: not found']]);
+    assert.doesNotMatch(m.root.innerHTML, /Not recorded:/, 'and no card-bound error lingers in the view');
+  });
+
+  it('the same when the list still carries the request, closed as superseded (#4053)', async () => {
+    const m = mountChat({ onAnswer: () => {
+      m.map['/api/sessions/TC-Lane-PM/decisions'] = { requests: [decisionRow({ state: 'superseded' })] };
+      return null;
+    } });
+    await m.settle();
+    await m.live.answerDecision('dec_abc123', CHOICE, 'digest-abc123');
+    assert.equal(cards(m), '');
+    assert.deepEqual(m.notices, [['warn', 'Decision for TC-Lane-PM was not recorded: not found']]);
+  });
+
+  it('a refusal on a request still open is said once, on the card, never also as a toast (#4053 guard)', async () => {
+    const m = mountChat({ onAnswer: () => null });
+    await m.settle();
+    await m.live.answerDecision('dec_abc123', CHOICE, 'digest-abc123');
+    assert.match(cards(m), /Not recorded: not found/);
+    assert.deepEqual(m.notices, []);
   });
 
   it('the card names its kind and both times above the prompt, with the choices on their own row', () => {

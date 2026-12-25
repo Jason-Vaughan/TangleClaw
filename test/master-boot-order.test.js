@@ -28,6 +28,8 @@ const principal = require('../lib/bridge-principal');
 const bridgeStore = require('../lib/bridge-store');
 const master = require('../lib/master');
 
+require('./_tmux-guard').installTmuxGuard();
+
 const NO_FLEET = async () => ({ refreshed: false, count: 0 });
 const availableEngines = {
   detectEngine: () => ({ available: true, path: '/usr/bin/true' }),

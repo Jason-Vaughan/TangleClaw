@@ -39,6 +39,9 @@ after(() => _store.cleanup());
 const sessions = require('../lib/sessions');
 const medusaWake = require('../lib/medusa-wake');
 
+// The product types without holding the thread; the stand-ins below are the blocking functions.
+require('./helpers/background-tmux').throughStandIns();
+
 const MARKER = medusaWake.ENGINE_WAKE_PROFILES.antigravity.pasteRejectedMarker;
 
 /**

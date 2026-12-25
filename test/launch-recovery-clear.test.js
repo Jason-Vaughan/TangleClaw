@@ -34,6 +34,8 @@ const authGate = require('../lib/auth-gate');
 const launchSequence = require('../lib/launch-sequence');
 const launchRecoveryClear = require('../lib/launch-recovery-clear');
 
+require('./_tmux-guard').installTmuxGuard();
+
 const PASSWORD = 'correct-horse-battery';
 const HOST = 'localhost:3102';
 

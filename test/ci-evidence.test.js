@@ -205,11 +205,11 @@ describe('ci-evidence — the file a green run writes', () => {
     assert.equal(r.gitCalls.filter((c) => c === 'rev-parse --verify HEAD^{tree}').length, 2);
   });
 
-  it('says where the file is, and describes its role under A439-R5/v5.37.0 P1.1', async (t) => {
+  it('says where the file is, that no gate reads it, and which command the lane rules ask for', async (t) => {
     const r = await run(t);
     assert.match(r.out, new RegExp(`^CI evidence written: ${r.file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'm'));
     assert.match(r.out, /the complement is green: 2 of 2 ledger entries ran here/);
-    assert.match(r.out, /Under A439-R5\/v5\.37\.0 P1\.1, scripts\/suite-evidence\.js/);
+    assert.match(r.out, /no gate reads it\. The lane rules ask for scripts\/suite-evidence\.js with TANGLECLAW_SUITE_EVIDENCE=ci, which reads the same facts itself/);
   });
 
   it('records an entry that was not expected here with the measurement that says why', async (t) => {
@@ -722,19 +722,38 @@ describe('ci-evidence — reading GitHub', () => {
 describe('ci-evidence — what the documents must keep saying', () => {
   const page = fs.readFileSync(path.join(__dirname, '..', 'docs', 'lane-ci-evidence.md'), 'utf8');
   const feedback = fs.readFileSync(path.join(__dirname, '..', 'docs', 'prawduct-feedback.md'), 'utf8');
+  const RECORD_HEADING = '## How it came into force: the proposal of October 2026, kept as a record';
 
-  it('the proposed rule\'s heading says it is not in force', () => {
-    assert.match(page, /^## PROPOSED, NOT IN FORCE: it needs the Operator's approval and a Prawduct that accepts this evidence$/m);
+  it('the page opens by saying the lane rules require the suite command, and points at the rule', () => {
+    const opening = page.split('\n## ')[0].replace(/\s+/g, ' ');
+    assert.match(opening, /The lane rules require that last one on a pull request's head: \[What is in force\]\(#what-is-in-force\)/);
   });
 
-  it('the page still opens by saying no rule is in force', () => {
-    const opening = page.split('\n## ')[0].replace(/\s+/g, ' ');
-    assert.match(opening, /No rule lets a CI run stand in for the full local suite/);
+  it('what is in force names the rule by its title and the command it requires', () => {
+    const section = page.slice(page.indexOf('\n## What is in force\n') + 1).split('\n## ')[0].replace(/\s+/g, ' ');
+    assert.match(section, /^## What is in force /);
+    assert.match(section, /clause 5 of the Team Common Core, under "Testament \+ CI-Backed Suite Gate"/);
+    assert.match(section, /`TANGLECLAW_SUITE_EVIDENCE=ci node scripts\/suite-evidence\.js` on the exact head commit/);
+  });
+
+  it('what is in force says the rule binds and the page does not, and what the rule leaves out', () => {
+    const section = page.slice(page.indexOf('\n## What is in force\n') + 1).split('\n## ')[0].replace(/\s+/g, ' ');
+    assert.match(section, /That text is what binds, not this page/);
+    assert.match(section, /It does not name this page, or a digest of it/);
+    assert.match(section, /It does not carry the list of changes that still need the full local suite/);
+    assert.match(page, /^### The rule text proposed in October 2026 \(the active rule does not carry its exceptions\)$/m);
+  });
+
+  it('the proposal is kept as a record and says it is not what binds', () => {
+    const record = page.slice(page.indexOf(RECORD_HEADING)).replace(/\s+/g, ' ');
+    assert.match(record, /It is history: what binds a lane today is the rule named in \[What is in force\]\(#what-is-in-force\)/);
+    assert.doesNotMatch(page, /NOT IN FORCE|declared nowhere/);
   });
 
   it('the proposed rule keeps every case that still needs the full local suite', () => {
     // The rule is a block quote: its markers go before the line breaks do.
-    const rule = page.slice(page.indexOf('## PROPOSED, NOT IN FORCE')).replace(/^> ?/gm, '').replace(/\s+/g, ' ');
+    assert.notEqual(page.indexOf(RECORD_HEADING), -1, 'the record is on the page');
+    const rule = page.slice(page.indexOf(RECORD_HEADING)).replace(/^> ?/gm, '').replace(/\s+/g, ' ');
     for (const kept of [
       'any edit to `test/skip-ledger.json`', 'the test runner, the audit or evidence machinery or its configuration', 'schema',
       '`lib/store.js`', '`server.js`', 'shared test helpers', 'the last chunk of an issue', 'once before a deploy',
@@ -919,7 +938,7 @@ describe('merge-preflight — runPreflight() end to end, against a real local re
     return {
       number: 7, state: 'OPEN', isDraft: false, headRefOid: head, headRefName: 'feature',
       baseRefName: 'main', baseRefOid: base, mergeable: 'MERGEABLE', mergeStateStatus: 'CLEAN',
-      changedFiles: 1, files: [{ path: 'b.txt' }], closingIssuesReferences: [{ number: 9001 }],
+      changedFiles: 1, files: [{ path: 'b.txt' }], closingIssuesReferences: [{ number: 9001 }], statusCheckRollup: [],
       url: 'https://github.com/Jason-Vaughan/TangleClaw/pull/7', ...overrides
     };
   }
@@ -946,7 +965,11 @@ describe('merge-preflight — runPreflight() end to end, against a real local re
   async function withFakeNetwork(prData, checkAnswer, fn) {
     const realMpExec = mp._internal.exec;
     const realChecksExec = githubChecks._internal.exec;
-    mp._internal.exec = async () => ({ exitCode: 0, stdout: JSON.stringify(prData), stderr: '' });
+    // Like `gh` itself, answer only the fields asked for: one dropped from PR_FIELDS is then missing here too.
+    mp._internal.exec = async (args) => {
+      const asked = args[args.indexOf('--json') + 1].split(',');
+      return { exitCode: 0, stdout: JSON.stringify(Object.fromEntries(asked.map((field) => [field, prData[field]]))), stderr: '' };
+    };
     githubChecks._internal.exec = async () => ({ exitCode: 0, stdout: JSON.stringify({ ...checkAnswer, check_runs: checkAnswer.check_runs.map((r) => ({ ...r, head_sha: prData.headRefOid })) }), stderr: '' });
     try {
       return await fn();
@@ -1037,12 +1060,44 @@ describe('merge-preflight — runPreflight() end to end, against a real local re
     assert.equal(report.checks.find((c) => c.name === 'mergeable').status, 'hold');
   });
 
-  it('mergeStateStatus=UNSTABLE with the required check independently exact-head SUCCESS → passes (the #3563 carve-out)', async () => {
+  it('mergeStateStatus=UNSTABLE with a green \'test\' check from another app → HOLD: only the Actions app\'s own run counts', async () => {
     const { dir, base, head } = makeRepo();
-    const report = await withFakeNetwork(prPayload({ base, head, overrides: { mergeStateStatus: 'UNSTABLE' } }), GREEN_CHECK_ANSWER, () =>
+    const foreign = { ...GREEN_CHECK_ANSWER, check_runs: [{ ...GREEN_CHECK_ANSWER.check_runs[0], app: 'some-other-app' }] };
+    const report = await withFakeNetwork(prPayload({ base, head, overrides: { mergeStateStatus: 'UNSTABLE' } }), foreign, () =>
+      mp.runPreflight({ cwd: dir, pr: '7', head, attestations: ACCEPTED_ATTESTATIONS(head), expectedFiles: null }));
+    assert.equal(report.checks.find((c) => c.name === 'required-check').status, 'hold');
+    assert.equal(report.checks.find((c) => c.name === 'mergeable').status, 'hold');
+  });
+
+  it('mergeStateStatus=UNSTABLE with the required check independently exact-head SUCCESS → passes, naming the checks that are not required and not passing', async () => {
+    const { dir, base, head } = makeRepo();
+    // The two shapes GitHub answers with: a check run, whose conclusion is empty until it finishes, and a commit status.
+    const checkRun = (name, conclusion, startedAt = '2026-01-01T00:00:00Z') => ({ __typename: 'CheckRun', name, status: conclusion ? 'COMPLETED' : 'IN_PROGRESS', conclusion, startedAt });
+    const statusCheckRollup = [
+      checkRun('test', 'SUCCESS'), checkRun('test-records', 'SKIPPED'), checkRun('advice', 'NEUTRAL'),
+      { __typename: 'StatusContext', context: 'Vercel', state: 'FAILURE', startedAt: '2026-01-01T00:00:00Z' },
+      checkRun('Vercel Preview Comments', ''),
+      // A failure that a later run of the same name replaced, whichever order GitHub lists them in.
+      checkRun('test-small', 'FAILURE'), checkRun('test-small', 'SUCCESS', '2026-01-01T01:00:00Z'),
+      checkRun('test-large-1', 'SUCCESS', '2026-01-01T01:00:00Z'), checkRun('test-large-1', 'FAILURE')
+    ];
+    const report = await withFakeNetwork(prPayload({ base, head, overrides: { mergeStateStatus: 'UNSTABLE', statusCheckRollup } }), GREEN_CHECK_ANSWER, () =>
       mp.runPreflight({ cwd: dir, pr: '7', head, attestations: ACCEPTED_ATTESTATIONS(head), expectedFiles: null }));
     assert.equal(report.checks.find((c) => c.name === 'required-check').status, 'pass');
-    assert.equal(report.checks.find((c) => c.name === 'mergeable').status, 'pass');
+    const mergeable = report.checks.find((c) => c.name === 'mergeable');
+    assert.equal(mergeable.status, 'pass');
+    assert.match(mergeable.detail, /it fails when any test tier does, medium included \(#3870\) — not passing, and not required: "Vercel", "Vercel Preview Comments"$/);
+  });
+
+  it('mergeStateStatus=UNSTABLE passes on the required check alone: a rollup that is missing or names nothing changes only the wording', async () => {
+    const { dir, base, head } = makeRepo();
+    for (const statusCheckRollup of [undefined, null, []]) {
+      const report = await withFakeNetwork(prPayload({ base, head, overrides: { mergeStateStatus: 'UNSTABLE', statusCheckRollup } }), GREEN_CHECK_ANSWER, () =>
+        mp.runPreflight({ cwd: dir, pr: '7', head, attestations: ACCEPTED_ATTESTATIONS(head), expectedFiles: null }));
+      const mergeable = report.checks.find((c) => c.name === 'mergeable');
+      assert.equal(mergeable.status, 'pass', String(statusCheckRollup));
+      assert.match(mergeable.detail, /not required: none that GitHub listed$/);
+    }
   });
 
   it('PR state is not OPEN (e.g. CLOSED) → HOLD on mergeable regardless of mergeable/mergeStateStatus', async () => {

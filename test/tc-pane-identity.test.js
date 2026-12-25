@@ -9,6 +9,7 @@ const http = require('node:http');
 const { spawn } = require('node:child_process');
 
 const verbs = require('../lib/tc-verbs');
+const { baseDir } = require('../lib/tangleclaw-home');
 
 const TC_BIN = path.join(__dirname, '..', 'bin', 'tc');
 
@@ -400,7 +401,7 @@ describe('bin/tc refuses to speak for a pane that recorded a different identity 
   function tc(args, env) {
     return new Promise((resolve) => {
       const child = spawn(process.execPath, ['--require', shimPath, TC_BIN, ...args], {
-        env: { PATH: `${stubDir}:/usr/bin:/bin`, TANGLECLAW_API: `http://127.0.0.1:${server.address().port}`, ...env }
+        env: { PATH: `${stubDir}:/usr/bin:/bin`, TANGLECLAW_HOME: baseDir(), TANGLECLAW_API: `http://127.0.0.1:${server.address().port}`, ...env }
       });
       let stdout = '';
       let stderr = '';

@@ -1297,6 +1297,48 @@ describe('API endpoints', () => {
         assert.equal(stored.lifecycleUpdatedBy, 'operator');
       });
 
+      it('keeps the Master\'s permission to create projects through a save of another setting (#4013)', async () => {
+        const audit = { lifecycleGeneration: 3, lifecycleUpdatedAt: '2026-01-01T00:00:00.000Z', lifecycleUpdatedBy: 'operator' };
+        for (const granted of [true, false]) {
+          given({ ...audit, fleetProvisioningEnabled: granted });
+          const { status } = await request(server, 'PATCH', '/api/config', { master: { autoStart: true } });
+          assert.equal(status, 200);
+          const stored = store.config.load().master;
+          assert.equal(stored.autoStart, true);
+          assert.equal(stored.fleetProvisioningEnabled, granted);
+          assert.equal(stored.lifecycleGeneration, 3, 'no new authority change is recorded');
+        }
+      });
+
+      it('a save neither grants that permission nor adds it where none was stored (#4013)', async () => {
+        given({});
+        const asked = await request(server, 'PATCH', '/api/config', { master: { fleetProvisioningEnabled: true } });
+        assert.equal(asked.status, 400);
+        assert.match(asked.data.error, /fleetProvisioningEnabled is not a settable field/);
+        const other = await request(server, 'PATCH', '/api/config', { master: { autoStart: true } });
+        assert.equal(other.status, 200);
+        assert.equal('fleetProvisioningEnabled' in store.config.load().master, false);
+      });
+
+      it('a save that takes write access away still takes that permission away (#4013)', async () => {
+        given({
+          accessLevel: 'write', apiTokenEnabled: true, apiToken: 'made-up-master-token', fleetProvisioningEnabled: true,
+          lifecycleGeneration: 3, lifecycleUpdatedAt: '2026-01-01T00:00:00.000Z', lifecycleUpdatedBy: 'operator'
+        });
+        const realApply = master.applyMasterAccessLevel;
+        master.applyMasterAccessLevel = () => ({ applied: true, home: '/stub' });
+        try {
+          const { status } = await request(server, 'PATCH', '/api/config', { master: { accessLevel: 'read-only' } });
+          assert.equal(status, 200);
+          const stored = store.config.load().master;
+          assert.equal(stored.accessLevel, 'read-only');
+          assert.equal(stored.fleetProvisioningEnabled, false);
+          assert.equal(stored.lifecycleGeneration, 4);
+        } finally {
+          master.applyMasterAccessLevel = realApply;
+        }
+      });
+
       it('keeps a mode the same save chooses for the new engine, and reports nothing', async () => {
         given(BYPASS_ON_CLAUDE);
         const { status, data } = await request(server, 'PATCH', '/api/config', {

@@ -144,7 +144,6 @@ describe('wrap pipeline — a project that works under a coordinator (#2320)', (
     const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
     git('config', 'user.email', 'lane@example.invalid');
     git('config', 'user.name', 'Lane');
-    git('config', 'commit.gpgsign', 'false');
     git('remote', 'add', 'origin', REMOTE);
     // The remote reads as a github.com repository, which is what the merge
     // authority is keyed on; pushes land in the bare folder beside it.

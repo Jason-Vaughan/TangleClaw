@@ -29,6 +29,8 @@ const serverModule = require('../server');
 const { createServer } = serverModule;
 const { operatorHeaders } = require('./_shared-docs-callers');
 
+require('./_tmux-guard').installTmuxGuard();
+
 function request(server, method, urlPath, body, callerHeaders = {}) {
   return new Promise((resolve, reject) => {
     const addr = server.address();

@@ -58,32 +58,30 @@ The workflow never moves or deletes a tag. A refusal is for the Operator to reso
 Only the publishing job holds `contents: write`. The workflow's default token, which the suite runs
 with, is read-only.
 
-**The release doc's own "Release state" section is finalized after publish, not left as a draft
-forever (#3533).** `docs/releases/vX.Y.Z.md` is written inside the release-cut PR, before any of
-"merged, tagged, published" is true — its closing section says exactly that in plain language. Once
-the tag and Release are both confirmed (just published this run, or already there from an earlier,
-partially-completed run — the "healing" case), the workflow's last step runs
-`scripts/release-doc-finalize.js --version X.Y.Z`, which rewrites that one section to name the real
-commit, tag, and Release URL, then commits to a fresh `docs/finalize-vX.Y.Z-release` branch (cut
-from `main`, fetched fresh first) and opens a `docs_only` PR against `main` — never a direct push
-(#3627; this job's `contents: write` creates the branch and commit, not a push to `main` itself).
-Re-running the step (an idempotent healing path, not a retry-from-scratch) recognizes an already-open
-PR or an already-pushed branch matching the generated content and leaves it alone rather than opening
-a duplicate; a branch/PR whose content has since drifted, or that targets the wrong base or a
-different fork, is refused loudly instead of silently reused. The branch/commit touches only the one
-release doc, never `version.json`, so merging it cannot re-trigger this same workflow. Opening the PR
-itself can fail for a reason this job cannot control — see "The finalize PR can fail to open even
-though the release itself succeeded" below. Adoption starts at v6.8.5 — `scripts/release-doc-finalize.js`'s `isAdopted()` leaves any
-older `docs/releases/*.md` untouched, since those were never written expecting this to happen to
-them. `test/release-workflow.test.js` covers `scripts/release-doc-finalize.js`'s decision logic
-fully offline (both directions of the finalized/pending invariant, idempotence, and the
-fail-closed behavior on an inconclusive fetch or `gh` answer) — it does not read real GitHub
-state: `.github/workflows/test.yml`'s suite-running step carries no `GH_TOKEN`, and `gh` itself
-refuses an unauthenticated read even of a public release, so a live cross-check there would be
-permanently red for a reason unrelated to the actual invariant. The real tag/Release
-verification that would have caught v6.8.5 shipping stale happens in **production** instead,
-inside the workflow's own authenticated finalization step above — every real release, not a
-recurring suite dependency.
+**The release document is written once and never rewritten (#3867).** `docs/releases/vX.Y.Z.md` is
+written inside the release-cut PR, before the release is merged, tagged or published, and nothing
+edits it once that PR has landed. Every sentence in it therefore has to be true an hour before the
+merge and still true a year after it.
+
+- **The closing "Release state" section is fixed text.** It says where the release is recorded and
+  never claims that it happened. End the rest of the document with a blank line, then append it:
+
+  ```bash
+  node -e "process.stdout.write(require('./scripts/release-doc-state').steadySection('X.Y.Z'))" >> docs/releases/vX.Y.Z.md
+  ```
+
+  `test/release-prepare-script.test.js` compares the section with that text byte for byte, so a
+  changed word, or anything added after it, fails the release PR.
+- **The rest is written by hand, under the same rule.** Write "TangleClaw vX.Y.Z is the release this
+  pull request prepares", not "is the release candidate". Give the milestone's issue counts as they
+  were "when this document was written". Name only commits that already exist, such as the candidate
+  base and the merge commits of the pull requests it lists. Say what merging the release PR requires,
+  and that the document does not represent those gates as approved or the release as published.
+
+Up to v6.8.21 the workflow's last step rewrote that section after publishing and opened a PR for it
+(#3533). GitHub holds CI on a PR opened with the workflow's own token until a maintainer approves it,
+so that PR always needed a person. The workflow now opens no PR and holds no permission to. Documents
+from v6.8.5 to v6.8.21 keep the two texts that process used, and older ones are not checked.
 
 **Tag and Release are checked independently, never as one "already done" flag.** A run that pushed
 the tag and then failed before publishing would otherwise be unrecoverable — every re-run would see
@@ -94,48 +92,6 @@ partial release, and a tag that arrived from anywhere else still gets its Releas
 a substantive merge; that guidance applies to other projects TangleClaw manages, not to this repo
 (`CLAUDE.md` carries the same exception). A hand-made tag races the workflow, and can pin a commit
 whose `version.json` disagrees with the tag — see "Tag and version must agree" below.
-
-### The finalize PR can fail to open even though the release itself succeeded (#3714)
-
-The finalize step's `gh pr create` can be refused with `GraphQL: GitHub Actions is not permitted
-to create or approve pull requests (createPullRequest)`. This is **not** a problem with this
-workflow's own `permissions:` block — the `release` job already grants `pull-requests: write`, and
-the step's own log names that grant explicitly when this happens, rather than leaving only the raw
-GraphQL error as the signal. The real cause is a separate, repo-wide toggle a workflow's
-`permissions:` block cannot see or override: **Settings → Actions → General → Workflow
-permissions → "Allow GitHub Actions to create and approve pull requests."** With it unchecked,
-every `GITHUB_TOKEN`-authenticated `gh pr create` in this repo is refused, whatever the calling
-workflow declares.
-
-**Optional fallback: a `RELEASE_PR_TOKEN` secret.** The step always tries `GITHUB_TOKEN` first.
-Only when `gh pr create` is refused for exactly this reason, and only when the repository defines a
-`RELEASE_PR_TOKEN` secret, does it retry once with that secret instead. Any other `gh pr create`
-failure is never retried. The secret is optional: a repository without it behaves exactly as
-before. It is a fine-grained token scoped to this repository with Pull requests: read and write.
-The workflow reports only whether it is configured, never its value, and Actions masks it in the
-log as well.
-
-**Every outcome lands in the run's step summary** (`$GITHUB_STEP_SUMMARY`): whether the fallback
-secret is configured, whether the doc was already finalized or a matching PR already existed,
-which token opened the PR, or, when no PR could be opened, that the release itself published and
-the three remedies below.
-
-This step still fails the job when no PR could be opened: the finalize PR genuinely did not open,
-and a green run would hide that fact from whoever should go fix it. **The release itself is
-unaffected**: by the time this step runs, the tag and GitHub Release have already published
-(`needs: [test, soak]` and the tag/notes gates upstream of this step all already passed), so a
-failure here means only the docs housekeeping PR, never the actual release. To recover, use any
-one of:
-
-1. Enable the repo setting above, then re-run this workflow (`workflow_dispatch`, which re-derives
-   and re-attempts the same idempotent finalize step safely).
-2. Add the `RELEASE_PR_TOKEN` repository secret, then re-run this workflow the same way.
-3. Open the PR by hand from the branch the log and step summary name
-   (`docs/finalize-vX.Y.Z-release` → `main`).
-
-#3714 is closed only once one of the first two is in place, so a release opens its finalize PR
-without anyone intervening; until then the workflow's job is to say clearly what failed and how to
-recover.
 
 ### The post-commit hook is not the tagger
 

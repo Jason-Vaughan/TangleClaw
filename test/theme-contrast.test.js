@@ -33,7 +33,7 @@ const THEMES = [':root', '[data-theme="light"]', '[data-theme="high-contrast"]']
 const SURFACES = ['--bg', '--card-bg', '--elevated-bg'];
 // Semantic text tokens that must be readable wherever they are used. Not the
 // surfaces themselves, and not decorative accents that never carry text.
-const TEXT_TOKENS = ['--warning', '--danger', '--text', '--text-muted'];
+const TEXT_TOKENS = ['--warning', '--danger', '--text', '--text-muted', '--primary-text'];
 const FLOOR = 4.5;
 
 /*
@@ -155,6 +155,72 @@ describe('a semantic colour token is readable on its own theme\'s surfaces', () 
 });
 
 /*
+ * #4014: `--amber` is one value in every theme, and as text it is 1.8:1 on the
+ * light one. `--warning` is the same signal darkened there. A rule may keep
+ * `--amber` for its text only on a background it sets itself to a fixed colour,
+ * where `--warning` would be the unreadable one.
+ */
+describe('orange text is readable in every theme (#4014)', () => {
+  const ALL = ['style.css', 'session.css', 'shared-controls.css', 'beacon.css'];
+
+  /**
+   * Every innermost rule of a stylesheet that sets `color` to a given token.
+   * @param {string} sheet - File name under public/.
+   * @param {string} token - For example `--amber`.
+   * @returns {Array<{selector: string, body: string}>}
+   */
+  function textRules(sheet, token) {
+    const src = fs.readFileSync(path.join(PUB, sheet), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    const uses = new RegExp(`(?:^|[;\\s])color:\\s*var\\(${token}\\b`);
+    return [...src.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => uses.test(m[2]))
+      .map((m) => ({ selector: m[1].trim(), body: m[2] }));
+  }
+
+  /**
+   * An `rgba()` tint laid over an opaque surface.
+   * @param {string[]} tint - Red, green, blue and alpha, as text.
+   * @param {string} surface - `#rrggbb`.
+   * @returns {string} `#rrggbb`.
+   */
+  function over(tint, surface) {
+    const alpha = Number(tint[3]);
+    return '#' + (surface.slice(1).match(/../g)).map((pair, i) => Math.round(Number(tint[i]) * alpha + parseInt(pair, 16) * (1 - alpha))
+      .toString(16).padStart(2, '0')).join('');
+  }
+
+  it('uses --amber for text only on a fixed background it is readable on', () => {
+    const kept = ALL.flatMap((sheet) => textRules(sheet, '--amber'));
+    assert.deepEqual(kept.map((r) => r.selector).sort(), ['.orphan-banner-btn', '.toast .toast-action']);
+    for (const { selector, body } of kept) {
+      const bg = (body.match(/background:\s*(#[0-9a-f]{3,6})\s*;/i) || [])[1];
+      assert.ok(bg, `${selector} sets its own fixed background`);
+      assert.ok(contrast('#FFA726', bg) >= FLOOR, `${selector}: --amber on ${bg}`);
+      assert.ok(contrast('#7A4F00', bg) < FLOOR, `${selector}: the light theme's --warning would not be readable on ${bg}`);
+    }
+  });
+
+  it('keeps --warning text above the floor on the orange tints it sits on, in every theme', () => {
+    let tinted = 0;
+    for (const { selector, body } of ALL.flatMap((sheet) => textRules(sheet, '--warning'))) {
+      const tint = body.match(/background:\s*rgba\((\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\)/);
+      if (!tint) continue;
+      tinted += 1;
+      for (const sheet of SHEETS) {
+        const src = fs.readFileSync(path.join(PUB, sheet), 'utf8');
+        for (const theme of THEMES) {
+          const tokens = { ...themeTokens(src, ':root'), ...themeTokens(src, theme) };
+          for (const surface of SURFACES) {
+            const ratio = contrast(tokens['--warning'], over(tint.slice(1), tokens[surface]));
+            assert.ok(ratio >= FLOOR, `${selector} in ${theme} over ${surface}: ${ratio.toFixed(2)}:1`);
+          }
+        }
+      }
+    }
+    assert.ok(tinted >= 10, `read the tinted rules (found ${tinted})`);
+  });
+});
+
+/*
  * #3133: the official TangleClaw Dark Brand Palette, declared once in
  * `style.css`'s `:root` for the v6 shell's own dark-locked surfaces
  * (scrollbars, Under the Hood, the Sprint & Cars board, Waiting-On) —
@@ -190,6 +256,75 @@ describe('the TangleClaw Dark Brand Palette (#3133) is readable on its own canva
 });
 
 /*
+ * #4101: status colours written as fixed values (`#d4a72c`, `#f85149`, ...) were
+ * chosen for a dark background, and no theme token can correct them: they are
+ * 1.7:1 to 3.8:1 on the Light theme's white card. Each needs a Light rule for
+ * the same element, unless it stands on a background that is dark in every theme.
+ */
+describe('fixed warm text colours have a readable Light replacement (#4101)', () => {
+  const RULES = ['style.css', 'session.css', 'shared-controls.css', 'beacon.css'].flatMap((sheet) => {
+    const src = fs.readFileSync(path.join(PUB, sheet), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    return [...src.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+      .map((m) => ({ selectors: m[1].split(',').map((s) => s.trim()), body: m[2] }));
+  });
+  const LIGHT = '[data-theme="light"] ';
+  const light = { ...themeTokens(fs.readFileSync(path.join(PUB, 'style.css'), 'utf8'), LIGHT.trim()) };
+  // Text on a panel that is dark in every theme, with that panel's background.
+  const ON_DARK = {
+    '.root-notice-glyph': '#060d14',
+    '.root-notice-text': '#060d14',
+    '.action-findings-panel__fallback-body': '#1c1f24'
+  };
+  const rgb = (hex) => hex.slice(1, 7).match(/../g).map((pair) => parseInt(pair, 16));
+  const property = (body, name) => (body.match(new RegExp(`(?:^|[;\\s])${name}:\\s*([^;]+)`)) || [])[1];
+  /** The rule's fixed text colour, when it is a red, orange or yellow too pale for the white card. */
+  const paleWarm = (body) => {
+    const hex = (/^#[0-9a-f]{6}$/i.exec((property(body, 'color') || '').trim()) || [])[0];
+    if (!hex || contrast(hex, '#FFFFFF') >= FLOOR || /^#[0-9a-f]{6}$/i.test((property(body, 'background') || '').trim())) return null;
+    const [red, green, blue] = rgb(hex);
+    return red > blue * 1.25 && red >= green ? hex : null;
+  };
+  /** A rule's own see-through background laid over an opaque surface, or the surface itself. */
+  const ground = (body, surface) => {
+    const bg = (property(body, 'background') || '').trim();
+    const fn = bg.match(/^rgba\((\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\)$/);
+    const hex8 = /^#[0-9a-f]{8}$/i.test(bg);
+    if (!fn && !hex8) return surface;
+    const tint = fn ? fn.slice(1, 4).map(Number) : rgb(bg);
+    const alpha = fn ? Number(fn[4]) : parseInt(bg.slice(7), 16) / 255;
+    return '#' + rgb(surface).map((v, i) => Math.round(tint[i] * alpha + v * (1 - alpha)).toString(16).padStart(2, '0')).join('');
+  };
+  const pale = RULES.filter((r) => paleWarm(r.body))
+    .flatMap((r) => r.selectors.map((selector) => ({ selector, body: r.body, hex: paleWarm(r.body) })));
+
+  it('replaces every one of them, at 4.5:1 or more on its own background', () => {
+    assert.ok(pale.length >= 35, `the scan finds them (found ${pale.length})`);
+    for (const { selector, body } of pale.filter((r) => !ON_DARK[r.selector])) {
+      const replacement = RULES.find((r) => property(r.body, 'color')
+        && r.selectors.some((s) => s === LIGHT + selector || s === `${LIGHT}${selector}:not(:active)`));
+      assert.ok(replacement, `${selector} has no Light rule for its text`);
+      const value = property(replacement.body, 'color').trim();
+      const colour = value.startsWith('var(') ? light[value.match(/--[\w-]+/)[0]] : value;
+      for (const surface of ['--card-bg', '--bg']) {
+        const ratio = contrast(colour, ground(property(replacement.body, 'background') ? replacement.body : body, light[surface]));
+        assert.ok(ratio >= FLOOR, `${selector} (${value}) over ${surface}: ${ratio.toFixed(2)}:1`);
+      }
+    }
+  });
+
+  it('keeps the bright colour only on a panel that is dark in every theme', () => {
+    for (const [selector, dark] of Object.entries(ON_DARK)) {
+      const rule = pale.find((r) => r.selector === selector);
+      assert.ok(rule, `${selector} still has its fixed colour`);
+      assert.ok(contrast(rule.hex, dark) >= FLOOR, selector);
+    }
+    for (const [panel, dark] of [['.root-panel', '#060d14'], ['.action-findings-panel', '#1c1f24']]) {
+      assert.ok(RULES.some((r) => r.selectors.includes(panel) && (property(r.body, 'background') || '').includes(dark)), `${panel} is ${dark}`);
+    }
+  });
+});
+
+/*
  * #3167: full-width chat wrapping and the busy-indicator CSS. Both new
  * colors used here (`--tc-venom-green`) are already brand text tokens
  * checked against their own canvas by the describe block above, so no new
@@ -216,6 +351,92 @@ describe('full-width chat wrapping and the busy-indicator CSS (#3167)', () => {
     assert.match(css, /\.v6-uth-status--busy::before \{[^}]*animation: v6-uth-status-pulse 1\.2s ease-in-out infinite;/);
     assert.match(css, /@keyframes v6-uth-status-pulse \{\s*0%, 100% \{ opacity: 1; transform: scale\(1\); \}\s*50% \{ opacity: 0\.4; transform: scale\(0\.7\); \}\s*\}/);
     assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.v6-uth-status--busy::before \{ animation: none; \}/);
+  });
+});
+
+/*
+ * #4106: the accent and engine colours had one value for every theme, 2.1:1 to
+ * 4.8:1 on the Light theme's white card, and a link with no colour of its own
+ * took the browser's pale link colour for dark pages.
+ */
+describe('blue links and labels are readable in the Light theme (#4106)', () => {
+  const LIGHT = '[data-theme="light"]';
+  const read = (sheet) => fs.readFileSync(path.join(PUB, sheet), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const sources = Object.fromEntries(['style.css', 'session.css', 'shared-controls.css'].map((sheet) => [sheet, read(sheet)]));
+  const rulesOf = (src) => [...src.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .map((m) => ({ selectors: m[1].split(/,(?![^(]*\))/).map((s) => s.trim()), body: m[2] }));
+  const property = (body, name) => (body.match(new RegExp(`(?:^|[;\\s])${name}:\\s*([^;]+)`)) || [])[1];
+  /** An `rgba()` background laid over an opaque surface; any other value leaves the surface as it is. */
+  const ground = (body, surface) => {
+    const tint = (property(body, 'background') || '').match(/^rgba\((\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\)$/);
+    if (!tint) return surface;
+    const base = surface.slice(1).match(/../g).map((pair) => parseInt(pair, 16));
+    return '#' + base.map((v, i) => Math.round(tint[i + 1] * tint[4] + v * (1 - tint[4])).toString(16).padStart(2, '0')).join('');
+  };
+  const ACCENT = /^var\((--root-accent|--engine-(?:codex|aider|antigravity))\b/;
+
+  for (const [page, sheets] of [['style.css', ['style.css', 'shared-controls.css']], ['session.css', ['session.css', 'shared-controls.css']]]) {
+    it(`reads at 4.5:1 or more wherever ${page} uses an accent or engine colour for text`, () => {
+      const light = themeTokens(sources[page], LIGHT);
+      const used = sheets.flatMap((sheet) => rulesOf(sources[sheet]))
+        .map((r) => ({ ...r, token: (ACCENT.exec((property(r.body, 'color') || '').trim()) || [])[1] }))
+        // The root panel is dark in every theme; the next test covers it.
+        .filter((r) => r.token && !r.selectors.every((s) => s.startsWith('.root-')));
+      assert.ok(used.length >= 10, `the scan finds them (found ${used.length})`);
+      for (const { selectors, body, token } of used) {
+        assert.ok(light[token], `${page} has a Light value for ${token}`);
+        for (const surface of SURFACES) {
+          const ratio = contrast(light[token], ground(body, light[surface]));
+          assert.ok(ratio >= FLOOR, `${selectors.join(', ')} over ${surface}: ${ratio.toFixed(2)}:1`);
+        }
+      }
+      // The accent also fills buttons and banners, under white text.
+      assert.ok(contrast('#ffffff', light['--root-accent']) >= FLOOR);
+    });
+  }
+
+  it('keeps the bright accent inside the root panel, which is dark in every theme', () => {
+    const src = sources['style.css'];
+    const panel = property(rulesOf(src).find((r) => r.selectors.includes('.root-panel')).body, 'background').trim();
+    const inside = themeTokens(src, `${LIGHT} .root-panel`);
+    for (const token of ['--root-accent', '--text-muted']) {
+      const ratio = contrast(inside[token] || themeTokens(src, LIGHT)[token], panel);
+      assert.ok(ratio >= FLOOR, `${token} on ${panel}: ${ratio.toFixed(2)}:1`);
+    }
+  });
+
+  it('gives a link with no colour of its own the accent, without outweighing a rule that has one', () => {
+    const rule = rulesOf(sources['style.css']).find((r) => r.selectors.includes(`:where(${LIGHT} a:any-link)`));
+    assert.ok(rule, 'the rule exists and is wrapped in :where()');
+    assert.equal(property(rule.body, 'color').trim(), 'var(--root-accent)');
+  });
+
+  it('replaces the fixed blues, purples and greys, and the black on a pressed Detach', () => {
+    for (const [sheet, selector, tint] of [
+      ['style.css', '.badge-group', '.badge-group'],
+      ['style.css', '.badge-meth', '.badge-meth'],
+      ['style.css', '.audit-summary-table th'],
+      ['style.css', '.card-chev'],
+      ['style.css', '.next-chev'],
+      ['style.css', '.next-toggle:not(:hover) .next-hint'],
+      ['style.css', '.next-block strong'],
+      ['session.css', '.shared-doc-group'],
+      ['session.css', '.project-action-btn']
+    ]) {
+      const rules = rulesOf(sources[sheet]);
+      const light = themeTokens(sources[sheet], LIGHT);
+      const rule = rules.find((r) => r.selectors.includes(`${LIGHT} ${selector}`));
+      assert.ok(rule, `${selector} has a Light rule`);
+      const value = property(rule.body, 'color').trim();
+      const colour = light[(value.match(/^var\((--[\w-]+)/) || [])[1]] || value.match(/#[0-9a-f]{6}/i)[0];
+      const body = tint ? rules.find((r) => r.selectors.includes(tint)).body : '';
+      for (const surface of SURFACES) {
+        const ratio = contrast(colour, ground(body, light[surface]));
+        assert.ok(ratio >= FLOOR, `${selector} (${colour}) over ${surface}: ${ratio.toFixed(2)}:1`);
+      }
+    }
+    const pressed = rulesOf(sources['style.css']).find((r) => r.selectors.includes(`${LIGHT} .btn-detach:active`));
+    assert.equal(property(pressed.body, 'color').trim(), '#fff');
   });
 });
 
@@ -249,5 +470,68 @@ describe('v6 shell internal scroll and chat reachability (#3173)', () => {
 
   it('caps the composer\'s drag-resize the same way, with its own scroll for taller content', () => {
     assert.match(css, /\.v6-chat-input \{[^}]*max-height: 30vh;[^}]*overflow-y: auto;[^}]*resize: vertical;/s);
+  });
+});
+
+/*
+ * #4096: `--primary` fills backgrounds, dots and outlines, and as text it is
+ * 2.1:1 on the Light theme's white card. `--primary-text` is the same green
+ * darkened there. Reads the rules, not the cascade: a rule may keep a bright
+ * green for its text only when a Light rule for the same element replaces it,
+ * or when the rule sets its own fixed background.
+ */
+describe('green text is readable in every theme (#4096)', () => {
+  const RULES = ['style.css', 'session.css', 'shared-controls.css', 'beacon.css'].flatMap((sheet) => {
+    const src = fs.readFileSync(path.join(PUB, sheet), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    return [...src.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+      .map((m) => ({ selectors: m[1].split(',').map((s) => s.trim()), body: m[2] }));
+  });
+  const LIGHT = '[data-theme="light"] ';
+  /** The rule's fixed `#rrggbb` text colour, when that is a green the Light theme's white card cannot carry. */
+  const fixedGreen = ({ body }) => {
+    const hex = (body.match(/(?:^|[;\s])color:\s*(#[0-9a-f]{6})\b/i) || [])[1];
+    if (!hex || contrast(hex, '#FFFFFF') >= FLOOR) return false;
+    const [red, green, blue] = hex.slice(1).match(/../g).map((pair) => parseInt(pair, 16));
+    return green > red * 1.08 && green > blue * 1.08;
+  };
+  /** Every rule whose `color` is the given token or tokens. */
+  const usersOf = (tokens) => RULES.filter((r) => new RegExp(`(?:^|[;\\s])color:\\s*var\\((?:${tokens})\\s*[,)]`).test(r.body));
+
+  it('uses no bright green for text without a Light replacement', () => {
+    const readable = RULES.filter((r) => /(?:^|[;\s])color:/.test(r.body) && !fixedGreen(r));
+    const replaced = new Set(readable.flatMap((r) => r.selectors)
+      .filter((s) => s.startsWith(LIGHT)).map((s) => s.slice(LIGHT.length)));
+    const ownDarkGround = (r) => /background:\s*#[0-9a-f]{6}\s*(?:;|$)/i.test(r.body);
+    const bright = [...usersOf('--primary|--primary-bright|--tc-venom-green'), ...RULES.filter((r) => fixedGreen(r) && !ownDarkGround(r))].flatMap((r) => r.selectors);
+    assert.ok(bright.length > 15, `the scan finds the rules that keep one (found ${bright.length})`);
+    assert.deepEqual(bright.filter((s) => !replaced.has(s)), []);
+  });
+
+  it('keeps it above the floor on the green tints it sits on', () => {
+    const tints = usersOf('--primary-text').map((r) => r.body.match(/background:\s*rgba\(139, 195, 74, ([\d.]+)\)/)).filter(Boolean).map((m) => Number(m[1]));
+    assert.ok(tints.length >= 10, `read the tinted rules (found ${tints.length})`);
+    const alpha = Math.max(...tints);
+    for (const sheet of SHEETS) {
+      const src = fs.readFileSync(path.join(PUB, sheet), 'utf8');
+      for (const theme of THEMES) {
+        const tokens = { ...themeTokens(src, ':root'), ...themeTokens(src, theme) };
+        for (const surface of SURFACES) {
+          const under = tokens[surface].slice(1).match(/../g).map((pair) => parseInt(pair, 16));
+          const tinted = '#' + [139, 195, 74].map((v, i) => Math.round(v * alpha + under[i] * (1 - alpha)).toString(16).padStart(2, '0')).join('');
+          const ratio = contrast(tokens['--primary-text'], tinted);
+          assert.ok(ratio >= FLOOR, `${sheet} ${theme} over ${surface}: ${ratio.toFixed(2)}:1`);
+        }
+      }
+    }
+  });
+
+  it('leaves the green unchanged where the theme is dark', () => {
+    for (const sheet of SHEETS) {
+      const src = fs.readFileSync(path.join(PUB, sheet), 'utf8');
+      for (const theme of [':root', '[data-theme="high-contrast"]']) {
+        const tokens = themeTokens(src, theme);
+        assert.equal(tokens['--primary-text'], tokens['--primary'], `${sheet} ${theme}`);
+      }
+    }
   });
 });

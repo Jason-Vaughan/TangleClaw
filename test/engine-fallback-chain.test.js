@@ -24,6 +24,8 @@ const store = require('../lib/store');
 const fallback = require('../lib/engine-fallback-chain');
 const modelSwitch = require('../lib/model-switch');
 
+require('./_tmux-guard').installTmuxGuard();
+
 let tmpDir;
 let projectPath;
 let project;

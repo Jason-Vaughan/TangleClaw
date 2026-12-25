@@ -16,6 +16,11 @@ const serverModule = require('../server');
 const { createServer } = serverModule;
 const { operatorHeaders, bindProject } = require('./_shared-docs-callers');
 
+require('./_tmux-guard').installTmuxGuard();
+
+// The product types without holding the thread; the stand-ins below are the blocking functions.
+require('./helpers/background-tmux').throughStandIns();
+
 /**
  * Make an HTTP request to the test server.
  * @param {http.Server} server
@@ -1017,9 +1022,9 @@ describe('api-sessions', () => {
       await grantLifecycleAuthority(target, pm);
       const restore = await makeSafeToClear(targetBound);
       const sessionsMod = require('../lib/sessions');
-      const realInject = sessionsMod.injectCommand;
+      const realInject = sessionsMod.injectCommandAsync;
       const injected = [];
-      sessionsMod.injectCommand = (name, command, options) => { injected.push({ name, command, options }); return { ok: true, error: null }; };
+      sessionsMod.injectCommandAsync = (name, command, options) => { injected.push({ name, command, options }); return { ok: true, error: null }; };
       try {
         const res = await request(server, 'POST', `/api/sessions/${encodeURIComponent(target.name)}/command`,
           { command: '/clear', startupIntervention: true }, pmBound.headers);
@@ -1028,7 +1033,35 @@ describe('api-sessions', () => {
         assert.equal(injected[0].command, '/clear');
         assert.equal(injected[0].options.serverPrefix, null, 'no stamp — it would be typed as part of the slash command');
       } finally {
-        sessionsMod.injectCommand = realInject;
+        sessionsMod.injectCommandAsync = realInject;
+        restore();
+        store.sessions.kill(pmBound.sessionId, 'test cleanup');
+        store.sessions.kill(targetBound.sessionId, 'test cleanup');
+      }
+    });
+
+    it('a lane that takes up work while the governed /clear is on the way is not cleared: the same retryable 409 (#4139)', async () => {
+      const pm = newProject('pm-4139');
+      const target = newProject('target-4139');
+      const pmBound = bindProject(pm);
+      const targetBound = bindProject(target);
+      await grantLifecycleAuthority(target, pm);
+      const restore = await makeSafeToClear(targetBound);
+      const sessionsMod = require('../lib/sessions');
+      const realInject = sessionsMod.injectCommandAsync;
+      const asked = [];
+      sessionsMod.injectCommandAsync = async (_name, _command, options) => {
+        asked.push(options.recheck());
+        serverModule._activityObserver.get = () => ({ activity: 'busy', reason: 'test', observedAt: null, ageSeconds: 0 });
+        return options.recheck();
+      };
+      try {
+        const res = await request(server, 'POST', `/api/sessions/${encodeURIComponent(target.name)}/command`,
+          { command: '/clear', startupIntervention: true }, pmBound.headers);
+        assert.deepEqual(asked, [null], 'until then it may be cleared');
+        assert.deepEqual([res.status, res.body.code, res.body.engineState, res.body.retryable], [409, 'TARGET_NOT_SAFE_TO_CLEAR', 'busy', true]);
+      } finally {
+        sessionsMod.injectCommandAsync = realInject;
         restore();
         store.sessions.kill(pmBound.sessionId, 'test cleanup');
         store.sessions.kill(targetBound.sessionId, 'test cleanup');
@@ -1042,9 +1075,9 @@ describe('api-sessions', () => {
       const targetBound = bindProject(target);
       await grantLifecycleAuthority(target, pm);
       const sessionsMod = require('../lib/sessions');
-      const realInject = sessionsMod.injectCommand;
+      const realInject = sessionsMod.injectCommandAsync;
       const injected = [];
-      sessionsMod.injectCommand = (name, command, options) => { injected.push({ name, command, options }); return { ok: true, error: null }; };
+      sessionsMod.injectCommandAsync = (name, command, options) => { injected.push({ name, command, options }); return { ok: true, error: null }; };
       try {
         const res = await request(server, 'POST', `/api/sessions/${encodeURIComponent(target.name)}/command`,
           { command: 'ls -la', startupIntervention: true }, pmBound.headers);
@@ -1053,7 +1086,7 @@ describe('api-sessions', () => {
         assert.ok(injected[0].options.serverPrefix, 'an ordinary send is never mistaken for the operator\'s own typing');
         assert.match(injected[0].options.serverPrefix, new RegExp(`project "${pm.name}"`));
       } finally {
-        sessionsMod.injectCommand = realInject;
+        sessionsMod.injectCommandAsync = realInject;
         store.sessions.kill(pmBound.sessionId, 'test cleanup');
         store.sessions.kill(targetBound.sessionId, 'test cleanup');
       }
@@ -1183,10 +1216,10 @@ describe('api-sessions', () => {
        * @returns {{injected: object[], restore: Function}}
        */
       function captureInject() {
-        const real = sessionsMod.injectCommand;
+        const real = sessionsMod.injectCommandAsync;
         const injected = [];
-        sessionsMod.injectCommand = (name, command, options) => { injected.push({ name, command, options }); return { ok: true, error: null }; };
-        return { injected, restore: () => { sessionsMod.injectCommand = real; } };
+        sessionsMod.injectCommandAsync = (name, command, options) => { injected.push({ name, command, options }); return { ok: true, error: null }; };
+        return { injected, restore: () => { sessionsMod.injectCommandAsync = real; } };
       }
 
       /**
@@ -1748,9 +1781,9 @@ describe('api-sessions', () => {
         const project = store.projects.getByName('api-sess-test');
         const { session } = bindLaunchSequence(project);
         const sessionsMod = require('../lib/sessions');
-        const realInject = sessionsMod.injectCommand;
+        const realInject = sessionsMod.injectCommandAsync;
         const injected = [];
-        sessionsMod.injectCommand = (name, command, options) => { injected.push({ name, command, options }); return { ok: true, error: null }; };
+        sessionsMod.injectCommandAsync = (name, command, options) => { injected.push({ name, command, options }); return { ok: true, error: null }; };
         try {
           const res = await request(server, 'POST', '/api/sessions/api-sess-test/command', { command: 'ls', priority: true }, proofHeaders());
           assert.equal(res.status, 200, JSON.stringify(res.body));
@@ -1761,7 +1794,7 @@ describe('api-sessions', () => {
           assert.equal(ordinary.body.code, 'STARTUP_NOT_READY', 'without priority the same send still waits');
           assert.equal(injected.length, 1);
         } finally {
-          sessionsMod.injectCommand = realInject;
+          sessionsMod.injectCommandAsync = realInject;
           store.sessions.kill(session.id, 'test cleanup');
         }
       });
@@ -1842,10 +1875,10 @@ describe('api-sessions', () => {
        */
       function stubInject(answer = { ok: true, error: null }) {
         const sessionsMod = require('../lib/sessions');
-        const real = sessionsMod.injectCommand;
+        const real = sessionsMod.injectCommandAsync;
         const calls = [];
-        sessionsMod.injectCommand = (name, command, options) => { calls.push({ name, command, options }); return answer; };
-        return { calls, restore: () => { sessionsMod.injectCommand = real; } };
+        sessionsMod.injectCommandAsync = (name, command, options) => { calls.push({ name, command, options }); return answer; };
+        return { calls, restore: () => { sessionsMod.injectCommandAsync = real; } };
       }
 
       it('lets a proven operator\'s ordinary send through as the first turn while nothing has been observed, and says so in the receipt', async () => {
@@ -2992,9 +3025,8 @@ describe('api-sessions', () => {
       const realKill = tmux.killSession;
       // `answered: true, live: false` is the ordinary "no Master running"
       // reading — ensureMasterSession's relaunch path then falls straight
-      // into the plain launch branch (no kill), which this sandboxed store
-      // has no installed engine for, so it errors out before any
-      // tmux.createSession call. The throwing killSession stub is a
+      // into the plain launch branch (no kill), which the tmux guard at the
+      // top of this file stops. The throwing killSession stub is a
       // tripwire: if that reasoning is ever wrong, the test fails loudly
       // instead of silently touching this machine's real `tangleclaw-master`
       // session (same discipline test/master.test.js's own top comment states).

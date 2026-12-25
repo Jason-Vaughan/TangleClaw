@@ -30,6 +30,11 @@ const codexAdapter = require('../lib/startup-control-codex');
 const { standInCodex, detectWithCodex } = require('./_codex-launchable');
 const { handleRequest } = require('../server');
 
+require('./_tmux-guard').installTmuxGuard();
+
+// The product types without holding the thread; the stand-ins below are the blocking functions.
+require('./helpers/background-tmux').throughStandIns();
+
 const PASSWORD = 'correct-horse-battery';
 const HOST = 'localhost:3102';
 

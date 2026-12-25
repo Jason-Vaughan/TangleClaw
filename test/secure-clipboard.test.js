@@ -26,6 +26,9 @@ setLevel('error');
 
 const secureClipboard = require('../lib/secure-clipboard');
 
+// The product types without holding the thread; the stand-ins below are the blocking functions.
+require('./helpers/background-tmux').throughStandIns();
+
 describe('lib/secure-clipboard', () => {
   let tmpDir;
   let project;

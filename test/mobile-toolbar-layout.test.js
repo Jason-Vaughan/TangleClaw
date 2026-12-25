@@ -152,7 +152,9 @@ describe('phone dashboard layout (#1192)', () => {
 
   it('landscape: the header wraps its action pills under the brand line instead of clipping the gear', () => {
     L('.dash-bar', { 'flex-wrap': 'wrap' });
-    L('.dash-actions', { 'flex-wrap': 'wrap' });
+    // #4014: with the base rule's `flex-shrink: 0` still in force the row kept its
+    // 778px and ran past a 768px screen; wrapping needs it to be able to shrink.
+    L('.dash-actions', { 'flex-wrap': 'wrap', flex: '0 1 auto', 'min-width': '0' });
   });
 
   it('portrait: the header wraps its action pills instead of clipping the Master pill', () => {

@@ -357,6 +357,92 @@ describe('#716 measuring on demand', () => {
     return { count: () => calls };
   }
 
+  // #4041: the real query, against a stand-in `git` that misbehaves the way a
+  // remote can make it.
+  describe('#4041: a tag query that does not come back', () => {
+    const fs = require('node:fs');
+    const os = require('node:os');
+    let dir;
+
+    beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-tag-query-')); });
+    afterEach(() => { fs.rmSync(dir, { recursive: true, force: true }); });
+
+    /**
+     * Make every check in this test ask a stand-in `git`.
+     * @param {string} script - What the stand-in does, as shell lines
+     * @param {{timeoutMs?: number}} [limit] - A limit in place of the real one
+     * @returns {void}
+     */
+    function standInGit(script, limit) {
+      fs.writeFileSync(path.join(dir, 'git'), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+      const real = uc._lsRemoteOptions();
+      const options = { ...real, ...limit, env: { ...real.env, PATH: `${dir}${path.delimiter}${real.env.PATH}` } };
+      uc._internal.lsRemote = (cb) => uc._queryRemoteTags(cb, options);
+      uc._internal.currentVersion = () => '1.0.0';
+    }
+
+    /**
+     * Wait for something real while `setTimeout` is mocked.
+     * @param {() => any} done - Answers a truthy value once it has happened
+     * @returns {Promise<any>} That value
+     */
+    async function eventually(done) {
+      const giveUp = Date.now() + 30_000;
+      for (;;) {
+        const value = done();
+        if (value) return value;
+        assert.ok(Date.now() < giveUp, 'it did not happen within 30 s');
+        await new Promise(setImmediate);
+      }
+    }
+
+    it('is ended after eight seconds, with the helper it started, and the check counts as failed', async (t) => {
+      const pidFile = path.join(dir, 'helper.pid');
+      // `git` talks to a remote through a helper process of its own.
+      standInGit(`sleep 60 &\necho $! > '${pidFile}'\nwait`);
+      // The clock is the test's, so the helper is running before the limit
+      // passes, however slowly this machine starts it.
+      t.mock.timers.enable({ apis: ['setTimeout'] });
+      let status = null;
+      refresh(0).then((r) => { status = r.status; });
+      const pid = await eventually(() => fs.existsSync(pidFile) && Number(fs.readFileSync(pidFile, 'utf8')));
+
+      const isRunning = () => { try { process.kill(pid, 0); return true; } catch { return false; } };
+
+      t.mock.timers.tick(7_999);
+      assert.equal(isRunning(), true, 'still waiting just before the limit');
+      t.mock.timers.tick(1);
+      await eventually(() => !isRunning()); // the clock stands still here, so it is this limit that ended it
+
+      await eventually(() => { t.mock.timers.tick(20); return status; });
+      assert.equal(status.checkOk, false);
+      assert.equal(status.updateAvailable, false);
+    });
+
+    it('never reads as "up to date" when the limit passed while the server stood still', async () => {
+      // `git` answers at once, but nothing here reads the answer before the
+      // limit has passed. A new release is out, so "up to date" would be wrong.
+      standInGit("printf '0000\\trefs/tags/v9.9.9\\n'", { timeoutMs: 200 });
+      const checked = refresh(0);
+      const until = Date.now() + 600;
+      while (Date.now() < until) { /* the server stands still */ }
+      const { status } = await checked;
+      assert.ok(!status.checkOk || status.updateAvailable, `reported ${JSON.stringify({ checkOk: status.checkOk, updateAvailable: status.updateAvailable })}`);
+    });
+
+    it('says why in the log when the remote drops the connection', async () => {
+      standInGit("echo 'fatal: unable to access: Recv failure: Connection reset by peer' >&2\nexit 128", { timeoutMs: 60_000 });
+      const log = captureAtInfo();
+      try {
+        const { status } = await refresh(0);
+        assert.equal(status.checkOk, false);
+        assert.match(log.warnings().join('\n'), /git ls-remote failed: .*Connection reset by peer/);
+      } finally {
+        log.stop();
+      }
+    });
+  });
+
   /** @returns {Promise<{status: object, refreshed: boolean}>} */
   function refresh(maxAgeMs) {
     return new Promise((resolve) => {
