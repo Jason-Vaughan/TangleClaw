@@ -68,13 +68,24 @@ function channelHub() {
 }
 
 /**
+ * Give the mini DOM the `createElementNS` it lacks. The element keeps its
+ * namespace, because a browser draws an `svg` only when it has the right one.
+ * @param {object} doc
+ * @returns {object} The same document
+ */
+function withNamespaces(doc) {
+  doc.createElementNS = (namespaceURI, tag) => Object.assign(doc.createElement(tag), { namespaceURI: namespaceURI });
+  return doc;
+}
+
+/**
  * @param {object} G
  * @param {'presenter'|'audience'} mode
  * @param {object} [extra]
  * @returns {{doc: object, stage: object}}
  */
 function mount(G, mode, extra) {
-  const { doc } = makeDocument();
+  const doc = withNamespaces(makeDocument().doc);
   const options = Object.assign({
     mode: mode,
     pageUrl: 'https://example.test/app',
@@ -305,6 +316,39 @@ describe('TangleLens stage Q&A overlay (#3433)', () => {
     assert.equal(audience.stage.root.text.includes('file://'), false);
     presenter.stage.destroy();
     audience.stage.destroy();
+  });
+
+  it('draws every part of the QR code as SVG, in both windows and both sizes (#3933)', () => {
+    const hub = channelHub();
+    const presenter = mount(G, 'presenter', { channelFactory: hub.factory });
+    const audience = mount(G, 'audience', { channelFactory: hub.factory });
+    hub.factory().postMessage({
+      epoch: 0,
+      revision: 1,
+      lamport: 1,
+      writerId: 'zzz',
+      qaSession: { code: 'MEETUP', qrMode: 'hidden', open: true }
+    });
+    ['corner', 'bumper'].forEach((size) => {
+      presenter.stage.root.querySelector('.tanglelens-qr-' + size).dispatch('click');
+      [presenter, audience].forEach((view) => {
+        const svg = view.stage.root.querySelector('.is-' + size).querySelector('.tanglelens-qr-svg');
+        assert.deepEqual([svg].concat(svg.childNodes).map((node) => [node.tagName.toLowerCase(), node.namespaceURI]), [
+          ['svg', 'http://www.w3.org/2000/svg'],
+          ['rect', 'http://www.w3.org/2000/svg'],
+          ['path', 'http://www.w3.org/2000/svg']
+        ]);
+      });
+    });
+    presenter.stage.destroy();
+    audience.stage.destroy();
+  });
+
+  it('fits the large QR code into the presenter preview, so it cannot cover the link (#3933)', () => {
+    // Read from the stylesheet: this DOM has no layout. A changed rule needs a new browser run.
+    const [, rule] = /\.tanglelens-deck \.tanglelens-stage-slot \.tanglelens-qr\.is-bumper \.tanglelens-qr-svg \{([^}]*)\}/.exec(CSS) || [];
+    assert.ok(rule, 'the presenter rule is missing');
+    assert.deepEqual(rule.trim().split(/;\s*/).filter(Boolean), ['max-width: 100%', 'max-height: 100%']);
   });
 
   it('projects the three QR modes and an approved card without private fields', () => {
