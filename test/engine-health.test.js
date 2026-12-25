@@ -264,11 +264,13 @@ describe('probeTmuxEngineAsync — one time limit for the whole probe (#4166)', 
    * Probe a session of a modelled tmux, on a clock that only the test moves.
    * @param {object} t - The test, for its mock timers
    * @param {(args: string[]) => {ms: number, out: string}} answer - What tmux prints for a command, and after how long
-   * @returns {Promise<{result: object, took: number}>} The probe's answer, and the milliseconds it took
+   * @returns {Promise<{result: object, took: number, limits: number[]}>} The probe's answer, the milliseconds it took, and the time each tmux command was given
    */
   async function probe(t, answer) {
     t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+    const limits = [];
     tmux._async.execFile = (bin, args, { timeout }, done) => {
+      limits.push(timeout);
       const { ms, out } = answer(args);
       if (ms < timeout) setTimeout(done, ms, null, out, '');
       else setTimeout(done, timeout, Object.assign(new Error('killed'), { killed: true, signal: 'SIGKILL' }), '', '');
@@ -283,12 +285,15 @@ describe('probeTmuxEngineAsync — one time limit for the whole probe (#4166)', 
     }
     assert.ok(result, 'the probe answers at all');
     await probing;
-    return { result, took };
+    return { result, took, limits };
   }
+
+  /** Whether a command asks for the window's width, whatever else it asks with it. */
+  const asksWidth = (args) => args.some((a) => a.startsWith('#{window_width}'));
 
   /** What a wide, ordinary pane answers. */
   const pane = (args) => {
-    if (args.includes('#{window_width}')) return '200';
+    if (asksWidth(args)) return '200 latest';
     if (args.includes('capture-pane')) return 'last line';
     return args.includes('display-message') ? '0,node' : '';
   };
@@ -300,14 +305,15 @@ describe('probeTmuxEngineAsync — one time limit for the whole probe (#4166)', 
   });
 
   it('a slow tmux does not get the limit once for each question', async (t) => {
-    const { result, took } = await probe(t, (args) => ({ ms: 3000, out: pane(args) }));
+    const { result, took, limits } = await probe(t, (args) => ({ ms: 3000, out: pane(args) }));
     assert.deepEqual(result, { answered: true, live: true, cause: null, lines: null });
     assert.equal(took, 5000);
+    assert.deepEqual(limits, [5000, 2000], 'the capture is given only the time that is left');
   });
 
   it('nor when the capture itself outlasts its time, widening a narrow window', async (t) => {
-    const slow = (args) => args.includes('#{window_width}') || args.includes('resize-window');
-    const { result, took } = await probe(t, (args) => ({ ms: slow(args) ? 4000 : 50, out: args.includes('#{window_width}') ? '40' : pane(args) }));
+    const slow = (args) => asksWidth(args) || args.includes('resize-window');
+    const { result, took } = await probe(t, (args) => ({ ms: slow(args) ? 4000 : 50, out: asksWidth(args) ? '40 latest' : pane(args) }));
     assert.deepEqual(result, { answered: true, live: true, cause: null, lines: null });
     assert.equal(took, 5000);
   });
