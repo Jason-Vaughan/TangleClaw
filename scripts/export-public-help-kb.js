@@ -130,8 +130,8 @@ const PUBLIC_HOME_PATHS = Object.freeze(['~/Projects', '~/Documents', '~/Desktop
 /** Names of the product and its parts, which a project on the install may share. */
 const PUBLIC_PROJECT_NAMES = Object.freeze(['tangleclaw', 'porthub']);
 
-/** Words that make a name the name of a credential. */
-const CREDENTIAL_WORD = 'token|password|passwd|passphrase|secret|api[_-]?key|access[_-]?key|private[_-]?key|auth[_-]?key|credential';
+/** Words that make a name the name of a credential. A guide writes `API key` with a space. */
+const CREDENTIAL_WORD = 'token|password|passwd|pass[ _-]?phrase|secret|api[ _-]?key|access[ _-]?key|private[ _-]?key|auth[ _-]?key|credential';
 /** Such a name: one of the words with anything joined to it, or an ending such as `_KEY`. */
 const CREDENTIAL_NAME = `(?<![\\w-])(?:[\\w-]*(?:${CREDENTIAL_WORD})[\\w-]*|\\w+_(?:pass|pwd|pw|key))`;
 /** What stands beside it: a placeholder with anything glued to it, a quoted text, or one word. */
@@ -175,7 +175,7 @@ const EXPORT_DETECTORS = Object.freeze([
   // The same in a table row, and after an option (`--token abc`).
   {
     name: 'credential-cell',
-    pattern: new RegExp(`${CREDENTIAL_NAME}[\\\\"'\`*]*[ \\t]*\\|[^|\\n]*(?=\\|)`, 'gi'),
+    pattern: new RegExp(`${CREDENTIAL_NAME}[\\\\"'\`*]*[ \\t]*\\|[^|\\n]*(?=\\||\\n|$)`, 'gi'),
     allow: (m) => isCellWithoutSecret(m.slice(m.indexOf('|') + 1))
   },
   {
@@ -300,7 +300,8 @@ function isPublicHost(host) {
  */
 function isPlaceholderValue(raw) {
   const value = raw.trim().replace(/^[\\"'`*]+/, '').replace(/[\\"'`*,;.)\]}]+$/, '');
-  return /^(?:<[a-z][a-z _-]*>|\$\{?[A-Z_][A-Z0-9_]*|\$|true|false|null|)$/i.test(value);
+  // Only capitals name a variable: `$ecret123` can be a password.
+  return /^(?:\$[A-Z_][A-Z0-9_]*|\$\{[A-Z_][A-Z0-9_]*)$/.test(value) || /^(?:<[a-z][a-z _-]*>|true|false|null|)$/i.test(value);
 }
 
 /**
@@ -323,7 +324,7 @@ function isCellWithoutSecret(raw) {
  * @returns {boolean}
  */
 function isNamedNotShown(match) {
-  const [, name, sep, raw] = /^([\w-]+)([\\"'`*]*\s*[:=][\s*]*)([\s\S]*)$/.exec(match);
+  const [, name, sep, raw] = /^([\w -]+?)([\\"'`*]*\s*[:=][\s*]*)([\s\S]*)$/.exec(match);
   if (/^\s*[:=]\s*$/.test(sep) && /^(?:token|password|passwd|secret|api[_-]?key|access[_-]?key|client[_-]?secret)$/i.test(name)) return true;
   if (isPlaceholderValue(raw)) return true;
   const value = raw.replace(/^\\?["'`]/, '').replace(/[\\,;.)\]}]+$/, '');

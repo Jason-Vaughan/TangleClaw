@@ -160,12 +160,13 @@ describe('allowlists and validators', () => {
       },
       'credential-value': {
         leak: ['export GITHUB_TOKEN=q8Zr71LmXw2', 'DB_PASSWORD=invented1invented1', 'AWS_SECRET_ACCESS_KEY=abc/def+ghi', '"serviceToken": "0a1b2c3d"', "deletePassword: 'invented one'", 'x-api-key-2: abc', 'API_TOKENS=abc,def', 'secrets: Xy12', 'DB_PASSWORD=<your password>invented', 'DB_PASSWORD=12345678', '{\\"loginToken\\": \\"abc\\"}',
-          '`token`: q8Zr71LmXw2', '`password`: invented', '"password" = invented', '**token**: q8Zr71LmXw2', '**GITHUB_TOKEN**: q8Zr71LmXw2', '**Token:** q8Zr71LmXw2', '**`DB_PASSWORD`**: `invented`', 'DB_PASS=invented', 'SIGNING_KEY=invented', 'TS_AUTHKEY=invented', 'ADMIN_PWD: invented'],
-        pass: ['`token`: <your token>', '**GITHUB_TOKEN**: `<your token>`', '**Token:** <your token>', '**Secrets:** the names only', 'SIGNING_KEY=$KEY', 'TS_AUTHKEY=<your key>', 'key: value', 'a keyboard: small', 'GITHUB_TOKEN=<your token>', '`DB_PASSWORD=<password>`', '"serviceToken": "<token>"', 'GITHUB_TOKEN=$TOKEN', 'GITHUB_TOKEN="${TOKEN}"', 'serviceTokenEnabled: true', '"deletePassword": null', 'secrets: the names only', 'maxTokens: 4,096', 'the service token', 'a password hash']
+          '`token`: q8Zr71LmXw2', '`password`: invented', '"password" = invented', '**token**: q8Zr71LmXw2', '**GITHUB_TOKEN**: q8Zr71LmXw2', '**Token:** q8Zr71LmXw2', '**`DB_PASSWORD`**: `invented`', 'DB_PASS=invented', 'SIGNING_KEY=invented', 'TS_AUTHKEY=invented', 'ADMIN_PWD: invented',
+          'API key: q8Zr71LmXw2', '**API key**: q8Zr71LmXw2', '`Access key`: invented', 'Private key = invented', 'Auth key: invented', 'pass phrase: invented', 'DB_PASSWORD=$ecret123', 'DB_PASSWORD=${ecret123}'],
+        pass: ['`token`: <your token>', '**GITHUB_TOKEN**: `<your token>`', '**Token:** <your token>', '**Secrets:** the names only', 'SIGNING_KEY=$KEY', 'SIGNING_KEY=${SIGNING_KEY}', 'API key: <your key>', 'an API key is',  'TS_AUTHKEY=<your key>', 'key: value', 'a keyboard: small', 'GITHUB_TOKEN=<your token>', '`DB_PASSWORD=<password>`', '"serviceToken": "<token>"', 'GITHUB_TOKEN=$TOKEN', 'GITHUB_TOKEN="${TOKEN}"', 'serviceTokenEnabled: true', '"deletePassword": null', 'secrets: the names only', 'maxTokens: 4,096', 'the service token', 'a password hash']
       },
       'credential-cell': {
-        leak: ['| GITHUB_TOKEN | q8Zr71LmXw2 |', '| `token` | `q8Zr71LmXw2` |', '| **DB_PASS** | hunter2 |', '|password|12345678|'],
-        pass: ['| Token | Meaning |', '| `GITHUB_TOKEN` | The token for GitHub |', '| `token` | `<your token>` |', '| DB_PASS | $DB_PASS |', '| Password | — |', '| token |']
+        leak: ['| GITHUB_TOKEN | q8Zr71LmXw2 |', '| `token` | `q8Zr71LmXw2` |', '| **DB_PASS** | hunter2 |', '|password|12345678|', '| API key | q8Zr71LmXw2 |', '| token | q8Zr71LmXw2', '| token | q8Zr71LmXw2\n| next | row |'],
+        pass: ['| Token | Meaning |', '| `GITHUB_TOKEN` | The token for GitHub |', '| `token` | `<your token>` |', '| DB_PASS | $DB_PASS |', '| Password | — |', '| token |', '| API key | Optional |', '| API key | Optional', '| token | The token for GitHub\n']
       },
       'credential-option': {
         leak: ['tc login --token q8Zr71LmXw2', '--db-password invented', "--api-key 'q8Zr'", '--pass invented', '--signing-key invented', '--token <your token>q8Zr'],
