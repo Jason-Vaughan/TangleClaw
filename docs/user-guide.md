@@ -1144,7 +1144,7 @@ release; the dashboard, your sessions and their messages answer as usual. Only
 what would get in the way of the update waits for it: a restart, a second
 update, a pull, a change to the global rules, and, if TangleClaw's own source
 checkout is one of your projects, a launch, a wrap or a settings change in that
-project. Such a request waits up to two minutes and is then refused with
+project. Such a request waits up to 90 seconds and is then refused with
 "An update of TangleClaw is being applied". An update in turn waits for a wrap
 or another such change that is still running in TangleClaw's own checkout.
 
