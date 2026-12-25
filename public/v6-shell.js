@@ -9864,6 +9864,8 @@
       const [windows, sessions] = await Promise.all([api('/api/usage/windows'), api('/api/usage/sessions')]);
       const sh = getShell();
       if (!sh || typeof sh.setUsage !== 'function' || !windows) return;
+      // Still being read (#4044): ask again at the next chat read.
+      if (windows.complete === false) usagePolls = USAGE_EVERY_POLLS - 1;
       if (!usageActionsGiven && typeof sh.setUsageActions === 'function') {
         sh.setUsageActions({ calibrate: calibrateUsage });
         usageActionsGiven = true;
