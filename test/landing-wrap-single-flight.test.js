@@ -58,7 +58,7 @@ describe('UI-3B8N dashboard wrap trigger is single-flight', () => {
       showWrapStranded: (items) => strandedCalls.push(items)
     };
     const names = Object.keys(sandbox);
-    const src = 'let wrapInFlight = false;\n'
+    const src = 'let wrapInFlight = false;\nlet wrapHooks = null;\n'
       + [liftDeclaration(landing, 'function syncWrapConfirmButton('), liftDeclaration(landing, 'function closeWrapModal('),
         liftDeclaration(landing, 'async function confirmWrap(')].join('\n');
     const fns = new Function(...names, `${src}\nreturn { confirmWrap, closeWrapModal, syncWrapConfirmButton, get wrapInFlight() { return wrapInFlight; } };`)(...names.map((k) => sandbox[k]));

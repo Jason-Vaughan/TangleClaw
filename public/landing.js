@@ -3044,8 +3044,24 @@ let wrapTarget = null;
  */
 let wrapInFlight = false;
 
-function openWrapModal(name) {
+/**
+ * Where a wrap asked for from the Fleet view (#3847) reports to, or null for
+ * one from a Classic card. With it the dialog closes as soon as the run has
+ * started, so one lane's wrap does not cover the whole fleet until it is done.
+ * @type {{onStarted: () => void, onSettled: (failure: string|null) => void}|null}
+ */
+let wrapHooks = null;
+
+/**
+ * Open the Wrap confirmation.
+ * @param {string} name - Project name.
+ * @param {{onStarted: () => void, onSettled: (failure: string|null) => void}} [hooks] - From the Fleet view (#3847).
+ */
+function openWrapModal(name, hooks) {
+  // A wrap still being started holds the dialog; it must not change lanes under it.
+  if (wrapInFlight) return;
   wrapTarget = name;
+  wrapHooks = hooks || null;
   document.getElementById('wrapText').innerHTML =
     `Wrap the session for <strong>${esc(name)}</strong>? This runs every wrap step, then ends the session unless you keep it running.`;
   document.getElementById('wrapError').classList.add('hidden');
@@ -3063,6 +3079,7 @@ function openWrapModal(name) {
     pwGroup.classList.add('hidden');
   }
   document.getElementById('wrapModal').classList.add('open');
+  if (wrapHooks) focusConfirmDialog(document.getElementById('wrapModal'));
 }
 
 /**
@@ -3116,7 +3133,9 @@ function syncWrapConfirmButton() {
 function closeWrapModal(force) {
   if (wrapInFlight && force !== true) return;
   document.getElementById('wrapModal').classList.remove('open');
+  if (wrapHooks) returnConfirmFocus(document.getElementById('wrapModal'));
   wrapTarget = null;
+  wrapHooks = null;
 }
 
 /**
@@ -3172,6 +3191,13 @@ async function confirmWrap() {
       // re-enable so the operator can fix and retry without reopening.
       document.getElementById('wrapError').textContent = api.lastError || 'Wrap failed.';
       document.getElementById('wrapError').classList.remove('hidden');
+      return;
+    }
+    if (wrapHooks) {
+      const hooks = wrapHooks;
+      awaitDashboardWrapFailure(target, data.runId).then(hooks.onSettled);
+      closeWrapModal(true);
+      hooks.onStarted();
       return;
     }
     // The POST answers 202 as soon as the run starts. The modal stays on

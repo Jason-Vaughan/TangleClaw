@@ -744,6 +744,8 @@ Older records never hold anything up. The Project Master is never held up by a p
 
 Tap **Kill** to forcefully terminate a session without wrapping. Use this when a session is stuck or you don't need wrap data. Password required if configured. Kill is also available from the project card on the landing page — look for the stop icon in the card row when a session is active.
 
+**From the Fleet view.** Each running lane on the Fleet & Workspace Overview has its own **Wrap** and **Kill**. Neither acts on the first tap: a dialog names the lane, and asks for the password if one is configured. A wrong password ends nothing, and the dialog stays open so you can correct it. The dialog closes as soon as a wrap has started. The lane then shows the step it is on, and what came of the wrap when it is over. **Kill** stays available during a wrap, in case the wrap is stuck. Once a session has ended, the lane says so and offers **▶ Relaunch**. To relaunch on another engine, pick it in the lane's engine list first. The status icon beside a lane in the sidebar also offers Wrap and Kill, but does not ask for the password, so where one is configured it is refused: use the lane's own buttons.
+
 ### Session Switchboard (Medusa)
 
 TangleClaw's switchboard lets sessions message **each other** — agent to agent — instead of routing every cross-project question through you.

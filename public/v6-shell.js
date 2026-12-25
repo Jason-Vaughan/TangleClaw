@@ -2622,6 +2622,12 @@
    * {@link CHAT_POLL_MS}, so both paths land on the same ~12s cadence.
    */
   const SIDEBAR_POLL_MS = CHAT_POLL_MS * SIDEBAR_EVERY_POLLS;
+  /**
+   * How long a kill's or launch's own answer outranks the project list
+   * (#3847): the oldest list the server still serves (10s,
+   * `LIST_SNAPSHOT_MAX_STALE_MS` in lib/projects.js) plus time to deliver it.
+   */
+  const V6_KNOWN_SESSION_MS = 15000;
 
   /**
    * #3407: Caddy serves this origin over HTTP/1.1, so every browser caps it
@@ -8990,26 +8996,65 @@
   }
 
   /**
+   * What an Overview lane's last Wrap, Kill or Relaunch came to (#3847).
+   * `relaunch`: this action ended the session, so Start reads Relaunch.
+   * `offlineOnly`: the message is out of date once the lane is live again.
+   * @typedef {{kind: ('pending'|'ok'|'error'), message: string, relaunch?: boolean, offlineOnly?: boolean}} OverviewLaneStatus
+   */
+
+  /**
    * One member row on the Overview screen (#3154): its live/offline state,
    * a direct "▶ Start" when offline, the same inline engine picker the
-   * chat header carries, a direct "⚙ Edit Session", and "Open Chat".
+   * chat header carries, a direct "⚙ Edit Session", and "Open Chat". While
+   * live, "Wrap" and "Kill" (#3847), each of which opens the page's own
+   * confirmation dialog; once one of them has ended the session, Start reads
+   * "▶ Relaunch".
    * @param {{seatId: string, role: string}} member - A tree member.
    * @param {object|null} row - Its matching flat `GET /api/projects` row, if found.
+   * @param {OverviewLaneStatus|null} [laneStatus] - What this lane's last action here came to.
    * @returns {string} HTML.
    */
-  function overviewMemberMarkup(member, row) {
+  function overviewMemberMarkup(member, row, laneStatus) {
     const name = (row && row.name) || member.role || '';
-    const live = Boolean(row && row.session && row.session.active === true);
+    const live = rowSessionLive(row);
+    const wrapping = (live && row.session.wrapping) || null;
+    const status = laneStatus && !(live && laneStatus.offlineOnly) ? laneStatus : null;
+    const busy = Boolean(status && status.kind === 'pending');
+    const step = wrapping && wrapping.step ? ` (${wrapping.step})` : '';
     const hash = routeHash({ view: 'conversation', resourceId: member.seatId });
     const idSuffix = escapeHtml(String(member.seatId));
     return `<li class="v6-overview-member${live ? ' is-live' : ' is-offline'}">
       <a id="v6OverviewMemberLink-${idSuffix}" class="v6-overview-member-link" href="${escapeHtml(hash)}" data-route="${escapeHtml(hash)}">${escapeHtml(name)}</a>
-      <span class="v6-overview-member-status">${live ? 'Online' : 'Offline'}</span>
-      ${live ? '' : `<button type="button" id="v6OverviewStart-${idSuffix}" class="btn btn-secondary btn-small" data-action="overview-start" data-project="${escapeHtml(name)}">▶ Start</button>`}
+      <span class="v6-overview-member-status">${wrapping ? escapeHtml(`Wrapping${step}`) : live ? 'Online' : 'Offline'}</span>
+      ${live ? overviewStopControlsMarkup(idSuffix, name, row, Boolean(wrapping) || busy)
+        : `<button type="button" id="v6OverviewStart-${idSuffix}" class="btn btn-secondary btn-small" data-action="overview-start" data-project="${escapeHtml(name)}"${busy ? ' disabled' : ''}>${status && status.relaunch ? '▶ Relaunch' : '▶ Start'}</button>`}
       ${engineSelectMarkup(`v6OverviewEngine-${idSuffix}`, row, `Switch engine for ${name}`)}
       <button type="button" id="v6OverviewSettings-${idSuffix}" class="btn btn-secondary btn-small" data-action="overview-settings" data-project="${escapeHtml(name)}"><span aria-hidden="true">⚙ Edit Session</span></button>
       <a id="v6OverviewOpenChat-${idSuffix}" class="btn btn-secondary btn-small" href="${escapeHtml(hash)}" data-route="${escapeHtml(hash)}">Open Chat</a>
+      ${status ? `<p id="v6OverviewLaneStatus-${idSuffix}" class="v6-overview-lane-status is-${escapeHtml(status.kind)}" role="status">${escapeHtml(status.message)}</p>` : ''}
     </li>`;
+  }
+
+  /**
+   * A live lane's Wrap and Kill on the Overview (#3847). Neither acts on its
+   * own click: each opens a dialog that confirms, and asks for the delete
+   * password where one is set. Kill stays available during a wrap, since a
+   * stuck wrap is one of the things it is for.
+   * @param {string} idSuffix - The lane's seat id, already escaped.
+   * @param {string} name - The project name.
+   * @param {object} row - Its `GET /api/projects` row.
+   * @param {boolean} wrapBusy - Whether a wrap is already running or being asked for.
+   * @returns {string} HTML.
+   */
+  function overviewStopControlsMarkup(idSuffix, name, row, wrapBusy) {
+    // The session page hides Wrap for the same engines: they have no wrap protocol.
+    const caps = row.engine && row.engine.capabilities;
+    const canWrap = !(caps && caps.supportsPrimePrompt === false);
+    const who = escapeHtml(name);
+    return `${canWrap ? `<button type="button" id="v6OverviewWrap-${idSuffix}" class="btn btn-secondary btn-small" data-action="overview-wrap" data-project="${who}"
+        aria-haspopup="dialog" aria-label="Wrap ${who}"${wrapBusy ? ' disabled' : ''}>Wrap</button>` : ''}
+      <button type="button" id="v6OverviewKill-${idSuffix}" class="btn btn-danger btn-small" data-action="overview-kill" data-project="${who}"
+        aria-haspopup="dialog" aria-label="Kill ${who}" title="Break-glass stop: ends the session now, without a wrap">Kill</button>`;
   }
 
   /**
@@ -9252,22 +9297,23 @@
    * @param {Array<object>|null} projects - `GET /api/projects`'s flat rows, looked up by each
    *   member's `seatId` for its live session/engine state.
    * @param {{status: ('loading'|'ready'|'unavailable'), projects?: Array<object>, message?: string}|null} [lifecycleAudit]
+   * @param {Map<string, OverviewLaneStatus>} [laneStatuses] - Seat id -> its last action's outcome (#3847).
    * @returns {string} HTML.
    */
-  function overviewMarkup(tree, projects, lifecycleAudit) {
+  function overviewMarkup(tree, projects, lifecycleAudit, laneStatuses) {
     const rows = Array.isArray(projects) ? projects : [];
     const byId = (id) => rows.find((p) => p && String(p.id) === String(id)) || null;
     const groups = Array.isArray(tree) ? tree : [];
     const cards = groups.map((lp) => {
       const members = (lp.fleets || []).flatMap((f) => f.members || []);
-      const memberItems = members.map((m) => overviewMemberMarkup(m, byId(m.seatId))).join('');
+      const memberItems = members.map((m) => overviewMemberMarkup(m, byId(m.seatId), (laneStatuses && laneStatuses.get(String(m.seatId))) || null)).join('');
       const fleetHash = routeHash({ view: 'project', projectId: lp.id });
       const fleetIdSuffix = escapeHtml(String(lp.id));
       // #3215: the card's own one-click bulk launch, over every member
       // this card groups (Overview has no sub-fleet granularity of its
       // own — one card per logical project is the whole of its grouping).
       const seated = members.filter((m) => m.seatId);
-      const offline = seated.filter((m) => !(byId(m.seatId) && byId(m.seatId).session && byId(m.seatId).session.active === true));
+      const offline = seated.filter((m) => !rowSessionLive(byId(m.seatId)));
       const startFleetBtn = offline.length ? `<button type="button" id="v6OverviewStartFleet-${fleetIdSuffix}" class="btn btn-primary btn-small v6-tree-start-fleet-btn"
           data-start-fleet="${escapeHtml(String(lp.id))}">${offline.length === seated.length ? `▶ Start Fleet (${seated.length})` : `▶ Start Offline (${offline.length})`}</button>` : '';
       return `<section class="v6-overview-card" aria-label="${escapeHtml(lp.displayName)}">
@@ -9290,7 +9336,7 @@
    */
   function detailMarkup(detail, extras) {
     if (!detail) return '';
-    if (detail.kind === 'overview') return overviewMarkup(detail.view.tree, detail.view.projects, extras && extras.lifecycleAudit);
+    if (detail.kind === 'overview') return overviewMarkup(detail.view.tree, (extras && extras.overviewRows) || detail.view.projects, extras && extras.lifecycleAudit, extras && extras.overviewStatuses);
     if (detail.kind === 'plan') return fleetPlanMarkup(detail.plan);
     if (detail.kind === 'conversation') {
       // The composer's unsent text lives in the shell, not the controller's
@@ -9729,6 +9775,8 @@
     const sleep = typeof deps.sleep === 'function' ? deps.sleep : (ms) => new Promise((r) => setTimeout(r, ms));
     const fleetStartDelayMs = typeof deps.fleetStartDelayMs === 'number' ? deps.fleetStartDelayMs : 0;
     let projects = null;
+    /** @type {Map<string, {active: boolean, startedAt: string|null, wrap: object|null, at: number}>} What a kill, launch or status read last said, by project name (#3847). */
+    const knownSessions = new Map();
     let templatesLoaded = false;
     let lastRouteKey = null;
     // #3790: this session's own memory of each logical project/fleet
@@ -10365,6 +10413,54 @@
       };
     }
 
+    /**
+     * Remember what the server just said about one project's session (#3847):
+     * the answer to a kill or a launch, or a direct status read.
+     * @param {string} name
+     * @param {boolean} active
+     * @param {string|null} [startedAt] - When that session started, which is
+     *   what tells it from a later one: a listed row carries no session id.
+     *   By default, the session last listed for this project.
+     * @param {{running: boolean, since: *, step: string|null}|null} [wrap] - Its latest wrap run, where that was read.
+     */
+    function noteSession(name, active, startedAt, wrap) {
+      const row = (Array.isArray(projects) ? projects : []).find((p) => p && String(p.name) === name);
+      knownSessions.set(name, { active, startedAt: startedAt || (row && row.session && row.session.startedAt) || null, wrap: wrap || null, at: clock() });
+    }
+
+    /**
+     * A project row, corrected by a newer answer about its session (#3847).
+     * `GET /api/projects` may answer from a list up to 10 seconds old, so right
+     * after a kill it can still call that session live, and right after a
+     * launch it can still show none. What is known gives way as soon as the
+     * list agrees, names another session, or could no longer be the older one.
+     * @param {object} row
+     * @returns {object}
+     */
+    function withKnownSession(row) {
+      const known = row && knownSessions.get(String(row.name));
+      if (!known) return row;
+      const session = row.session || null;
+      const listedLive = Boolean(session && session.active === true);
+      const another = Boolean(listedLive && known.startedAt && session.startedAt && session.startedAt !== known.startedAt);
+      const expired = clock() - known.at > V6_KNOWN_SESSION_MS;
+      if (!expired && !another && listedLive && known.active && known.wrap) {
+        const listedWrap = session.wrapping || null;
+        if (known.wrap.running && !listedWrap) {
+          return Object.assign({}, row, { session: Object.assign({}, session, { wrapping: { step: known.wrap.step, since: known.wrap.since, stale: false } }) });
+        }
+        // Only the run known to be over: a later one has another start.
+        if (!known.wrap.running && listedWrap && listedWrap.since === known.wrap.since) {
+          return Object.assign({}, row, { session: Object.assign({}, session, { wrapping: false }) });
+        }
+      }
+      if (expired || listedLive === known.active || another) {
+        knownSessions.delete(String(row.name));
+        return row;
+      }
+      return Object.assign({}, row, { session: known.active ? { active: true, status: 'active', startedAt: known.startedAt, wrapping: false } : null });
+    }
+
     async function loadProjects() {
       const data = await api('/api/projects');
       if (data && Array.isArray(data.projects)) {
@@ -10383,7 +10479,7 @@
             return { ...p, session: prev.session };
           }
           return p;
-        });
+        }).map(withKnownSession);
       }
       return projects;
     }
@@ -12190,7 +12286,7 @@
         if (typeof shell.setFolderTrustSetter === 'function') shell.setFolderTrustSetter(setFolderTrust);
         if (typeof shell.setMemberLifecycleActions === 'function') {
           shell.setMemberLifecycleActions({
-            start: startMemberSession, wrap: wrapMember, wrapAndRelaunch: wrapAndRelaunchMember, kill: killMember, killAndRelaunch: killAndRelaunchMember
+            start: startMemberSession, wrap: wrapMember, wrapAndRelaunch: wrapAndRelaunchMember, kill: killMember, killAndRelaunch: killAndRelaunchMember, check: checkMember
           });
         }
       }
@@ -12916,7 +13012,15 @@
       if (onThisChat && chat !== current) return;
       if (!res) {
         const reason = api.lastError || 'the server refused it';
-        if (onThisChat) showSend({ kind: 'error', message: `Not switched: ${reason}` });
+        if (onThisChat) {
+          showSend({ kind: 'error', message: `Not switched: ${reason}` });
+          return;
+        }
+        // #3847: from a sidebar or Overview row nothing said so, and the
+        // picker went on showing the engine that was refused, which a
+        // Relaunch beside it would then not start.
+        notify(`${name} was not switched to ${next}: ${reason}`, 'warn');
+        await refresh();
         return;
       }
       await refresh();
@@ -13005,8 +13109,29 @@
         return { ok: false, message: (err && err.message) || 'the operator proof could not be made' };
       }
       if (!res) return { ok: false, message: api.lastError || 'the server refused it' };
+      // A launch still under way (202) has no session yet to speak of.
+      if (res.sessionId != null) noteSession(name, true, res.startedAt);
       await refresh();
       return { ok: true, message: `${name} started.` };
+    }
+
+    /**
+     * Redraw with what a member's session and wrap are right now (#3847), read
+     * from their own status rather than from the project list, which may be older.
+     * @param {string} role
+     * @returns {Promise<{ok: boolean}>}
+     */
+    async function checkMember(role) {
+      const name = String(role || '');
+      const base = `/api/sessions/${encodeURIComponent(name)}`;
+      const [status, run] = await Promise.all([api(`${base}/status`), api(`${base}/wrap/status`)]);
+      if (status && typeof status.active === 'boolean') {
+        const wrap = run && typeof run.running === 'boolean' && !run.stale
+          ? { running: run.running, since: run.startedAt || null, step: run.currentStepId || null } : null;
+        noteSession(name, status.active, status.active ? status.startedAt : null, wrap);
+      }
+      await refresh();
+      return { ok: true };
     }
 
     /**
@@ -13055,19 +13180,25 @@
      * which is exactly why this popover gates it behind a 2-step confirm
      * rather than firing on the first click.
      * @param {string} role
+     * @param {{password?: string, reason?: string}} [opts] - The delete
+     *   password, which the route asks for where one is set, and what the
+     *   session's record should say ended it (#3847).
      * @returns {Promise<{ok: boolean, message?: string}>}
      */
-    async function killMember(role) {
+    async function killMember(role, opts) {
       const name = String(role || '');
       if (!name) return { ok: false, message: 'No session named.' };
+      const body = { reason: (opts && opts.reason) || 'Killed from the sidebar quick-action popover (#3606)' };
+      if (opts && opts.password) body.password = opts.password;
       let res;
       try {
         const headers = await operatorHeaders();
-        res = await api(`/api/sessions/${encodeURIComponent(name)}`, { method: 'DELETE', headers, body: JSON.stringify({ reason: 'Killed from the sidebar quick-action popover (#3606)' }) });
+        res = await api(`/api/sessions/${encodeURIComponent(name)}`, { method: 'DELETE', headers, body: JSON.stringify(body) });
       } catch (err) { // prawduct:allow prawduct/broad-except -- a refused operator proof becomes this popover's own error line, never an uncaught rejection
         return { ok: false, message: (err && err.message) || 'the operator proof could not be made' };
       }
       if (!res) return { ok: false, message: api.lastError || 'the server refused it' };
+      noteSession(name, false);
       await refresh();
       return { ok: true, message: `${name} killed.` };
     }
@@ -14156,6 +14287,8 @@
     // them without reattaching) and removed on close by whichever path
     // closed it. `null` while no popover is open.
     let memberActionsDocListeners = null;
+    /** @type {Map<string, OverviewLaneStatus>} Seat id -> its last action's outcome on the Overview (#3847). */
+    const overviewStatuses = new Map();
     // #3136: `options.onRenameProject`'s result always lands on
     // `renameResult` below, whoever asked — this says which state it
     // belongs to right now: the chat header's own form, the sidebar's
@@ -15708,7 +15841,7 @@
           loadLifecycleAudit(mine);
         });
       }
-      const rows = Array.isArray(detail.view && detail.view.projects) ? detail.view.projects : [];
+      const rows = overviewRows() || [];
       const byId = (id) => rows.find((p) => p && String(p.id) === String(id)) || null;
       const tree = Array.isArray(detail.view && detail.view.tree) ? detail.view.tree : [];
       tree.forEach((lp) => {
@@ -15725,7 +15858,7 @@
         if (startFleetBtn && typeof options.onStartFleet === 'function') {
           startFleetBtn.addEventListener('click', () => {
             const offlineNames = (lp.fleets || []).flatMap((f) => f.members || [])
-              .filter((m) => m.seatId && !(byId(m.seatId) && byId(m.seatId).session && byId(m.seatId).session.active === true))
+              .filter((m) => m.seatId && !rowSessionLive(byId(m.seatId)))
               .map((m) => (byId(m.seatId) && byId(m.seatId).name) || m.role);
             // #3215 R2: see the sidebar's own identical comment — the real
             // production wiring drops this argument entirely.
@@ -15747,8 +15880,13 @@
           });
           const start = doc.getElementById(`v6OverviewStart-${idSuffix}`);
           if (start && typeof options.onStartSession === 'function') {
-            start.addEventListener('click', () => options.onStartSession(name));
+            start.addEventListener('click', () => {
+              const status = overviewStatuses.get(String(seatId));
+              if (status && status.relaunch) relaunchFromOverview(seatId, name);
+              else options.onStartSession(name);
+            });
           }
+          wireOverviewStopControls(seatId, name);
           const settings = doc.getElementById(`v6OverviewSettings-${idSuffix}`);
           if (settings && typeof options.onOpenProjectSettings === 'function') {
             settings.addEventListener('click', () => options.onOpenProjectSettings(name));
@@ -15761,6 +15899,136 @@
           }
         });
       });
+    }
+
+    /**
+     * The rows the Overview draws (#3847): its own, each replaced by the
+     * newest one the sidebar's poll brought. The Overview's own are read once,
+     * on entry, so a lane wrapped or killed since would still say Online.
+     * @returns {Array<object>|null} Null when the Overview is not on screen.
+     */
+    function overviewRows() {
+      if (!detail || detail.kind !== 'overview') return null;
+      const rows = Array.isArray(detail.view && detail.view.projects) ? detail.view.projects : [];
+      return rows.map((row) => (row && projectRows.get(String(row.id))) || row);
+    }
+
+    /**
+     * Record what a lane's action came to (#3847) and show it on its card, or,
+     * once the operator has left the Overview, on the page's own notice.
+     * @param {string|number} seatId
+     * @param {OverviewLaneStatus} status
+     */
+    function setOverviewStatus(seatId, status) {
+      if (currentRoute && currentRoute.view === 'overview') {
+        const focused = doc.activeElement && doc.activeElement.id;
+        const heldFocus = focused === `v6OverviewWrap-${seatId}` || focused === `v6OverviewStart-${seatId}`;
+        overviewStatuses.set(String(seatId), status);
+        render();
+        // The button just used goes away or is disabled while its action runs;
+        // a keyboard user stays on the same lane instead of losing their place.
+        const same = heldFocus && doc.getElementById(focused);
+        const link = heldFocus && (!same || same.disabled) && doc.getElementById(`v6OverviewMemberLink-${seatId}`);
+        if (link && typeof link.focus === 'function') link.focus({ preventScroll: true });
+      } else if (status.kind !== 'pending') {
+        showNotice(status.message, status.kind === 'ok' ? 'ok' : 'warn');
+      }
+    }
+
+    /**
+     * Run one of the controller's lane actions (#3606), turning a missing or
+     * a throwing one into an ordinary failed outcome.
+     * @param {'kill'|'start'|'check'} action
+     * @param {string} name
+     * @param {{password?: string, reason?: string}} [opts]
+     * @returns {Promise<{ok: boolean, message?: string}>}
+     */
+    async function runLaneAction(action, name, opts) {
+      const act = memberLifecycleActions && memberLifecycleActions[action];
+      if (typeof act !== 'function') return { ok: false, message: 'No action is registered for this.' };
+      try {
+        return (await act(name, opts)) || { ok: false, message: 'It failed.' };
+      } catch (err) { // prawduct:allow prawduct/broad-except -- a thrown action must end as this lane's own error, never an uncaught rejection
+        return { ok: false, message: (err && err.message) || 'it failed' };
+      }
+    }
+
+    /**
+     * Kill a lane once its dialog has been confirmed (#3847). A refusal (a
+     * wrong password, say) goes back to the dialog, which stays open for
+     * another try; only a kill that happened is shown on the card.
+     * @param {string|number} seatId
+     * @param {string} name
+     * @param {string} [password] - The delete password, where one was asked for.
+     * @returns {Promise<{ok: boolean, message?: string}>}
+     */
+    async function killFromOverview(seatId, name, password) {
+      const out = await runLaneAction('kill', name, { password, reason: 'Killed from the Fleet view (#3847)' });
+      if (out.ok) {
+        setOverviewStatus(seatId, {
+          kind: 'ok', relaunch: true, offlineOnly: true,
+          message: `${name} was killed. Relaunch it, or switch its engine first.`
+        });
+      }
+      return out;
+    }
+
+    /**
+     * Start a lane whose session was just ended from its card (#3847).
+     * @param {string|number} seatId
+     * @param {string} name
+     * @returns {Promise<void>}
+     */
+    async function relaunchFromOverview(seatId, name) {
+      const before = overviewStatuses.get(String(seatId));
+      if (before && before.kind === 'pending') return;
+      setOverviewStatus(seatId, { kind: 'pending', relaunch: true, message: `Relaunching ${name}…` });
+      const out = await runLaneAction('start', name);
+      setOverviewStatus(seatId, out.ok
+        ? { kind: 'ok', message: `${name} was relaunched.` }
+        : { kind: 'error', relaunch: true, message: `${name} was not relaunched: ${out.message || 'the server refused it'}` });
+    }
+
+    /**
+     * Wire a live lane's Wrap and Kill (#3847) to the page's confirmation
+     * dialogs. Without a page that has those dialogs, neither does anything.
+     * @param {string|number} seatId
+     * @param {string} name
+     */
+    function wireOverviewStopControls(seatId, name) {
+      const kill = doc.getElementById(`v6OverviewKill-${seatId}`);
+      if (kill && typeof options.onConfirmKill === 'function') {
+        kill.addEventListener('click', () => options.onConfirmKill(name, {
+          kill: (password) => killFromOverview(seatId, name, password),
+          // Kill is gone once it has worked; Relaunch stands where it was.
+          focusAfter: `v6OverviewStart-${seatId}`
+        }));
+      }
+      const wrap = doc.getElementById(`v6OverviewWrap-${seatId}`);
+      if (wrap && typeof options.onConfirmWrap === 'function') {
+        wrap.addEventListener('click', () => options.onConfirmWrap(name, {
+          onStarted: () => {
+            setOverviewStatus(seatId, { kind: 'pending', message: `Wrapping ${name}…` });
+            recheckLane(name);
+          },
+          onSettled: (failure) => {
+            setOverviewStatus(seatId, failure
+              ? { kind: 'error', message: `${name}'s wrap failed: ${failure}` }
+              : { kind: 'ok', relaunch: true, message: `${name}'s wrap has finished running. Its session page has the report.` });
+            recheckLane(name);
+          }
+        }));
+      }
+    }
+
+    /**
+     * Ask the controller what a lane's session is now (#3847), only while the
+     * Overview is what the answer would redraw.
+     * @param {string} name
+     * @returns {void}
+     */
+    function recheckLane(name) {
+      if (currentRoute && currentRoute.view === 'overview') runLaneAction('check', name);
     }
 
     /**
@@ -17682,6 +17950,8 @@
       if (leavingOverview) {
         lifecycleAuditGen += 1;
         lifecycleAudit = null;
+        // #3847: these say what was just done here, not a lane's state.
+        overviewStatuses.clear();
       }
       // #3191: a direct navigation (a link, a reload landing mid-route) can
       // leave the filter narrowed to a fleet other than the one actually on
@@ -17820,7 +18090,7 @@
             pending: pendingSends.filter((p) => p.key === chatTargetKey()),
             verbosity, autoPreview, hideHoodTraffic,
             usageSessions: (usage && usage.sessions && Array.isArray(usage.sessions.sessions)) ? usage.sessions.sessions : [],
-            lifecycleAudit
+            lifecycleAudit, overviewRows: overviewRows(), overviewStatuses
           })}</div>
           <div id="v6ShellWizard" role="tabpanel" aria-labelledby="v6WorkspaceMode-wizard"${shown.wizard ? '' : ' hidden'}>${wizardMarkup(templates, standaloneProjectsNow(), {
             tab: wizardTab, form: wizardForm, templateId: wizardTemplateId, plan: wizardPlan, status: wizardStatus,
@@ -18638,14 +18908,15 @@
       /**
        * Register the controller's member quick-action lifecycle callbacks
        * (#3606): `start`, `wrap`, `wrapAndRelaunch`, `kill`,
-       * `killAndRelaunch`, each `(role: string) => Promise<{ok: boolean,
+       * `killAndRelaunch`, and `check` (#3847: redraw from the session's own
+       * status), each `(role: string) => Promise<{ok: boolean,
        * message?: string}>`. The engine switch alone reuses the existing
        * `onChangeEngine` option already passed at construction (PRR-A
        * BLOCKING, #3606 round 2: `start` first reused the pre-existing
        * `onStartSession`/`startSession`, which — like every one of these —
        * must carry an operator-proof header the shared, already-shipped
        * version never sent).
-       * @param {{start?: Function, wrap?: Function, wrapAndRelaunch?: Function, kill?: Function, killAndRelaunch?: Function}} actions
+       * @param {{start?: Function, wrap?: Function, wrapAndRelaunch?: Function, kill?: Function, killAndRelaunch?: Function, check?: Function}} actions
        */
       setMemberLifecycleActions(actions) { memberLifecycleActions = actions && typeof actions === 'object' ? actions : null; },
       /**
