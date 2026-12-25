@@ -127,7 +127,10 @@ describe('redaction', () => {
   });
 
   it('is not evaded by an invisible character inside a token', () => {
-    assert.ok(!learnings.sanitizeEntry('key gh\u200bp_abcdefghijklmnop1234 end').includes('abcdefghijklmnop'));
+    for (const hidden of ['\u200b', '\u{E0041}', '\uFE0F', '\u{E0100}', '\u3164', '\u034F']) {
+      const out = learnings.sanitizeEntry(`key gh${hidden}p_abcdefghijklmnop1234 end`);
+      assert.ok(!out.includes('abcdefghijklmnop'), `U+${hidden.codePointAt(0).toString(16)}: ${out}`);
+    }
   });
 
   it('keeps long text written without spaces, cut on a whole character', () => {
@@ -164,6 +167,25 @@ describe('distilling', () => {
     try { distill(); } finally { mock.restoreAll(); }
     assert.deepEqual(texts(), ['oldest', 'newest'], 'oldest first, so the newest outlives a full file');
     assert.ok(Math.max(...sizes) <= 64 * 1024, `largest read was ${Math.max(...sizes)} bytes`);
+  });
+
+  it('drops the line the head window cuts', () => {
+    const filler = '- routine entry with nothing to keep\n'.repeat(9000);
+    put('memory/CHANGELOG.md', `Lesson: newest\nLesson: cut ${'a'.repeat(70 * 1024)}\n${filler}Lesson: oldest\n`);
+    distill();
+    assert.deepEqual(texts(), ['oldest', 'newest']);
+  });
+
+  it('is not slowed down by a long line inside the head window', () => {
+    // The line ends before the window does. The regex this replaced took 1.3 to 1.9 s for it, the cut takes under 1 ms.
+    const filler = '- routine entry with nothing to keep\n'.repeat(9000);
+    put('memory/CHANGELOG.md', `- ${'a'.repeat(60 * 1024)}\nLesson: newest\n${filler}Lesson: oldest\n`);
+    const before = process.cpuUsage();
+    distill();
+    const spent = process.cpuUsage(before);
+    assert.deepEqual(texts(), ['oldest', 'newest']);
+    // Processor time, so that other work on the machine does not count.
+    assert.ok((spent.user + spent.system) / 1e6 < 0.25, `took ${(spent.user + spent.system) / 1e6} s`);
   });
 
   it('orders log entries by their date, whether a heading or a bullet carries it', () => {
