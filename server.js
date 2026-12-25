@@ -1126,8 +1126,52 @@ function logNavigation(method, pathname, startTime, document) {
 
 // ── API Route Handlers ──
 
-// GET /api/health
-route('GET', '/api/health', (_req, res) => {
+/**
+ * Whether ttyd, which serves every terminal, accepts a connection now.
+ * @param {object} config - Loaded TangleClaw config.
+ * @returns {Promise<'ok'|'unavailable'>}
+ */
+function _ttydStatus(config) {
+  return new Promise((resolve) => {
+    const socket = new net.Socket();
+    const answer = (status) => {
+      socket.destroy();
+      resolve(status);
+    };
+    socket.setTimeout(500);
+    socket.on('error', () => answer('unavailable'));
+    // When another handler blocks the event loop past the deadline, this timer
+    // runs before a connection that is already up has been read. Waiting for
+    // the loop's next pass over the network keeps a busy server from calling a
+    // working ttyd down (#3958).
+    socket.on('timeout', () => setImmediate(() => answer('unavailable')));
+    const target = caddy.ttydConnectTarget(config);
+    const onTtydUp = () => answer('ok');
+    try {
+      if (target.socketPath) {
+        socket.connect(target.socketPath, onTtydUp);
+      } else {
+        socket.connect(target.port, target.host, onTtydUp);
+      }
+    } catch (err) {
+      // The config accepts any number, and connecting to a port that cannot
+      // exist throws. Nothing listens there, so that is the answer.
+      if (err.code !== 'ERR_SOCKET_BAD_PORT') throw err;
+      answer('unavailable');
+    }
+  });
+}
+
+/** What the footer calls each service {@link _readServerHealth} judges (#3958). */
+const HEALTH_SERVICE_NAMES = Object.freeze({ database: 'database', ttyd: 'terminal', assets: 'page files' });
+
+/**
+ * This server's health, measured now: the services it is judged by, and the
+ * verdict. `GET /api/health` and the footer's Health reading (#3958) both ask
+ * here, so they cannot disagree.
+ * @returns {Promise<{status: 'ok'|'degraded', services: {database: string, ttyd: string, assets: string}}>}
+ */
+async function _readServerHealth() {
   const db = store.getDb();
   let dbStatus = 'unavailable';
   if (db) {
@@ -1140,8 +1184,22 @@ route('GET', '/api/health', (_req, res) => {
   }
 
   const assetsOk = _checkPublicAssets();
+  const ttyd = await _ttydStatus(store.config.load());
+  const allOk = dbStatus === 'ok' && ttyd === 'ok' && assetsOk;
+  return {
+    status: allOk ? 'ok' : 'degraded',
+    services: {
+      database: dbStatus,
+      ttyd,
+      assets: assetsOk ? 'ok' : 'unavailable'
+    }
+  };
+}
 
-  // tmux check (synchronous)
+// GET /api/health
+route('GET', '/api/health', async (_req, res) => {
+  // tmux is reported here but does not count towards the verdict. The check is
+  // synchronous, so it runs before the ttyd connection starts its clock.
   let tmuxStatus = 'unavailable';
   try {
     require('node:child_process').execSync('tmux list-sessions 2>/dev/null', { timeout: 2000 });
@@ -1155,51 +1213,12 @@ route('GET', '/api/health', (_req, res) => {
     }
   }
 
-  // ttyd check — TCP connect to configured port
-  const config = store.config.load();
-  const net = require('node:net');
-  const socket = new net.Socket();
-  socket.setTimeout(500);
-
-  return new Promise((resolve) => {
-    const respond = (ttyd) => {
-      const version = _getVersion();
-      const allOk = dbStatus === 'ok' && ttyd === 'ok' && assetsOk;
-      const status = dbStatus !== 'ok' ? 'degraded' : (allOk ? 'ok' : 'degraded');
-      const httpStatus = dbStatus !== 'ok' ? 503 : 200;
-
-      jsonResponse(res, httpStatus, {
-        status,
-        version,
-        uptime: Math.floor(process.uptime()),
-        services: {
-          database: dbStatus,
-          ttyd: ttyd,
-          tmux: tmuxStatus,
-          assets: assetsOk ? 'ok' : 'unavailable'
-        }
-      });
-      resolve();
-    };
-
-    const ttydTarget = caddy.ttydConnectTarget(config);
-    const onTtydUp = () => {
-      socket.destroy();
-      respond('ok');
-    };
-    if (ttydTarget.socketPath) {
-      socket.connect(ttydTarget.socketPath, onTtydUp);
-    } else {
-      socket.connect(ttydTarget.port, ttydTarget.host, onTtydUp);
-    }
-    socket.on('error', () => {
-      socket.destroy();
-      respond('unavailable');
-    });
-    socket.on('timeout', () => {
-      socket.destroy();
-      respond('unavailable');
-    });
+  const { status, services } = await _readServerHealth();
+  jsonResponse(res, services.database === 'ok' ? 200 : 503, {
+    status,
+    version: _getVersion(),
+    uptime: Math.floor(process.uptime()),
+    services: { database: services.database, ttyd: services.ttyd, tmux: tmuxStatus, assets: services.assets }
   });
 });
 
@@ -11136,10 +11155,10 @@ route('GET', '/api/v6/conversation/adapter-tier/:adapter', (req, res, params) =>
 
 // ── B4: Telemetry Header (#2983) ──
 //
-// #3022 supplies the readings this server already holds: the live session
-// count and the running version are read directly (`observed`); health is
-// `estimated` — this request being answered is the only evidence behind it —
-// unless the server measured that it stood still in the last minute (#4035).
+// #3022 supplies the readings this server already holds, all `observed`: the
+// live session count, the running version and Health. Health is the check
+// behind `GET /api/health` (#3958) and, while every part of that works, how
+// long the server stood still in the last minute (#4035).
 // Tokens, quota window, context use and pending Medusa messages still have
 // no collector wired here (lib/usage-windows.js #2599, lib/medusa-drift.js
 // #2956, … — see lib/v6/b4-telemetry-header.js's own doc comment), so they
@@ -11148,23 +11167,27 @@ route('GET', '/api/v6/conversation/adapter-tier/:adapter', (req, res, params) =>
 // CONFIDENCE_LEVELS: any other word normalizes the metric to `unavailable`.
 
 /**
- * The B4 readings this server can supply from its own live state.
- * @returns {Record<string, {value: *, confidence: string}>}
+ * The B4 readings this server can supply from its own live state. Health says
+ * one thing, briefly, since a phone shows the footer as one row: what is down
+ * now, or else a pause that is over, or else "healthy".
+ * @returns {Promise<Record<string, {value: *, confidence: string}>>}
  */
-function _v6LiveTelemetryMetrics() {
-  const paused = serverPauses.pausedText(serverPauses.read());
+async function _v6LiveTelemetryMetrics() {
+  const { status, services } = await _readServerHealth();
+  const down = Object.keys(services).filter((name) => services[name] !== 'ok').map((name) => HEALTH_SERVICE_NAMES[name]);
+  const working = serverPauses.pausedText(serverPauses.read()) || 'healthy';
   return {
     activeSessions: { value: store.sessions.listLiveAll().length, confidence: 'observed' },
-    health: paused ? { value: paused, confidence: 'observed' } : { value: 'healthy', confidence: 'estimated' },
+    health: { value: status === 'ok' ? working : `degraded (${down.join(', ')})`, confidence: 'observed' },
     versionDrift: { value: _getVersion(), confidence: 'observed' }
   };
 }
 
-route('GET', '/api/v6/projects/:id/telemetry', (req, res) => {
+route('GET', '/api/v6/projects/:id/telemetry', async (req, res) => {
   if (!operatorProjectCaller(req, res, 'read the telemetry header')) return;
   const query = parseQuery(reqUrl(req).search);
   const scope = b4.SCOPES.includes(query.scope) ? query.scope : 'global';
-  jsonResponse(res, 200, b4.assembleTelemetryBar(scope, _v6LiveTelemetryMetrics()));
+  jsonResponse(res, 200, b4.assembleTelemetryBar(scope, await _v6LiveTelemetryMetrics()));
 });
 
 // ── #3115: Portable Fleet Template Spec (.fleet.json) ──
