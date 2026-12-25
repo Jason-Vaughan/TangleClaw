@@ -302,8 +302,13 @@ describe('the quick-action popover (#3606)', () => {
     const p = popover({ check: async () => ({ ok: true }), relaunchAfterWrap: (n, r) => { run = r; return new Promise(() => {}); } });
     p.click('WrapRelaunch');
     p.asked[0].request.onStarted('r1');
+    const find = p.doc.getElementById;
+    // As in a browser: what is no longer drawn is not found.
+    p.doc.getElementById = (id) => (id.startsWith('v6MemberAction') && !p.root.innerHTML.includes(`id="${id}"`) ? null : find(id));
+    p.doc.activeElement = p.doc.getElementById('v6MemberActionStopRelaunch-m0-0-0');
     p.click('StopRelaunch');
     assert.equal(run.stopped(), true);
+    assert.equal(p.doc.activeElement && p.doc.activeElement.id, 'v6MemberActionWrap-m0-0-0', 'the button is gone, the focus stays in the popover');
     assert.match(p.root.innerHTML, /id="v6MemberActionsWait-m0-0-0"[\s\S]*?Stopping/);
     assert.doesNotMatch(p.root.innerHTML, /id="v6MemberActionStopRelaunch-/);
   });
@@ -606,6 +611,7 @@ describe('member session lifecycle actions (#3606)', () => {
     const running = { runId: 'r1', running: true };
     const long = await run(...Array(400).fill(running), null, { runId: 'r1', running: false, result: done });
     assert.deepEqual([long.out.ok, long.polls, long.post.length], [true, 402, 1], 'however long it takes, and through a failed poll');
+    assert.equal((await run(...Array(25).fill([null, null, null, running]).flat(), { runId: 'r1', running: false, result: done })).out.ok, true, 'only ten failed polls in a row end it');
     assert.equal(long.post[0].url, LANE);
     assert.equal(long.post[0].init.headers['X-TC-Operator-Proof'], 'test-proof', 'PRR-A BLOCKING: the relaunch POST must carry an operator-proof header too');
     for (const [status, why] of [
@@ -625,6 +631,16 @@ describe('member session lifecycle actions (#3606)', () => {
       assert.match(r.out.message, why);
       assert.deepEqual(r.post, [], JSON.stringify(status));
     }
+  });
+
+  it('stops asking about the wrap as soon as the operator no longer waits for it', async () => {
+    let polls = 0;
+    const c = await memberActionsController({
+      '/api/sessions/TC-Lane-A/wrap/status': () => { polls += 1; return { runId: polls > 50 ? 'r2' : 'r1', running: true }; }, [STATUS]: { active: true }
+    });
+    const out = await c.actions.relaunchAfterWrap('TC-Lane-A', { runId: 'r1', stopped: () => polls >= 3 });
+    assert.equal(polls, 4, 'three while waiting, and one to look at the lane again');
+    assert.match(out.message, /you asked not to/);
   });
 
   it('a relaunch the operator stopped is not sent, even when the wrap has just ended', async () => {

@@ -380,6 +380,20 @@ describe('the controller\'s kill, and a refused engine switch (#3847)', () => {
     assert.deepEqual(failed.shown.at(-1), [['TC-Lane-PM', true, 't7']]);
   });
 
+  it('right after a relaunch, a list still naming the session before it does not bring that one back (#4182)', async () => {
+    let session = live({ startedAt: '2026-01-01 10:00:07' });
+    const c = await controller({ answer: (url, method) => (url === '/api/projects' ? listed(session) : method === 'POST' ? { ok: true, sessionId: 9, startedAt: '2026-01-01 10:00:09' }
+      : /\/wrap\/status$/.test(url) ? { running: true, startedAt: 5, currentStepId: 'tests' } : /\/status$/.test(url) ? { active: true, sessionId: 9, startedAt: '2026-01-01 10:00:09' } : undefined) });
+    await c.actions().start('TC-Lane-PM');
+    assert.deepEqual(c.shown.at(-1), [['TC-Lane-PM', true, '2026-01-01 10:00:09']], 'a stop dialog opened now is for the session that runs');
+    await c.actions().check('TC-Lane-PM');
+    assert.deepEqual(c.shown.at(-1), [['TC-Lane-PM', true, '2026-01-01 10:00:09']]);
+    assert.deepEqual(c.wraps.at(-1), { step: 'tests', since: 5, stale: false }, 'and its wrap is shown');
+    session = live({ startedAt: '2026-01-01 10:00:09', wrapping: { step: 'commit', since: 5, stale: false } });
+    await c.live.refresh();
+    assert.equal(c.wraps.at(-1).step, 'commit', 'once the list has caught up, it is what counts');
+  });
+
   it('a kill is answered without waiting for the project list, which can take far longer (#4239)', async () => {
     let slow = false;
     const c = await controller({ answer: (url, method) => (url === '/api/projects' ? (slow ? new Promise(() => {}) : listed(live({ startedAt: 't7' }))) : method === 'DELETE' ? { ok: true, sessionId: 7 } : undefined) });

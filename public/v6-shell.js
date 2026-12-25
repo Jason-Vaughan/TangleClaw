@@ -10700,8 +10700,9 @@
      * A project row, corrected by a newer answer about its session (#3847).
      * `GET /api/projects` may answer from a list up to 10 seconds old, so right
      * after a kill it can still call that session live, and right after a
-     * launch it can still show none. What is known gives way as soon as the
-     * list agrees, names another session, or could no longer be the older one.
+     * launch it can still show none, or the session before it (#4182). What is
+     * known gives way as soon as the list agrees, names a later session, or
+     * could no longer be the older one.
      * @param {object} row
      * @returns {object}
      */
@@ -10710,9 +10711,11 @@
       if (!known) return row;
       const session = row.session || null;
       const listedLive = Boolean(session && session.active === true);
-      const another = Boolean(listedLive && known.startedAt && session.startedAt && session.startedAt !== known.startedAt);
+      const dated = Boolean(listedLive && known.startedAt && session.startedAt);
+      const another = dated && session.startedAt > known.startedAt;
+      const outdated = dated && session.startedAt < known.startedAt;
       const expired = clock() - known.at > V6_KNOWN_SESSION_MS;
-      if (!expired && !another && listedLive && known.active && known.wrap) {
+      if (!expired && !another && !outdated && listedLive && known.active && known.wrap) {
         const listedWrap = session.wrapping || null;
         if (known.wrap.running && !listedWrap) {
           return Object.assign({}, row, { session: Object.assign({}, session, { wrapping: { step: known.wrap.step, since: known.wrap.since, stale: false } }) });
@@ -10722,11 +10725,12 @@
           return Object.assign({}, row, { session: Object.assign({}, session, { wrapping: false }) });
         }
       }
-      if (expired || listedLive === known.active || another) {
+      if (expired || another || (listedLive === known.active && !outdated)) {
         knownSessions.delete(String(row.name));
         return row;
       }
-      return Object.assign({}, row, { session: known.active ? { active: true, status: 'active', startedAt: known.startedAt, wrapping: false } : null });
+      const wrapping = known.wrap && known.wrap.running ? { step: known.wrap.step, since: known.wrap.since, stale: false } : false;
+      return Object.assign({}, row, { session: known.active ? { active: true, status: 'active', startedAt: known.startedAt, wrapping } : null });
     }
 
     async function loadProjects() {
