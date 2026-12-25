@@ -170,6 +170,50 @@ describe('tcWireTerminalTouchScroll (#443)', () => {
     assert.equal(target.dispatched.length, 0);
   });
 
+  describe('a terminal wider than its frame pans sideways (#3858)', () => {
+    /** A wired terminal page `scrollWidth` wide in a 375px frame, and a finger on it. */
+    function wide(scrollWidth) {
+      const target = makeTarget();
+      const doc = makeDoc(target);
+      Object.assign(doc.body, { scrollWidth, clientWidth: 375, scrollLeft: 100 });
+      tcWireTerminalTouchScroll(TOUCH_WIN, {}, doc);
+      let prevented = 0;
+      const drag = (points) => points.forEach(([clientX, clientY], i) => target.fire(i ? 'touchmove' : 'touchstart',
+        { touches: [{ clientX, clientY }], preventDefault() { prevented++; } }));
+      return { drag, body: doc.body, wheels: target.dispatched, prevented: () => prevented };
+    }
+
+    it('a sideways drag moves the text with the finger and sends no wheel, however much it strays', () => {
+      const t = wide(1425);
+      t.drag([[300, 200], [280, 203], [200, 240], [150, 280]]);
+      assert.equal(t.body.scrollLeft, 250, '150px of finger, 150px of text');
+      assert.deepEqual(t.wheels, [], 'a wheel event would put tmux into its history');
+      assert.equal(t.prevented(), 3, 'the page behind does not move either');
+    });
+
+    it('an up-and-down drag scrolls and does not pan, and the first pixels are not lost', () => {
+      const t = wide(1425);
+      t.drag([[200, 300], [203, 295], [215, 264]]);
+      assert.equal(t.body.scrollLeft, 100);
+      assert.deepEqual(t.wheels.map((w) => w.deltaY), [36], '36px of finger, two lines');
+    });
+
+    it('the next drag decides anew', () => {
+      const t = wide(1425);
+      t.drag([[300, 200], [200, 200]]);
+      t.drag([[200, 300], [200, 264]]);
+      assert.equal(t.body.scrollLeft, 200);
+      assert.equal(t.wheels.length, 1);
+    });
+
+    it('a terminal that fits its frame never pans', () => {
+      const t = wide(375);
+      t.drag([[300, 200], [200, 182]]);
+      assert.equal(t.body.scrollLeft, 100);
+      assert.equal(t.wheels.length, 1, 'the drag is an ordinary scroll');
+    });
+  });
+
   it('scrolls by dispatching synthetic WheelEvents in whole-line batches (the desktop wheel pipeline)', () => {
     const target = makeTarget();
     const doc = makeDoc(target);

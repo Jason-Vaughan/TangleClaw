@@ -505,13 +505,17 @@ The top banner shows:
 
 Every pill follows one contract: **hover** shows what kind of thing it is (*Project version*, *Session status*, *AI engine*, *Project group*, *Signed in to TangleClaw*), and **click** shows what it currently says — the engine's status message, the session's connection state, a group's member projects, or who is signed in with a Sign out button. On a phone there is no hover; the click popover repeats the label, so nothing is lost.
 
+On a page 640px wide or less the banner is one row: the back link, the project name, the status dot, **Fleet Shell (v6)**, **Aa** and **☰**. Everything else, including what the **⋯** menu holds on a wider page, is behind **☰**, which opens over the terminal. Tap ☰ again, or the dimmed terminal, to close it; it also closes when you pick an action. A red mark on ☰ means there are unread Medusa messages, a pending permission request or a Medusa error inside (#3858).
+
 #### Terminal Viewport
 
 The terminal fills the main area, showing the ttyd-powered terminal where your AI engine is running. Interact with it directly — type commands, paste text, scroll output.
 
+A session's terminal is 200 columns wide, which is more than a phone can show. On a phone the page keeps all 200 columns, so no line is cut off: swipe sideways to read along a line, up and down to scroll. **Aa** switches to smaller text and back. Held upright, that shows more rows and more of each line; held sideways, whole lines fit on most phones. The choice is remembered for each project (#3858).
+
 #### Command Bar
 
-Open it from the banner's **⋯** menu → **Command bar** (the ⋯ button stays highlighted while the bar is open). The command bar lets you inject commands without touching the terminal:
+Open it from the banner's **⋯** menu (**☰** on a phone) → **Command bar** (the ⋯ button stays highlighted while the bar is open). The command bar lets you inject commands without touching the terminal:
 
 - Type a command and tap **Send** (or press Enter)
 - **Quick command pills** appear below the input — tap to inject common commands
@@ -525,7 +529,7 @@ Direct command submissions through `POST /api/sessions/:project/command` reserve
 
 #### Peek
 
-Tap **⋯** → **Peek** in the session banner (on the dashboard, the eye icon on a project card) to open a bottom drawer showing the last few lines of terminal output. This lets you check on progress without scrolling through the terminal. Tap refresh to update. The drawer's **Copy** button puts the whole peek text on your device's clipboard — on a phone, where the terminal itself can't be selected, this is the way to grab output (#438).
+Tap **⋯** (**☰** on a phone) → **Peek** in the session banner (on the dashboard, the eye icon on a project card) to open a bottom drawer showing the last few lines of terminal output. This lets you check on progress without scrolling through the terminal. Tap refresh to update. The drawer's **Copy** button puts the whole peek text on your device's clipboard — on a phone, where the terminal itself can't be selected, this is the way to grab output (#438).
 
 #### Copy
 
@@ -533,7 +537,7 @@ Tap **Copy** in the banner to put the last terminal selection on *your* device's
 
 #### Paste (touch devices)
 
-On iPhone and other touch devices a **Paste** button appears in the session banner (#402) — iOS has no Cmd-V, and its native long-press Paste menu can't reach the terminal's hidden input, so this button is the paste path. Tap it and the clipboard is read directly (iOS shows its permission bubble the first time) and inserted into the terminal as a proper paste — multi-line text gets the same bracketed-paste framing a desktop Cmd-V would. When the clipboard can't be read directly (plain-HTTP setups have no clipboard API, or you decline the permission), a small **Paste into terminal** box opens instead: long-press the box, choose Paste from the iOS menu, and tap **Insert**. The button only appears on touch devices with a tmux-backed session — desktop keeps its normal Cmd-V.
+On iPhone and other touch devices a **Paste** button appears in the session banner, on a phone behind **☰** (#402) — iOS has no Cmd-V, and its native long-press Paste menu can't reach the terminal's hidden input, so this button is the paste path. Tap it and the clipboard is read directly (iOS shows its permission bubble the first time) and inserted into the terminal as a proper paste — multi-line text gets the same bracketed-paste framing a desktop Cmd-V would. When the clipboard can't be read directly (plain-HTTP setups have no clipboard API, or you decline the permission), a small **Paste into terminal** box opens instead: long-press the box, choose Paste from the iOS menu, and tap **Insert**. The button only appears on touch devices with a tmux-backed session — desktop keeps its normal Cmd-V.
 
 #### Upload
 
@@ -968,7 +972,7 @@ On a phone (760px wide or less) the Fleet View shows a phone-first shell: one 48
 
 - **Tap** — buttons, pills, cards. In the terminal, a tap focuses it and brings up the keyboard; a tap on a web address (`http` or `https`) printed in the terminal opens it in a new tab instead, and the keyboard stays down (#1572).
 - **Swipe down** — pull to refresh on landing page
-- **Drag** — peek drawer handle to resize; one finger in the terminal scrolls it (#443)
+- **Drag** — peek drawer handle to resize; one finger in the terminal scrolls it (#443). On a phone a sideways drag in a session's Classic terminal moves along the line instead (#3858).
 - **Long press** — in the terminal, starts a selection; drag to extend it and lift to get a Copy pill (#445).
 - **Keyboard** — while the soft keyboard is up, the page shrinks to what is left visible so the terminal's prompt line stays above it, in the session view and in both Master terminals; dismissing the keyboard restores the layout (#1570).
 
