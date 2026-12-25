@@ -1455,6 +1455,10 @@ record and either clears the hold or finds a different model. A session the engi
 on a different model is never let through this way: relaunch it on the model you want. Messages from
 other sessions keep waiting for the hold to clear.
 
+TangleClaw looks for the model in at most the newest 4 MB of the engine's own session record. If the
+engine wrote more than that since it last named its model, the model counts as not seen until the
+engine names it again, which it does as it takes its next turn.
+
 ### A Session Says Its Launch Is "NOT ISOLATED"
 
 `tc whoami` and `tc capabilities` print a `Launch isolation:` row, and `tc start` prints it above the state step of a launch. It is the session's own reading of the command its pane was started with.
