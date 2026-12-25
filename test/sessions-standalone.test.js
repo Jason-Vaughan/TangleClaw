@@ -464,6 +464,16 @@ describe('stored launch blockers are kept true when nothing reads them (#2451)',
       assert.deepEqual(store.activity.query({ sessionId: session.id, eventType: sessions.FIRST_TURN_DROPPED_ON_RESTART_EVENT }), []);
     });
 
+    it('a kickoff that gave up on a busy pane typed nothing, so its first turn is still reported as dropped (#4144)', () => {
+      const { session } = live({ carrier: 'rules', pasteOwed: false, kickoffOwed: true });
+      store.activity.log({
+        projectId: store.sessions.get(session.id).projectId, sessionId: session.id,
+        eventType: 'launch.kickoff', detail: { observed: 'pane-busy', reason: 'pane-writing', digestChanges: 118, watchedMs: 571000 }
+      });
+      assert.deepEqual(sessions.reconcileDeferredFirstTurnsOnRestart(), { flagged: 1 });
+      assert.equal(store.activity.query({ sessionId: session.id, eventType: sessions.FIRST_TURN_DROPPED_ON_RESTART_EVENT }).length, 1);
+    });
+
     it('a kickoff genuinely sent, but the PASTE is still owed and unresolved: still flagged, for the paste -- the kickoff receipt is not touched', () => {
       const { project, session } = live({ carrier: 'rules', pasteOwed: true, kickoffOwed: true });
       store.activity.log({
