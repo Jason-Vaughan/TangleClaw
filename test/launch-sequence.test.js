@@ -26,6 +26,8 @@ const launchPage = require('../lib/launch-page');
 const tmux = require('../lib/tmux');
 const enginesModule = require('../lib/engines');
 
+require('./_tmux-guard').installTmuxGuard();
+
 describe('launch sequence (Train 21, Chunk 01)', () => {
   let tmpDir;
   let projectsDir;

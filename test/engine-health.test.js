@@ -12,6 +12,8 @@ const engineHealth = require('../lib/engine-health');
 const { uniqueSessionName } = require('./_tmux-session-names');
 const { createTmuxSandbox } = require('./helpers/tmux-sandbox');
 
+require('./_tmux-guard').installTmuxGuard();
+
 // #3130's own fix (test/tmux.test.js) never reached this file: `lib/tmux.js`'s
 // default-socket calls strip `TMUX` from their own child env so they target
 // the TRUE default server rather than whatever socket this process's own
@@ -689,20 +691,18 @@ describe('engine-health-routes — HTTP surface (#109)', () => {
         'POST', '/api/sessions/eh-already-crashed-restart/engine-failover',
         { action: 'restart', userConfirmed: true }, writeHeaders()
       );
-      // Same deterministic relaunch-failure limitation as the plain
-      // "restart" test above (no real engine CLI in this unit suite) — the
-      // fix under test is that this reaches the relaunch attempt at all,
-      // never a 404 on the already-crashed row.
+      // The tmux guard stops the relaunch, as in the plain "restart" test
+      // below — the fix under test is that this reaches the relaunch attempt
+      // at all, never a 404 on the already-crashed row.
       assert.notEqual(status, 404);
     });
 
     it('"restart" kills the session, then reports the relaunch failure rather than silently losing the kill', async () => {
       // A real relaunch spawns a real engine CLI in a real tmux pane — not
-      // something this unit suite does (no test file in this repo launches a
-      // real engine through the HTTP route either). `bindProject`'s minimal
-      // fixture project has no real checkout a launch can actually start
-      // against, so `launchSession` fails closed deterministically. What
-      // this proves is the thing this route actually adds: the kill already
+      // something this unit suite does. The tmux guard at the top of this
+      // file stops it where an engine is installed, and `launchSession` stops
+      // sooner where none is, so the relaunch always fails here. What this
+      // proves is the thing this route actually adds: the kill already
       // happened and is reported, not silently swallowed by the relaunch's
       // own failure.
       const project = makeProject('eh-restart');
@@ -712,10 +712,8 @@ describe('engine-health-routes — HTTP surface (#109)', () => {
         { action: 'restart', userConfirmed: true }, writeHeaders()
       );
       assert.equal(store.sessions.get(bound.sessionId).status, 'killed', 'the kill half must have happened regardless of the relaunch outcome');
-      if (status !== 200) {
-        assert.equal(status, 500);
-        assert.equal(data.killedFirst, true);
-      }
+      assert.equal(status, 500);
+      assert.equal(data.killedFirst, true);
     });
   });
 });

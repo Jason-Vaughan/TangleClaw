@@ -18,7 +18,10 @@ const master = require('../lib/master');
 const sessions = require('../lib/sessions');
 const logger = require('../lib/logger');
 const { createServer } = require('../server');
+const { standInCodexLogin } = require('./_codex-launchable');
 const { operatorHeaders, bindProject, sendAs, signInOperator, attemptUnidentified, DEFAULT_OPERATOR } = require('./_shared-docs-callers');
+
+require('./_tmux-guard').installTmuxGuard();
 
 const overrides = store.launchIsolationOverrides;
 const AT = '2026-10-12T05:00:00.000Z';
@@ -529,8 +532,14 @@ describe('launch-isolation overrides (#2229)', () => {
     const realLaunch = sessions.launchSession;
     const session = { id: 99, engineId: 'codex', sessionMode: 'tmux', tmuxSession: 'x', startedAt: 'now' };
     const launched = { session, primePrompt: null, ttydUrl: '/terminal/', error: null, strandedUnchecked: null };
+    let restoreLogin;
 
-    after(() => { sessions.launchSession = realLaunch; });
+    before(() => { restoreLogin = standInCodexLogin(sessions); });
+
+    after(() => {
+      restoreLogin();
+      sessions.launchSession = realLaunch;
+    });
 
     it('is null on an ordinary launch, and is what the launch reports when it reports one', async () => {
       const urlPath = `/api/sessions/${encodeURIComponent(alpha.name)}`;

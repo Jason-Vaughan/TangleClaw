@@ -290,6 +290,47 @@ describe('lib/master-authority.js', () => {
     });
   });
 
+  describe('replaceApiToken (#3978)', () => {
+    it('gives the config a new token, counts and dates the replacement, and answers without the token', () => {
+      const first = Object.freeze({ accessLevel: 'write', apiTokenEnabled: true, apiToken: 'tc_master_first' });
+      // Frozen: on an install that stored nothing this is the shared defaults object.
+      const config = { master: first };
+
+      const answer = masterAuthority.replaceApiToken(config);
+
+      const { apiToken, ...rest } = config.master;
+      assert.ok(apiToken.startsWith('tc_master_') && apiToken !== first.apiToken);
+      assert.deepEqual(rest, {
+        accessLevel: 'write', apiTokenEnabled: true, apiTokenReplacements: 1, apiTokenReplacedAt: answer.replacedAt
+      });
+      assert.deepEqual(Object.keys(answer), ['replacedAt']);
+      assert.ok(Math.abs(Date.now() - Date.parse(answer.replacedAt)) < 60_000);
+
+      masterAuthority.replaceApiToken(config);
+      assert.notEqual(config.master.apiToken, apiToken);
+      assert.equal(config.master.apiTokenReplacements, 2);
+    });
+
+    it('replaces a token that is switched off, and one that is switched on and missing', () => {
+      for (const master of [{ apiToken: 'tc_master_old', apiTokenEnabled: false }, { apiTokenEnabled: true }]) {
+        const config = { master };
+        assert.ok(masterAuthority.isApiTokenReplaceable(config));
+        assert.ok(masterAuthority.replaceApiToken(config));
+        assert.ok(config.master.apiToken.startsWith('tc_master_'));
+        assert.equal(config.master.apiTokenEnabled, master.apiTokenEnabled, 'and switches nothing on or off');
+      }
+    });
+
+    it('answers null and changes nothing where there is none', () => {
+      for (const config of [null, {}, { master: null }, { master: {} }, { master: { apiToken: '', apiTokenEnabled: false } }]) {
+        const before = JSON.stringify(config);
+        assert.equal(masterAuthority.isApiTokenReplaceable(config), false);
+        assert.equal(masterAuthority.replaceApiToken(config), null);
+        assert.equal(JSON.stringify(config), before);
+      }
+    });
+  });
+
   describe('validateApiToken', () => {
     const TOKEN = 'tc_master_abc123';
 

@@ -21,8 +21,8 @@ TangleClaw uses a layered configuration system: global config for system-wide se
 Everything in the table above that begins `~/.tangleclaw/` hangs off one base
 directory, derived in one place (`lib/tangleclaw-home.js`). Set `TANGLECLAW_HOME`
 to move all of it at once — the database, `config.json`, engine and orchestration
-profiles, logs, the PID file, master state, the git template, and the ttyd attach
-script:
+profiles, logs, the PID file, master state, the git template, the ttyd attach
+script, memory backups, and the workspaces a wrap falls back to:
 
 ```bash
 TANGLECLAW_HOME=/tmp/tc-rehearsal node server.js
@@ -33,8 +33,15 @@ value above the database is at `/tmp/tc-rehearsal/tangleclaw.db`, with no
 `.tangleclaw` segment appended. A blank value is ignored rather than treated as
 the current directory. Unset, the base directory is `~/.tangleclaw`.
 
-**What it does not move.** The variable is read by the Node process and by
-nothing else, so two families stay put:
+**Sessions follow the server that started them (#4010).** Every project session,
+the Project Master and the advisor are given the variable, so `tc` in the session
+uses the same base directory as the server. It is empty when the server has no
+override. An engine profile's `launch.env` can still replace it. TangleClaw's own
+test suite, run in a session that has the variable set, uses that base directory
+too, instead of a temporary one.
+
+**What it does not move.** The variable is read by TangleClaw's own Node
+processes and by nothing else, so two families stay put, and one cache does too:
 
 *The ingress, which is machine-global by construction* — the launchd jobs under
 `~/Library/LaunchAgents` (launchd reads a fixed per-user location, and the job
@@ -48,6 +55,11 @@ their stderr logs and Caddy's data directory. These are **state**, not ingress,
 and that is why they are called out separately: applying the variable to an
 installed service would put `tangleclaw.log` under the new base and
 `server.err.log` under the old one.
+
+*The ttyd build cache* — `~/.tangleclaw/cache/ttyd-build` is shared by every
+install on purpose. It holds only downloads that are checked against their pinned
+digest on every use, so a scratch install need not fetch them again. Use
+`scripts/build-ttyd.js --cache DIR` for another folder.
 
 **So use it for a scratch process, not for a second install.** Running
 `node server.js` or the test suite under an override is what it is for. Running
@@ -239,6 +251,9 @@ install and cutover says so. To return to the fix, unset the variable and follow
 ## Global Configuration (`config.json`)
 
 Auto-created on first run with defaults. Editable directly or via `PATCH /api/config`.
+A `PATCH` changes only the settings it names, and what follows from them, on the config as it is
+stored at that moment. When the stored settings it was decided on change while it is being checked,
+it saves nothing and answers 409 `CONFIG_CHANGED`: read the config again and repeat the request.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
@@ -280,6 +295,7 @@ Master's control bar.
 | `master.launchModeEngine` | string\|null | `null` | The engine id `master.launchMode` was chosen for. Written by TangleClaw with the mode, and `null` beside `"default"`. **Not settable**: `PATCH /api/config` answers `400` for it. A non-default mode stored before this field existed has none recorded and is read as chosen for the engine configured at that moment; the next save of Master settings or of `defaultEngine` records it. `GET /api/master/status` reports it as `settings.launchModeEngine`, beside `configuredEngine` (the engine set for the Master: `master.engine`, else `defaultEngine`, `null` when neither is set), `resolvedEngine` (the engine that will start, which is another one when the engine set is not installed) and `resolvedLaunchMode`. |
 | `master.scope` | `"all"`\|object | `"all"` | A focus setting rendered into the Master's identity (`{type:'group', groupId}` narrows it). **Not a security boundary.** |
 | `master.autoStart` | boolean | `false` | Launch the Master at TangleClaw boot instead of on first open. |
+| `master.apiTokenEnabled` | boolean | absent (off) | Whether the Master's API token is in force ([below](#the-project-masters-api-token)). Giving the Master `write` access turns it on, unless the same request sends `false`. |
 
 **Enforcement is engine-dependent, and the difference is real.** On the Claude engine the level is
 STRUCTURAL: a generated `PreToolUse` hook reads it from `<master home>/.access-level` on every tool
@@ -328,6 +344,26 @@ the level-derived Hard rule, whose previous text is recoverable through the rule
 tier the guard denies writes to its own control surface, and that includes this file — otherwise one
 `suggest` confirmation here would buy permanent write at the next ensure.
 
+#### The Project Master's API token
+
+With `write` access the Master can start, stop and wrap other projects' sessions, and it proves that
+such a request is its own with an API token. TangleClaw creates the token when the Master is given
+`write` access, stores it in this file, and gives it to the Master's session when that session
+starts. It is never shown: `GET /api/config` says only whether there is one
+(`master.apiTokenConfigured`), and `PATCH /api/config` does not accept `master.apiToken`.
+
+**Replace it when it may have been seen by someone else:** press **Replace token** on the Master's
+control bar, beside the access toggle, or call `POST /api/master/api-token/rotate`. Only the operator
+can, with the same proof the access toggle asks for. The old token stops working at once, whatever
+the access level, and the answer does not contain the new one. Nothing else about the Master changes.
+Where there is no token to replace, the button is not shown and the route answers
+409 `MASTER_API_TOKEN_NOT_SET`.
+
+**A Master that is running does not get the new token until its session is restarted.** Until then
+TangleClaw refuses its requests to start, stop or wrap sessions. The control bar says so until the
+restart. `GET /api/master/status` reports it as `settings.apiTokenStale`: `true`, `false`, or `null`
+when tmux did not answer, with the time of the replacement in `settings.apiTokenReplacedAt`.
+
 ### Ingress and login gate
 
 These were absent from this reference until 2026-08-04 — the whole v5 authentication surface was
@@ -367,6 +403,12 @@ mode, and the result surfaces as the dashboard's Caddy Drift banner
 actions are being added in parallel (#1415). The check is boot-time only: a
 port registered or fronted after boot is not re-checked until the next
 restart.
+
+> **If you put another proxy in front, or change Caddy's `keepalive`.** TangleClaw keeps an idle
+> connection open for 5 minutes, and Caddy reuses one for 2. Keep the proxy's time the shorter of the
+> two. A proxy that reuses connections for longer can send a request into one that TangleClaw is just
+> closing, and that request is lost. Caddy repeats a lost GET by itself, but answers a lost POST with
+> `502` (#4041).
 
 > **Reaching the dashboard from another device.** A gated caddy-mode install serves the machine's
 > own mDNS name (`<hostname>.local`) alongside `localhost`, so a phone or laptop on the same network
@@ -427,7 +469,7 @@ Stored in `<project>/.tangleclaw/project.json`. Created when a project is added 
 | `quickCommands` | array | `[]` | Quick command buttons for this project. They are saved, but no page shows them yet: session pages show the global ones |
 | `tags` | array | `[]` | Project tags for filtering |
 | `silentPrime` | boolean | `true` | Deliver the session prime silently rather than as typed input |
-| `acceptFolderTrust` | boolean | `false` | Per-project opt-in (#2168) to answer an engine's folder-trust dialog during launch. The setting is off by default. When `true`, TangleClaw sends the engine profile's declared `acceptKeys` only after positively observing its `trust_required` dialog in this project's live session; it rechecks the same dialog and session before each key. An unreadable project config, missing declared answer, changed pane or different dialog sends no answer. A fully sent answer is recorded as `launch.folder_trust_accepted` in project activity with the project, directory, session and dialog; a partial sequence is not recorded as an acceptance. Since #3702, an opted-in launch also writes the engine's own trust record before the engine starts, so the dialog is not drawn at all: Claude Code's `~/.claude.json` (`$CLAUDE_CONFIG_DIR/.claude.json` when set) gets `projects["<folder>"].hasTrustDialogAccepted = true`, Codex's `~/.codex/config.toml` (`$CODEX_HOME/config.toml` when set) gets a `[projects."<folder>"]` table with `trust_level = "trusted"`, and Grok's `~/.grok/trusted_folders.toml` gets its folder table. The file is replaced atomically with its permissions kept, and it is never created, never changed where it already has an entry for the folder (an entry marking it untrusted stays untrusted), and never written when it cannot be read or parsed. Each write is recorded as `launch.folder_trust_preseeded`. With the setting off, no trust file is touched. Set it with **Accept the folder-trust dialog at launch** in Project Settings or `PATCH /api/projects/:name` |
+| `acceptFolderTrust` | boolean | `false` | Per-project switch (#2168) to answer an engine's folder-trust dialog during launch. Stored `false` when nothing sets it: a project created in TangleClaw (#3342) is created with it `true` unless the create request says otherwise, a fleet seat is provisioned with it `true` (#3331), and an attached repository keeps `false`. When `true`, TangleClaw sends the engine profile's declared `acceptKeys` only after positively observing its `trust_required` dialog in this project's live session; it rechecks the same dialog and session before each key. An unreadable project config, missing declared answer, changed pane or different dialog sends no answer. A fully sent answer is recorded as `launch.folder_trust_accepted` in project activity with the project, directory, session and dialog; a partial sequence is not recorded as an acceptance. Since #3702, an opted-in launch also writes the engine's own trust record before the engine starts, so the dialog is not drawn at all, and since #3741 a settings save that turns the setting on writes that record at once for the project's engine: Claude Code's `~/.claude.json` (`$CLAUDE_CONFIG_DIR/.claude.json` when set) gets `projects["<folder>"].hasTrustDialogAccepted = true`, Codex's `~/.codex/config.toml` (`$CODEX_HOME/config.toml` when set) gets a `[projects."<folder>"]` table with `trust_level = "trusted"`, Grok's `~/.grok/trusted_folders.toml` gets a `[folders."<folder>"]` table with `trusted = true`, and Antigravity's `~/.gemini/trustedFolders.json` gets `"<folder>": "TRUST_FOLDER"`. An existing file is replaced atomically with its permissions kept. Claude Code's and Codex's files are never created when they are missing; Grok's and Antigravity's hold only folder decisions and are created, with their directory, when missing. No writer changes an entry the file already has for the folder (an entry marking it untrusted stays untrusted), none writes a file it cannot read or parse, and an engine with no writer meets its dialog as before. Each launch write is recorded as `launch.folder_trust_preseeded` and each save-time write as `project.folder_trust_preseeded`. With the setting off, no trust file is touched. Set it with **Accept the folder-trust dialog at launch** in Project Settings or `PATCH /api/projects/:name` |
 | `launchSequence` | object | `{"pasteRules": "pull", "unreadyWindowMinutes": 10, "recoveryMode": "operator"}` | The launch sequence's per-project settings (#1584, #1583). `pasteRules` decides where a PASTE-ONLY engine's project rules come from: `pull` (the default) leaves them to the sequence's governance step, which serves them in full and records that the session read them, and the prime carries a pointer instead; `paste` keeps the rule text in the prime. On an engine that delivers a hidden prime the rules ride their own hook and this setting changes nothing, and the paste stands wherever no sequence exists — an unrecognised value also reads as `paste`, so a typo can never be why a session runs without its rules. `unreadyWindowMinutes` (1–1440) is how long a session has to attest READY before TangleClaw records it as unready and nudges it once; it gates nothing. `recoveryMode` decides what a launch does when its handoff preflight says the project's state needs recovering (#1587): `operator` withholds the task step and refuses READY until a person clears it from the project's Launch readiness panel, and `advisory` serves the task step behind a warning and lets the session clear its own recovery by attesting with a written reconciliation. **The default depends on the install** (ADR 0017 R3): a project with no operator decision on record runs `advisory` while TangleClaw's login is in force, and `operator` in every other case (an install with no login, a login stood down behind Caddy's, an account not yet created, a locked or unreadable gate). The value shown here is only what a save writes into the file; it records nobody's choice. The mode is frozen with each launch, so editing it does not change the rules a pane already in flight is playing by, and an unrecognised value reads as `operator` — a typo can never be why a bad handoff went unnoticed. **The operator chooses `recoveryMode`** (ADR 0017 R3a): a project's own session that names it in `PATCH /api/projects/:name` is refused `403 OPERATOR_ONLY`. **The operator's decision is recorded in the server store, and the store outranks this file** (#1937). An operator `PATCH` choosing `operator` pins the project; one choosing `advisory` lifts the pin and is recorded as a decision too. With a pin on record no edit to this file changes the mode: deleting the key, writing `advisory` or writing an unrecognised value all leave the project in operator mode. With an advisory choice on record a file that still says `operator` does not bring operator mode back. With no decision on record a hand-written `operator` is not a pin: it reads the same as the seeded value, and takes the default. A file that says `advisory` with no decision on record gets it only while the login is in force; anywhere else the project stays in operator mode and each launch logs a warning, because the file sits where the project's own session can write it. A project's first launch under the advisory default prints a one-time notice above its task step; a hand-edited file whose `launchSequence` block has no `recoveryMode` key takes the default without one. Wherever the file disagrees with a decision on record, the disagreement is reported and not obeyed: in the server log at launch, as `projectRecoveryDiscrepancy` on `GET /api/launch-sequences`, and as a line in `tc start status`. A pin is this install's record and does not travel with a clone of the project. On an install with no admin account the sign-in gate stands down, and choosing the mode then needs the login turned on first: the `PATCH` refuses an operator who is not signed in (see "Routes that need a signed-in operator"). An older TangleClaw reads only this file, which is why the `PATCH` also writes the chosen value here. `GET /api/launch-sequences` reports the project's current mode as `projectRecoveryMode` beside the mode each launch froze. **The dashboard is where the operator chooses it**: Settings → Project Rules → **Launch readiness** shows the mode, why the project is in it and the decision on record, and saves a choice through this same `PATCH` (see the user guide); it offers the choice only to a signed-in operator, and with no login in force it says why instead (#2378). A key this object does not define is refused rather than stored |
 | `releaseMode` | `"off"`\|`"agent"`\|`"operator"`\|null | `null` | Whether a wrap may cut a release (#1492, #1701). `off`: never; the project versions itself. `agent`: only when release readiness is `ready` (see below). `operator`: never by itself; a wrap with a release to cut stops at `version-bump` and asks you to choose Cut or Hold. `agent` asks the same way when readiness is `unknown`, and when the AI's release recommendation disagrees with it (readiness `ready` but the AI recommends hold, or `not-ready` but it recommends cut). The `release-recommendation` wrap step asks the session for that recommendation just before `version-bump`, based first on what you said in the conversation about the wrap. It sends no prompt when the mode is `off`, when you already chose Cut or Hold, or when there is nothing to release (`[Unreleased]` empty and no fragment pending under `changelog.d/`). Disable it with `wrapStepOverrides` (`{"release-recommendation": {"enabled": false}}`) to have `agent` decide on readiness alone. In `agent` and `operator`, the wrap modal's Release: Cut or Hold decides the readiness question, subject to group release authority: a non-owner cannot cut even with an explicit Cut choice. `off` hides that control, and the step reads no choice. Set it in the settings modal's **Release mode** select. `null` derives the mode: `off` when `versionBumpEnabled` is `false` or another member of its project group holds release authority, `operator` otherwise (#1697, #1702). A save that tries to make a second group member release-capable is refused with `409 CONFLICT`; transfer ownership in group settings first. An unrecognized value is treated as `operator`, with a warning in the step's output. The pre-#1701 spellings `auto`/`ask` are still accepted on read and write and resolve to `agent`/`operator` respectively — permanently aliased, never migrated by rewriting files |
 | `versionBumpEnabled` | boolean | `true` | Legacy switch `releaseMode` replaces, still read when `releaseMode` is unset: `false` means `off`. A settings save carrying either key writes both, with `versionBumpEnabled` `true` only for `agent`, so an older TangleClaw reading only this key holds rather than cuts |
@@ -793,7 +835,7 @@ Anything else is refused: `403 LAUNCH_BINDING_REQUIRED` when the request carries
 | `/api/config` | PATCH | Update config fields. The `200` answer is `{ok, config, requiresRestart, warnings}`. `warnings` is a list of sentences about settings the save changed that the request did not name, and is empty when there are none; today its sources are a Project Master launch mode reset by a change of engine, and one sent back that belongs to another engine (#2197, see `master.launchMode`) |
 | `/api/models/status` | GET | Upstream API status for all engines |
 | `/api/update-status` | GET | Last update-check result, from cache — no network, no side effect. `checkedAt: null` means never measured (the window after every boot) and `checkOk: false` means the last attempt failed; neither is "you are up to date" |
-| `/api/update/check` | POST | Measure now. `{"manual": true}` takes the 10s staleness floor, anything else the 5m one. Throttled and single-flight, so reloads and open tabs cannot multiply `git ls-remote` calls against `origin` |
+| `/api/update/check` | POST | Measure now. `{"manual": true}` takes the 10s staleness floor, anything else the 5m one. Throttled and single-flight, so reloads and open tabs cannot multiply `git ls-remote` calls against `origin`. A query that fails, or has no answer after 8 seconds, is still answered with `200`, and `checkOk: false` says so |
 
 ### Engines
 
@@ -806,7 +848,7 @@ Anything else is refused: `403 LAUNCH_BINDING_REQUIRED` when the request carries
 
 | Endpoint | Method | Description |
 |----------|--------|-------------|
-| `/api/projects` | GET | List projects (filterable). Shaped for the caller (#1739): the operator and the bound Project Master see every row whole, a bound project sees its own whole, and every other row is the public projection `{id, name, registered, archived, tags, engine: {id, name}, session: {active, status, startedAt}, restricted: true}`; `scan` then omits `dir` and `hint`. Each whole row carries `stranded` — `{total, unacknowledged, grandfathered, blocking, github}` — or `stranded: null` with `strandedError` when the records could not be read (#1541). `github` is the latest GitHub check's counts: `{state, lastOkAt, lastAttemptAt, reason, redCi, noPr, unchecked}` (#1542, #1543). Each project also carries `sessionHealth` (#1544): `null` when a session is active or the latest one did not end `killed` or `crashed`; otherwise `{scope: 'session', sessionId, status, endedAt, state, checkedAt, reason, newPaths, newPathCount, unpushed, snapshotComplete}`, where `state` is `left-work` (paths changed that were not changed at launch, or commits since launch on no remote-tracking ref), `clean`, `unknown` (with `reason`), or `checking` (read in the background; the next poll has it). `newPaths` holds at most five; `snapshotComplete: false` means the launch list was not captured or was truncated, so every changed path counts. A store that cannot be read gives `state: 'unknown'` with `status: null` |
+| `/api/projects` | GET | List projects (filterable). Shaped for the caller (#1739): the operator and the bound Project Master see every row whole, a bound project sees its own whole, and every other row is the public projection `{id, name, registered, archived, tags, engine: {id, name}, session: {active, status, startedAt}, restricted: true}`; `scan` then omits `dir` and `hint`. Each whole row carries `stranded` — `{total, unacknowledged, grandfathered, blocking, github}` — or `stranded: null` with `strandedError` when the records could not be read (#1541). `github` is the latest GitHub check's counts: `{state, lastOkAt, lastAttemptAt, reason, redCi, noPr, unchecked}` (#1542, #1543). Each project also carries `sessionHealth` (#1544): `null` when a session is active or the latest one did not end `killed` or `crashed`; otherwise `{scope: 'session', sessionId, status, endedAt, state, checkedAt, reason, newPaths, newPathCount, unpushed, snapshotComplete}`, where `state` is `left-work` (paths changed that were not changed at launch, or commits since launch on no remote-tracking ref), `clean`, `unknown` (with `reason`), or `checking` (read in the background; the next poll has it). `newPaths` holds at most five; `snapshotComplete: false` means the launch list was not captured or was truncated, so every changed path counts. A store that cannot be read gives `state: 'unknown'` with `status: null` Each engine's client payload (capabilities, launch modes, commands, install, config format) travels once per response in a top-level `engines` map keyed by engine id, and a whole row's `engine` keeps `id`, `name`, `available` and `pluginGoverned`; `tcHydrateProjectEngines` (public/api-helper.js) folds the map back into each row in the browser (#4075). |
 | `/api/projects/:name` | GET | Single project detail, shaped for the caller like the list (#1739) |
 | `/api/projects` | POST | Create project. Operator-only (#1752) |
 | `/api/projects/attach` | POST | Attach existing directory as project. Operator-only (#1752) |
@@ -890,6 +932,7 @@ Each `POST` here needs an identified caller (see "Who may write" above). A servi
 | `/api/groups/:id/members` | GET | List group members |
 | `/api/groups/:id/members` | POST | Add member to group |
 | `/api/groups/:id/members/:projectId` | DELETE | Remove member from group |
+| `/api/v6/fleets/:groupId/settings` | GET | A fleet's decider chain, failover policy and fleet rules, as **⚙ Fleet Settings** shows them. The operator only. With a login in force: a signed-in session and its CSRF token. On an install with no login (#4134): the dashboard's page token, on a request that came from this server's own dashboard under a host name it serves. A browser sends no `Origin` on its own page's `GET`, so without one `Sec-Fetch-Site` must say `same-origin`, or, where the browser does not send that either (plain HTTP by address), the `Referer` must name this host. Anything else is `403 CROSS_SITE_FORBIDDEN`, and a local process is `403 OPERATOR_REQUIRED`. The `PATCH` on the same address always needs an `Origin` |
 | `/api/shared-docs` | GET | List shared documents |
 | `/api/shared-docs` | POST | Register a shared document |
 | `/api/shared-docs/:id` | GET | Get shared document details |

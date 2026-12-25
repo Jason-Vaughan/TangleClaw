@@ -17,11 +17,14 @@
 
 const { describe, it, before, after, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
-const { setLevel } = require('../lib/logger');
+const { setLevel, setConsoleStream } = require('../lib/logger');
 
 setLevel('error');
 
 const launchKickoff = require('../lib/launch-kickoff');
+const { WAKE } = require('./_startup-dialog-fixtures');
+
+require('./_tmux-guard').installTmuxGuard();
 
 const REAL_SEAMS = { ...launchKickoff._internal };
 
@@ -58,10 +61,14 @@ describe('launch kickoff (#1635)', () => {
     // window. Stubbing `sleep` alone would leave `now` real and busy-spin.
     clock = 0;
     launchKickoff._internal.now = () => clock;
-    launchKickoff._internal.sleep = () => {
-      clock += launchKickoff.IDLE_POLL_MS;
+    launchKickoff._internal.sleep = (ms) => {
+      clock += ms;
       return Promise.resolve();
     };
+    launchKickoff._internal.sessionEnded = () => false;
+    launchKickoff._internal.getProject = () => ({ path: '/nowhere' });
+    launchKickoff._internal.parseSqliteUtcMs = (value) => value;
+    launchKickoff._internal.unreadyWindowMs = () => 600_000;
     launchKickoff._internal.inject = (projectName, command, options) => {
       injected.push({ projectName, command, options });
       return { ok: true, error: null };
@@ -85,7 +92,9 @@ describe('launch kickoff (#1635)', () => {
       assert.equal(injected.length, 1);
       assert.match(injected[0].command, /tc start next/);
       assert.equal(injected[0].projectName, 'TangleClaw-Builder1');
-      assert.deepEqual(injected[0].options, { sessionId: 42, launchSend: true }, "addressed to its own session, and as one of the launch's own sends");
+      const { recheck, ...options } = injected[0].options;
+      assert.equal(recheck(), null, 'and still owed when the text goes in');
+      assert.deepEqual(options, { sessionId: 42, launchSend: true }, "addressed to its own session, and as one of the launch's own sends");
     });
 
     it('records that the line was sent, and claims nothing more', async () => {
@@ -321,6 +330,135 @@ describe('launch kickoff (#1635)', () => {
     });
   });
 
+  // Measured on one host: the screen settles 111 to 125 s after the launch, whatever the mode and
+  // the model. What differs is how long the boot watch before the kickoff lasts.
+  describe('a screen that settles late (#4144)', () => {
+    const SETTLES_AT = 115_000;
+    let looks;
+
+    /**
+     * A pane whose given rows change with every look until `settlesAt`, judged by the real idle gate.
+     * @param {object} [pane]
+     * @param {number} [pane.settlesAt] - When it stops changing, on the test's clock, which starts at the launch
+     * @param {(n: number) => string[]} [pane.rows] - The rows above the prompt at look n
+     * @returns {void}
+     */
+    function writes({ settlesAt = SETTLES_AT, rows = (n) => [`* ${n}s`] } = {}) {
+      launchKickoff._internal.wakeProfiles = () => ({ claude: WAKE });
+      launchKickoff._internal.assessIdle = REAL_SEAMS.assessIdle;
+      launchKickoff._internal.capturePane = () => {
+        looks.push(clock);
+        const above = rows(clock < settlesAt ? looks.length : 0);
+        return { lines: [...above, '─'.repeat(40), '❯ ', '─'.repeat(40), '  project (main)'], alternateScreen: false };
+      };
+    }
+
+    beforeEach(() => {
+      looks = [];
+      launchKickoff._internal.getSequence = () => ({ id: 1, cursor: 0, createdAt: 0 });
+    });
+
+    for (const [boot, startsAt] of [['clears after 1.1 s', 1_100], ['runs out after 45.7 s', 45_700], ['is answered after 223 s', 223_000]]) {
+      it(`is asked once, soon after it settles, when the boot watch ${boot}`, async () => {
+        writes();
+        clock = startsAt;
+        assert.equal(await launchKickoff.kickoff({ ...LIVE_LAUNCH }), 'sent');
+        assert.equal(injected.length, 1);
+        const due = Math.max(SETTLES_AT, startsAt);
+        assert.ok(clock >= due && clock <= due + launchKickoff.REARM_EVERY_MS + 3_000, `typed at ${clock} ms`);
+        assert.deepEqual(activity.map((a) => a.detail), [{ observed: 'sent' }]);
+      });
+    }
+
+    it('gives up when the unready monitor may take over, says what it saw, and asks tmux seldom meanwhile', async () => {
+      writes({ settlesAt: Infinity });
+      clock = 1_100;
+      assert.equal(await launchKickoff.kickoff({ ...LIVE_LAUNCH }), 'pane-busy');
+      assert.equal(injected.length, 0);
+      assert.ok(clock > 600_000 - 2 * launchKickoff.REARM_EVERY_MS && clock < 600_000, `gave up at ${clock} ms`);
+      assert.equal(activity.length, 1);
+      const { eventType, projectId, sessionId, detail } = activity[0];
+      assert.deepEqual([eventType, projectId, sessionId], ['launch.kickoff', 7, 42]);
+      assert.deepEqual(detail, { observed: 'pane-busy', reason: 'pane-writing', digestChanges: looks.length - 1, watchedMs: clock - 1_100 });
+      const later = looks.filter((at) => at > 1_100 + launchKickoff.IDLE_TIMEOUT_MS);
+      assert.ok(later.length <= 3 * Math.ceil(600_000 / launchKickoff.REARM_EVERY_MS), `${later.length} looks after the first window`);
+      assert.ok(!launchKickoff._fired.has(LIVE_LAUNCH.sessionId), 'the one shot was not spent');
+    });
+
+    it('waits as long as the project\'s own window says, counted from the launch', async () => {
+      writes({ settlesAt: Infinity });
+      launchKickoff._internal.unreadyWindowMs = (projectPath) => (projectPath === '/nowhere' ? 1_200_000 : 600_000);
+      launchKickoff._internal.getSequence = () => ({ id: 1, cursor: 0, createdAt: 300_000 });
+      clock = 500_000;
+      assert.equal(await launchKickoff.kickoff({ ...LIVE_LAUNCH }), 'pane-busy');
+      assert.ok(clock > 1_440_000 && clock < 1_500_000, `gave up at ${clock} ms`);
+    });
+
+    it('counts the default window from now when the launch\'s own cannot be read', async () => {
+      writes({ settlesAt: Infinity });
+      launchKickoff._internal.unreadyWindowMs = (projectPath) => { if (projectPath) throw new Error('bad config'); return 600_000; };
+      clock = 50_000;
+      assert.equal(await launchKickoff.kickoff({ ...LIVE_LAUNCH }), 'pane-busy');
+      assert.ok(clock > 590_000 && clock < 650_000, `gave up at ${clock} ms`);
+    });
+
+    for (const [what, change, outcome] of [
+      ['has begun to read', () => { launchKickoff._internal.getSequence = () => ({ id: 1, cursor: 1, createdAt: 0 }); }, 'already-begun'],
+      ['has ended', () => { launchKickoff._internal.sessionEnded = () => true; }, 'session-gone'],
+      ['has lost its sequence', () => { launchKickoff._internal.getSequence = () => null; }, 'sequence-gone']
+    ]) {
+      it(`stops waiting for a session that ${what}`, async () => {
+        writes({ settlesAt: Infinity });
+        const { sleep } = launchKickoff._internal;
+        launchKickoff._internal.sleep = (ms) => { if (clock > 150_000) change(); return sleep(ms); };
+        assert.equal(await launchKickoff.kickoff({ ...LIVE_LAUNCH }), outcome);
+        assert.ok(clock < 150_000 + 2 * launchKickoff.REARM_EVERY_MS, `stopped at ${clock} ms`);
+        assert.deepEqual([injected, activity], [[], []]);
+        assert.ok(!launchKickoff._fired.has(LIVE_LAUNCH.sessionId));
+      });
+    }
+
+    it('keeps waiting when the store cannot be read for a moment', async () => {
+      writes();
+      launchKickoff._internal.sessionEnded = () => { throw new Error('database is locked'); };
+      assert.equal(await launchKickoff.kickoff({ ...LIVE_LAUNCH }), 'sent');
+    });
+
+    it('stays the only kickoff of its session while it waits', async () => {
+      writes();
+      const first = launchKickoff.kickoff({ ...LIVE_LAUNCH });
+      assert.equal(await launchKickoff.kickoff({ ...LIVE_LAUNCH }), 'already-fired');
+      assert.equal(await first, 'sent');
+      assert.equal(injected.length, 1);
+    });
+
+    it('names the rows that kept changing and how, never what they say', async () => {
+      let out = '';
+      writes({
+        settlesAt: Infinity,
+        rows: (n) => [`\u001b[31mConnecting to secret-${'x'.repeat(n % 3)}\u001b[0m`, `\u001b[3${n % 7}ma quiet row\u001b[0m`, `✻ ${n}s · 3 tools`]
+      });
+      setConsoleStream({ write: (chunk) => { out += chunk; } });
+      setLevel('info');
+      try {
+        await launchKickoff.kickoff({ ...LIVE_LAUNCH });
+      } finally {
+        setLevel('error');
+        setConsoleStream(null);
+      }
+      const gaveUp = out.split('\n').find((line) => line.includes('was not kicked off'));
+      const changes = looks.length - 1;
+      assert.match(gaveUp, /pane-writing/);
+      assert.ok(gaveUp.includes(`"digestChanges":${changes}`) || gaveUp.includes(`digestChanges=${changes}`), gaveUp);
+      // From the bottom: the footer, two lines around the prompt, then the clock (5), the quiet row, and the text (7).
+      assert.match(gaveUp, /"fromBottom":5,"changes":\d+,"words":false/);
+      assert.match(gaveUp, /"fromBottom":7,"changes":\d+,"words":true/);
+      assert.ok(!/"fromBottom":6/.test(gaveUp), 'a row that stood still is not named');
+      assert.ok(!/secret|tools|quiet/.test(out), 'no text of the pane is logged');
+      assert.equal(out.split('\n').filter((line) => line.includes('looked at again')).length, 1, 'the wait is announced once');
+    });
+  });
+
   describe('it carries no rules', () => {
     it('writes a kickoff activity entry and nothing else', async () => {
       // Direction §4: a delivery row for a line that carries no rules is the
@@ -428,6 +566,11 @@ describe('launch kickoff (#1635)', () => {
 
       launchKickoff.reset();
       launchKickoff._internal.getSequence = () => null;
+      produced.add(await launchKickoff.kickoff({ ...LIVE_LAUNCH }));
+
+      launchKickoff.reset();
+      launchKickoff._internal.sessionEnded = () => true;
+      launchKickoff._internal.assessIdle = () => ({ idle: false, reason: 'working', digest: 'd', idleTicks: 0 });
       produced.add(await launchKickoff.kickoff({ ...LIVE_LAUNCH }));
 
       // Probe outcomes (returned by probeTmuxTcc, declared in OUTCOME_MEANINGS alongside

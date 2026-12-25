@@ -38,8 +38,8 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const os = require('node:os');
 const crypto = require('node:crypto');
+const tangleclawHome = require('../lib/tangleclaw-home');
 
 /** The marker file recording what is currently staged, inside the staged directory itself. */
 const MANIFEST_FILENAME = '.stage-manifest.json';
@@ -52,10 +52,13 @@ function defaultRepoRoot() {
 }
 
 /**
+ * Under TangleClaw's base directory, so a process given its own
+ * `TANGLECLAW_HOME` (a scratch server, a test) stages there and never over the
+ * live install's copy (#3967).
  * @returns {string} The default staging target.
  */
 function defaultStagedDir() {
-  return path.join(os.homedir(), '.tangleclaw', 'tc-cli-staged');
+  return path.join(tangleclawHome.baseDir(), 'tc-cli-staged');
 }
 
 /**

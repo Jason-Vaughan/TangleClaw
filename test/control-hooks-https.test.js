@@ -137,7 +137,7 @@ function hitCount() {
 function repo(name) {
   const dir = fs.mkdtempSync(path.join(tmpDir, `${name}-`));
   initRepo(dir);
-  execSync('git config user.email t@example.com && git config user.name Test && git config commit.gpgsign false', { cwd: dir, shell: '/bin/sh' });
+  execSync('git config user.email t@example.com && git config user.name Test', { cwd: dir, shell: '/bin/sh' });
   fs.writeFileSync(path.join(dir, 'a.txt'), 'a\n');
   execSync('git add a.txt && git commit --quiet -m init && git branch -M main', { cwd: dir, shell: '/bin/sh' });
   fs.mkdirSync(path.join(dir, '.git', 'hooks'), { recursive: true });

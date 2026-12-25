@@ -24,6 +24,7 @@ const { createServer } = require('../server');
 const { operatorHeaders, bindProject } = require('./_shared-docs-callers');
 const { initRepo } = require('./_temp-repo');
 const { outsidePane } = require('./_tc-env');
+const { installTmuxGuard, removeTmuxGuard } = require('./_tmux-guard');
 
 const TC = path.join(__dirname, '..', 'bin', 'tc');
 
@@ -92,6 +93,7 @@ describe('#1861 exit: a queued HOLD blocks the next governed mutation before the
   const savedPort = process.env.TANGLECLAW_PORT;
 
   before(async () => {
+    installTmuxGuard();
     delete process.env.TANGLECLAW_PORT;
     tmpDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tc-control-e2e-')));
     store._setBasePath(tmpDir);
@@ -110,7 +112,7 @@ describe('#1861 exit: a queued HOLD blocks the next governed mutation before the
     const repoDir = path.join(tmpDir, 'builder');
     fs.mkdirSync(repoDir);
     initRepo(repoDir);
-    execSync('git config user.email t@example.com && git config user.name Test && git config commit.gpgsign false', { cwd: repoDir, shell: '/bin/sh' });
+    execSync('git config user.email t@example.com && git config user.name Test', { cwd: repoDir, shell: '/bin/sh' });
     fs.writeFileSync(path.join(repoDir, 'work.txt'), 'v0\n');
     execSync('git add work.txt && git commit -q -m init && git branch -M main', { cwd: repoDir, shell: '/bin/sh' });
     fs.writeFileSync(path.join(repoDir, 'work.txt'), 'the Builder\'s uncommitted work\n');
@@ -130,6 +132,7 @@ describe('#1861 exit: a queued HOLD blocks the next governed mutation before the
     else process.env.TANGLECLAW_PORT = savedPort;
     await new Promise((resolve) => server.close(resolve));
     store.close();
+    removeTmuxGuard();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
@@ -216,5 +219,57 @@ describe('#1861 exit: a queued HOLD blocks the next governed mutation before the
     assert.equal(released.status, 200, released.raw);
     const allowed = await run('git', ['commit', '-am', 'shell commit after release'], { cwd: builder.path, env: process.env });
     assert.equal(allowed.code, 0, allowed.stderr);
+  });
+
+  it('launching a governed lane asks git a handful of things, however many projects are registered (#4145)', async () => {
+    const tmux = require('../lib/tmux');
+    const engines = require('../lib/engines');
+    const sessions = require('../lib/sessions');
+    const saved = { has: tmux.hasSession, make: tmux.createSession, detect: engines.detectEngine, path: process.env.PATH };
+    const at = (name) => path.join(tmpDir, name);
+
+    const laneDir = at('lane');
+    fs.mkdirSync(laneDir);
+    initRepo(laneDir);
+    execSync('git config user.email t@example.com && git config user.name Test && git commit -q --allow-empty -m init && git worktree add -q ../lane-sibling -b lane-sibling',
+      { cwd: laneDir, shell: '/bin/sh' });
+    const lane = store.projects.create({ name: 'lane', path: laneDir, engine: 'claude' });
+    const created = await send(server, 'POST', '/api/control/assignments', {
+      projectId: lane.id, requestId: 'e2e-lane', issueRef: '#4145', authority: { hold: [`project:${pm.id}`] }
+    }, op);
+    assert.equal(created.status, 201, created.raw);
+    store.projects.create({ name: 'lane-sibling', path: at('lane-sibling'), engine: 'claude' });
+    for (let i = 0; i < 150; i += 1) {
+      const dir = at(`other-${i}`);
+      // The least git takes for a repository.
+      for (const part of ['objects', 'refs']) fs.mkdirSync(path.join(dir, '.git', part), { recursive: true });
+      fs.writeFileSync(path.join(dir, '.git', 'HEAD'), 'ref: refs/heads/main\n');
+      store.projects.create({ name: `other-${i}`, path: dir, engine: 'claude' });
+    }
+
+    // A git that notes each time it is started.
+    const shim = at('shim');
+    const asked = at('asked.txt');
+    fs.mkdirSync(shim);
+    const realGit = execSync('command -v git', { shell: '/bin/sh' }).toString().trim();
+    fs.writeFileSync(path.join(shim, 'git'), `#!/bin/sh\necho "$*" >> "${asked}"\nexec "${realGit}" "$@"\n`, { mode: 0o755 });
+    const siblingMarker = path.join(laneDir, '.git', 'worktrees', 'lane-sibling', 'tangleclaw-control.json');
+    fs.rmSync(siblingMarker, { force: true });
+    tmux.hasSession = () => false;
+    tmux.createSession = () => true;
+    engines.detectEngine = () => ({ available: true, path: '/usr/bin/claude' });
+    process.env.PATH = `${shim}${path.delimiter}${saved.path}`;
+    try {
+      const launched = sessions.launchSession('lane');
+      assert.equal(launched.error, null);
+    } finally {
+      process.env.PATH = saved.path;
+      Object.assign(tmux, { hasSession: saved.has, createSession: saved.make });
+      engines.detectEngine = saved.detect;
+    }
+
+    const calls = fs.readFileSync(asked, 'utf8').trim().split('\n');
+    assert.ok(calls.length > 0 && calls.length <= 20, `${calls.length} git calls:\n${calls.join('\n')}`);
+    assert.deepEqual(JSON.parse(fs.readFileSync(siblingMarker, 'utf8')), { ungoverned: true }, 'the one real sibling is still kept out of the lane');
   });
 });

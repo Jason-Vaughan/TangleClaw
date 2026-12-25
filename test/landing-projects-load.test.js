@@ -18,6 +18,31 @@ const { liftDeclaration } = require('./helpers/lift');
 // `loadProjects` now fetches both endpoints in parallel and shows something
 // when the fetch fails, rather than returning silently.
 
+/**
+ * Wait until every background refresh queued so far has finished, however slow
+ * the folder scanner is. The queue runs one task at a time, in order
+ * (`MAX_CONCURRENT_FACTS_REFRESHES` is 1), so a task added now is reached only
+ * after all of them. The extra turn lets the last one store its result.
+ *
+ * Every server-side group waits for this after each test. A refresh still
+ * running when the next test calls `_resetFactsCache()` frees a slot that the
+ * reset already freed, and two then run at once. A test that holds a refresh
+ * must release it even when it fails, or this never returns.
+ * @returns {Promise<void>}
+ */
+async function queuedRefreshesDone() {
+  await projects._enqueueFactsRefresh(async () => {});
+  await new Promise((resolve) => { setImmediate(resolve); });
+}
+
+/**
+ * How long a call that answers from the cache may take, in milliseconds. The
+ * tests hold the refresh such a call starts, so one that waited for it would
+ * never return. The limit only has to be longer than a busy machine can delay
+ * a quick answer, and over 100 ms has been measured.
+ */
+const CACHED_ANSWER_LIMIT_MS = 5000;
+
 describe('listProjects facts cache (#2771, server side)', () => {
   let tmpDir;
   let originalReadProjectFacts;
@@ -43,7 +68,8 @@ describe('listProjects facts cache (#2771, server side)', () => {
     originalReadProjectFacts = projects._internal.readProjectFacts;
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    await queuedRefreshesDone();
     store.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
@@ -149,6 +175,7 @@ describe('listProjects facts cache (#2771, server side)', () => {
       const [facts1, facts2] = await Promise.all([p1, p2]);
       assert.ok(Array.isArray(facts1) && Array.isArray(facts2));
     } finally {
+      for (const release of releasers) release();
       afterEachRestore();
     }
   });
@@ -178,7 +205,8 @@ describe('listProjects facts stale-while-revalidate + serial background refresh 
     originalReadProjectFacts = projects._internal.readProjectFacts;
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    await queuedRefreshesDone();
     store.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
@@ -210,31 +238,20 @@ describe('listProjects facts stale-while-revalidate + serial background refresh 
       // the held background refresh it starts (a bare `await` on the stub
       // without this fix would never return, since `held` isn't released yet).
       await projects.listProjects();
-      assert.ok(Date.now() - started < 50,
+      assert.ok(Date.now() - started < CACHED_ANSWER_LIMIT_MS,
         'a stale entry must answer immediately, not wait on the background refresh');
       assert.equal(calls.filter((n) => n === 'swr-facts-project').length, 1,
         'the stale-serving call still STARTS exactly one background refresh');
 
       release();
-      // Poll until the background refresh's own chain (held -> readProjectFacts
-      // -> cache write -> inflight cleanup) has actually landed: once it has,
-      // a further call reads the now-fresh cache rather than starting another
-      // refresh, so the call count stops climbing. Each iteration's own call
-      // may itself join the still-in-flight single-flighted refresh (another
-      // harmless, uncounted join) rather than start a second one, so a flat
-      // count across two consecutive polls is the real signal, not a fixed
-      // tick budget.
-      let countAfter;
-      for (let tick = 0; tick < 200; tick += 1) {
-        await new Promise((r) => setImmediate(r));
-        await projects.listProjects();
-        const countNow = calls.filter((n) => n === 'swr-facts-project').length;
-        if (countNow === countAfter) break;
-        countAfter = countNow;
-      }
-      assert.equal(countAfter, 1,
+      // Call again only once the refresh has landed: a call made while it is
+      // still running joins it, and would prove nothing about the cache.
+      await queuedRefreshesDone();
+      await projects.listProjects();
+      assert.equal(calls.filter((n) => n === 'swr-facts-project').length, 1,
         'once the background refresh lands, further calls read the now-fresh cache rather than starting another');
     } finally {
+      release();
       Date.now = realNow;
       afterEachRestore();
     }
@@ -276,20 +293,11 @@ describe('listProjects facts stale-while-revalidate + serial background refresh 
       }
       assert.equal(attempts, 2, 'the next call retries the refresh');
 
-      // `attempts` only proves the stub was INVOKED a second time, not that
-      // its promise chain (cache write, inflight/queue release) fully
-      // settled — a sibling test later in this file that checks an exact
-      // in-flight count would otherwise race a straggling .finally() from
-      // here. Poll until `attempts` stays flat across several consecutive
-      // calls: a THIRD attempt firing means the second one's cache write
-      // had not landed yet, so a call still saw stale state.
-      let stableRounds = 0;
-      for (let tick = 0; tick < 200 && stableRounds < 10; tick += 1) {
-        await new Promise((r) => setImmediate(r));
-        await projects.listProjects();
-        stableRounds = attempts === 2 ? stableRounds + 1 : 0;
-      }
-      assert.equal(attempts, 2, 'the second refresh\'s own chain settled — further calls read the now-fresh cache');
+      // `attempts` only proves the second refresh STARTED. Once it has landed,
+      // a third attempt would mean its result was never cached.
+      await queuedRefreshesDone();
+      await projects.listProjects();
+      assert.equal(attempts, 2, 'the second refresh landed — further calls read the now-fresh cache');
     } finally {
       Date.now = realNow;
       afterEachRestore();
@@ -306,7 +314,8 @@ describe('listProjects facts stale-while-revalidate + serial background refresh 
     }
     await projects.listProjects(); // warms all five
 
-    const releasers = new Map(); // name -> resolve
+    let release;
+    const held = new Promise((resolve) => { release = resolve; });
     const order = [];
     let active = 0;
     let maxActive = 0;
@@ -315,9 +324,12 @@ describe('listProjects facts stale-while-revalidate + serial background refresh 
       order.push(p.name);
       active += 1;
       maxActive = Math.max(maxActive, active);
-      await new Promise((resolve) => { releasers.set(p.name, resolve); });
-      active -= 1;
-      return originalReadProjectFacts(p, opts);
+      try {
+        await held;
+        return await originalReadProjectFacts(p, opts);
+      } finally {
+        active -= 1;
+      }
     };
 
     const realNow = Date.now;
@@ -325,7 +337,7 @@ describe('listProjects facts stale-while-revalidate + serial background refresh 
     try {
       const started = Date.now();
       await projects.listProjects(); // all five are stale; each queues a refresh
-      assert.ok(Date.now() - started < 50,
+      assert.ok(Date.now() - started < CACHED_ANSWER_LIMIT_MS,
         'every stale project still answers immediately, even with many queued background refreshes');
 
       // Only the queue's own cap may actually be running the stub right now —
@@ -333,36 +345,16 @@ describe('listProjects facts stale-while-revalidate + serial background refresh 
       assert.equal(order.length, projects.MAX_CONCURRENT_FACTS_REFRESHES,
         `exactly ${projects.MAX_CONCURRENT_FACTS_REFRESHES} refresh(es) may have started; the rest must still be queued`);
 
-      // Drain the queue one release at a time, confirming the cap holds
-      // throughout and that issue order matches queue (FIFO) order. Bounded
-      // by wall-clock time, not a tick count (#3534): once `Date.now` is
-      // past FACTS_CACHE_TTL_MS, every OTHER project registered earlier in
-      // this file is stale too, and its refresh goes through the real
-      // scanner child on the same serial queue -- on a slow runner those
-      // real round trips can outlast a fixed 1000-tick budget before our
-      // five stubbed refreshes are all even issued. `Date.now` here already
-      // tracks real elapsed time (offset by a constant), so a time deadline
-      // reflects real wall-clock, not runner tick speed.
-      const drainDeadline = Date.now() + 10000;
-      while (order.length < names.length && Date.now() < drainDeadline) {
-        if (releasers.size > 0) {
-          const next = [...releasers.keys()][0];
-          releasers.get(next)();
-          releasers.delete(next);
-        }
-        await new Promise((r) => setImmediate(r));
-      }
-      assert.ok(order.length === names.length,
-        'the queue must drain within a generous, runner-speed-independent deadline');
-      // Release whatever is still held so nothing leaks past this test.
-      for (const resolve of releasers.values()) resolve();
-      await new Promise((r) => setImmediate(r));
-
+      // Let them all go. Each one still does a real read, so two running at
+      // once would show in `maxActive`.
+      release();
+      await queuedRefreshesDone();
       assert.equal(order.length, names.length, 'every stale project was eventually refreshed');
       assert.deepEqual(order, names, 'issued in FIFO order, matching the stale-serving loop\'s own iteration order');
       assert.ok(maxActive <= projects.MAX_CONCURRENT_FACTS_REFRESHES,
         `saw ${maxActive} concurrent background refreshes, cap is ${projects.MAX_CONCURRENT_FACTS_REFRESHES}`);
     } finally {
+      release();
       Date.now = realNow;
       afterEachRestore();
     }
@@ -396,7 +388,8 @@ describe('listAllProjects listUnregistered cache + single-flight (#2948, server 
     realRequest = dirScanner.request;
   });
 
-  afterEach(() => {
+  afterEach(async () => {
+    await queuedRefreshesDone();
     dirScanner.request = realRequest;
     projects._resetFactsCache();
     store.close();
@@ -443,6 +436,8 @@ describe('listAllProjects listUnregistered cache + single-flight (#2948, server 
     } finally {
       Date.now = realNow;
     }
+    // The call above only queues the scan, behind the project's own facts refresh.
+    await queuedRefreshesDone();
     assert.equal(scanner.calls(), 2, 'a stale unregistered-scan cache entry must be refreshed, not served forever');
   });
 
@@ -497,17 +492,23 @@ describe('listAllProjects listUnregistered cache + single-flight (#2948, server 
     // enrichProject() pass over any registered project, which is a separate
     // concern this test is not about.
     let release;
-    const scanner = stubListUnregistered(() => new Promise((resolve) => { release = resolve; })
-      .then(() => ({ unregistered: [], truncated: false })));
+    const held = new Promise((resolve) => { release = resolve; });
+    const scanner = stubListUnregistered(() => held.then(() => ({ unregistered: [], truncated: false })));
     const p1 = projects.listAllProjects();
-    const p2 = projects.listAllProjects();
-    for (let tick = 0; tick < 100 && !release; tick += 1) {
+    // Other options, same folder scan: two calls with the same options share
+    // one list snapshot (#3515), and only one of them would get to the scan.
+    const p2 = projects.listAllProjects({ archived: true });
+    for (let tick = 0; tick < 100 && scanner.calls() === 0; tick += 1) {
       await new Promise((resolve) => { setImmediate(resolve); });
     }
-    assert.equal(scanner.calls(), 1, 'two concurrent calls must share one in-flight scanner request');
+    const callsWhileHeld = scanner.calls();
     release();
+    assert.equal(callsWhileHeld, 1, 'two concurrent calls must share one in-flight scanner request');
     const [r1, r2] = await Promise.all([p1, p2]);
     assert.ok(Array.isArray(r1.projects) && Array.isArray(r2.projects));
+    // Scans run one at a time, so a second one would only start after the
+    // held one, and the count above cannot see it (#3976).
+    assert.equal(scanner.calls(), 1, 'no second scan may be waiting behind the first');
   });
 
   it('stale-while-revalidate: answers with the stale scan immediately, before a held background refresh completes (PRR-B R-Gate Round 1, #2948)', async () => {
@@ -533,7 +534,7 @@ describe('listAllProjects listUnregistered cache + single-flight (#2948, server 
     try {
       const started = Date.now();
       await projects.listAllProjects();
-      assert.ok(Date.now() - started < 50,
+      assert.ok(Date.now() - started < CACHED_ANSWER_LIMIT_MS,
         'a stale unregistered-scan entry must answer immediately, not wait on the background refresh');
 
       // The background refresh is STARTED by the stale-serving call, but
@@ -557,17 +558,15 @@ describe('listAllProjects listUnregistered cache + single-flight (#2948, server 
       assert.equal(scanner.calls(), 2, 'the stale-serving call STARTS exactly one more background refresh');
 
       release();
-      let countAfter;
-      for (let tick = 0; tick < 200; tick += 1) {
-        await new Promise((r) => setImmediate(r));
-        await projects.listAllProjects();
-        const countNow = scanner.calls();
-        if (countNow === countAfter) break;
-        countAfter = countNow;
-      }
-      assert.equal(countAfter, 2,
+      await queuedRefreshesDone();
+      // The list snapshot above the scan cache (#3515) would answer this call
+      // for its first 2s, so drop it and let the call reach the scan cache.
+      projects.invalidateProjectListSnapshots();
+      await projects.listAllProjects();
+      assert.equal(scanner.calls(), 2,
         'once the background refresh lands, further calls read the now-fresh cache rather than starting another');
     } finally {
+      release();
       Date.now = realNow;
     }
   });

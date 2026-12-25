@@ -717,3 +717,101 @@ describe('listItems / gate0Feed fleet-wide scope (#3347, KZ-v667-07)', () => {
     assert.deepEqual(e5.gate0Feed(db, { legacyProjectId: 999999 }), []);
   });
 });
+
+describe('logical_project_id is stored and queried in its canonical lp-<id> spelling (#3963)', () => {
+  /**
+   * Insert a row straight into the table with a raw logical_project_id, the
+   * way the 28 legacy rows arrived: around this module, not through it.
+   * @param {import('node:sqlite').DatabaseSync} db
+   * @param {string} id
+   * @param {string|null} logicalProjectId
+   * @param {string} findingId
+   * @returns {void}
+   */
+  function rawRow(db, id, logicalProjectId, findingId) {
+    db.prepare(
+      `INSERT INTO kaizen_items (id, origin_sprint, finding_id, defect_category, root_cause, corrective_action_spec, owner_role,
+         verification_class, target_metric, logical_project_id, created_at, updated_at)
+       VALUES (?, 'v6.8.7', ?, 'c', 'r', 'a', 'Observer', 'B_WORKFLOW', 'm', ?, '2026-12-09T00:00:00.000Z', '2026-12-09T00:00:00.000Z')`
+    ).run(id, findingId, logicalProjectId);
+  }
+
+  it('canonicalLogicalProjectId: a bare numeric id becomes lp-<id>; lp-* and other shapes are kept; blank is null', () => {
+    assert.equal(e5.canonicalLogicalProjectId('114'), 'lp-114');
+    assert.equal(e5.canonicalLogicalProjectId(74), 'lp-74');
+    assert.equal(e5.canonicalLogicalProjectId(' 74 '), 'lp-74');
+    assert.equal(e5.canonicalLogicalProjectId('lp-114'), 'lp-114');
+    assert.equal(e5.canonicalLogicalProjectId(' lp-114 '), 'lp-114');
+    assert.equal(e5.canonicalLogicalProjectId('lp-abc'), 'lp-abc');
+    assert.equal(e5.canonicalLogicalProjectId('team-x'), 'team-x');
+    assert.equal(e5.canonicalLogicalProjectId('-5'), '-5');
+    assert.equal(e5.canonicalLogicalProjectId('1.5'), '1.5');
+    assert.equal(e5.canonicalLogicalProjectId(-5), -5);
+    assert.equal(e5.canonicalLogicalProjectId(''), null);
+    assert.equal(e5.canonicalLogicalProjectId('   '), null);
+    assert.equal(e5.canonicalLogicalProjectId(null), null);
+    assert.equal(e5.canonicalLogicalProjectId(undefined), null);
+  });
+
+  it('detectItem stores a bare numeric logicalProjectId as lp-<id>, and leaves lp-* and non-numeric ids as given', (t) => {
+    const db = freshStore();
+    t.after(cleanup);
+    const a = seedItem(db, { findingId: 'a', logicalProjectId: '114' });
+    const b = seedItem(db, { findingId: 'b', logicalProjectId: 74 });
+    const c = seedItem(db, { findingId: 'c', logicalProjectId: 'lp-114' });
+    const d = seedItem(db, { findingId: 'd', logicalProjectId: 'team-x' });
+    const e = seedItem(db, { findingId: 'e' });
+    assert.equal(e5.getItem(db, a).logical_project_id, 'lp-114');
+    assert.equal(e5.getItem(db, b).logical_project_id, 'lp-74');
+    assert.equal(e5.getItem(db, c).logical_project_id, 'lp-114');
+    assert.equal(e5.getItem(db, d).logical_project_id, 'team-x');
+    assert.equal(e5.getItem(db, e).logical_project_id, null);
+  });
+
+  it('normalizeLegacyLogicalProjectIds rewrites every bare numeric row in place, says what it changed, keeps ids and updated_at, and is idempotent', (t) => {
+    const db = freshStore();
+    t.after(cleanup);
+    for (let i = 0; i < 22; i++) rawRow(db, `legacy-114-${i}`, '114', `f114-${i}`);
+    for (let i = 0; i < 6; i++) rawRow(db, `legacy-74-${i}`, '74', `f74-${i}`);
+    rawRow(db, 'canonical-74', 'lp-74', 'f-lp74');
+    rawRow(db, 'other', 'team-x', 'f-other');
+    rawRow(db, 'none', null, 'f-none');
+    const first = e5.normalizeLegacyLogicalProjectIds(db);
+    assert.equal(first.changed, 28);
+    assert.deepEqual(first.byProject, [{ from: '114', to: 'lp-114', rows: 22 }, { from: '74', to: 'lp-74', rows: 6 }]);
+    const count = (id) => db.prepare('SELECT COUNT(*) AS n FROM kaizen_items WHERE logical_project_id IS ?').get(id).n;
+    assert.equal(count('lp-114'), 22);
+    assert.equal(count('lp-74'), 7, 'the 6 repaired rows join the one already canonical row');
+    assert.equal(count('114'), 0);
+    assert.equal(count('74'), 0);
+    assert.equal(count('team-x'), 1);
+    assert.equal(count(null), 1);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM kaizen_items').get().n, 31, 'no row lost or duplicated');
+    assert.equal(db.prepare("SELECT updated_at FROM kaizen_items WHERE id = 'legacy-114-0'").get().updated_at, '2026-12-09T00:00:00.000Z', 'a key repair is not an item change');
+    const second = e5.normalizeLegacyLogicalProjectIds(db);
+    assert.equal(second.changed, 0);
+    assert.deepEqual(second.byProject, []);
+  });
+
+  it('the first read through this module on a database runs the repair, so a query by lp-114 sees the legacy rows', (t) => {
+    const db = freshStore();
+    t.after(cleanup);
+    rawRow(db, 'legacy-1', '114', 'f-1');
+    rawRow(db, 'legacy-2', '74', 'f-2');
+    assert.deepEqual(e5.listItems(db, { logicalProjectId: 'lp-114' }).map((r) => r.id), ['legacy-1']);
+    assert.equal(db.prepare("SELECT logical_project_id FROM kaizen_items WHERE id = 'legacy-2'").get().logical_project_id, 'lp-74',
+      'the whole table was repaired, not only the queried project');
+  });
+
+  it('a query by the bare numeric id finds the canonical rows: listItems, logicalProjectIds and gate0Feed canonicalize their scope', (t) => {
+    const db = freshStore();
+    t.after(cleanup);
+    const a = seedItem(db, { findingId: 'a', logicalProjectId: 'lp-114' });
+    const b = seedItem(db, { findingId: 'b', logicalProjectId: 'lp-74' });
+    assert.deepEqual(e5.listItems(db, { logicalProjectId: '114' }).map((r) => r.id), [a]);
+    assert.deepEqual(e5.listItems(db, { logicalProjectIds: ['114', 'lp-74'] }).map((r) => r.id).sort(), [a, b].sort());
+    assert.deepEqual(e5.gate0Feed(db, { logicalProjectId: ' 74 ' }).map((r) => r.id), [b]);
+    assert.deepEqual(e5.gate0Feed(db, { logicalProjectIds: ['74'] }).map((r) => r.id), [b]);
+    assert.deepEqual(e5.listItems(db, { logicalProjectId: 'team-x' }), [], 'a non-numeric id is neither rewritten nor matched by accident');
+  });
+});

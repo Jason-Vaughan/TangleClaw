@@ -31,6 +31,8 @@ const launchSequence = require('../lib/launch-sequence');
 const { createServer } = require('../server');
 const { operatorHeaders, bindProject, sendAs } = require('./_shared-docs-callers');
 
+require('./_tmux-guard').installTmuxGuard();
+
 /**
  * Bind a project with a `codex` session, like `bindProject` but not
  * hardcoded to `claude` -- the overdue-refresh fence is only actionable for

@@ -347,6 +347,9 @@ function mountAdminFleet(opts) {
     'let advisorEnsures = 0;',
     'function ensureMasterAttached() { masterEnsures += 1; }',
     'function ensureAdvisorAttached() { advisorEnsures += 1; }',
+    // The shell's own rule, which ui.js reaches as a page global (#3843).
+    liftDeclaration(SRC, 'function dockedChatHeaderHidden(doc)'),
+    'const tcV6DockedChatHeaderHidden = dockedChatHeaderHidden;',
     liftDeclaration(UI_SRC, 'function syncV6DockedChatHeader()'),
     liftDeclaration(UI_SRC, 'function toggleMaster()'),
     liftDeclaration(UI_SRC, 'function toggleAdvisor()'),

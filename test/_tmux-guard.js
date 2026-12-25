@@ -32,25 +32,37 @@
  * @module test/_tmux-guard
  */
 
+const { beforeEach, afterEach } = require('node:test');
 const tmux = require('../lib/tmux');
 
-/** @type {Function|null} The real implementation, held while the guard is installed. */
-let realCreateSession = null;
+/**
+ * @type {{createSession: Function, createSessionWithTccBootstrap: Function}|null}
+ *   The real functions, held while the guard is installed.
+ */
+let real = null;
 
 /**
  * Replace `tmux.createSession` with a throwing stand-in.
  *
- * Call once from a suite's top-level `before`. A test block that legitimately
- * needs `createSession` stubs it in its own `beforeEach` as usual — that
- * assignment shadows the poison, and restoring the captured original in
- * `afterEach` restores the poison rather than the real function, which is the
- * behaviour we want.
+ * Call it once, below the file's requires, so it covers every block in the file:
+ *
+ *     require('./_tmux-guard').installTmuxGuard();
+ *
+ * `test/tmux-guard.test.js` asks this of every test file that can start a
+ * session. A test block that legitimately needs `createSession` stubs it in its
+ * own `beforeEach` as usual — that assignment shadows the poison, and restoring
+ * the captured original in `afterEach` restores the poison rather than the real
+ * function, which is the behaviour we want.
  *
  * @returns {void}
  */
 function installTmuxGuard() {
-  if (realCreateSession) return; // already installed
-  realCreateSession = tmux.createSession;
+  if (real) return; // already installed
+  real = { createSession: tmux.createSession, createSessionWithTccBootstrap: tmux.createSessionWithTccBootstrap };
+
+  // A launch into ~/Documents, ~/Desktop or ~/Downloads starts its session without calling
+  // createSession. Send every launch there, so the poison or the test's own stub decides it (#4008).
+  tmux.createSessionWithTccBootstrap = (name, options) => tmux.createSession(name, options);
 
   tmux.createSession = (name) => {
     throw new Error(
@@ -72,7 +84,33 @@ function installTmuxGuard() {
 }
 
 /**
- * Restore the real `tmux.createSession`.
+ * Stand in for tmux around each test of the block this is called in, so a launch
+ * succeeds without starting anything. The guard comes back after each test.
+ *
+ * A session is live from its launch until something ends it, because the launch
+ * and kill paths ask.
+ *
+ * @returns {void}
+ */
+function standInForTmux() {
+  const live = new Set();
+  const standIn = {
+    createSession: (name) => { live.add(name); return true; },
+    hasSession: (name) => live.has(name),
+    probeSession: (name) => ({ live: live.has(name), answered: true, cause: null }),
+    killSession: (name) => live.delete(name)
+  };
+  let replaced;
+  beforeEach(() => {
+    live.clear();
+    replaced = Object.fromEntries(Object.keys(standIn).map((fn) => [fn, tmux[fn]]));
+    Object.assign(tmux, standIn);
+  });
+  afterEach(() => { Object.assign(tmux, replaced); });
+}
+
+/**
+ * Restore the real functions.
  *
  * For suite teardown only. Nothing in the test suite should need the real
  * implementation; this exists so the guard does not leak into another suite
@@ -81,9 +119,9 @@ function installTmuxGuard() {
  * @returns {void}
  */
 function removeTmuxGuard() {
-  if (!realCreateSession) return;
-  tmux.createSession = realCreateSession;
-  realCreateSession = null;
+  if (!real) return;
+  Object.assign(tmux, real);
+  real = null;
 }
 
 /**
@@ -116,4 +154,4 @@ function reapFixtureSessions(names) {
   return killed;
 }
 
-module.exports = { installTmuxGuard, removeTmuxGuard, reapFixtureSessions };
+module.exports = { installTmuxGuard, standInForTmux, removeTmuxGuard, reapFixtureSessions };

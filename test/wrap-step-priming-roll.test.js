@@ -2102,7 +2102,6 @@ describe('wrap-step priming-roll — a coordinated project is not rolled (#2320)
     initRepo(projectPath, ['--initial-branch=trunk']);
     git('config', 'user.email', 'lane@example.invalid');
     git('config', 'user.name', 'Lane');
-    git('config', 'commit.gpgsign', 'false');
     git('remote', 'add', 'origin', GITHUB);
     git('add', '-A');
     git('commit', '-m', 'first');

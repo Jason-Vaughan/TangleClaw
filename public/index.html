@@ -14,6 +14,9 @@
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/tanglelens-stage.css">
   <link rel="stylesheet" href="/beacon.css">
+  <!-- Phone-first Fleet View shell (#4032): one media-scoped sheet, after every
+       other stylesheet so its equal-specificity rules win by source order. -->
+  <link rel="stylesheet" href="/v6-phone-shell.css">
   <link rel="manifest" href="/manifest.json">
   <link rel="icon" type="image/png" href="/logo-icon.png">
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
@@ -939,6 +942,7 @@ Print the Instance Dir explicitly as an absolute path. Prefer a pinned image tag
   <!-- Loaded before ui.js: openGlobalSettings() mounts both into the Global
        Settings modal, beside the operator bridge panel above (#2884). -->
   <script src="/bridge-step-up.js"></script>
+  <script src="/view-access-panel.js"></script>
   <script src="/bridge-settings-ui.js"></script>
   <script src="/fleet-recovery-panel.js"></script>
   <script src="/release-leases.js"></script>
@@ -951,6 +955,9 @@ Print the Instance Dir explicitly as an absolute path. Prefer a pinned image tag
   <!-- Loaded before ui.js: its own bottom-of-file hook feature-detects window.tcCreateV6Shell (#2981). -->
   <script src="/v6-shell.js"></script>
   <script src="/ui.js"></script>
+  <!-- Phone-first Fleet View shell's sheets and badges (#4032): after the shell
+       and ui.js, never changing their mount order. -->
+  <script src="/v6-phone-shell.js"></script>
   <!-- Loaded before history-drawer.js: it calls transcriptSourceBadge (#2881). -->
   <script src="/session-history-ui.js"></script>
   <script src="/history-drawer.js"></script>

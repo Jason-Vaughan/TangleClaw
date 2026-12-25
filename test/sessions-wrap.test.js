@@ -13,6 +13,9 @@ const store = require('../lib/store');
 const { liftBody } = require('./helpers/lift');
 const { installSessionsSandbox } = require('./helpers/store-sandbox');
 
+// The product types without holding the thread; the stand-ins below are the blocking functions.
+require('./helpers/background-tmux').throughStandIns();
+
 describe('sessions — wrap lifecycle', () => {
   const sandbox = installSessionsSandbox(undefined, {"seedPrimeTestProject":true});
 

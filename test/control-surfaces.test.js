@@ -27,6 +27,8 @@ const controlApi = require('../lib/control-api');
 const { createServer } = require('../server');
 const { operatorHeaders, bindProject } = require('./_shared-docs-callers');
 
+require('./_tmux-guard').installTmuxGuard();
+
 /**
  * Send a JSON request to the test server.
  * @returns {Promise<{status: number, raw: string, data: object}>}

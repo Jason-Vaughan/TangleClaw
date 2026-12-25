@@ -493,6 +493,14 @@ describe('ACTIVITY_OBSERVER_REASON_FOR_ASK_USER_QUESTION (#3568) — declared co
   });
 });
 
+describe('RESUME_UNCONFIRMED_CAUSES (#3849)', () => {
+  it('is the exact, frozen set an operator can filter on', () => {
+    assert.ok(Object.isFrozen(idr.RESUME_UNCONFIRMED_CAUSES));
+    assert.deepEqual(Object.values(idr.RESUME_UNCONFIRMED_CAUSES),
+      ['negative-receipt-transport', 'verify-error', 'silent-claim', 'inject-error', 'unattributed']);
+  });
+});
+
 describe('nextAnsweredDecision (#3830)', () => {
   // The durable ledger behind it is tested on a real store in
   // `test/medusa-wake.test.js`; this file opens none.

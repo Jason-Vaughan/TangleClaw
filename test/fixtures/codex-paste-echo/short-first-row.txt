@@ -1,0 +1,16 @@
+▸ Worked for 4s • 15:02
+
+
+› Hi team,
+
+  The announcement draft is below; please review the wording before I post it.
+
+  I built Example Reader to be local-first: everything runs on your own machine, and nothing leaves it unless you say so.
+
+
+⠹ Working (2s • esc to interrupt)
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────

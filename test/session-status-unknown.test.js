@@ -24,6 +24,8 @@ const path = require('node:path');
 const store = require('../lib/store');
 const tmux = require('../lib/tmux');
 
+require('./_tmux-guard').installTmuxGuard();
+
 let tmpDir;
 let sessions;
 let projectsDir;
@@ -210,8 +212,8 @@ describe('an active session whose pane could not be reached (#907)', () => {
       assert.notEqual(medusa.getStatus(sid).state, 'off',
         'precondition: the listener must actually be running, or the assertion below is vacuous');
 
-      // The launch itself is expected to fail in this harness (no engine to
-      // spawn); the stale-session sweep runs first and is what is under test.
+      // The launch itself fails at the tmux guard; the stale-session sweep
+      // runs first and is what is under test.
       withProbe(GONE, () => {
         try { sessions.launchSession('unknown-status'); } catch { /* the launch half is not under test */ }
       });

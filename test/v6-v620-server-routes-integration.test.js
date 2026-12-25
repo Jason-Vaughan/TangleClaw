@@ -206,6 +206,38 @@ describe('v6.2.0 Wave 2 server routes (#3001..#3005)', () => {
       assert.equal(json(await post('/api/v6/advisor/advise', { tenantId: '../acme', repoSlug: 'widgets', relativePath: 'README.md' })).code, 'TENANT_INVALID');
     });
 
+    it('protects the base moved with TANGLECLAW_HOME and the real ~/.tangleclaw, not only the home directory (#3947)', async () => {
+      const prevHome = process.env.TANGLECLAW_HOME;
+      const realHomedir = os.homedir;
+      // Under /tmp for the same reason as reposRoot: nothing there is protected on its own.
+      const moved = fs.realpathSync(fs.mkdtempSync('/tmp/tc-v620-moved-home-'));
+      const fakeHome = fs.realpathSync(fs.mkdtempSync('/tmp/tc-v620-fake-home-'));
+      const realInstall = fs.realpathSync(fs.mkdtempSync('/tmp/tc-v620-real-install-'));
+      try {
+        for (const root of [path.join(moved, 'repos'), path.join(realInstall, 'repos')]) {
+          fs.mkdirSync(path.join(root, 'acme', 'widgets'), { recursive: true });
+          fs.writeFileSync(path.join(root, 'acme', 'widgets', 'README.md'), 'readme\n');
+        }
+        // A repos root inside the base this server was moved to is refused.
+        process.env.TANGLECLAW_HOME = moved;
+        process.env.TANGLECLAW_ADVISOR_REPOS_ROOT = path.join(moved, 'repos');
+        const inMoved = await post('/api/v6/advisor/advise', { tenantId: 'acme', repoSlug: 'widgets', relativePath: 'README.md' });
+        assert.equal(json(inMoved).code, 'PROTECTED_ROOT', inMoved.body);
+        // The operator's real install stays protected by its own entry: here
+        // `~/.tangleclaw` is a symlink out of the home directory, so the home
+        // directory entry alone would not cover it.
+        fs.symlinkSync(realInstall, path.join(fakeHome, '.tangleclaw'));
+        os.homedir = () => fakeHome;
+        process.env.TANGLECLAW_ADVISOR_REPOS_ROOT = path.join(realInstall, 'repos');
+        const inReal = await post('/api/v6/advisor/advise', { tenantId: 'acme', repoSlug: 'widgets', relativePath: 'README.md' });
+        assert.equal(json(inReal).code, 'PROTECTED_ROOT', inReal.body);
+      } finally {
+        os.homedir = realHomedir;
+        if (prevHome === undefined) delete process.env.TANGLECLAW_HOME; else process.env.TANGLECLAW_HOME = prevHome;
+        for (const dir of [moved, fakeHome, realInstall]) fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
     it('checks the rate cap BEFORE reading any file (TC-Lane-C N1)', async () => {
       process.env.TANGLECLAW_ADVISOR_REPOS_ROOT = reposRoot;
       const db = store.getDb();

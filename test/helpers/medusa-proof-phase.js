@@ -80,6 +80,7 @@ function installWorld() {
     ? [{ id: 2, projectId: builder().id, sessionMode: 'tmux', tmuxSession: TMUX, engineId: 'claude', startedAt: '2026-10-04T00:00:00.000Z' }]
     : []);
   s.masterWakeRecord = () => null;
+  s.probeMaster = async () => ({ live: false, answered: true, cause: null });
   s.capturePane = () => ({ lines: PANES[world.pane] });
   s.cursorInfo = () => null;
   s.readPaneAsync = () => Promise.resolve({ cap: { lines: PANES[world.pane], alternateScreen: false }, cursor: null });

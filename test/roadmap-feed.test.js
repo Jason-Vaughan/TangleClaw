@@ -1082,7 +1082,11 @@ describe('#3737 — .github/workflows/roadmap-feed.yml builds the feed in Action
   it('runs on issue, milestone and main-branch changes, hourly, and by hand — never on a privileged trigger', () => {
     for (const trigger of ['push:', 'issues:', 'milestone:', 'schedule:', 'workflow_dispatch:']) assert.ok(code.includes(`\n  ${trigger}`), trigger);
     assert.doesNotMatch(code, /pull_request_target|workflow_run|issue_comment/);
-    assert.match(code, /concurrency:\n {2}group: roadmap-feed\n {2}cancel-in-progress: true/);
+  });
+
+  it('runs one at a time and lets a started run finish: GitHub shows a merge as failed when its run is cancelled part-way (#4040)', () => {
+    assert.match(code, /^concurrency:\n {2}group: roadmap-feed\n {2}cancel-in-progress: false$/m);
+    assert.equal(code.match(/cancel-in-progress/g).length, 1, 'no job cancels one either');
   });
 });
 
@@ -1278,5 +1282,189 @@ describe('#3816 — open-PR commit enrichment is cap-safe, bounded and fail-open
     const rows = roadmapFeed.openPullCommitsFromGraphql(many);
     assert.equal(rows.length, roadmapFeed.OPEN_PR_LIMIT);
     assert.ok(rows.every((r) => r.commits.length === roadmapFeed.COMMITS_PER_PR));
+  });
+});
+
+describe('#3835 — shippedVersions, repo identity and open-milestone issues', () => {
+  const URL_BASE = 'https://github.com/Jason-Vaughan/TangleClaw';
+  const MS = [
+    { number: 144, title: 'v6.12.0: Fleet Packs', state: 'open', due_on: null, html_url: `${URL_BASE}/milestone/144` },
+    { number: 168, title: 'v6.8.20: Leg 4', state: 'open', due_on: null, html_url: `${URL_BASE}/milestone/168` }
+  ];
+  const issue = (number, ms, over) => ({ number, title: `issue ${number}`, state: 'OPEN', stateReason: null, milestone: { number: ms }, url: `${URL_BASE}/issues/${number}`, ...over });
+  /** One GraphQL milestone node. */
+  const msNode = (number, issues, hasNextPage) => ({ number, issues: { pageInfo: { hasNextPage: Boolean(hasNextPage) }, nodes: issues } });
+  const gqlIssue = (number, over) => ({ number, title: `issue ${number}`, state: 'OPEN', stateReason: null, url: `${URL_BASE}/issues/${number}`, ...over });
+  const response = (nodes, hasNextPage) => ({ data: { repository: { milestones: { pageInfo: { hasNextPage: Boolean(hasNextPage) }, nodes } } } });
+  const numbers = (doc) => doc.releases.flatMap((r) => r.issues.map((i) => i.number)).sort((a, b) => a - b);
+  const baseDeps = {
+    listMilestones: () => MS,
+    listIssues: () => [issue(3834, 168)],
+    listPulls: () => [],
+    listReleases: () => [{ tagName: 'v6.8.10' }, { tagName: 'v6.8.9' }, { tagName: 'nightly' }]
+  };
+
+  describe('normalizeRepoSlug', () => {
+    it('answers one spelling for the same repo', () => {
+      for (const v of ['Jason-Vaughan/TangleClaw', ' jason-vaughan/tangleclaw\n', 'JASON-VAUGHAN/TANGLECLAW']) {
+        assert.equal(roadmapFeed.normalizeRepoSlug(v), 'jason-vaughan/tangleclaw');
+      }
+      assert.equal(roadmapFeed.normalizeRepoSlug('o/.github'), 'o/.github');
+      assert.equal(roadmapFeed.normalizeRepoSlug('user_corp/re.po_1'), 'user_corp/re.po_1');
+    });
+
+    it('answers null for anything that is not one owner/repo', () => {
+      for (const v of [null, undefined, 42, {}, '', ' ', 'repo', '/repo', 'owner/', 'a/b/c', 'a b/c', 'a/b c', 'a/b\nc/d', '-a/b', 'a/.', 'a/..', 'https://github.com/a/b', 'a/b?x', 'a/b#1']) {
+        assert.equal(roadmapFeed.normalizeRepoSlug(v), null, JSON.stringify(v));
+      }
+    });
+  });
+
+  describe('the feed document', () => {
+    it('lists every version a release tag names, ascending, including one with no release row', () => {
+      const doc = roadmapFeed.assembleRoadmapFeed(MS, [issue(1, 168)], [], 1, [{ tagName: 'v6.8.10' }, 'v6.8.9', { tagName: 'nightly' }, { tagName: 'v6.8.9' }, null]);
+      assert.deepEqual(doc.shippedVersions, ['6.8.9', '6.8.10']);
+      assert.deepEqual(doc.releases.map((r) => [r.version, r.shipped]), [['v6.8.20', false]]);
+    });
+
+    it('claims nothing shipped when no release tags were read, even where the milestone heuristic says so', () => {
+      const closed = [{ ...MS[1], state: 'closed' }];
+      const doc = roadmapFeed.assembleRoadmapFeed(closed, [issue(1, 168)], [], 1);
+      assert.equal(doc.releases[0].shipped, true);
+      assert.deepEqual(doc.shippedVersions, []);
+    });
+
+    it('names its repo from the rows\' own GitHub links: a milestone, else an issue, else a PR', () => {
+      const of = (ms, issues, pulls) => roadmapFeed.assembleRoadmapFeed(ms, issues, pulls, 1).repo;
+      assert.equal(of(MS, [], []), 'jason-vaughan/tangleclaw');
+      assert.equal(of([{ ...MS[0], html_url: null }], [issue(1, 144)], []), 'jason-vaughan/tangleclaw');
+      assert.equal(of([], [], [{ number: 5, state: 'OPEN', url: `${URL_BASE}/pull/5` }]), 'jason-vaughan/tangleclaw');
+    });
+
+    it('names no repo when no row links to GitHub', () => {
+      for (const url of [undefined, null, 'u', 'https://example.com/a/b/issues/1', 'https://github.com/a/b', 'https://github.com.evil.example/a/b/issues/1']) {
+        assert.equal(roadmapFeed.assembleRoadmapFeed([], [{ number: 1, state: 'OPEN', url }], [], 1).repo, null, String(url));
+      }
+    });
+  });
+
+  describe('open-milestone issues', () => {
+    it('recovers a live issue the newest-issues window missed, and lists each issue once (#3212)', async () => {
+      const doc = await roadmapFeed.fetchRoadmapFeed({
+        ...baseDeps,
+        listOpenMilestoneIssues: () => roadmapFeed.openMilestoneIssuesFromGraphql(response([
+          msNode(144, [gqlIssue(3212), gqlIssue(3213, { state: 'CLOSED', stateReason: 'NOT_PLANNED' })]), msNode(168, [gqlIssue(3834)])
+        ]))
+      });
+      assert.deepEqual(numbers(doc), [3212, 3213, 3834]);
+      const packs = doc.releases.find((r) => r.version === 'v6.12.0');
+      assert.deepEqual(packs.issues.map((i) => [i.number, i.state]), [[3212, 'open'], [3213, 'dropped']]);
+      assert.equal(packs.pillCounts.open, 1);
+      assert.deepEqual(doc.truncated, { issues: false, pulls: false, openMilestoneIssues: false });
+    });
+
+    it('measures the window\'s own cap on the window, not on the merged list', async () => {
+      const window = Array.from({ length: 299 }, (_, i) => issue(5000 + i, 168));
+      const extra = { listOpenMilestoneIssues: () => ({ issues: [issue(1, 144), issue(2, 144)], truncated: false }) };
+      const under = await roadmapFeed.fetchRoadmapFeed({ ...baseDeps, listIssues: () => window, ...extra });
+      assert.equal(numbers(under).length, 301);
+      assert.equal(under.truncated.issues, false);
+      const full = await roadmapFeed.fetchRoadmapFeed({ ...baseDeps, listIssues: () => [...window, issue(6000, 168)], ...extra });
+      assert.equal(full.truncated.issues, true, 'recovering open milestones does not hide that the window was cut');
+    });
+
+    it('says so when a milestone holds more than 100 issues, and keeps the 100 it read', async () => {
+      const hundred = Array.from({ length: 100 }, (_, i) => gqlIssue(i + 1));
+      const deps = (more) => ({ ...baseDeps, listOpenMilestoneIssues: () => roadmapFeed.openMilestoneIssuesFromGraphql(response([msNode(144, hundred, more)])) });
+      const over = await roadmapFeed.fetchRoadmapFeed(deps(true));
+      assert.equal(numbers(over).length, 101);
+      assert.deepEqual(over.truncated, { issues: true, pulls: false, openMilestoneIssues: true });
+      const exact = await roadmapFeed.fetchRoadmapFeed(deps(false));
+      assert.deepEqual(exact.truncated, { issues: false, pulls: false, openMilestoneIssues: false }, 'exactly 100 is complete');
+    });
+
+    it('reads a partly failed or over-long answer as possibly incomplete, keeping what resolved', () => {
+      const read = roadmapFeed.openMilestoneIssuesFromGraphql;
+      for (const [label, value] of Object.entries({
+        'more milestones than one page': response([msNode(144, [gqlIssue(7)])], true),
+        'an unresolved milestone': response([null, msNode(144, [gqlIssue(7)])]),
+        'an unresolved issue list': response([{ number: 168, issues: null }, msNode(144, [gqlIssue(7)])]),
+        'an unresolved issue': response([msNode(144, [null, gqlIssue(7)])])
+      })) {
+        assert.deepEqual(read(value), { issues: [{ ...gqlIssue(7), milestone: { number: 144 } }], truncated: true }, label);
+      }
+      const long = read(response([msNode(144, Array.from({ length: 150 }, (_, i) => gqlIssue(i + 1)))]));
+      assert.equal(long.issues.length, roadmapFeed.ISSUES_PER_MILESTONE);
+      assert.equal(long.truncated, true);
+      assert.deepEqual(read(response([])), { issues: [], truncated: false }, 'no open milestones is a complete answer');
+    });
+
+    it('any failed lookup leaves exactly the feed the required reads produce', async () => {
+      const strip = ({ generatedAt: _at, ...doc }) => doc;
+      const without = strip(await roadmapFeed.fetchRoadmapFeed(baseDeps));
+      assert.deepEqual(numbers(without), [3834]);
+      assert.deepEqual(without.truncated, { issues: false, pulls: false });
+      for (const [label, lookup] of Object.entries({
+        throws: () => { throw new Error('boom'); },
+        rejects: () => Promise.reject(new Error('GraphQL: rate limited')),
+        'answers no milestone list': () => roadmapFeed.openMilestoneIssuesFromGraphql({ data: { repository: null } }),
+        'answers nothing': () => undefined,
+        'answers a malformed value': () => ({ issues: 'x', truncated: true })
+      })) {
+        assert.deepEqual(strip(await roadmapFeed.fetchRoadmapFeed({ ...baseDeps, listOpenMilestoneIssues: lookup })), without, label);
+      }
+    });
+
+    it('a hung lookup costs only its own budget: the feed answers fresh, and the commit enrichment still counts', async (t) => {
+      t.mock.timers.enable({ apis: ['setTimeout'] });
+      const resultPromise = roadmapFeed.getRoadmapFeed({
+        timeoutMs: 30,
+        deps: {
+          ...baseDeps,
+          listPulls: () => [{ number: 9, state: 'OPEN', isDraft: false, body: '', url: 'p9' }],
+          listOpenPullCommits: () => [{ number: 9, commits: [{ messageHeadline: 'x', messageBody: 'Fixes #3834' }] }],
+          listOpenMilestoneIssues: () => new Promise(() => { /* never settles */ })
+        }
+      });
+      await new Promise((resolve) => setImmediate(resolve)); // not mocked: lets the answered lookup settle first
+      t.mock.timers.tick(15); // the enrichment budget, not the 30ms deadline
+      const result = await resultPromise;
+      assert.deepEqual([result.ok, result.stale], [true, false]);
+      assert.deepEqual(numbers(result.doc), [3834]);
+      assert.equal(result.doc.releases[0].issues[0].state, 'in-review');
+    });
+
+    it('a hung commit enrichment does not cost the milestone issues either', async (t) => {
+      t.mock.timers.enable({ apis: ['setTimeout'] });
+      const docPromise = roadmapFeed.fetchRoadmapFeed({
+        ...baseDeps,
+        listOpenPullCommits: () => new Promise(() => { /* never settles */ }),
+        listOpenMilestoneIssues: () => ({ issues: [issue(3212, 144)], truncated: false })
+      }, { enrichmentTimeoutMs: 40 });
+      await new Promise((resolve) => setImmediate(resolve)); // not mocked: lets the answered lookup settle first
+      t.mock.timers.tick(40);
+      assert.deepEqual(numbers(await docPromise), [3212, 3834]);
+    });
+
+    it('the real lookup is one bounded GraphQL call under the enrichment budget, and keeps data that came with errors', async (t) => {
+      const calls = [];
+      t.mock.method(require('node:child_process'), 'execFile', (file, args, opts, cb) => {
+        calls.push({ file, args, timeout: opts.timeout });
+        cb(Object.assign(new Error('gh exited 1'), { code: 1 }), JSON.stringify({ ...response([null, msNode(144, [gqlIssue(3212)])]), errors: [{ message: 'partial' }] }));
+      });
+      const id = require.resolve('../lib/roadmap-feed');
+      delete require.cache[id];
+      t.after(() => { delete require.cache[id]; });
+      const feed = require('../lib/roadmap-feed');
+      const answer = await feed.defaultDeps({ timeoutMs: 15000, enrichmentTimeoutMs: 7500 }).listOpenMilestoneIssues();
+      assert.equal(calls.length, 1);
+      assert.deepEqual([calls[0].file, ...calls[0].args.slice(0, 2), calls[0].timeout], ['gh', 'api', 'graphql', 7500]);
+      assert.ok(calls[0].args.includes(`query=${feed.OPEN_MILESTONE_ISSUES_QUERY}`));
+      assert.deepEqual(answer, { issues: [{ ...gqlIssue(3212), milestone: { number: 144 } }], truncated: true });
+      assert.match(feed.OPEN_MILESTONE_ISSUES_QUERY, /milestones\(states:OPEN,first:100\)/);
+      assert.match(feed.OPEN_MILESTONE_ISSUES_QUERY, /issues\(first:100,/);
+      assert.equal(feed.OPEN_MILESTONE_ISSUES_QUERY.match(/pageInfo\{hasNextPage\}/g).length, 2, 'asks whether each list was cut');
+      assert.doesNotMatch(feed.OPEN_MILESTONE_ISSUES_QUERY, /endCursor|after:/, 'one request, no pagination');
+    });
   });
 });

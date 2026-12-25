@@ -24,13 +24,16 @@ const helper = require('../scripts/qa-browser-helper');
 
 let tmpDir;
 let statePath;
+const hostTmpdir = process.env.TMPDIR;
 
 beforeEach(() => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-qa-browser-helper-test-'));
   statePath = path.join(tmpDir, 'state.json');
+  process.env.TMPDIR = tmpDir; // the helper makes profile folders under os.tmpdir(): in here, they are removed with the rest (#3890)
 });
 
 afterEach(() => {
+  if (hostTmpdir === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = hostTmpdir;
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
 
@@ -311,9 +314,23 @@ describe('launchChrome', () => {
     assert.equal(state.instances.length, 1);
     assert.equal(state.instances[0].port, 9222);
     assert.equal(state.instances[0].pid, 4242);
-    assert.ok(state.instances[0].userDataDir);
+    assert.equal(path.dirname(state.instances[0].userDataDir), tmpDir, 'made under os.tmpdir(), which is this test\'s own folder (#3890)');
     assert.equal(spawnCalls[0].bin, '/fake/chrome');
     assert.ok(spawnCalls[0].args.some((a) => a.startsWith('--remote-debugging-port=')));
+  });
+
+  it('#3878: puts crash reports inside the throwaway profile, and does not wake the operator\'s Google updater', async () => {
+    let seen;
+    await helper.launchChrome({}, {
+      path: statePath,
+      mkdtempSync: () => '/fake/tc-qa-browser-profile-XYZ',
+      spawnImpl: (bin, args, options) => { seen = { args, options }; return { pid: 1, unref() {}, stderr: null, on() {} }; },
+      resolveBinary: () => '/fake/chrome', waitPortFile: async () => 9222, waitReady: async () => ({})
+    });
+    assert.ok(seen.args.includes('--disable-updater-scheduler'));
+    assert.deepEqual(seen.options, {
+      stdio: 'ignore', detached: true, env: { ...process.env, BREAKPAD_DUMP_LOCATION: '/fake/tc-qa-browser-profile-XYZ/Crashpad' }
+    });
   });
 
   it('passes --headless=new by default, and omits it when headless:false', async () => {
@@ -1066,6 +1083,9 @@ describe('cleanupAllTargets (#3761 Rule #535)', () => {
 });
 
 describe('shutdownInstance — #B2 (A6819-W1D): identity-bound before signaling', () => {
+  /** The receipt when the process table shows no group and nothing left over (`listProcesses: () => []`). */
+  const NOTHING_REAPED = { group: 0, swept: 0, stillAlive: [] };
+
   it('a confirmed-identity (matching userDataDir) process is SIGTERMed, waited for, and cleaned up', async () => {
     const userDataDir = fs.mkdtempSync(path.join(tmpDir, 'profile-'));
     helper.writeState({
@@ -1076,14 +1096,14 @@ describe('shutdownInstance — #B2 (A6819-W1D): identity-bound before signaling'
     let aliveCallCount = 0;
     const removed = [];
     const result = await helper.shutdownInstance(9222, {
-      path: statePath,
+      path: statePath, listProcesses: () => [],
       killImpl: (pid, signal) => killed.push([pid, signal]),
       isAlive: () => { aliveCallCount++; return aliveCallCount < 2; },
       readCmdline: () => `/fake/chrome --user-data-dir=${userDataDir}`,
       rmSync: (p) => removed.push(p),
       wait: async () => {}
     });
-    assert.deepEqual(result, { shutdown: true, signaled: true, reason: 'terminated' });
+    assert.deepEqual(result, { shutdown: true, signaled: true, reason: 'terminated', reaped: NOTHING_REAPED });
     assert.deepEqual(killed, [[4242, 'SIGTERM']]);
     assert.deepEqual(removed, [userDataDir]);
     const state = helper.readState({ path: statePath });
@@ -1096,14 +1116,14 @@ describe('shutdownInstance — #B2 (A6819-W1D): identity-bound before signaling'
     helper.writeState({ instances: [{ port: 9222, pid: 4242, userDataDir }], targets: [] }, { path: statePath });
     const killed = [];
     const result = await helper.shutdownInstance(9222, {
-      path: statePath,
+      path: statePath, listProcesses: () => [],
       killImpl: (pid, signal) => killed.push([pid, signal]),
       isAlive: () => false,
       readCmdline: () => { throw new Error('should not be called when already dead'); },
       rmSync: () => {},
       wait: async () => {}
     });
-    assert.deepEqual(result, { shutdown: true, signaled: false, reason: 'already-dead' });
+    assert.deepEqual(result, { shutdown: true, signaled: false, reason: 'already-dead', reaped: NOTHING_REAPED });
     assert.deepEqual(killed, []);
   });
 
@@ -1113,14 +1133,14 @@ describe('shutdownInstance — #B2 (A6819-W1D): identity-bound before signaling'
     const killed = [];
     const removed = [];
     const result = await helper.shutdownInstance(9222, {
-      path: statePath,
+      path: statePath, listProcesses: () => [],
       killImpl: (pid, signal) => killed.push([pid, signal]),
       isAlive: () => true,
       readCmdline: () => '/usr/bin/some-unrelated-process --flag', // does not contain userDataDir
       rmSync: (p) => removed.push(p),
       wait: async () => {}
     });
-    assert.deepEqual(result, { shutdown: true, signaled: false, reason: 'pid-reused' });
+    assert.deepEqual(result, { shutdown: true, signaled: false, reason: 'pid-reused', reaped: NOTHING_REAPED });
     assert.deepEqual(killed, [], 'the unrelated process holding the reused pid must never be signaled');
     assert.deepEqual(removed, [userDataDir]);
   });
@@ -1131,7 +1151,7 @@ describe('shutdownInstance — #B2 (A6819-W1D): identity-bound before signaling'
     const killed = [];
     const removed = [];
     const result = await helper.shutdownInstance(9222, {
-      path: statePath,
+      path: statePath, listProcesses: () => [],
       killImpl: (pid, signal) => killed.push([pid, signal]),
       isAlive: () => true,
       readCmdline: () => null, // cannot determine
@@ -1155,7 +1175,7 @@ describe('shutdownInstance — #B2 (A6819-W1D): identity-bound before signaling'
     // reached. Dies only once SIGKILL has actually been sent.
     let fakeNow = 0;
     const result = await helper.shutdownInstance(9222, {
-      path: statePath,
+      path: statePath, listProcesses: () => [],
       killImpl: (pid, signal) => killed.push([pid, signal]),
       isAlive: () => !killed.some(([, signal]) => signal === 'SIGKILL'),
       readCmdline: () => `/fake/chrome --user-data-dir=${userDataDir}`,
@@ -1164,7 +1184,7 @@ describe('shutdownInstance — #B2 (A6819-W1D): identity-bound before signaling'
       now: () => fakeNow
     });
     assert.deepEqual(killed, [[4242, 'SIGTERM'], [4242, 'SIGKILL']]);
-    assert.deepEqual(result, { shutdown: true, signaled: true, reason: 'terminated' });
+    assert.deepEqual(result, { shutdown: true, signaled: true, reason: 'terminated', reaped: NOTHING_REAPED });
   });
 
   it('refuses to delete anything if the process is STILL alive after SIGKILL — a genuine failure, reported honestly', async () => {
@@ -1179,7 +1199,7 @@ describe('shutdownInstance — #B2 (A6819-W1D): identity-bound before signaling'
     // directly, not the injected `wait`.
     let fakeNow = 0;
     const result = await helper.shutdownInstance(9222, {
-      path: statePath,
+      path: statePath, listProcesses: () => [],
       killImpl: () => {},
       isAlive: () => true, // never dies
       readCmdline: () => `/fake/chrome --user-data-dir=${userDataDir}`,
@@ -1187,7 +1207,7 @@ describe('shutdownInstance — #B2 (A6819-W1D): identity-bound before signaling'
       wait: async () => { fakeNow += 100; },
       now: () => fakeNow
     });
-    assert.deepEqual(result, { shutdown: false, signaled: true, reason: 'still-alive-after-sigkill' });
+    assert.deepEqual(result, { shutdown: false, signaled: true, reason: 'still-alive-after-sigkill', reaped: { ...NOTHING_REAPED, stillAlive: [4242] } });
     assert.deepEqual(removed, [], 'must not delete the profile dir out from under a still-live process');
     assert.equal(helper.readState({ path: statePath }).instances.length, 1, 'record must be retained');
   });
@@ -1197,7 +1217,7 @@ describe('shutdownInstance — #B2 (A6819-W1D): identity-bound before signaling'
     helper.writeState({ instances: [{ port: 9222, pid: 1, userDataDir }], targets: [] }, { path: statePath });
     let attempts = 0;
     await helper.shutdownInstance(9222, {
-      path: statePath,
+      path: statePath, listProcesses: () => [],
       killImpl: () => {},
       isAlive: () => false,
       rmSync: () => { attempts++; if (attempts < 3) throw new Error('EBUSY'); },
@@ -1230,7 +1250,7 @@ describe('shutdownInstance — #B2 (A6819-W1D): identity-bound before signaling'
     let aliveCalls = 0;
     const killed = [];
     const result = await helper.shutdownInstance(9222, {
-      path: statePath,
+      path: statePath, listProcesses: () => [],
       killImpl: (pid, signal) => killed.push([pid, signal]),
       // Alive for the first two checks (the top-level dead-check, then the
       // SIGTERM wait loop's own first check, which is what actually enters
@@ -1261,6 +1281,158 @@ describe('shutdownInstance — #B2 (A6819-W1D): identity-bound before signaling'
     // ...but the REPLACEMENT that landed on the same port mid-wait survives.
     assert.equal(finalState.instances.some((i) => i.pid === 9999), true, 'the concurrent replacement instance must survive');
     assert.equal(finalState.targets.some((t) => t.targetId === 'new-replacement-target'), true, 'the concurrent replacement target must survive');
+  });
+});
+
+describe('shutdownInstance — #3878: nothing the browser started is left running', () => {
+  const DIR = '/var/t/tc-qa-browser-profile-abc123';
+  const REAL_DIR = `/private${DIR}`; // how Chrome spells it for its crash handler on macOS
+  const HANDLER = 'Helpers/chrome_crashpad_handler --monitor-self-annotation=ptype=crashpad-handler --database=';
+  const LEADER = { pid: 4242, pgid: 4242, cmdline: `Google Chrome --user-data-dir=${DIR} --headless=new` };
+  const RENDERER = { pid: 4243, ppid: 4242, pgid: 4242, cmdline: `Google Chrome Helper --type=renderer --user-data-dir=${DIR} --lang=en` };
+  const CRASHPAD = { pid: 4300, pgid: 4299, cmdline: `${HANDLER}${REAL_DIR}/Crashpad --handshake-fd=5` };
+
+  /**
+   * Shut down against a pretend process table: a signal ends what it reaches
+   * unless the row `ignores` it, and time only moves when the code waits.
+   * `onSignal(pid, signal, live)` can change the table after each signal.
+   */
+  async function shutDown(rows, { pid: tracked = 4242, onSignal = () => {}, ...io } = {}) {
+    helper.writeState({ instances: [{ port: 9222, pid: tracked, userDataDir: DIR }], targets: [] }, { path: statePath });
+    const live = new Map(rows.map((r) => [r.pid, { ppid: 1, ...r }]));
+    const sent = [];
+    const removed = [];
+    let clock = 0;
+    const result = await helper.shutdownInstance(9222, {
+      path: statePath, platform: 'darwin', realpathSync: (p) => `/private${p}`,
+      listProcesses: () => [...live.values()],
+      isAlive: (pid) => live.has(pid),
+      readCmdline: (pid) => (live.has(pid) ? live.get(pid).cmdline : null),
+      killImpl: (pid, signal) => {
+        sent.push([pid, signal]);
+        for (const r of [...live.values()]) {
+          if ((pid < 0 ? r.pgid === -pid : r.pid === pid) && !(r.ignores || []).includes(signal)) live.delete(r.pid);
+        }
+        onSignal(pid, signal, live);
+      },
+      rmSync: (p) => removed.push(p), wait: async () => { clock += 100; }, now: () => clock, ...io
+    });
+    return { result, sent, left: [...live.keys()], removed, records: helper.readState({ path: statePath }).instances.length };
+  }
+
+  it('signals the browser\'s whole group, then ends the crash handler that sits outside it', async () => {
+    const { result, sent, left, removed, records } = await shutDown([LEADER, RENDERER, CRASHPAD]);
+    assert.deepEqual(sent, [[-4242, 'SIGTERM'], [4300, 'SIGTERM']]);
+    assert.deepEqual(result, { shutdown: true, signaled: true, reason: 'terminated', reaped: { group: 2, swept: 1, stillAlive: [] } });
+    assert.deepEqual({ left, removed, records }, { left: [], removed: [DIR], records: 0 });
+  });
+
+  it('never signals a look-alike, nor the process running the shutdown and what that runs under', async () => {
+    const bystanders = [
+      { pid: 100, pgid: 99, cmdline: `${HANDLER}/Users/me/Library/Application Support/Google/Chrome/Crashpad` }, // the operator's own
+      { pid: 101, pgid: 101, cmdline: `Google Chrome --user-data-dir=${DIR}4` }, // another profile that starts the same way
+      { pid: 102, pgid: 102, cmdline: 'Google Chrome --user-data-dir=/var/t' }, // the folder above
+      { pid: 103, pgid: 103, cmdline: `/bin/zsh -c DIR=${DIR}; tail -f ${DIR}/chrome_debug.log` }, // only mentions it
+      { pid: 104, pgid: 104, cmdline: 'GoogleUpdater --wake-all' },
+      { pid: process.pid, ppid: 200, pgid: 200, cmdline: `node qa.js --profile=${DIR}` }, // this very process
+      { pid: 200, ppid: 201, pgid: 200, cmdline: `/bin/zsh -c node qa.js --profile=${DIR}` },
+      { pid: 201, pgid: 201, cmdline: `agent --cwd=${DIR}` }
+    ];
+    const { result, sent, left } = await shutDown([LEADER, CRASHPAD, ...bystanders]);
+    assert.deepEqual(sent, [[-4242, 'SIGTERM'], [4300, 'SIGTERM']]);
+    assert.deepEqual(left, bystanders.map((r) => r.pid));
+    assert.deepEqual(result.reaped, { group: 1, swept: 1, stillAlive: [] });
+  });
+
+  it('signals only the one pid when the browser does not lead its own group, and still sweeps the rest', async () => {
+    const { result, sent } = await shutDown([{ ...LEADER, pgid: 77 }, RENDERER, { pid: 77, pgid: 77, cmdline: 'someone else' }]);
+    assert.deepEqual(sent, [[4242, 'SIGTERM'], [4243, 'SIGTERM']]);
+    assert.deepEqual(result.reaped, { group: 0, swept: 1, stillAlive: [] });
+  });
+
+  it('never sends a group signal for pid 1: kill(-1) would reach everything this user runs', async () => {
+    const { sent } = await shutDown([{ ...LEADER, pid: 1, pgid: 1 }], { pid: 1 });
+    assert.deepEqual(sent, [[1, 'SIGTERM']]);
+  });
+
+  it('SIGKILLs only what ignored SIGTERM, group and leftover alike', async () => {
+    const ignores = ['SIGTERM'];
+    const { result, sent } = await shutDown([{ ...LEADER, ignores }, RENDERER, { ...CRASHPAD, ignores }]);
+    assert.deepEqual(sent, [[-4242, 'SIGTERM'], [-4242, 'SIGKILL'], [4300, 'SIGTERM'], [4300, 'SIGKILL']]);
+    assert.deepEqual(result.reaped, { group: 2, swept: 1, stillAlive: [] });
+  });
+
+  it('re-confirms before SIGKILL: a pid someone else took over in the gap is left alone and not counted as ours', async () => {
+    const taken = { ppid: 1, pgid: 1, cmdline: 'some-unrelated-process' };
+    for (const pid of [4242, 4300]) {
+      const { result, sent, left } = await shutDown([LEADER, CRASHPAD], {
+        onSignal: (target, signal, live) => { if (Math.abs(target) === pid) live.set(pid, { pid, ...taken }); }
+      });
+      assert.ok(sent.every(([, signal]) => signal === 'SIGTERM'), `pid ${pid}`);
+      assert.deepEqual(left, [pid]);
+      assert.deepEqual(result, { shutdown: true, signaled: true, reason: 'terminated', reaped: { group: 1, swept: 1, stillAlive: [] } });
+    }
+  });
+
+  it('refuses to say "terminated" while a leftover will not die, and keeps the profile and the record', async () => {
+    const { result, removed, records } = await shutDown([LEADER, { ...CRASHPAD, ignores: ['SIGTERM', 'SIGKILL'] }]);
+    assert.deepEqual(result, { shutdown: false, signaled: true, reason: 'still-alive-after-sigkill', reaped: { group: 1, swept: 0, stillAlive: [4300] } });
+    assert.deepEqual({ removed, records }, { removed: [], records: 1 });
+  });
+
+  it('never signals a leftover it could not confirm, not even with SIGKILL later, and reports it as still there', async () => {
+    for (const readable of [() => false, (reads) => reads > 1]) { // never readable, then readable only after the first look
+      let reads = 0;
+      const { result, sent } = await shutDown([LEADER, CRASHPAD], {
+        readCmdline: (pid) => (pid === 4242 ? LEADER.cmdline : readable(++reads) ? CRASHPAD.cmdline : null)
+      });
+      assert.deepEqual(sent, [[-4242, 'SIGTERM']]);
+      assert.deepEqual([result.shutdown, result.reaped.stillAlive], [false, [4300]]);
+    }
+  });
+
+  it('reports a group member that survives without naming the profile, but never signals it on its own', async () => {
+    const stray = { pid: 4244, pgid: 4242, cmdline: 'cat', ignores: ['SIGTERM'] };
+    const { result, sent } = await shutDown([LEADER, stray]);
+    assert.deepEqual(sent, [[-4242, 'SIGTERM']]);
+    assert.deepEqual([result.shutdown, result.reaped], [false, { group: 1, swept: 0, stillAlive: [4244] }]);
+  });
+
+  it('ends a handler left behind by a browser that had already died', async () => {
+    const { result, sent } = await shutDown([CRASHPAD]);
+    assert.deepEqual(sent, [[4300, 'SIGTERM']]);
+    assert.deepEqual(result, { shutdown: true, signaled: true, reason: 'already-dead', reaped: { group: 0, swept: 1, stillAlive: [] } });
+  });
+
+  it('does not claim success when the process table cannot be read, and keeps the profile and record for a retry', async () => {
+    const { result, sent, removed, records } = await shutDown([LEADER], { listProcesses: () => null });
+    assert.deepEqual(sent, [[4242, 'SIGTERM']]);
+    assert.deepEqual(result, { shutdown: false, signaled: true, reason: 'leftovers-unprovable', reaped: { group: 0, swept: 0, stillAlive: [] } });
+    assert.deepEqual({ removed, records }, { removed: [], records: 1 });
+  });
+
+  it('reads the real table formats: `ps` on macOS, /proc on Linux, this user\'s processes only', async () => {
+    const table = [{ ...LEADER, uid: 501 }, { ...CRASHPAD, uid: 501 }, { ...CRASHPAD, pid: 4301, uid: 0 }];
+    const ps = () => table.map((r) => `${String(r.pid).padStart(5)}     1 ${r.pgid}   ${r.uid} ${r.cmdline}`).join('\n');
+    const proc = (file) => {
+      const [, , pid, name] = file.split('/');
+      const r = table.find((x) => x.pid === Number(pid));
+      if (!r) throw new Error('ENOENT'); // exited between the listing and this read
+      return { stat: `${pid} (a) b) S 1 ${r.pgid} 0`, status: `Name:\ta\nUid:\t${r.uid}\t0\t0\t0\n`, cmdline: r.cmdline.replaceAll(' ', '\0') }[name];
+    };
+    for (const seams of [
+      { platform: 'darwin', execFileSync: ps },
+      { platform: 'linux', readdirSync: () => ['self', '999', ...table.map((r) => String(r.pid))], readFile: proc }
+    ]) {
+      const { sent, left } = await shutDown(table, { listProcesses: undefined, uid: 501, ...seams });
+      assert.deepEqual([sent, left], [[[-4242, 'SIGTERM'], [4300, 'SIGTERM']], [4301]], seams.platform);
+    }
+  });
+
+  it('on Windows signals the one pid and looks for nothing else', async () => {
+    const { result, sent } = await shutDown([LEADER, CRASHPAD], { platform: 'win32' });
+    assert.deepEqual(sent, [[4242, 'SIGTERM']]);
+    assert.equal(result.reason, 'terminated');
   });
 });
 

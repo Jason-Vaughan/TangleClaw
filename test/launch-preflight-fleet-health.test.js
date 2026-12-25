@@ -32,6 +32,8 @@ const {
 } = require('../lib/launch-preflight.js');
 const { gatherFleetHealthContext } = require('../lib/launch-preflight-context.js');
 
+require('./_tmux-guard').installTmuxGuard();
+
 // ---------------------------------------------------------------------------
 // Pure: evaluateFleetHealth / needsFleetReconciliation / renderFleetHealthPrompt
 // ---------------------------------------------------------------------------
