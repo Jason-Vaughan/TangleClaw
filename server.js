@@ -9218,7 +9218,7 @@ function _updateInTheWay(matched, body) {
   const rule = matched.options.waitsForUpdate;
   const always = typeof rule === 'function' ? rule(body) : rule === true;
   if ((always || _writesToInstall(matched)) && updateGate.isUpdating()) {
-    const wrapping = matched.options.endsWraps && wrapRunRegistry.anyRunning();
+    const wrapping = matched.options.endsWraps && wrapRunRegistry.runningProject();
     return updateGate.UPDATE_RUNNING_MESSAGE
       + (wrapping ? ` A session wrap is running too, for "${wrapping}": a forced restart would kill it mid-pipeline.` : '');
   }

@@ -17,6 +17,7 @@ const behindOrigin = require('../lib/behind-origin');
 const controlGate = require('../lib/control-gate');
 const deployDecisions = require('../lib/deploy-decisions');
 const engines = require('../lib/engines');
+const logger = require('../lib/logger');
 const modelSwitch = require('../lib/model-switch');
 const projects = require('../lib/projects');
 const sessions = require('../lib/sessions');
@@ -254,6 +255,30 @@ describe('the update gate (#4207)', () => {
       wrapRunRegistry.begin('another', 1, {});
       assert.match((await send('POST', '/api/server/restart', {})).body.error, /being applied.* wrap is running too, for "another".*kill it/);
       assert.doesNotMatch((await send('POST', '/api/update/pull', {})).body.error, /wrap/);
+    });
+
+    it('do not log that a dead wrap let a restart through when it was refused', async () => {
+      gate._internal.waitLimitMs = 0;
+      wrapRunRegistry.begin('another', 1, {});
+      const { now } = wrapRunRegistry._internal;
+      const level = logger.getLevel();
+      const { write } = process.stdout;
+      let said = '';
+      wrapRunRegistry._internal.now = () => now() + wrapRunRegistry.STALE_RUN_MS;
+      logger.setLevel('warn');
+      process.stdout.write = (chunk, ...rest) => { said += chunk; return write.call(process.stdout, chunk, ...rest); };
+      try {
+        const { status, body } = await send('POST', '/api/server/restart', {});
+        assert.equal(status, 409);
+        assert.doesNotMatch(body.error, /wrap/);
+        assert.doesNotMatch(said, /Stale wrap run permitted/);
+        wrapRunRegistry.anyRunning();
+        assert.match(said, /Stale wrap run permitted/, 'the restart that is let through says it');
+      } finally {
+        process.stdout.write = write;
+        logger.setLevel(level);
+        wrapRunRegistry._internal.now = now;
+      }
     });
 
     it('go on when they have nothing to do with that checkout', async () => {
