@@ -8,6 +8,9 @@
  * What a list looks like is taken from Codex's own source and snapshots
  * (`codex-rs/tui/src/bottom_pane/pending_input_preview.rs`, 0.128 to 0.178).
  * One captured frame shows one (`fixtures/codex-panes/codex-0.161.0.json`).
+ *
+ * #4203: with two empty rows above such a list, a reply was taken for the end
+ * of the operator's message, and left out or shown as the operator's words.
  */
 
 const { describe, it } = require('node:test');
@@ -150,6 +153,41 @@ describe('#4067: messages Codex holds back are not a reply', () => {
   it('a question the assistant does ask is still found above the list', () => {
     const asks = ['• Shall I go on with part two?', ''];
     assert.equal(read([...asks, STEER, '  ↳ Please continue.', '', '', ...COMPOSERS.idle]).question, 'Shall I go on with part two?');
+  });
+});
+
+describe('#4203: empty rows above the list do not make a reply the end of a message', () => {
+  const NUMBERS = ['  149 the sun shines', '  150 the sun shines'];
+  const spoken = (lines, known) => read(lines, 'codex', known).turns.map(({ role, text }) => [role, text]);
+  /** What the pane opens with once the message itself has scrolled off the top, and what it says. */
+  const TOPS = {
+    'the end of a reply': [NUMBERS, [['assistant', '149 the sun shines\n150 the sun shines']]],
+    'a reply from its first row': [['• The build is green.', '', '  I go on with part two.'], [['assistant', 'The build is green.\nI go on with part two.']]],
+    'a reply under a whole copy of the message': [
+      ['› Write the numbers 1 to 150', ...NUMBERS],
+      [['user', 'Write the numbers 1 to 150'], ['assistant', '149 the sun shines\n150 the sun shines']]]
+  };
+  for (const [name, [top, says]] of Object.entries(TOPS)) {
+    it(name, () => {
+      for (const [form, list] of Object.entries(LISTS)) {
+        for (const [bottom, composer] of Object.entries(COMPOSERS)) {
+          for (let empty = 0; empty <= 4; empty++) {
+            const turns = spoken([...top, ...Array(empty).fill(''), ...list, '', '', ...composer]);
+            // A draft over a status line that is not Codex's own reads as two more turns, list or no list.
+            const extra = bottom.includes('own') ? turns.splice(says.length) : [];
+            assert.deepEqual(turns, says, `${form}, ${bottom}, ${empty} empty rows`);
+            assert.ok(extra.every(([, text]) => composer.some((row) => row.includes(text))), 'nothing of the list or the reply is in them');
+          }
+        }
+      }
+    });
+  }
+
+  it('the end of a message is still left out: known from its record, or from the gap above Codex\'s Working row', () => {
+    const list = ['', ...LISTS['all three headings'], '', '', ...COMPOSERS.idle];
+    const end = ['  each of them followed by', '  a phrase of six words', '', ''];
+    assert.deepEqual(spoken([...end, ...list], ['Write the numbers, each of them followed by a phrase of six words']), []);
+    assert.deepEqual(spoken([...end, '• Working (12s • esc to interrupt)', ...list]), []);
   });
 });
 
