@@ -999,6 +999,7 @@ files = [
   "test/rule-id-display.test.js",
   "test/rule-receipt-redelivery-digest.test.js",
   "test/rule-receipt-redelivery.test.js",
+  "test/scratch-reaper.test.js",
   "test/secure-clipboard.test.js",
   "test/server-info.test.js",
   "test/server-pauses-live.test.js",
@@ -1160,7 +1161,7 @@ launch = ["test/api-chunk*", "test/api-coordinator*", "test/api-launch*", "test/
 session-rules = ["test/api-session-rules*", "test/rule-receipt*", "test/session-rule*", "test/session-rules*"]
 sessions = ["test/activity*", "test/advisor-discord*", "test/advisor.test.js", "test/api-continuity*", "test/api-lifecycle*", "test/api-session-finalize*", "test/api-sessions*", "test/api-uploads*", "test/condition*", "test/exec*", "test/http-settle*", "test/master*", "test/model-switch*", "test/profile*", "test/secure*", "test/session-clipboard*", "test/session-hierarchy*", "test/session-leftovers*", "test/session-lifecycle*", "test/session-model*", "test/session-ownership*", "test/session-status*", "test/sessions-launch*", "test/sessions-prime*", "test/sessions-retry*", "test/sessions-silent*", "test/sessions-standalone*", "test/sessions-switch*", "test/sessions-webui*", "test/sessions-wrap*", "test/tmux*", "test/ttyd*", "test/usage*", "test/workload*"]
 auth = ["test/api-auth*", "test/api-gate*", "test/api-service*", "test/auth-credential*", "test/auth-gate*", "test/bind*", "test/gate-fallback*", "test/setup-credential*"]
-setup = ["test/api-setup*", "test/caddy*", "test/host*", "test/https*", "test/port-scanner*", "test/setup-ingress*", "test/setup-provisioning*", "test/setup-scan*", "test/setup-wizard*", "test/tangleclaw*"]
+setup = ["test/api-setup*", "test/caddy*", "test/host*", "test/https*", "test/port-scanner*", "test/scratch*", "test/setup-ingress*", "test/setup-provisioning*", "test/setup-scan*", "test/setup-wizard*", "test/tangleclaw*"]
 projects = ["test/actions*", "test/api-actions*", "test/api-plan*", "test/api-projects*", "test/api-stranded*", "test/dir*", "test/git-template*", "test/project*", "test/projects*", "test/ssot*", "test/stranded*", "test/workspace*"]
 engines = ["test/aider-agent*", "test/aider-task*", "test/engine*", "test/engines*", "test/subagent*"]
 shared-docs = ["test/shared*"]
