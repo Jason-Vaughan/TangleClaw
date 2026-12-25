@@ -245,6 +245,16 @@ describe('only the composer at rest is a prompt (#2128, A160)', () => {
       return { kicks, rows };
     };
 
+    it('text nobody typed at the prompt: no pre-key, whose Enter would submit it, but the prime, whose paste clears it (#4159)', async () => {
+      const s = start();
+      const line = '❯\u00a0[?1;2c';
+      pane = at([...FRESH.slice(0, FRESH.indexOf(FRESH_ROW)), line, ...FRESH.slice(FRESH.indexOf(FRESH_ROW) + 1)], { visible: true, x: line.length, y: 36, line });
+      const { kicks, rows } = await launchedAfterTimeout(s);
+      assert.deepEqual(typed.filter((t) => t.key || t.text === 'the prime'), [{ text: 'the prime' }]);
+      assert.notEqual(rows[0].outcome, 'skipped');
+      assert.deepEqual(kicks.map((k) => k.ok), [true], 'and the kickoff after it');
+    });
+
     describe('with the guarded dialogs a profile declares for its blind keys (#2177): two guards, one launch', () => {
       // Each guard reads its own declaration. A launch that this module watched
       // makes its pre-key and prime sends in the same place the other guard

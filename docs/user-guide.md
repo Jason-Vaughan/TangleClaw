@@ -1434,8 +1434,10 @@ servers and permission rules run.
 - Claude Code asks once per repository, so a later launch into the same folder is not affected.
 - If a launch stops at some other menu (a confirmation TangleClaw has no name for), it also types
   nothing and the launch's first turn is recorded as withheld with `pane_not_at_prompt`. Answer
-  the menu in the terminal, then type to start the session. The same happens if text was already
-  typed at the prompt when the launch's first turn was due.
+  the menu in the terminal, then type to start the session. The same happens if someone
+  had already typed at the prompt when the launch's first turn was due. Text nobody typed there (a
+  terminal's own reply such as `[?1;2c`, or a switchboard line that lost its Enter) is cleared away
+  instead, and the first turn is sent.
 - A later command or switchboard wake is also withheld with `pane_not_at_prompt` while a positively
   identified selector row is selected. Answer or close the menu in the terminal before retrying.
 

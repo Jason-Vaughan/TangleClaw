@@ -552,6 +552,15 @@ the pane writer ask it. Four things withhold a send:
   recovered. So a menu nobody declared that appears mid-session, with no blocker recorded, is
   still typed into by a later injection, as it was before this field existed (#2219).
 
+  Text **nobody typed** does not hold a launch's own send back (#4159): the terminal's own reply
+  (such as `[?1;2c`) and a switchboard line that lost its Enter, alone in the composer. These are
+  the two texts the idle gate excuses, and the same code says so
+  (`medusa-wake.restsOnStrayText`), so a menu, a person's draft, or either text with anything
+  beside it still holds the send back. So do a recorded blocker, a hidden or unread cursor and a
+  half-drawn dialog. It applies only to a send that clears the input line first (the prime, the
+  kickoff, the unready reminder, the operator's recovery wake). A pre-key clears nothing, and its
+  Enter would submit that text, so it stays withheld.
+
 A screen with no dialog text and no row led by the prompt glyph at all withholds nothing, for a
 launch too: an unrecognised screen must not cost a healthy launch its first turn.
 
