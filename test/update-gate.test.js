@@ -161,6 +161,37 @@ describe('the update gate (#4207)', () => {
       }
     });
 
+    it('counts while the git command of a holder that is gone goes on, but not for git\'s own daemons', async () => {
+      const group = spawn('sleep', ['30'], { stdio: 'ignore', detached: true });
+      fs.writeFileSync(lockFile(), JSON.stringify({ pid: group.pid, startedAt: 'some time', group: true }));
+      gate._internal.startedAt = () => null;
+      let runs;
+      gate._internal.ps = () => ({ ran: true, out: `  ${group.pid} 4711 ${runs}\n` });
+      try {
+        for (const [args, held] of [['git checkout v9.9.9', true], ['/usr/bin/git fsmonitor--daemon run --detach', false], ['sleep 30', false]]) {
+          runs = args;
+          assert.equal(gate.isUpdating(), held, args);
+        }
+      } finally {
+        const gone = new Promise((resolve) => { group.on('exit', resolve); });
+        group.kill('SIGKILL');
+        await gone;
+      }
+    });
+
+    it('is put back when another process took it in the moment a dead one was removed', () => {
+      const startedAt = gate._internal.startedAt;
+      const taken = JSON.stringify({ pid: process.pid, startedAt: startedAt(process.pid), group: false });
+      fs.writeFileSync(lockFile(), JSON.stringify({ pid: 4711, startedAt: 'some time', group: false }));
+      gate._internal.startedAt = (pid) => {
+        if (pid !== 4711) return startedAt(pid);
+        fs.writeFileSync(lockFile(), taken);
+        return null;
+      };
+      assert.equal(gate.acquire(), null);
+      assert.equal(fs.readFileSync(lockFile(), 'utf8'), taken);
+    });
+
     it('counts for the holder when its start time cannot be asked', () => {
       fs.writeFileSync(lockFile(), JSON.stringify({ pid: process.pid, startedAt: 'some time', group: false }));
       gate._internal.startedAt = () => undefined;
@@ -384,6 +415,35 @@ describe('the update gate (#4207)', () => {
       updateRunner._internal.run = run;
       deployDecisions.afterUpdate = afterUpdate;
     }
+  });
+
+  it('a restart that had its answer waits for an update that began meanwhile', async () => {
+    const restarts = stubRestart();
+    const run = updateRunner._internal.run;
+    let finish;
+    updateRunner._internal.run = (_opts, over) => new Promise((resolve) => {
+      finish = () => { over(); resolve({ ok: false, code: 'git-error', error: 'nothing changed' }); };
+    });
+    const later = () => new Promise((resolve) => { setTimeout(resolve, 700); });
+    try {
+      assert.equal((await send('POST', '/api/server/restart', {})).status, 202);
+      const update = send('POST', '/api/update/apply', {});
+      await later();
+      assert.equal(restarts.count(), 0, 'not in the middle of the update');
+      finish();
+      await update;
+      await later();
+      assert.equal(restarts.count(), 1);
+    } finally {
+      updateRunner._internal.run = run;
+      restarts.restore();
+    }
+  });
+
+  it('knows the checkout also through a symbolic link', () => {
+    const link = path.join(home, 'link-to-install');
+    fs.symlinkSync(install, link);
+    assert.deepEqual([install, link, elsewhere, path.join(home, 'nowhere')].map((dir) => gate.isInstallCheckout(dir)), [true, true, false, false]);
   });
 
   it('a restart does not start a checkout that the update left broken', async () => {

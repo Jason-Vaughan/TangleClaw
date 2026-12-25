@@ -55,7 +55,7 @@ const SETTINGS_HAND_EDITED = JSON.stringify({
   permissions: { allow: ['Bash(ls)'] }, hooks: { SessionStart: [OPERATOR_HOOK] } }, null, 2);
 
 describe('update-applier (UB #228/#229)', () => {
-  let origGit, origCheck, origRead, origGetDbPath, origVacuumDb, origIntegrityCheck, origReadBackupFile, origChmodBackupFile;
+  let origGit, origCheck, origRead, origGetDbPath, origVacuumDb, origIntegrityCheck, origReadBackupFile, origChmodBackupFile, origFinishBackup;
   let origReadRepoFileBytes, origSecureBackup, origRemoveRepoFile, origListRepoDirFiles, origRemoveRepoDir;
 
   beforeEach(() => {
@@ -67,6 +67,7 @@ describe('update-applier (UB #228/#229)', () => {
     origIntegrityCheck = applier._internal.integrityCheck;
     origReadBackupFile = applier._internal.readBackupFile;
     origChmodBackupFile = applier._internal.chmodBackupFile;
+    origFinishBackup = applier._internal.finishBackup;
     origReadRepoFileBytes = applier._internal.readRepoFileBytes;
     origSecureBackup = applier._internal.secureBackup;
     origRemoveRepoFile = applier._internal.removeRepoFile;
@@ -81,6 +82,7 @@ describe('update-applier (UB #228/#229)', () => {
     applier._internal.integrityCheck = () => ['ok'];
     applier._internal.readBackupFile = () => Buffer.from('fake-backup-content');
     applier._internal.chmodBackupFile = () => {};
+    applier._internal.finishBackup = () => {};
   });
 
   afterEach(() => {
@@ -92,6 +94,7 @@ describe('update-applier (UB #228/#229)', () => {
     applier._internal.integrityCheck = origIntegrityCheck;
     applier._internal.readBackupFile = origReadBackupFile;
     applier._internal.chmodBackupFile = origChmodBackupFile;
+    applier._internal.finishBackup = origFinishBackup;
     applier._internal.readRepoFileBytes = origReadRepoFileBytes;
     applier._internal.secureBackup = origSecureBackup;
     applier._internal.removeRepoFile = origRemoveRepoFile;
@@ -646,7 +649,7 @@ describe('update-applier (UB #228/#229)', () => {
       assert.ok(r.dbBackup, 'result should include dbBackup');
       assert.ok(typeof r.dbBackup.path === 'string', 'dbBackup.path should be a string');
       assert.ok(typeof r.dbBackup.sha256 === 'string', 'dbBackup.sha256 should be a string');
-      assert.equal(r.dbBackup.path, capturedDest, 'dbBackup.path should match the dest passed to vacuumDb');
+      assert.equal(`${r.dbBackup.path}.partial`, capturedDest, 'copied under a name that no backup has, then renamed');
       assert.match(r.dbBackup.path, /tangleclaw-pre-update-9\.9\.9-/, 'path should contain version');
       assert.match(r.dbBackup.path, /\.db$/, 'path should end in .db');
     });

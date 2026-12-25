@@ -1142,6 +1142,8 @@ Before anything is moved, the update saves a checked copy of the database in
 `~/.tangleclaw/backups/`, readable by you only. It is as large as the database
 itself, and like the database it can still hold rows that were deleted. What
 the server records after the copy was made is in the database, not in the copy.
+A file there whose name ends in `.partial` is a copy that was cut off, by a power
+loss for example. Do not go back to it; the next update removes it.
 
 ### Update Blocked by Local Changes
 

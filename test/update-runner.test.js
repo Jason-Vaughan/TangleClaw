@@ -310,6 +310,53 @@ describe('an update beside a working server (#4207)', () => {
     assert.doesNotMatch(result.error, /as it was/);
   });
 
+  it('leaves nothing that looks like a backup when server and update process die in the middle of the copy', async () => {
+    const dies = path.join(root, 'server-that-dies.js');
+    fs.writeFileSync(dies, `const load = require('node:module').createRequire(${JSON.stringify(path.join(checkout, 'lib', 'index.js'))});
+      const store = load('./store');
+      store._setBasePath(${JSON.stringify(home)});
+      store.init();
+      const { _internal, applyUpdate } = load('./update-runner');
+      const { spawn, backup } = _internal;
+      let child;
+      _internal.allowed = () => true;
+      _internal.spawn = (...args) => (child = spawn(...args));
+      _internal.backup = (db, dest) => backup(db, dest, {
+        rate: 100,
+        progress: ({ totalPages, remainingPages }) => {
+          if (remainingPages * 2 > totalPages) return;
+          for (const pid of [child.pid, process.pid]) process.kill(pid, 'SIGKILL');
+        }
+      });
+      applyUpdate();`);
+    const server = spawn(process.execPath, ['--no-warnings', dies], { stdio: 'ignore' });
+    assert.equal(await new Promise((resolve) => { server.on('exit', (_code, signal) => resolve(signal)); }), 'SIGKILL');
+    await until(() => !gate.isUpdating(), 'the update process to be gone');
+    assert.ok(backups().length > 0);
+    for (const name of backups()) assert.match(name, /\.partial(-journal)?$/);
+    assert.equal(git('rev-parse', 'HEAD'), startSha);
+
+    fs.writeFileSync(path.join(home, 'backups', 'kept.db'), 'not ours');
+    const result = await runner.applyUpdate();
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.deepEqual(backups().sort(), ['kept.db', path.basename(result.dbBackup.path)]);
+    assert.match(result.dbBackup.path, /\.db$/);
+  });
+
+  it('has loaded everything it may need before the checkout moves', async () => {
+    const list = path.join(root, 'loaded.json');
+    const probe = path.join(root, 'probe.js');
+    fs.writeFileSync(probe, `process.on('exit', () => require('node:fs').writeFileSync(${JSON.stringify(list)}, JSON.stringify(Object.keys(require.cache))));`);
+    runner._internal.spawn = (cmd, args, opts) => original.spawn(cmd, ['--require', probe, ...args], opts);
+    assert.equal((await runner.applyUpdate()).ok, true);
+    // Whatever it loads after the move throws, and is not on this list.
+    const loaded = JSON.parse(fs.readFileSync(list, 'utf8')).map((file) => path.basename(file));
+    const wanted = ['update-applier.js', 'update-checker.js'].flatMap((file) => [...fs.readFileSync(path.join(REPO, 'lib', file), 'utf8')
+      .matchAll(/require\('\.\/([^']+)'\)/g)].map((m) => `${path.basename(m[1], '.js')}.js`));
+    assert.ok(wanted.length > 5);
+    assert.deepEqual(wanted.filter((file) => !loaded.includes(file)), []);
+  });
+
   it('copies into the backup folder only, and never over a file', async () => {
     const outside = path.join(home, 'elsewhere.db');
     const taken = path.join(home, 'backups', 'taken.db');
