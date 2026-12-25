@@ -104,13 +104,34 @@ describe('allowlists and validators', () => {
         leak: ['https://discord.com/api/webhooks/123456789012345678/AbC-dEf_123', 'https://discordapp.com/api/v10/webhooks/1/x', 'DISCORD.COM/API/WEBHOOKS/1/x', 'https://ptb.discord.com/api/webhooks/1/x'],
         pass: ['https://discord.com/api/webhooks/<id>/<token>', 'a Discord webhook', 'https://discord.com/developers']
       },
+      'slack-webhook': {
+        leak: ['https://hooks.slack.com/services/T000/B000/XXXX', 'HOOKS.SLACK.COM/workflows/T0/A0/1'],
+        pass: ['https://hooks.slack.com/services/<team>/<id>', 'https://slack.com/help', 'a Slack webhook']
+      },
+      'discord-channel': {
+        leak: ['https://discord.com/channels/123456789012345678/234567890123456789', 'https://discord.com/channels/@me/123456789012345678'],
+        pass: ['https://discord.com/channels/<server>/<channel>', 'order 123456789012345678', 'a Discord channel']
+      },
+      'exchange-id': { leak: ['mx_w-yJz3SRWbCG3Ioa', 'exchange `mx_Od47fM1VJWjD9YAi`.'], pass: ['mx_short', 'an mx record'] },
+      uuid: {
+        leak: ['9427a852-8d43-4f1a-b911-808ff3889a4a', 'session 9427A852-8D43-4F1A-B911-808FF3889A4A.'],
+        pass: ['00000000-0000-0000-0000-000000000000', '2026-12-25', '<session-id>']
+      },
+      'machine-path': {
+        leak: ['/Volumes/Backup/x', '"/Volumes/Work"', '/root/.ssh/id', 'file:///root/x'],
+        pass: ['docs/root/x', '<repo>/root/x', 'the root directory', '/rooted/x', '/volumes']
+      },
+      ipv6: {
+        leak: ['fe80::1', 'http://[fe80::1]:3102/', 'fd00::a:1', 'fd7a:115c:a1e0::1', '::ffff:0a00:0005', 'fe80::'],
+        pass: ['::1', 'http://[::1]:3102/', 'std::vector', 'p::before', 'at 13:03:22', 'file.test.js::adds', 'a :: b']
+      },
       'temp-path': {
         leak: ['/private/var/folders/ab/cd1234/T/tc-x', '/var/folders/ab/cd1234/T', 'file:///private/tmp/x', '/PRIVATE/VAR/x', '/private/etc/hosts'],
         pass: ['/tmp/tc-example', '/var/log/x', 'a private/public split', '/private/varnish']
       },
       'private-host': {
-        leak: ['studio.local', 'http://Some-Mac.local:3102/', 'ssh me@studio.local', 'STUDIO.LOCAL', 'nas.home.arpa', 'printer.lan', 'at studio.local.', 'a.b.local'],
-        pass: ['settings.local.json', 'CLAUDE.local.md', '.env.local', '`~/Projects`', 'localhost', 'a local file', 'local.example.com']
+        leak: ['studio.local', 'http://Some-Mac.local:3102/', 'ssh me@studio.local', 'STUDIO.LOCAL', 'nas.home.arpa', 'printer.lan', 'at studio.local.', 'a.b.local', 'db.corp.internal'],
+        pass: ['settings.local.json', 'CLAUDE.local.md', '.env.local', 'an internal setting', 'x._internal.tick', 'localhost', 'a local file', 'local.example.com']
       },
       'home-relative-path': {
         leak: ['~/code/x', '~/.ssh/id_ed25519', '~/Projects/client', '~/projects', 'cd ~/', '~someone/x', '$HOME/code', '${HOME}/code', '"~/Documents/taxes"'],

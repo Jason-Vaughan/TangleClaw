@@ -29,8 +29,9 @@
  * - Every output text is checked with `lib/v6/f3-support-diagnostic-scrubber.js#findSecrets`
  *   plus this script's own detectors ({@link EXPORT_DETECTORS}): fleet, lane
  *   and workspace identifiers, `.tangleclaw/` paths outside the documented
- *   product paths, home-relative and macOS temp paths, private-network host
- *   names and Discord webhook URLs. Any hit outside the documented allowlist
+ *   product paths, exchange and session ids, home-relative, temp and other
+ *   one-machine paths, private-network host names and IPv6 addresses, and
+ *   Discord and Slack addresses. Any hit outside the documented allowlist
  *   ({@link PUBLIC_EXAMPLE_HOSTS}, {@link PUBLIC_HOME_PATHS},
  *   {@link isAllowlistedIp}) aborts the export (exit 3) naming the file, the
  *   detector and a sample.
@@ -65,6 +66,7 @@
  */
 
 const fs = require('node:fs');
+const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 
@@ -131,12 +133,24 @@ const EXPORT_DETECTORS = Object.freeze([
   // The address is the credential: whoever has it can post. A documented
   // placeholder (`/webhooks/<id>/<token>`) does not match.
   { name: 'discord-webhook', pattern: /\bdiscord(?:app)?\.com\/api\/(?:v\d+\/)?webhooks\/[^\s<>"'`)\\]+/gi, allow: () => false },
+  { name: 'slack-webhook', pattern: /\bhooks\.slack\.com\/(?:services|workflows|triggers)\/[^\s<>"'`)\\]+/gi, allow: () => false },
+  // A channel's address, never a bare run of digits, which could be anything.
+  { name: 'discord-channel', pattern: /\bdiscord(?:app)?\.com\/channels\/(?:@me|\d+)(?:\/\d+)*/gi, allow: () => false },
+  // A switchboard exchange, and the ids sessions, launches and messages carry.
+  { name: 'exchange-id', pattern: /\bmx_[\w-]{16}(?![\w-])/g, allow: () => false },
+  {
+    name: 'uuid',
+    pattern: /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi,
+    allow: (m) => /^[0-]+$/.test(m)
+  },
   // macOS gives every account its own directory under `/var/folders`, and
   // `/private` is where `/var`, `/tmp` and `/etc` really live.
   { name: 'temp-path', pattern: /\/var\/folders\b|\/private\/(?:var|tmp|etc)\b/gi, allow: () => false },
+  // A disk's name, and the superuser's home. `docs/root/x` is neither.
+  { name: 'machine-path', pattern: /(?<![\w.~>)}-])\/(?:Volumes|root)\/[^\s"'`<>]+/g, allow: () => false },
   // A name only a private network answers to. `settings.local.json` and
   // `CLAUDE.local.md` are files, and `.local/bin` a directory.
-  { name: 'private-host', pattern: /(?<![\w.-])[\w-]+(?:\.[\w-]+)*\.(?:local|lan|home\.arpa)(?![\w-]|\.\w)/gi, allow: () => false },
+  { name: 'private-host', pattern: /(?<![\w.-])[\w-]+(?:\.[\w-]+)*\.(?:local|lan|internal|home\.arpa)(?![\w-]|\.\w)/gi, allow: () => false },
   {
     name: 'home-relative-path',
     pattern: /(?:~(?:[a-z_][\w.-]*)?|\$HOME|\$\{HOME\})\/[^\s"'`<>()\\,;]*/gi,
@@ -274,6 +288,11 @@ function findLeaks(text, privateNames = []) {
   for (const m of s.matchAll(/\b(?:[0-9a-f]{1,4}:){2,7}[0-9a-f]{1,4}\b/gi)) {
     if (m[0] === '::1') continue;
     if (/^(?:\d{1,2}:){2}\d{1,2}$/.test(m[0])) continue; // a clock time, not an address
+    findings.push({ detector: 'ipv6', sample: m[0].slice(0, 60) });
+  }
+  // The shortened forms (`fe80::1`, `fd00::a:1`), which the pattern above misses.
+  for (const m of s.matchAll(/(?<![\w:.])[0-9a-f:]*::[0-9a-f:]*(?![\w:])/gi)) {
+    if (m[0] === '::' || m[0] === '::1' || !net.isIPv6(m[0])) continue;
     findings.push({ detector: 'ipv6', sample: m[0].slice(0, 60) });
   }
   return findings;
