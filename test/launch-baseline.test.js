@@ -227,6 +227,154 @@ describe('launch-baseline identity fingerprints (#2027)', () => {
   });
 });
 
+describe('what is read ahead of a launch, so the launch does not hold the server for it (#4150)', () => {
+  const dirs = [];
+  after(() => { for (const d of dirs) fs.rmSync(d, { recursive: true, force: true }); });
+
+  /**
+   * A repo with linked worktrees, one of them holding an uncommitted file.
+   * @param {number} count
+   * @returns {{dir: string, worktrees: string[]}}
+   */
+  function repoWithWorktrees(count) {
+    const dir = makeRepo();
+    const beside = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tc-lb-early-')));
+    dirs.push(dir, beside);
+    const worktrees = Array.from({ length: count }, (_, i) => path.join(beside, `wt-${i}`));
+    worktrees.forEach((wt, i) => git(dir, 'worktree', 'add', '-q', '-b', `side-${i}`, wt));
+    fs.writeFileSync(path.join(worktrees[0], 'new.txt'), 'x\n');
+    return { dir, worktrees };
+  }
+
+  /**
+   * Capture a baseline and list the git commands it waited for.
+   * @param {string} dir
+   * @param {object} [options]
+   * @returns {{worktrees: object, asked: string[]}}
+   */
+  function captureAsking(dir, options = {}) {
+    const asked = [];
+    const exec = (file, args, opts) => { asked.push(args[0]); return execFileSync(file, args, opts); };
+    return { worktrees: launchBaseline.capture(dir, { ...options, exec }).dirty.worktrees, asked };
+  }
+
+  it('a launch uses the worktree record taken ahead of it, the one it would have taken itself', async () => {
+    const { dir, worktrees } = repoWithWorktrees(6);
+    const own = captureAsking(dir);
+    assert.equal(own.asked.length, 4 + worktrees.length, 'by itself it asks git about each worktree');
+    await launchBaseline.recordWorktreesEarly(dir);
+    const early = captureAsking(dir);
+    assert.deepEqual(early.worktrees, own.worktrees);
+    assert.deepEqual(early.asked, ['rev-parse', 'rev-parse', 'status'], 'however many worktrees there are');
+  });
+
+  it('that record is used once, and not when it is old', async () => {
+    const { dir } = repoWithWorktrees(1);
+    await launchBaseline.recordWorktreesEarly(dir, { now: () => 1000 });
+    const late = () => 1000 + launchBaseline.EARLY_WORKTREES_MAX_AGE_MS + 1;
+    assert.ok(captureAsking(dir, { now: late }).asked.includes('worktree'), 'too old: the launch asks');
+    await launchBaseline.recordWorktreesEarly(dir);
+    assert.ok(!captureAsking(dir).asked.includes('worktree'));
+    assert.ok(captureAsking(dir).asked.includes('worktree'), 'the next launch asks again');
+  });
+
+  it('a worktree changed after the record was taken still differs from it, so finalization reports the change', async () => {
+    const { dir, worktrees } = repoWithWorktrees(2);
+    await launchBaseline.recordWorktreesEarly(dir);
+    fs.writeFileSync(path.join(worktrees[1], 'between.txt'), 'x\n');
+    const { entries } = captureAsking(dir).worktrees;
+    const now = captureAsking(dir).worktrees.entries;
+    assert.equal(entries[worktrees[0]], now[worktrees[0]]);
+    assert.notEqual(entries[worktrees[1]], now[worktrees[1]]);
+  });
+
+  it('a folder that is no repository leaves no record and does not throw', async () => {
+    const plain = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-lb-plain-')); dirs.push(plain);
+    await launchBaseline.recordWorktreesEarly(plain);
+    await launchBaseline.recordWorktreesEarly(null);
+    assert.equal(launchBaseline.capture(plain), null);
+  });
+
+  describe('the warm-up', () => {
+    const warmup = require('../lib/launch-warmup');
+    const ciStatus = require('../lib/ci-status');
+    const checkoutFreshness = require('../lib/checkout-freshness');
+    const profileReconciler = require('../lib/profile-reconciler');
+    const real = { refresh: ciStatus.refresh, refreshForLaunch: checkoutFreshness.refreshForLaunch, early: launchBaseline.recordWorktreesEarly };
+    const env = { CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR, CODEX_HOME: process.env.CODEX_HOME };
+    let home;
+
+    before(() => {
+      home = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-lb-home-')); dirs.push(home);
+      process.env.CLAUDE_CONFIG_DIR = path.join(home, 'claude');
+      process.env.CODEX_HOME = path.join(home, 'codex');
+      ciStatus.refresh = async () => {};
+      checkoutFreshness.refreshForLaunch = async () => {};
+    });
+
+    after(() => {
+      ciStatus.refresh = real.refresh;
+      checkoutFreshness.refreshForLaunch = real.refreshForLaunch;
+      for (const [name, value] of Object.entries(env)) {
+        if (value === undefined) delete process.env[name]; else process.env[name] = value;
+      }
+    });
+
+    it('reads the start of every session file, so the launch opens none of them', async () => {
+      const { dir } = repoWithWorktrees(1);
+      const at = '2026-01-01T00:00:00.000Z';
+      const claude = path.join(home, 'claude', 'projects', 'any');
+      const codex = path.join(home, 'codex', 'sessions');
+      for (const folder of [claude, codex]) fs.mkdirSync(folder, { recursive: true });
+      for (let i = 0; i < 45; i += 1) {
+        fs.writeFileSync(path.join(claude, `c${i}.jsonl`), `${JSON.stringify({ cwd: i ? '/elsewhere' : dir, timestamp: at })}\n`);
+      }
+      fs.writeFileSync(path.join(codex, 'rollout-1.jsonl'), `${JSON.stringify({ timestamp: at, type: 'session_meta', payload: { id: 'x1', cwd: dir, timestamp: at } })}\n`);
+
+      await warmup.warmForLaunch({ name: 'ahead', path: dir });
+
+      const open = fs.openSync;
+      const opened = [];
+      fs.openSync = (file, ...rest) => { opened.push(String(file)); return open(file, ...rest); };
+      try {
+        assert.deepEqual([...profileReconciler.snapshotExistingSessionIds(dir, 'claude')], ['c0']);
+        assert.deepEqual([...profileReconciler.snapshotExistingSessionIds(dir, 'codex')], ['x1']);
+      } finally {
+        fs.openSync = open;
+      }
+      assert.deepEqual(opened.filter((file) => file.startsWith(home)), []);
+      assert.ok(!captureAsking(dir).asked.includes('worktree'), 'and the worktrees are recorded');
+    });
+
+    it('the server reads them when it starts, for the launches nothing warms up', async () => {
+      const file = path.join(home, 'claude', 'projects', 'any', 'late.jsonl');
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, `${JSON.stringify({ cwd: '/late', timestamp: '2026-01-01T00:00:00.000Z' })}\n`);
+      await warmup.readSessionFiles();
+      const open = fs.openSync;
+      const opened = [];
+      fs.openSync = (name, ...rest) => { opened.push(String(name)); return open(name, ...rest); };
+      try {
+        assert.deepEqual([...profileReconciler.snapshotExistingSessionIds('/late', 'claude')], ['late']);
+      } finally {
+        fs.openSync = open;
+      }
+      assert.ok(!opened.includes(file));
+      const boot = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8').split('require.main === module) {')[1];
+      assert.match(boot, /serverPauses\.start\(\);[^;]*launchWarmup\.readSessionFiles\(\);/);
+    });
+
+    it('a read that fails leaves the launch to read for itself, and never fails the warm-up', async () => {
+      launchBaseline.recordWorktreesEarly = async () => { throw new Error('no'); };
+      try {
+        await warmup.warmForLaunch({ name: 'ahead', path: '/nowhere' });
+      } finally {
+        launchBaseline.recordWorktreesEarly = real.early;
+      }
+    });
+  });
+});
+
 describe('store.sessions launch baseline (schema v39)', () => {
   let tmpDir;
   let projectId;
