@@ -21,6 +21,7 @@ const learnings = require('../lib/admin-learnings');
 const f3 = require('../lib/v6/f3-support-diagnostic-scrubber');
 const { createServer } = require('../server');
 const { operatorHeaders, bindProject, sendAs } = require('./_shared-docs-callers');
+require('./_tmux-guard').installTmuxGuard();
 
 const MASTER_LAUNCH_ID = 'master-live-launch-id';
 const { FILES, LIMITS } = learnings;
