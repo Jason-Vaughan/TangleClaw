@@ -194,7 +194,7 @@ html[data-tc-keyboard] body {
 .dash-version.check-unknown::after,
 .dash-version.check-failed::after {
   content: " ?";
-  color: var(--amber);
+  color: var(--warning);
   font-weight: bold;
 }
 .dash-version.check-failed::after { content: " !"; }
@@ -429,7 +429,7 @@ html[data-tc-keyboard] body {
 .health-unknown .health-title { font-weight: 600; }
 .orphan-banner-btn {
   background: #1a1a1a;
-  color: var(--amber);
+  color: var(--amber); /* dark in every theme, so not --warning, which darkens on the light one */
   border: none;
   font-weight: 600;
   white-space: nowrap;
@@ -533,7 +533,7 @@ html[data-tc-keyboard] body {
   font-weight: 700;
 }
 .stat-green { color: var(--primary); }
-.stat-amber { color: var(--amber); }
+.stat-amber { color: var(--warning); }
 .stat-red { color: var(--danger); }
 
 /* ── Ports Panel ── */
@@ -692,7 +692,7 @@ html[data-tc-keyboard] body {
 }
 .port-type-ttl {
   background: rgba(255, 167, 38, 0.15);
-  color: var(--amber);
+  color: var(--warning);
 }
 .port-owner-kind {
   font-size: 10px;
@@ -700,7 +700,7 @@ html[data-tc-keyboard] body {
   border-radius: var(--radius-pill);
   font-weight: 600;
   background: rgba(255, 167, 38, 0.15);
-  color: var(--amber);
+  color: var(--warning);
 }
 .port-owner-undo {
   margin-left: auto;
@@ -825,7 +825,7 @@ html[data-tc-keyboard] body {
   flex-shrink: 0;
 }
 .doc-lock-indicator.locked {
-  color: var(--amber);
+  color: var(--warning);
 }
 
 /* ── Group Members List (modal) ── */
@@ -1109,7 +1109,7 @@ body.master-popout-mode #masterPanelFullscreenBtn {
 }
 .master-enforcement-degraded-why {
   margin-top: 6px;
-  color: var(--amber, #FFA726);
+  color: var(--warning);
   line-height: 1.45;
 }
 .master-access-grid {
@@ -1472,7 +1472,7 @@ body.master-popout-mode #masterPanelFullscreenBtn {
 }
 .badge-tunnel-active {
   background: rgba(255, 167, 38, 0.2);
-  color: var(--amber);
+  color: var(--warning);
   font-size: 9px;
   padding: 1px 6px;
   border-radius: 4px;
@@ -1619,7 +1619,7 @@ body.master-popout-mode #masterPanelFullscreenBtn {
 .isolation-override-switch input:checked + .toggle-switch::after { transform: translateX(18px); }
 .isolation-override-switch input:focus-visible + .toggle-switch { outline: 2px solid var(--primary); outline-offset: 2px; }
 .isolation-override-switch input:disabled + .toggle-switch { opacity: 0.55; }
-.isolation-override-risk { color: var(--amber); }
+.isolation-override-risk { color: var(--warning); }
 .isolation-override-line { border-color: var(--amber); }
 /* 'unverified' (#1063): sent, nothing confirmed it landed — neither ok nor err. */
 .rules-status-warn { color: var(--warning, #ffb300); }
@@ -2543,7 +2543,7 @@ body.master-popout-mode #masterPanelFullscreenBtn {
 /* ── Engine Status Pill States ── */
 .badge-engine.engine-pill-degraded {
   background: rgba(255, 167, 38, 0.2);
-  color: var(--amber);
+  color: var(--warning);
 }
 .badge-engine.engine-pill-partial_outage {
   background: rgba(255, 112, 67, 0.2);
@@ -2578,7 +2578,7 @@ body.master-popout-mode #masterPanelFullscreenBtn {
    apart, the same reasoning `renderStatusDot`'s glyphs give. */
 .badge-startup-readiness {
   background: rgba(255, 179, 0, 0.15);
-  color: var(--amber);
+  color: var(--warning);
 }
 .git-dirty {
   display: inline-block;
@@ -2860,7 +2860,7 @@ body.master-popout-mode #masterPanelFullscreenBtn {
 }
 .status-green { background: rgba(139, 195, 74, 0.15); color: var(--primary); }
 .status-blue { background: rgba(74, 158, 255, 0.15); color: var(--root-accent); }
-.status-yellow { background: rgba(255, 167, 38, 0.15); color: var(--amber); }
+.status-yellow { background: rgba(255, 167, 38, 0.15); color: var(--warning); }
 .status-red { background: rgba(239, 83, 80, 0.15); color: var(--danger); }
 
 /* ── Card Peek Panel ── */
@@ -2973,7 +2973,7 @@ body.master-popout-mode #masterPanelFullscreenBtn {
   border: 1px solid var(--amber);
   border-radius: 10px;
 }
-.unreachable-card h2 { margin-bottom: 10px; color: var(--amber); }
+.unreachable-card h2 { margin-bottom: 10px; color: var(--warning); }
 .unreachable-card p { font-size: 14px; margin-bottom: 12px; color: var(--text); }
 .unreachable-card pre {
   padding: 10px 12px;
@@ -3011,7 +3011,7 @@ body.master-popout-mode #masterPanelFullscreenBtn {
   margin: 6px auto 0;
   min-height: 44px;
   background: #000;
-  color: var(--amber);
+  color: var(--amber); /* dark in every theme, so not --warning, which darkens on the light one */
   border: 1px solid #000;
 }
 .toast .toast-action:focus-visible { outline: 2px solid #000; outline-offset: 2px; }
@@ -6021,6 +6021,41 @@ p.v6-history-secret {
     order: 2;
     flex: 1 1 100%;
   }
+  /* #3915: on these widths the header is two rows, the name and then the
+     buttons (two 44px rows and their gap, inside 6px and 1.5px edges). The
+     stand-in for a chat still loading holds both when it has no measured
+     height to copy; it held one, and the page moved 50px. */
+  body.v6-shell-active .dash-bar > .v6-chat-header.is-held:not([style]) {
+    min-height: 94px;
+  }
+  /* #3915: the buttons keep a row of their own, and one row, so a fleet's
+     header (one button more) and a member's are the same height. Labels give
+     way before the row wraps: first Under the Hood and Edit Session, which
+     have a tooltip and a spoken name, then the project's own Start, whose
+     name is on the line above. Start for the whole fleet is never shortened:
+     cut off, it would read like the project's. A HOLD adds controls and may
+     still wrap. */
+  body.v6-shell-active .dash-bar > .v6-chat-header > .v6-chat-actions {
+    flex: 1 1 100%;
+    gap: 4px;
+  }
+  body.v6-shell-active .dash-bar > .v6-chat-header > .v6-chat-actions .btn {
+    padding-inline: 8px;
+  }
+  body.v6-shell-active .dash-bar > .v6-chat-header > .v6-chat-actions > .v6-chat-toggle-under-hood,
+  body.v6-shell-active .dash-bar > .v6-chat-header > .v6-chat-actions > .v6-chat-settings-btn,
+  body.v6-shell-active .dash-bar > .v6-chat-header > .v6-chat-actions > .v6-chat-start {
+    display: block;
+    flex: 1 1 64px;
+    min-width: 0;
+    max-width: max-content;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  body.v6-shell-active .dash-bar > .v6-chat-header > .v6-chat-actions > .v6-chat-start {
+    flex-grow: 1000;
+  }
   body.v6-shell-active .dash-bar .v6-chat-version-badge,
   body.v6-shell-active .dash-bar .v6-chat-git-badge {
     max-width: 18ch;
@@ -6856,25 +6891,53 @@ p.v6-history-secret {
    action buttons fit the row. The identity asks for 200px and then grows
    into what the actions leave, shrinking its text with an ellipsis rather
    than wrapping the actions onto a second row (at 1280 a fleet header was
-   94px against a member header's 44px); telemetry chips keep their own
-   width. The actions can still shrink (`flex: 0 1 auto`), so a set wider
-   than the row (a hold-release confirmation, a long rename) wraps inside
-   itself and grows the header instead of running off the right edge --
-   the header is taller then, never clipped. The identity itself clips
-   nothing (#3914): its focusable controls (Show Fleet, the rename pencil,
-   Save and Cancel) keep their focus rings whole; the text that must give
-   way is clipped by `.v6-chat-talking-to` alone, which holds no control. */
+   94px against a member header's 44px); the readings give up their labels
+   (#3915, below). The actions can still shrink (`flex: 0 1 auto`), so a set
+   wider than the row (a hold-release confirmation) wraps inside itself and
+   grows the header instead of running off the right edge -- the header is
+   taller then, never clipped. The identity itself clips nothing (#3914):
+   its focusable controls (Show Fleet, the rename pencil, Save and Cancel)
+   keep their focus rings whole; the text that must give way is clipped by
+   `.v6-chat-talking-to` alone, which holds no control. */
 @media (min-width: 1181px) {
   body.v6-shell-active .dash-bar > .v6-chat-header > .v6-chat-identity {
     flex: 1 1 200px;
     min-width: 0;
     flex-wrap: nowrap;
   }
+  /* #3915: the readings ask for the width of their values and grow, beside
+     the identity, up to their full text; when there is less than their full
+     width the labels are shortened, never a value. A row without room for
+     the values wraps the buttons below instead of cutting a reading off.
+     With no reading, every chip is hidden and all of this is 0px. */
   body.v6-shell-active .dash-bar > .v6-chat-header > .v6-telemetry-header {
-    flex: 0 1 auto;
-    min-width: 0;
+    flex: 1 1 0;
+    min-width: min-content;
+    max-width: max-content;
     flex-wrap: nowrap;
+  }
+  /* One line of text that may break anywhere: its smallest width is then one
+     letter, where `nowrap` with an ellipsis would claim the whole label. */
+  body.v6-shell-active .dash-bar > .v6-chat-header .v6-telemetry-label {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 1;
     overflow: hidden;
+    white-space: normal;
+    word-break: break-all;
+  }
+  /* #3915: a rename in progress asks for its whole width, so the buttons go
+     below it rather than under its text box, which had slid beneath the HELD
+     pill, and the chat's name stays in sight. */
+  body.v6-shell-active .dash-bar > .v6-chat-header > .v6-chat-identity:has(.v6-chat-rename) {
+    flex-basis: auto;
+  }
+  body.v6-shell-active .dash-bar > .v6-chat-header .v6-chat-rename {
+    min-width: 0;
+  }
+  body.v6-shell-active .dash-bar > .v6-chat-header .v6-chat-show-fleet {
+    flex-shrink: 0;
+    white-space: nowrap;
   }
   body.v6-shell-active .dash-bar > .v6-chat-header .v6-chat-talking-to {
     flex: 0 1 auto;

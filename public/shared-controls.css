@@ -66,7 +66,7 @@
 .medusa-control.is-error .medusa-mark img { filter: drop-shadow(0 0 3px var(--amber)); }
 .medusa-warn {
   display: none;
-  color: var(--amber);
+  color: var(--warning, #ffb300);
   font-weight: 800;
   font-size: 13px;
   line-height: 1;
@@ -423,7 +423,7 @@
 .master-bar-model.engine-pill-degraded,
 .master-bar-model.engine-pill-partial_outage {
   border-color: var(--amber, #FFA726);
-  color: var(--amber, #FFA726);
+  color: var(--warning, #ffb300);
 }
 .master-bar-model.engine-pill-major_outage,
 .master-bar-model.engine-pill-unknown {
@@ -512,8 +512,11 @@
   font-size: 10.5px;
   font-weight: 700;
   letter-spacing: 0.06em;
-  color: var(--amber, #FFA726);
+  color: var(--warning, #ffb300);
 }
+/* #4014: `display` above outranks the browser's own rule for `[hidden]`, which
+   left an empty bordered field beside "Write" at every other level. */
+.master-access-other[hidden] { display: none; }
 
 /* The level is set but not yet RUNNING. On an instructional master the level
    travels in the regenerated identity, so a flip does not bind until the next
@@ -554,7 +557,7 @@
    looking identical on this bar, which they did before #755. */
 .master-bar-enforcement.is-instructional {
   border-color: var(--amber, #FFA726);
-  color: var(--amber, #FFA726);
+  color: var(--warning, #ffb300);
 }
 
 /* A standing condition, on its own wrapped line for the same reason
