@@ -63,11 +63,11 @@ describe('the read-only help routes (#3485 Part A)', () => {
     cfg.serviceToken = 'tok_live_secret_value_123456';
     cfg.master = { ...cfg.master, apiToken: 'master-bearer-secret-xyz' };
     store.config.save(cfg);
-    const mk = (name) => { const dir = path.join(tmpDir, name); fs.mkdirSync(dir); return store.projects.create({ name, path: dir, engine: 'claude' }); };
-    alpha = mk('help-alpha');
+    const mk = (name, tags = []) => { const dir = path.join(tmpDir, name); fs.mkdirSync(dir); return store.projects.create({ name, path: dir, engine: 'claude', tags }); };
+    alpha = mk('help-alpha', ['alpha-only']);
     beta = mk('help-beta');
     fs.mkdirSync(path.join(alpha.path, '.tangleclaw'), { recursive: true });
-    fs.writeFileSync(path.join(alpha.path, '.tangleclaw', 'project.json'), JSON.stringify({ testCommand: 'npm test', tags: ['alpha-only'] }));
+    fs.writeFileSync(path.join(alpha.path, '.tangleclaw', 'project.json'), JSON.stringify({ testCommand: 'npm run private-suite', versionFilePath: 'version.json', model: 'claude-opus-5-6', tags: ['stale-copy'] }));
     bAlpha = bindProject(alpha);
     bBeta = bindProject(beta);
     server = createServer();
@@ -207,6 +207,11 @@ describe('the read-only help routes (#3485 Part A)', () => {
           assert.equal(e.title, entry.title);
           assert.deepEqual(e.routes, entry.routes);
           assert.equal(e.help, entry.help);
+          assert.equal(e.riskLevel, entry.riskLevel, key);
+          assert.equal(e.configFile, entry.configFile, key);
+          assert.deepEqual(e.alsoWrittenBy, entry.alsoWrittenBy, key);
+          assert.equal(e.noDefault, entry.noDefault, key);
+          if (entry.noDefault) assert.ok(!('default' in e) && e.provenance !== 'default', `${key}: no default is claimed`);
         }
       }
     });
@@ -270,6 +275,15 @@ describe('the read-only help routes (#3485 Part A)', () => {
           if (flag) assert.equal(answer.configured, config[flag], `${entry.key}: configured mirrors GET /api/config's ${flag}`);
           continue;
         }
+        if (!entry.routes.includes('GET /api/config')) {
+          assert.equal(answer.disclosure, 'metadata-only', entry.key);
+          assert.ok(!('value' in answer), `${entry.key}: GET /api/config does not return it, so help does not either`);
+          continue;
+        }
+        if (entry.noDefault && !Object.prototype.hasOwnProperty.call(config, entry.key)) {
+          assert.deepEqual([answer.value, answer.provenance], [null, 'unset'], entry.key);
+          continue;
+        }
         assert.ok(Object.prototype.hasOwnProperty.call(config, entry.key), `${entry.key} is a field GET /api/config exposes`);
         assert.deepEqual(answer.value, config[entry.key], `${entry.key}: the help route never returns more than GET /api/config`);
         assert.ok(['default', 'configured'].includes(answer.provenance));
@@ -294,24 +308,61 @@ describe('the read-only help routes (#3485 Part A)', () => {
     });
 
     it('project entries: metadata and default without a projectId; live value and provenance with one; the operator may name any project', async () => {
-      const bare = (await get('/api/v6/help/setting/testCommand', op)).data.entries.find((e) => e.scope === 'project');
+      const bare = (await get('/api/v6/help/setting/versionFilePath', op)).data.entries.find((e) => e.scope === 'project');
       assert.equal(bare.disclosure, 'metadata-and-default');
       assert.equal(bare.default, null);
       assert.ok(!('value' in bare) && !('provenance' in bare) && !('projectId' in bare));
-      const withAlpha = (await get(`/api/v6/help/setting/testCommand?projectId=${alpha.id}`, op)).data.entries.find((e) => e.scope === 'project');
-      assert.equal(withAlpha.value, 'npm test');
+      const withAlpha = (await get(`/api/v6/help/setting/versionFilePath?projectId=${alpha.id}`, op)).data.entries.find((e) => e.scope === 'project');
+      assert.equal(withAlpha.value, 'version.json');
       assert.equal(withAlpha.provenance, 'override');
       assert.equal(withAlpha.projectId, alpha.id);
       assert.equal(withAlpha.projectName, 'help-alpha');
-      const withBeta = (await get(`/api/v6/help/setting/testCommand?projectId=${beta.id}`, op)).data.entries.find((e) => e.scope === 'project');
+      const withBeta = (await get(`/api/v6/help/setting/versionFilePath?projectId=${beta.id}`, op)).data.entries.find((e) => e.scope === 'project');
       assert.equal(withBeta.value, null);
       assert.equal(withBeta.provenance, 'default');
-      // A key that exists in BOTH scopes answers both.
+      // A key that exists in BOTH scopes answers both, each as its own read
+      // route does: the project's one is returned by none.
       const quick = (await get(`/api/v6/help/setting/quickCommands?projectId=${alpha.id}`, op)).data;
       assert.deepEqual(quick.entries.map((e) => e.scope).sort(), ['global', 'project']);
-      assert.deepEqual(quick.entries.find((e) => e.scope === 'project').value, []);
+      assert.equal(quick.entries.find((e) => e.scope === 'project').disclosure, 'metadata-only');
       assert.deepEqual(quick.entries.find((e) => e.scope === 'global').value, store.DEFAULT_CONFIG.quickCommands);
       assert.deepEqual(projectConfig.DEFAULT_PROJECT_CONFIG.quickCommands, [], 'the project default the registry carries');
+    });
+
+    it('a project setting no read route returns is metadata only, value and all, whoever asks (A690-LA-R1-3)', async () => {
+      const hidden = registry.entries.filter((e) => e.scope === 'project' && !e.routes.includes('GET /api/projects/:name'));
+      assert.ok(hidden.some((e) => e.key === 'testCommand') && hidden.some((e) => e.exposure === 'ui'));
+      for (const headers of [op, bAlpha.headers]) {
+        for (const e of hidden) {
+          const res = await get(`/api/v6/help/setting/${e.key}?projectId=${alpha.id}`, headers);
+          const answer = res.data.entries.find((x) => x.scope === 'project');
+          assert.equal(answer.disclosure, 'metadata-only', e.key);
+          for (const field of ['value', 'default', 'provenance']) assert.ok(!(field in answer), `${e.key} carries ${field}`);
+          assert.ok(!strings(res.data).join('\n').includes('private-suite'), `${e.key}: the stored value appears`);
+        }
+      }
+      const byHand = (await get('/api/v6/help/setting/testCommand', op)).data.entries[0];
+      assert.equal(byHand.configFile, '.tangleclaw/project.json', 'the answer says where the setting is made');
+    });
+
+    it('a project\'s engine and tags are the ones it uses, not the defaults or a stale copy in its file', async () => {
+      const of = async (key, id) => (await get(`/api/v6/help/setting/${key}?projectId=${id}`, op)).data.entries.find((e) => e.scope === 'project');
+      const engine = await of('engine', alpha.id);
+      assert.deepEqual([engine.value, engine.provenance], ['claude', 'override']);
+      const tags = await of('tags', alpha.id);
+      assert.deepEqual([tags.value, tags.provenance], [['alpha-only'], 'override']);
+      const none = await of('tags', beta.id);
+      assert.deepEqual([none.value, none.provenance], [[], 'default']);
+    });
+
+    it('a setting with no stored default is unset while absent, never called the default', async () => {
+      const of = async (id) => (await get(`/api/v6/help/setting/model${id ? `?projectId=${id}` : ''}`, op)).data.entries.find((e) => e.scope === 'project');
+      const set = await of(alpha.id);
+      assert.deepEqual([set.value, set.provenance, set.noDefault, 'default' in set], ['claude-opus-5-6', 'override', true, false]);
+      const absent = await of(beta.id);
+      assert.deepEqual([absent.value, absent.provenance, absent.noDefault, 'default' in absent], [null, 'unset', true, false]);
+      const bare = await of(null);
+      assert.deepEqual([bare.disclosure, 'value' in bare, 'default' in bare], ['metadata-only', false, false]);
     });
 
     it('cross-project isolation: a session reads only its own project, and a foreign id is refused 403 BEFORE any lookup (no existence oracle)', async () => {

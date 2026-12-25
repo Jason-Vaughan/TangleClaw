@@ -186,4 +186,29 @@ describe('what an entry says about a route, tried on the real routes (A690-LA-R1
     place('global'); place('project');
     assert.deepEqual(wrong, [], wrong.join('\n'));
   });
+
+  // The global half, and what a session may see, is
+  // test/help-routes-and-settings-parity.test.js.
+  it('the help route shows a project setting as GET /api/projects/:name returns it, and never more', async () => {
+    /** Whether everything help shows is in the read route's answer: that one may resolve or add to what is stored. */
+    const within = (shown, answer) => (shown && typeof shown === 'object' && !Array.isArray(shown)
+      ? Object.keys(shown).every((key) => within(shown[key], answer && answer[key]))
+      : JSON.stringify(shown) === JSON.stringify(answer));
+    const wrong = [];
+    let compared = 0;
+    for (const e of registry.entries.filter((x) => x.scope === 'project')) {
+      place('project', { [e.key]: SAMPLES.project[e.key] !== undefined ? SAMPLES.project[e.key] : other(e) });
+      const res = await sendAs(server, 'GET', `/api/v6/help/setting/${e.key}?projectId=${alphaId}`, undefined, operatorHeaders(server));
+      assert.equal(res.status, 200, e.key);
+      const help = res.data.entries.find((x) => x.scope === 'project');
+      if (!e.routes.includes(RETURNS.project)) { if ('value' in help) wrong.push(`${e.key}: help shows a value no read route returns`); continue; }
+      const answer = JSON.parse(await returned('project', e.key));
+      compared += 1;
+      // The read route answers with the engine's whole profile; the setting is its id.
+      if (!within(help.value, e.key === 'engine' ? answer.id : answer)) wrong.push(`${e.key}: help shows ${JSON.stringify(help.value)}, the read route ${JSON.stringify(answer)}`);
+    }
+    place('project');
+    assert.ok(compared > 10, `${compared} settings compared`);
+    assert.deepEqual(wrong, [], wrong.join('\n'));
+  });
 });
