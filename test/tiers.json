@@ -485,6 +485,7 @@
     "test/eval-audit.test.js",
     "test/fleet-decider-and-succession.test.js",
     "test/fleet-provisioning.test.js",
+    "test/fleet-rebalance-executor.test.js",
     "test/fleet-settings-resource-routes.test.js",
     "test/frontend-csrf.test.js",
     "test/handoff-epoch.test.js",

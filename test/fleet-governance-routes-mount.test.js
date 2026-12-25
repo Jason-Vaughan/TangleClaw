@@ -20,6 +20,7 @@ const openInstallToken = require('../lib/open-install-token');
 const { _routePatterns } = require('../lib/routes/_kernel');
 const { handleRequest, createServer } = require('../server');
 const { createV6FleetsRouter } = require('../lib/routes/v6-fleets');
+const fleetRebalance = require('../lib/fleet-rebalance-executor');
 const { bindProject, sendAs, signInOperator } = require('./_shared-docs-callers');
 
 const HOST = 'localhost:3102';
@@ -149,13 +150,18 @@ describe('fleet governance routes are mounted, operator-only (#3463 prerequisite
     return { groupId: group.id, ids };
   }
 
-  it('registers exactly the three governance routes and convert, and none of the router\'s member routes', () => {
+  it('registers the governance, rebalance and convert routes, and none of the router\'s member routes', () => {
     const patterns = _routePatterns();
     const has = (method, pattern) => patterns.some((p) => p.method === method && p.pattern === pattern);
     assert.ok(has('GET', '/api/v6/fleets/:groupId/settings'));
     assert.ok(has('PATCH', '/api/v6/fleets/:groupId/settings'));
     assert.ok(has('POST', '/api/v6/fleets/:groupId/bulk-config'));
     assert.ok(has('POST', '/api/v6/fleets/convert'));
+    assert.ok(has('GET', '/api/v6/fleets/:groupId/rebalance/policy'));
+    assert.ok(has('PUT', '/api/v6/fleets/:groupId/rebalance/policy'));
+    assert.ok(has('GET', '/api/v6/fleets/:groupId/rebalance/preview'));
+    assert.ok(has('POST', '/api/v6/fleets/:groupId/rebalance/apply'));
+    assert.ok(has('POST', '/api/v6/fleets/:groupId/seats/:projectId/pin'));
     assert.equal(has('GET', '/api/v6/fleets/:groupId/members'), false);
     assert.equal(has('POST', '/api/v6/fleets/:groupId/members'), false);
     assert.equal(has('DELETE', '/api/v6/fleets/:groupId/members/:legacyProjectId'), false);
@@ -208,10 +214,15 @@ describe('fleet governance routes are mounted, operator-only (#3463 prerequisite
     assert.equal(json(none).code, 'NO_MEMBERS');
   });
 
-  it('refuses every caller that is not the operator on all three routes, and never with a 404', async () => {
-    const { groupId } = fleet(1);
+  it('refuses every caller that is not the operator on every one of them, and never with a 404', async () => {
+    const { groupId, ids } = fleet(1);
     const token = await pageToken();
     const routes = [
+      ['GET', `/api/v6/fleets/${groupId}/rebalance/policy`, undefined],
+      ['PUT', `/api/v6/fleets/${groupId}/rebalance/policy`, { expectedRevision: 0, policy: {} }],
+      ['GET', `/api/v6/fleets/${groupId}/rebalance/preview`, undefined],
+      ['POST', `/api/v6/fleets/${groupId}/rebalance/apply`, { planId: 'x' }],
+      ['POST', `/api/v6/fleets/${groupId}/seats/${ids[0]}/pin`, { pinned: true }],
       ['GET', `/api/v6/fleets/${groupId}/settings`, undefined],
       ['PATCH', `/api/v6/fleets/${groupId}/settings`, { expectedRevision: 0, failoverPolicy: 'manual' }],
       ['POST', `/api/v6/fleets/${groupId}/bulk-config`, { config: { effort: 'high' } }]
@@ -236,6 +247,22 @@ describe('fleet governance routes are mounted, operator-only (#3463 prerequisite
     }
     const settings = store.fleetGovernance.get(groupId);
     assert.equal(settings, null, 'no refused PATCH wrote governance');
+    assert.equal(fleetRebalance.readPolicy(groupId).revision, 0, 'no refused request wrote a balancing policy');
+  });
+
+  it('on an install with no login, takes a balancing policy but does not apply or pin (#3481)', async () => {
+    const { groupId, ids } = fleet(1);
+    const headers = { 'x-tc-open-token': await pageToken() };
+    const base = `/api/v6/fleets/${groupId}`;
+    const written = await send('PUT', `${base}/rebalance/policy`, { headers, body: { expectedRevision: 0, policy: {} } });
+    assert.equal(written.statusCode, 200, written.body);
+    assert.equal(json(await send('GET', `${base}/rebalance/policy`, { headers })).revision, 1);
+    assert.equal(json(await send('GET', `${base}/rebalance/preview`, { headers })).mode, 'off');
+    for (const [url, body] of [[`${base}/rebalance/apply`, { planId: 'x' }], [`${base}/seats/${ids[0]}/pin`, { pinned: true }]]) {
+      const refused = await send('POST', url, { headers, body });
+      assert.deepEqual([refused.statusCode, json(refused).code], [403, 'LOGIN_GATE_REQUIRED'], url);
+    }
+    assert.equal(fleetRebalance.readPolicy(groupId).revision, 1);
   });
 
   it('leaves the unguarded member routes unmounted: a roster write there changes nothing', async () => {
@@ -351,6 +378,14 @@ describe('POST /api/v6/fleets/convert: a signed-in operator or a Fleet Coordinat
     assert.equal(again.data.code, 'NAME_COLLISION');
     const [event] = store.activity.query({ eventType: 'fleet.converted' });
     assert.match(event.detail.by, /^operator:/);
+
+    // The same sign-in pins a seat and reaches the balancer's own answer to an apply (#3481).
+    const group = store.projectGroups.create({ name: 'Pinned' });
+    store.projectGroups.addMember(group.id, source.id);
+    const pinned = await sendAs(server, 'POST', `/api/v6/fleets/${group.id}/seats/${source.id}/pin`, { pinned: true }, session);
+    assert.deepEqual([pinned.status, pinned.data.pinned], [200, true], JSON.stringify(pinned.data));
+    const applied = await sendAs(server, 'POST', `/api/v6/fleets/${group.id}/rebalance/apply`, { planId: 'x' }, session);
+    assert.deepEqual([applied.status, applied.data.code], [409, 'BALANCER_OFF'], JSON.stringify(applied.data));
   });
 
   describe('the router on its own', () => {

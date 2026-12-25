@@ -539,6 +539,7 @@ files = [
   "test/eval-audit.test.js",
   "test/fleet-decider-and-succession.test.js",
   "test/fleet-provisioning.test.js",
+  "test/fleet-rebalance-executor.test.js",
   "test/fleet-settings-resource-routes.test.js",
   "test/frontend-csrf.test.js",
   "test/handoff-epoch.test.js",
@@ -729,6 +730,7 @@ tooling = ["test/soak*"]
 fleet-provisioning = ["test/fleet-provisioning*"]
 delegate-assignment = ["test/delegate-assignment*"]
 delegate-succession = ["test/delegate-succession*"]
+fleet-quota-balancer = ["test/fleet-rebalance*"]
 resource-leases = ["test/resource*"]
 sprint-report-gate = ["test/sprint*"]
 v6 = ["test/tanglelens*", "test/v6*"]
