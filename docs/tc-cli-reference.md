@@ -324,8 +324,10 @@ This is an explicit recovery path, not a sweeper. Diagnosis changes nothing and 
 | --- | --- |
 | `tc decision ask --prompt "<text>" --choice <c> [--choice <c> ...] --gate <gate> --authority <human\|architect\|pm\|role-based\|autonomous-within-lease> --ttl <ms>` | Records a durable decision this lane is blocked on, bound to a prompt digest. `--recommendation`, `--head` and `--reversible` are optional; `--request-id` makes a retry idempotent. |
 | `tc decision list [--state waiting_decision\|answered\|expired\|superseded]` | Lists this session's decision requests, newest first. |
-| `tc decision show <decision-id>` | Shows one decision request, its choices, prompt digest and (once answered) its answer and rationale. |
+| `tc decision show <decision-id>` | Shows one decision request, its choices, prompt digest and (once answered) its answer and rationale, or why it was closed without one. |
 | `tc decision answer <decision-id> --answer "<text>" --digest <prompt-digest>` | Answers a decision bound to its exact prompt digest. The Operator alone may answer, for every authority class including `autonomous-within-lease` — no self-answer path exists today. `--rationale` records why, for the audit trail. |
+
+**A deploy decision closes by itself once its commit is installed (#4034).** Raise it with `--gate deploy --head <commit>`. The Operator may update from the dashboard instead of answering, so when TangleClaw installs that commit, or a version that newly brings it in, the request becomes `superseded` with the reason recorded and no answer. `tc decision show` prints the reason, and a later answer is refused (409 `DECISION_REQUEST_CLOSED`). A request that names no commit, or a commit of another repository, stays open until it is answered or its deadline passes.
 
 ## Managed coordinator rotation
 

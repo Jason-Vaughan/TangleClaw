@@ -17,6 +17,7 @@ const { setLevel } = require('../lib/logger');
 setLevel('error');
 
 const store = require('../lib/store');
+const decisionRouting = require('../lib/decision-routing');
 const { createServer } = require('../server');
 const { bindProject, sendAs, operatorOf, operatorHeaders, signInOperator } = require('./_shared-docs-callers');
 
@@ -159,6 +160,18 @@ describe('decision-request routes (#2037)', () => {
       { answer: 'yes', expectedPromptDigest: 'a-stale-digest-from-an-earlier-prompt' }, writeHeaders);
     assert.equal(res.status, 409);
     assert.equal(res.data.code, 'DECISION_PROMPT_MISMATCH');
+  });
+
+  it('409s DECISION_REQUEST_CLOSED over HTTP when the request was closed without an answer, and says why (#4034)', async () => {
+    const created = await createAs(binding.headers, { requestId: 'req-for-late-approve' });
+    const { decisionId, promptDigest } = created.data.request;
+    decisionRouting.supersedeDecisionRequest(decisionId, { reason: 'TangleClaw v2.0.0 was installed.' });
+    const res = await sendAs(server, 'POST', `/api/decisions/${encodeURIComponent(decisionId)}/answer`,
+      { answer: 'yes', expectedPromptDigest: promptDigest }, writeHeaders);
+    assert.equal(res.status, 409);
+    assert.equal(res.data.code, 'DECISION_REQUEST_CLOSED');
+    assert.equal(res.data.error, 'This decision request was closed without an answer: TangleClaw v2.0.0 was installed.');
+    assert.equal(res.data.request.answer, null);
   });
 
   it('refuses a self-answer regardless of requiredAuthority, reversible or gate — every decision is Operator-only (#2037 PRR-B Round 2)', async () => {

@@ -387,8 +387,10 @@ async function reapScratchTmux({ tmuxTmpdir, tmuxTmpdirReal, childPid, io, grace
  *   #3913 (A5): `tmuxTmpdir` is the isolated `TMUX_TMPDIR` the scratch server
  *   runs with, so a caller can address a scratch tmux server by its full
  *   socket path and never a live one.
- * @param {{readyTimeoutMs?: number, env?: object, io?: {execFile?: Function, execFileSync?: Function,
+ * @param {{readyTimeoutMs?: number, env?: object, seed?: function({homeDir: string, projectsDir: string}): any,
+ *   io?: {execFile?: Function, execFileSync?: Function,
  *   kill?: Function, ps?: function(string[]): string, readdirSync?: Function, lstatSync?: Function}}} [opts] -
+ *   `seed` runs before the server starts, for a run whose server must find data already there (#4034).
  *   `io` replaces the process and filesystem calls the tmux teardown makes (tests).
  * @returns {Promise<any>} Whatever `fn` resolves to
  */
@@ -408,6 +410,14 @@ async function withScratchServer(fn, opts = {}) {
   let tmuxTmpdirReal = tmuxTmpdir;
   try { tmuxTmpdirReal = fs.realpathSync(tmuxTmpdir); } catch { /* the created path stands */ }
   seedConfig(homeDir, projectsDir);
+  if (opts.seed) {
+    try {
+      await opts.seed({ homeDir, projectsDir });
+    } catch (err) {
+      for (const dir of [homeDir, projectsDir, osHomeDir, tmuxTmpdir]) fs.rmSync(dir, { recursive: true, force: true });
+      throw err;
+    }
+  }
 
   const port = await freePort();
   const env = {

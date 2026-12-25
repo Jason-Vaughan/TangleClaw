@@ -119,6 +119,7 @@ const sharedDocsAccess = require('./lib/shared-docs-access');
 const sharedDocRecord = require('./lib/shared-docs');
 const launchBindingGuard = require('./lib/launch-binding-guard');
 const coordinatorRotation = require('./lib/coordinator-rotation');
+const deployDecisions = require('./lib/deploy-decisions');
 const bridgeApi = require('./lib/bridge-api');
 const bridgeGateway = require('./lib/bridge-gateway');
 const bridgeNotify = require('./lib/bridge-notify');
@@ -4713,6 +4714,8 @@ route('POST', '/api/update/apply', (req, res, _params, body) => {
   });
   if (result.ok) {
     jsonResponse(res, 200, result);
+    // An open decision to deploy this version is settled now (#4034).
+    deployDecisions.afterUpdate(result);
     return;
   }
   jsonResponse(res, result.code === 'git-error' || result.code === 'recovery-failed' ? 500 : 409, result);
@@ -14854,6 +14857,9 @@ if (require.main === module) {
     // due. It records a durable decision-routing alert; it never forces a
     // rotation itself.
     coordinatorRotation.startRefreshMonitor();
+    // Close the deploy decisions settled by the commit this server started on
+    // (#4034): whoever installed it did not have to answer them.
+    deployDecisions.atServerStart();
     // The Master's half of that re-sync (#996): a Master left running across
     // a TangleClaw restart would otherwise drop off the switchboard until its
     // next ensure. Probes tmux and starts nothing when tmux does not answer.

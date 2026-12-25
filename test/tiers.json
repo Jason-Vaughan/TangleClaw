@@ -753,6 +753,7 @@
     "test/control-surfaces.test.js",
     "test/create-launch-posture.test.js",
     "test/default-engine-wiring.test.js",
+    "test/deploy-decisions.test.js",
     "test/dir-scanner-child.test.js",
     "test/dir-scanner.test.js",
     "test/docs-parity-gate.test.js",
