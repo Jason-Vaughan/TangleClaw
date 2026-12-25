@@ -102,13 +102,41 @@ describe('GET /api/projects delivery (#4072)', () => {
     const rows = JSON.parse(plain.body.toString('utf8'));
     assert.deepEqual(decoded.projects.map((p) => p.name).sort(), rows.projects.map((p) => p.name).sort());
     assert.deepEqual(Object.keys(decoded.projects[0]).sort(), Object.keys(rows.projects[0]).sort());
-    assert.ok(decoded.projects[0].engine && 'capabilities' in decoded.projects[0].engine,
-      'the whole row still crosses: nothing a consumer reads was trimmed');
-    // THE TRANSFER CAP: the rows repeat the engine payload, so the wire
-    // carries a small fraction of the serialised list. A regression that
-    // stops compressing, or compresses only part, fails this.
-    assert.ok(plain.body.length > 100 * 1024, `the seeded fleet serialises to ${plain.body.length} bytes; it must be a realistic list`);
-    assert.ok(gz.body.length < plain.body.length * 0.15, `${gz.body.length} of ${plain.body.length} bytes went on the wire`);
+    // #4075: the engine's client payload crosses once, in `engines`, and the
+    // row keeps its identity, `available` and the per-project `pluginGoverned`.
+    const first = decoded.projects.find((p) => p.name.startsWith('delivery-fleet-'));
+    assert.ok(first.engine && typeof first.engine.id === 'string');
+    assert.deepEqual(Object.keys(first.engine).sort(), ['available', 'id', 'name', 'pluginGoverned']);
+    assert.ok(decoded.engines && decoded.engines[first.engine.id] && 'capabilities' in decoded.engines[first.engine.id],
+      'the whole client payload still crosses, once, in the map');
+    assert.equal(decoded.engines[first.engine.id].launchModes !== undefined, true);
+    assert.equal('pluginGoverned' in decoded.engines[first.engine.id], false, 'a fact about the directory never moves into the shared payload');
+    // THE TRANSFER CAP: the list is gzip-compressed on the wire. A regression
+    // that stops compressing, or compresses only part, fails this.
+    assert.ok(decoded.projects.length >= SEEDED, `${decoded.projects.length} rows; the seeded fleet must all be listed`);
+    assert.ok(plain.body.length > 24 * 1024, `the seeded fleet serialises to ${plain.body.length} bytes; it must be a realistic list`);
+    assert.ok(gz.body.length < plain.body.length * 0.4, `${gz.body.length} of ${plain.body.length} bytes went on the wire`);
+  });
+
+  it('serialises a whole row in a few kilobytes: the engine payload is hoisted, not repeated per row (#4075)', async () => {
+    const r = await raw('GET', asOperator());
+    const data = JSON.parse(r.body.toString('utf8'));
+    const rows = data.projects.filter((p) => p.name.startsWith('delivery-fleet-'));
+    assert.equal(rows.length, SEEDED);
+    // THE PER-ROW CAP: before #4075 a whole row measured 11,833 bytes on a
+    // 227-project fleet, 10,190 of them the engine payload; after it, 1,721.
+    // 4,096 leaves room for a row to grow and still fails the moment the
+    // payload is inlined again.
+    const sizes = rows.map((p) => Buffer.byteLength(JSON.stringify(p)));
+    const mean = Math.round(sizes.reduce((a, b) => a + b, 0) / sizes.length);
+    assert.ok(Math.max(...sizes) < 4096, `the largest row serialises to ${Math.max(...sizes)} bytes (mean ${mean}); the engine payload is repeating`);
+    assert.ok(Object.keys(data.engines).length >= 1, 'the hoisted map names the fleet\'s engine');
+    const mapBytes = Buffer.byteLength(JSON.stringify(data.engines));
+    assert.ok(mapBytes > 1024, `the map carries the whole client payload (${mapBytes} bytes), not a stub`);
+    // Folded back, a row is whole again: what every browser reader sees.
+    const engine = data.engines[rows[0].engine.id];
+    const hydrated = { ...engine, ...rows[0].engine };
+    assert.ok(hydrated.capabilities && hydrated.launchModes !== undefined && 'configFormat' in hydrated && 'pluginGoverned' in hydrated);
   });
 
   it('answers a poll that already holds the current list with a bodiless 304, and the whole list once it changed', async () => {
