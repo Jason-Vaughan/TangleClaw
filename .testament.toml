@@ -294,6 +294,7 @@ files = [
   "test/tanglelens-presenter-qa.test.js",
   "test/tanglelens-stage-layout.test.js",
   "test/tanglelens-stage-qa.test.js",
+  "test/tanglelens-stage-relay-races.test.js",
   "test/tanglelens-stage.test.js",
   "test/tc-check-verb.test.js",
   "test/tc-control.test.js",

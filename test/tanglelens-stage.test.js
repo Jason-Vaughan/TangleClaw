@@ -419,6 +419,7 @@ describe('TangleLens dual-monitor stage (#3430)', () => {
       },
       eventSource: RelaySource
     });
+    await stage.ready;
     stage.root.querySelector('.tanglelens-next').dispatch('click');
     stage.root.querySelector('.tanglelens-next').dispatch('click');
     await new Promise((resolve) => setImmediate(resolve));
@@ -553,6 +554,7 @@ describe('TangleLens dual-monitor stage (#3430)', () => {
     assert.equal(stage.getState().epoch, 1);
     assert.equal(stage.getState().revision, 2);
     assert.equal(stage.getState().sceneIndex, 2);
+    await stage.ready;
     stage.root.querySelector('.tanglelens-spotlight').dispatch('click');
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(posts.length, 1);
@@ -602,65 +604,11 @@ describe('TangleLens dual-monitor stage (#3430)', () => {
     stage.destroy();
   });
 
-  it('a POST ack before the bootstrap read cannot change the epoch', async () => {
-    const gets = [];
-    const posts = [];
-    /**
-     * @param {number} epoch
-     * @param {number} revision
-     * @param {number} sceneIndex
-     * @returns {object}
-     */
-    function snapshot(epoch, revision, sceneIndex) {
-      return {
-        ok: true,
-        json: () => Promise.resolve({
-          authoritative: true,
-          epoch: epoch,
-          revision: revision,
-          state: {
-            epoch: epoch,
-            revision: revision,
-            lamport: revision,
-            writerId: 'tanglelens-relay',
-            sceneIndex: sceneIndex
-          }
-        })
-      };
-    }
-    const { stage } = mount(G, 'presenter', {
-      relayFetch(url, init) {
-        let resolve;
-        const pending = new Promise((done) => { resolve = done; });
-        if (init && init.method === 'POST') posts.push(resolve);
-        else gets.push(resolve);
-        return pending;
-      }
-    });
-    await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(gets.length, 1);
-    stage.root.querySelector('.tanglelens-next').dispatch('click');
-    await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(posts.length, 1);
-    posts[0](snapshot(1, 9, 2));
-    await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(stage.getState().epoch, 0);
-    assert.equal(stage.getState().revision, 1);
-    assert.equal(stage.getState().sceneIndex, 1);
-    assert.equal(text(stage.root, '.tanglelens-headline'), 'A citation has to name evidence the index actually holds');
-    gets[0](snapshot(1, 1, 2));
-    await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(stage.getState().epoch, 1);
-    assert.equal(stage.getState().revision, 1);
-    assert.equal(stage.getState().sceneIndex, 2);
-    assert.equal(text(stage.root, '.tanglelens-headline'), 'Reset clears the spotlight and the pushed answer');
-    stage.destroy();
-  });
-
   it('a same-epoch POST ack does not block a later trusted epoch', async () => {
     const gets = [];
     const posts = [];
     let source = null;
+    let onStage = null;
     let recovery = null;
     /**
      * @param {string} url
@@ -668,7 +616,7 @@ describe('TangleLens dual-monitor stage (#3430)', () => {
     function RelaySource(url) {
       source = this;
       this.url = url;
-      this.addEventListener = () => {};
+      this.addEventListener = (type, fn) => { if (type === 'stage') onStage = fn; };
       this.close = () => {};
     }
     /**
@@ -709,6 +657,8 @@ describe('TangleLens dual-monitor stage (#3430)', () => {
     });
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(gets.length, 1);
+    gets[0]({ ok: false });
+    await stage.ready;
     stage.root.querySelector('.tanglelens-next').dispatch('click');
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(posts.length, 1);
@@ -717,8 +667,7 @@ describe('TangleLens dual-monitor stage (#3430)', () => {
     assert.equal(stage.getState().epoch, 0);
     assert.equal(stage.getState().revision, 4);
     assert.equal(stage.getState().sceneIndex, 0);
-    gets[0](snapshot(1, 1, 2));
-    await new Promise((resolve) => setImmediate(resolve));
+    onStage({ data: JSON.stringify({ authoritative: true, epoch: 1, revision: 1, state: { epoch: 1, revision: 1, lamport: 1, writerId: 'tanglelens-relay', sceneIndex: 2 } }) });
     assert.equal(stage.getState().epoch, 1);
     assert.equal(stage.getState().revision, 1);
     assert.equal(stage.getState().sceneIndex, 2);
@@ -763,6 +712,7 @@ describe('TangleLens dual-monitor stage (#3430)', () => {
       }
     });
     presenter.doc.cookie = 'theme=light; tc_csrf=' + encodeURIComponent('stage-csrf-token');
+    await presenter.stage.ready;
     presenter.stage.root.querySelector('.tanglelens-next').dispatch('click');
     await presenter.stage.ready;
     const post = calls.find((call) => call.method === 'POST');
@@ -781,6 +731,7 @@ describe('TangleLens dual-monitor stage (#3430)', () => {
         return Promise.resolve({ ok: false });
       }
     });
+    await missing.stage.ready;
     missing.stage.root.querySelector('.tanglelens-next').dispatch('click');
     await missing.stage.ready;
     assert.equal(Object.prototype.hasOwnProperty.call(bare[0], 'X-CSRF-Token'), false);
@@ -798,6 +749,7 @@ describe('TangleLens dual-monitor stage (#3430)', () => {
       }
     });
     const audience = mount(G, 'audience', { channelFactory: hub.factory });
+    await presenter.stage.ready;
     presenter.stage.root.querySelector('.tanglelens-next').dispatch('click');
     await presenter.stage.ready;
     assert.equal(calls.some((call) => call.method === 'POST' && call.url === G.tcTangleLensRelayUrl), true);
@@ -1006,7 +958,7 @@ describe('TangleLens dual-monitor stage (#3430)', () => {
     stage.destroy();
   });
 
-  it('rolls the epoch at the clock ceiling so both peers leave the old tuple', () => {
+  it('rolls the epoch at the clock ceiling so both peers leave the old tuple', async () => {
     const hub = channelHub();
     const ceiling = Number.MAX_SAFE_INTEGER - 1;
     const stageListeners = [];
@@ -1033,6 +985,7 @@ describe('TangleLens dual-monitor stage (#3430)', () => {
       relayFetch: relayFetch,
       eventSource: RelaySource
     });
+    await Promise.all([presenter.stage.ready, audience.stage.ready]);
     const sender = hub.factory();
     const atCeiling = {
       epoch: 4,
@@ -1107,7 +1060,7 @@ describe('TangleLens dual-monitor stage (#3430)', () => {
     audience.stage.destroy();
   });
 
-  it('rejects an authoritative terminal epoch and still accepts a later snapshot', () => {
+  it('rejects an authoritative terminal epoch and still accepts a later snapshot', async () => {
     const ceiling = Number.MAX_SAFE_INTEGER - 1;
     const sent = [];
     let onStage = null;
@@ -1133,6 +1086,7 @@ describe('TangleLens dual-monitor stage (#3430)', () => {
         };
       }
     });
+    await stage.ready;
     onStage({
       data: JSON.stringify({
         authoritative: true,
@@ -1428,6 +1382,7 @@ describe('TangleLens dual-monitor stage (#3430)', () => {
         });
       }
     });
+    await stage.ready;
     stage.root.querySelector('.tanglelens-next').dispatch('click');
     await new Promise((resolve) => setImmediate(resolve));
     assert.equal(text(stage.root, '.tanglelens-headline'), 'Reset clears the spotlight and the pushed answer');

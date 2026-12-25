@@ -495,6 +495,7 @@ describe('TangleLens stage Q&A overlay (#3433)', () => {
         return pending;
       }
     });
+    await stage.ready;
     stage.root.querySelector('.tanglelens-preset').dispatch('click');
     stage.root.querySelector('.tanglelens-qr-hidden').dispatch('click');
     stage.root.querySelector('.tanglelens-next').dispatch('click');
