@@ -7367,6 +7367,39 @@
   }
 
   /**
+   * Fold `GET /api/projects`'s hoisted `engines` map back into each row's
+   * `engine` (#4075), so every reader of a row -- `tcSettingDisposition`, the
+   * generated-config row, `tcResolveEngineProfile`'s per-project fallback for
+   * a connection-backed OpenClaw engine the roster omits -- sees the same
+   * enriched engine it always did. The server sends each engine's client
+   * payload once (86% of every whole row before) and the row keeps only its
+   * identity, `available` and `pluginGoverned`; the row's own fields win over
+   * the map's, so `pluginGoverned`, a fact about the directory and not the
+   * engine, is never overwritten by a shared value.
+   *
+   * Idempotent and total: a body with no `engines` (an older server, a public
+   * caller's projection, a row whose engine is absent from the map) comes
+   * back as it was, and the body itself is returned so a call site can wrap
+   * its fetch in place.
+   *
+   * @param {object|null|undefined} body - The parsed `GET /api/projects` body.
+   * @returns {object|null|undefined} The same body, its rows hydrated.
+   */
+  function tcHydrateProjectEngines(body) {
+    if (!body || typeof body !== 'object' || !Array.isArray(body.projects)) return body;
+    const map = body.engines && typeof body.engines === 'object' ? body.engines : null;
+    if (!map) return body;
+    for (const row of body.projects) {
+      const engine = row && row.engine;
+      if (!engine || typeof engine !== 'object' || typeof engine.id !== 'string') continue;
+      const shared = Object.prototype.hasOwnProperty.call(map, engine.id) ? map[engine.id] : null;
+      if (!shared || typeof shared !== 'object') continue;
+      row.engine = { ...shared, ...engine };
+    }
+    return body;
+  }
+
+  /**
    * The shipped defaults the disposition compares a stored value against.
    *
    * Restated from `lib/project-config.js` (`DEFAULT_PROJECT_CONFIG`) for the
@@ -8027,6 +8060,7 @@
   global.tcStrandedItemsMarkup = tcStrandedItemsMarkup;
   global.tcHonoredLaunchModes = tcHonoredLaunchModes;
   global.tcResolveEngineProfile = tcResolveEngineProfile;
+  global.tcHydrateProjectEngines = tcHydrateProjectEngines;
   global.tcSettingDisposition = tcSettingDisposition;
   global.tcProvenancePatch = tcProvenancePatch;
   global.tcLaunchModeForEngine = tcLaunchModeForEngine;

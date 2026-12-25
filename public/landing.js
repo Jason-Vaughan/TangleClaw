@@ -1883,7 +1883,8 @@ async function loadStartupPrompt() {
   const projectsAlreadyLoaded = Array.isArray(state.projects) && state.projects.length > 0;
   const [prompt, projectsData] = await Promise.all([
     api('/api/startup-prompt'),
-    projectsAlreadyLoaded ? { projects: state.projects } : api('/api/projects')
+    // #4075: fold the hoisted `engines` map back into the rows (api-helper.js).
+    projectsAlreadyLoaded ? { projects: state.projects } : api('/api/projects').then((body) => (typeof tcHydrateProjectEngines === 'function' ? tcHydrateProjectEngines(body) : body))
   ]);
   if (!prompt) return;
   state.startupPrompt = prompt;
@@ -2229,7 +2230,12 @@ async function loadProjects() {
     }
   });
 
-  const data = await projectsPromise;
+  // #4075: the server sends each engine's client payload once, in `engines`;
+  // fold it back into the rows before anything reads them. A bare `typeof`
+  // so a harness that lifts this function without api-helper.js gets the
+  // body back as it was instead of a ReferenceError.
+  const fetched0 = await projectsPromise;
+  const data = typeof tcHydrateProjectEngines === 'function' ? tcHydrateProjectEngines(fetched0) : fetched0;
   if (!data) {
     // A failed fetch used to return here with zero visible sign of it — the
     // project list simply stayed whatever it last was, indistinguishable from

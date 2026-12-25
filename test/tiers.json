@@ -183,6 +183,7 @@
     "test/project-authority-settings.test.js",
     "test/project-config.test.js",
     "test/project-deliveries-ledger.test.js",
+    "test/project-engines-hydrate.test.js",
     "test/project-import-rules.test.js",
     "test/project-list-delivery.test.js",
     "test/project-paths.test.js",

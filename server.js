@@ -5214,8 +5214,15 @@ route('GET', '/api/projects', async (req, res) => {
   // travels gzip-compressed when accepted, with a weak ETag, and as a bodiless
   // 304 to a poll that already holds this exact list. The JSON a consumer
   // parses is unchanged.
+  // #4075: each engine's client payload (86% of a whole row, identical for
+  // every project on that engine) travels once, in `engines`, keyed by id;
+  // a whole row's `engine` keeps its identity, `available` and the
+  // per-project `pluginGoverned`. `tcHydrateProjectEngines` in the browser
+  // folds the map back into each row before any reader sees it.
+  const hoisted = projectView.hoistEngines(list.map((project) => projectView.shapeProject(access, project)));
   await projectListDelivery.sendJson(req, res, 200, {
-    projects: list.map((project) => projectView.shapeProject(access, project)),
+    projects: hoisted.projects,
+    engines: hoisted.engines,
     scan: projectView.shapeScan(access, scan)
   });
 });

@@ -32,6 +32,56 @@ const stranger = { kind: KINDS.PROJECT, projectId: 8 };
 const unbound = { kind: KINDS.UNBOUND, projectId: null };
 const invalid = { kind: KINDS.INVALID, projectId: null };
 
+describe('project-view: hoistEngines (#4075)', () => {
+  const payload = (id, name) => ({ id, name, interactionModel: 'tui', available: true, command: id, install: null,
+    capabilities: { supportsSilentPrime: true, wake: { promptPattern: '>' } }, configFormat: { filename: 'CLAUDE.md' },
+    commands: [{ label: 'x', input: '/x' }], launchModes: { default: { label: 'Default' } }, defaultLaunchMode: 'default' });
+
+  it('moves each engine payload into the map once and leaves the row its identity, availability and pluginGoverned', () => {
+    const a = row({ id: 1, name: 'a', engine: { ...payload('claude', 'Claude Code'), pluginGoverned: true } });
+    const b = row({ id: 2, name: 'b', engine: { ...payload('claude', 'Claude Code'), pluginGoverned: false } });
+    const c = row({ id: 3, name: 'c', engine: { ...payload('codex', 'Codex'), pluginGoverned: false } });
+    const { projects, engines } = view.hoistEngines([a, b, c]);
+    assert.deepEqual(Object.keys(engines).sort(), ['claude', 'codex']);
+    assert.deepEqual(engines.claude, payload('claude', 'Claude Code'), 'the map holds the whole client payload, without pluginGoverned');
+    assert.equal('pluginGoverned' in engines.claude, false);
+    assert.deepEqual(projects[0].engine, { id: 'claude', name: 'Claude Code', available: true, pluginGoverned: true });
+    assert.deepEqual(projects[1].engine, { id: 'claude', name: 'Claude Code', available: true, pluginGoverned: false }, 'the per-project fact stays per project');
+    assert.deepEqual(projects[2].engine, { id: 'codex', name: 'Codex', available: true, pluginGoverned: false });
+    assert.equal(projects[0].futureField, 'added later', 'every other field of the row is untouched');
+    assert.deepEqual(a.engine.capabilities, payload('claude').capabilities, 'the input rows are not mutated');
+  });
+
+  it('leaves a public projection, a null engine and a row with nothing to hoist exactly as they are', () => {
+    const pub = view.shapeProject(stranger, row({ id: 9, name: 'pub' }));
+    const none = row({ id: 10, name: 'none', engine: null });
+    const thin = row({ id: 11, name: 'thin', engine: { id: 'aider', name: 'Aider', available: false } });
+    const { projects, engines } = view.hoistEngines([pub, none, thin]);
+    assert.equal(projects[0], pub);
+    assert.equal(projects[1], none);
+    assert.equal(projects[2], thin);
+    assert.deepEqual(engines, {});
+  });
+
+  it('hydrates back to the original rows: fold the map into each row and nothing a reader sees has changed', () => {
+    const rows = [
+      row({ id: 1, name: 'a', engine: { ...payload('claude', 'Claude Code'), pluginGoverned: true } }),
+      row({ id: 2, name: 'b', engine: { ...payload('openclaw:conn-1', 'Shop (OpenClaw)'), pluginGoverned: false } })
+    ];
+    const { projects, engines } = view.hoistEngines(rows);
+    const back = projects.map((r) => ({ ...r, engine: { ...engines[r.engine.id], ...r.engine } }));
+    assert.deepEqual(back, rows);
+  });
+
+  it('tolerates a non-array and an engine without a usable id', () => {
+    assert.deepEqual(view.hoistEngines(null), { projects: [], engines: {} });
+    const odd = row({ engine: { name: 'no id', capabilities: { x: 1 } } });
+    const { projects, engines } = view.hoistEngines([odd]);
+    assert.equal(projects[0], odd);
+    assert.deepEqual(engines, {});
+  });
+});
+
 describe('project-view', () => {
   it('gives the operator, the Master and the owning project the row itself', () => {
     const r = row();
