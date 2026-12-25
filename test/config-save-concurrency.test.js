@@ -35,7 +35,8 @@ require('./_tmux-guard').installTmuxGuard();
 describe('changes made while a settings save is being checked', () => {
   const real = {
     probeSession: tmux.probeSession, checkSelectionAsync: engineModels.checkSelectionAsync,
-    anyEngineInstalled: engines.anyEngineInstalled, acquire: configWrite.acquire,
+    anyEngineInstalled: engines.anyEngineInstalled, resolveDefaultEngine: engines.resolveDefaultEngine,
+    acquire: configWrite.acquire,
     maxWait: configWrite.MAX_WAIT_MS, execSync: hostInventory._internal.execSync,
     detectCaddy: caddy.detectCaddy, classifyIngressState: caddy.classifyIngressState,
     home: process.env.TANGLECLAW_HOME
@@ -98,6 +99,8 @@ describe('changes made while a settings save is being checked', () => {
     store.init();
     tmux.probeSession = () => ({ live: false, answered: true, cause: null });
     hostInventory._internal.execSync = () => { throw new Error('no overlay network here'); };
+    // The configured engine counts as installed, whatever this machine has.
+    engines.resolveDefaultEngine = (config) => config.defaultEngine;
     server = createServer();
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     headers = operatorHeaders(server);
@@ -109,6 +112,7 @@ describe('changes made while a settings save is being checked', () => {
     store.close();
     tmux.probeSession = real.probeSession;
     hostInventory._internal.execSync = real.execSync;
+    engines.resolveDefaultEngine = real.resolveDefaultEngine;
     if (real.home === undefined) delete process.env.TANGLECLAW_HOME; else process.env.TANGLECLAW_HOME = real.home;
     fs.rmSync(home, { recursive: true, force: true });
   });
