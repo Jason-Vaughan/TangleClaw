@@ -1,0 +1,472 @@
+'use strict';
+
+// #3486: public/help-ui.js, the in-app help. Run against a small DOM of its
+// own (this repo has no dependencies, so no jsdom): a real tree that parses
+// the markup the module writes, finds elements by the selectors it uses, and
+// sends events down and back up, so what is tested is what the page does
+// rather than what the source says.
+
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const help = require('../public/help-ui.js');
+const { liftDeclaration } = require('./helpers/lift');
+
+const PUBLIC = path.join(__dirname, '..', 'public');
+const INDEX = fs.readFileSync(path.join(PUBLIC, 'index.html'), 'utf8');
+const UI = fs.readFileSync(path.join(PUBLIC, 'ui.js'), 'utf8');
+const CSS = fs.readFileSync(path.join(PUBLIC, 'style.css'), 'utf8');
+
+// ── A small DOM ──
+
+const VOID = /^(INPUT|BR|IMG|HR)$/;
+/** @param {string} s @returns {string} */
+const unescape = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+
+/** One node of the tree: an element, or a text node when `data` is given. */
+class Node {
+  /** @param {object} doc @param {string|null} tag @param {string} [data] */
+  constructor(doc, tag, data) {
+    Object.assign(this, { ownerDocument: doc, tagName: tag && tag.toUpperCase(), nodeType: tag ? 1 : 3, data, parentElement: null, childNodes: [], attrs: {}, on: [], style: {}, box: { left: 10, top: 10, width: 100, height: 20 }, typed: undefined });
+    const el = this;
+    this.classList = {
+      list: () => (el.attrs.class || '').split(/\s+/).filter(Boolean),
+      contains: (c) => this.classList.list().includes(c),
+      add: (c) => { if (!this.classList.contains(c)) el.attrs.class = [...this.classList.list(), c].join(' '); },
+      remove: (c) => { el.attrs.class = this.classList.list().filter((x) => x !== c).join(' '); },
+      toggle: (c, want) => ((want === undefined ? !this.classList.contains(c) : want) ? this.classList.add(c) : this.classList.remove(c))
+    };
+  }
+  get id() { return this.attrs.id || ''; } set id(v) { this.attrs.id = v; }
+  get className() { return this.attrs.class || ''; } set className(v) { this.attrs.class = v; }
+  get type() { return this.attrs.type || ''; } set type(v) { this.attrs.type = v; }
+  get disabled() { return 'disabled' in this.attrs; }
+  get value() { return this.typed !== undefined ? this.typed : this.tagName === 'SELECT' ? (this.querySelector('option') || { textContent: '' }).textContent : this.attrs.value || ''; } set value(v) { this.typed = v; }
+  get children() { return this.childNodes.filter((n) => n.nodeType === 1); }
+  get nextElementSibling() { const k = this.parentElement.children; return k[k.indexOf(this) + 1] || null; }
+  get previousElementSibling() { const k = this.parentElement.children; return k[k.indexOf(this) - 1] || null; }
+  get isConnected() { for (let n = this; n; n = n.parentElement) if (n === this.ownerDocument.documentElement) return true; return false; }
+  get textContent() { return this.nodeType === 3 ? this.data : this.childNodes.map((n) => n.textContent).join(''); }
+  set textContent(v) { this.childNodes = []; this.put(new Node(this.ownerDocument, null, String(v)), 0); }
+  set innerHTML(html) { this.childNodes = []; parse(this.ownerDocument, html).forEach((n) => this.put(n, this.childNodes.length)); }
+  put(n, at) { n.remove(); n.parentElement = this; this.childNodes.splice(at, 0, n); this.ownerDocument.changed({ type: 'childList', target: this, addedNodes: [n], removedNodes: [] }); }
+  appendChild(n) { this.put(n, this.childNodes.length); return n; }
+  remove() { const p = this.parentElement; if (!p) return; p.childNodes.splice(p.childNodes.indexOf(this), 1); this.parentElement = null; p.ownerDocument.changed({ type: 'childList', target: p, addedNodes: [], removedNodes: [this] }); }
+  insertAdjacentElement(_where, n) { this.parentElement.put(n, this.parentElement.childNodes.indexOf(this) + 1); }
+  insertAdjacentHTML(_where, html) { parse(this.ownerDocument, html).reverse().forEach((n) => this.insertAdjacentElement('afterend', n)); }
+  getAttribute(a) { return a in this.attrs ? this.attrs[a] : null; }
+  hasAttribute(a) { return a in this.attrs; }
+  setAttribute(a, v) { this.attrs[a] = String(v); }
+  get all() { return this.children.flatMap((c) => [c, ...c.all]); }
+  matches(sel) { return sel.split(',').some((s) => matchPath(this, s.trim().split(/\s+/))); }
+  closest(sel) { for (let n = this; n; n = n.parentElement) if (n.matches(sel)) return n; return null; }
+  contains(n) { for (; n; n = n.parentElement) if (n === this) return true; return false; }
+  querySelectorAll(sel) { return this.all.filter((n) => n.matches(sel)); }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+  addEventListener(type, fn, capture) { this.on.push({ type, fn, capture: Boolean(capture) }); }
+  removeEventListener(type, fn) { this.on = this.on.filter((l) => l.type !== type || l.fn !== fn); }
+  getClientRects() { for (let n = this; n; n = n.parentElement) if ('hidden' in n.attrs || n.gone) return []; return [this.box]; }
+  getBoundingClientRect() { const b = this.box; return { ...b, right: b.left + b.width, bottom: b.top + b.height }; }
+  scrollIntoView(o) { this.scrolled = o; }
+  focus() { this.ownerDocument.activeElement = this; }
+  select() { this.selected = true; this.focus(); }
+  click() { this.ownerDocument.send(this, 'click'); }
+}
+/** @param {Node} n @param {string[]} chain A selector's parts, outermost first. @returns {boolean} */
+function matchPath(n, chain) {
+  const want = [...chain[chain.length - 1].matchAll(/^(\w+)|#([\w-]+)|\.([\w-]+)|\[([\w-]+)(?:="([^"]*)")?\]/g)];
+  const own = want.length > 0 && want.every(([, tag, id, cls, attr, v]) => (tag ? n.tagName === tag.toUpperCase() : id ? n.id === id : cls ? n.classList.contains(cls) : n.hasAttribute(attr) && (v === undefined || n.getAttribute(attr) === v)));
+  if (!own || chain.length === 1) return own;
+  for (let p = n.parentElement; p; p = p.parentElement) if (matchPath(p, chain.slice(0, -1))) return true;
+  return false;
+}
+/** @param {object} doc @param {string} html @returns {Node[]} */
+function parse(doc, html) {
+  const top = { childNodes: [] };
+  const stack = [top];
+  for (const [, close, tag, attrs, text] of html.matchAll(/<(\/?)([a-z][a-z0-9]*)((?:\s+[\w-]+(?:="[^"]*")?)*)\s*>|([^<]+)/g)) {
+    const at = stack[stack.length - 1];
+    if (close) { stack.pop(); continue; }
+    const n = text !== undefined ? new Node(doc, null, unescape(text)) : new Node(doc, tag);
+    for (const [, a, v] of (attrs || '').matchAll(/([\w-]+)(?:="([^"]*)")?/g)) n.attrs[a] = unescape(v || '');
+    n.parentElement = at === top ? null : at;
+    at.childNodes.push(n);
+    if (n.nodeType === 1 && !VOID.test(n.tagName)) stack.push(n);
+  }
+  assert.equal(stack.length, 1, `balanced markup: ${html.slice(0, 200)}`);
+  return top.childNodes;
+}
+
+/**
+ * A page: the dashboard's header, both settings windows, and what drives them.
+ * @param {object} [o]
+ * @param {function(string): object} [o.answer] - `{status, body}` for an address
+ * @param {boolean} [o.highlights] - Whether the browser has custom highlights
+ * @param {object} [o.saved] - What this browser has stored
+ * @returns {object}
+ */
+function page(o = {}) {
+  const watchers = [];
+  const doc = { activeElement: null, on: [], changed: (r) => watchers.forEach((w) => { if (w.root.contains(r.target)) w.records.push(r); }) };
+  doc.documentElement = new Node(doc, 'html');
+  doc.body = doc.documentElement.appendChild(new Node(doc, 'body'));
+  Object.assign(doc, { createElement: (t) => new Node(doc, t), addEventListener: Node.prototype.addEventListener, removeEventListener: Node.prototype.removeEventListener,
+    getElementById: (id) => doc.documentElement.all.find((n) => n.id === id) || null, querySelectorAll: (s) => doc.documentElement.querySelectorAll(s), querySelector: (s) => doc.documentElement.querySelector(s),
+    createTreeWalker(root) { const list = []; (function walk(n) { n.childNodes.forEach((c) => (c.nodeType === 3 ? list.push(c) : walk(c))); }(root)); let i = -1; return { nextNode() { this.currentNode = list[++i]; return Boolean(this.currentNode); } }; } });
+  /** Send an event down to its target and back up, honouring a stop. */
+  doc.send = (target, type, init) => {
+    let stopped = false;
+    const e = { type, target, ...init, preventDefault() { e.prevented = true; }, stopImmediatePropagation() { stopped = true; } };
+    const up = []; for (let n = target; n; n = n.parentElement) up.push(n); up.push(doc);
+    for (const [nodes, capture] of [[[...up].reverse(), true], [up, false]]) for (const n of nodes) for (const l of [...n.on]) if (!stopped && l.type === type && l.capture === capture) l.fn(e);
+    doc.flush(); return e;
+  };
+  doc.flush = () => { for (let i = 0; i < 9; i++) watchers.forEach((w) => { const r = w.records.splice(0); if (r.length) w.fn(r); }); };
+  const highlights = new Map();
+  const win = { on: [], innerWidth: 375, innerHeight: 700, location: { hostname: o.host || 'localhost' }, addEventListener: Node.prototype.addEventListener,
+    MutationObserver: class { constructor(fn) { this.w = { fn, records: [] }; } observe(root, how) { this.w.root = root; this.w.how = how; watchers.push(this.w); } disconnect() { watchers.splice(watchers.indexOf(this.w), 1); } },
+    ...(o.highlights === false ? {} : { CSS: { highlights }, Highlight: Set, StaticRange: class { constructor(i) { Object.assign(this, i); } } }) };
+  doc.body.innerHTML = `<button id="helpBtn" data-tc-panel="help">?</button><button id="portsToggle" data-tc-panel="ports" aria-controls="portsGrid" aria-expanded="false">Ports</button><button id="masterToggle" data-tc-panel="master" aria-expanded="false">Master</button><span id="authUser">${o.user || ''}</span><div id="portsGrid" hidden>grid</div>
+    <div class="modal-backdrop" id="settingsModal"><div role="dialog"><button data-ps-category="advanced" data-tc-tab="project.advanced">Advanced</button><div id="settingsBody"></div></div></div>
+    <div class="modal-backdrop" id="globalSettingsModal"><div role="dialog"><button data-gs-category="security" data-tc-tab="global.security">Security</button><div id="globalSettingsBody"></div></div></div>`;
+  const $ = (s) => doc.querySelector(s);
+  const log = [];
+  const open = (id, body, html) => { $(id).classList.add('open'); $(body).innerHTML = html; };
+  const dash = {
+    current: null, projects: () => o.projects || [{ id: 7, name: 'Alpha' }, { id: 8, name: 'Beta' }], settingsProject: () => dash.current,
+    openGlobalSettings: () => { log.push('open global'); open('#globalSettingsModal', '#globalSettingsBody', '<section data-gs-category="general"><div class="form-group" data-tc-setting="theme"><label class="form-label" for="t">Theme</label><select id="t"><option>dark</option></select></div><div class="form-group" data-tc-setting="chimeMuted"><label class="gs-toggle-label"><span>Mute</span><input id="c"></label></div></section><section data-gs-category="engines"><div id="card" class="form-group" data-tc-setting="defaultEngine"><label class="form-label">Engine</label><select></select><div id="late"></div></div></section>'); },
+    openSettings: (name) => { log.push(`open ${name}`); dash.current = name; open('#settingsModal', '#settingsBody', '<section data-ps-category="advanced"><div class="form-group" data-tc-setting="tags"><label class="form-label">Tags</label><input id="tags"></div></section>'); },
+    showGlobalTab: (c) => log.push(`tab ${c}`), showProjectTab: (c) => log.push(`tab ${c}`)
+  };
+  const asked = [];
+  const waiting = [];
+  const fetch = async (url) => { asked.push(url); if (o.hold) await new Promise((go) => waiting.push(go)); const { status = 200, body = {} } = (o.answer && o.answer(url)) || { status: 404, body: { error: 'Not found' } }; return { ok: status < 300, status, json: async () => { if (body === 'broken') throw new Error('not JSON'); return body; } }; };
+  const saved = o.saved || {};
+  const storage = { getItem: (k) => (k in saved ? saved[k] : null), setItem: (k, v) => { saved[k] = v; } };
+  $('#portsToggle').addEventListener('click', () => { $('#portsToggle').setAttribute('aria-expanded', 'true'); delete $('#portsGrid').attrs.hidden; });
+  $('#masterToggle').addEventListener('click', () => log.push('master started'));
+  const ui = help.mountHelp({ document: doc, window: win, fetch, page: dash, storage, wait: async () => { doc.flush(); } });
+  return { doc, win, $, ui, dash, log, asked, waiting, highlights, saved, settle: async () => { for (let i = 0; i < 12; i++) await null; doc.flush(); }, esc: () => doc.send(doc.activeElement || doc.body, 'keydown', { key: 'Escape' }),
+    covered: () => [...(highlights.get('tc-private') || [])].map((r) => r.startContainer.data.slice(r.startOffset, r.endOffset)) };
+}
+
+const THEME = { key: 'theme', scope: 'global', title: 'Theme', summary: 'How it `looks`.', help: 'help-settings#global-settings', default: 'dark', value: 'light', provenance: 'configured' };
+
+describe('#3486 help text', () => {
+  it('lets no HTML through, and links only web addresses', () => {
+    const html = help.renderMarkdown('<img src=x onerror=alert(1)> **b `c`** [ok](https://x.test/a?b=1&c="2") [no](javascript:alert(1)) [doc](../a.md) ![pic](https://x.test/p.png)');
+    assert.doesNotMatch(html, /<img|javascript:|<a href="(?!https:)|p\.png/);
+    assert.match(html, /&lt;img src=x onerror=alert\(1\)&gt; <strong>b <code>c<\/code><\/strong>/);
+    assert.match(html, /<a href="https:\/\/x\.test\/a\?b=1&amp;c=&quot;2&quot;" target="_blank" rel="noopener noreferrer">ok<\/a> no.* doc pic/);
+  });
+
+  it('draws the shapes the manual uses', () => {
+    assert.equal(help.renderMarkdown('one\ntwo\n\n- a\n  more\n- b\n1. c\n\n## H\n```\n**raw** <b>\n```\n| A | B |\n|---|---|\n| 1 | 2 |'),
+      '<p>one two</p><ul><li>a more</li><li>b</li></ul><ol><li>c</li></ol><h5>H</h5><pre><code>**raw** &lt;b&gt;</code></pre><div class="tc-help-table"><table><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table></div>');
+    assert.equal(help.renderMarkdown(null), '');
+  });
+
+  it('shortens a section around the word searched for', () => {
+    const text = `${'filler '.repeat(60)}the **needle** is here ${'after '.repeat(60)}`;
+    const out = help.excerpt(text, 'needle');
+    assert.match(out, /^… .*the needle is here.* …$/);
+    assert.ok(out.length < 220);
+    assert.equal(help.excerpt('short `code`\n- item\n|---|---|', 'x'), 'short code item');
+  });
+});
+
+describe('#3486 reading the help', () => {
+  const read = (status, body) => help.readHelp(async () => ({ ok: status < 300, status, json: async () => { if (body === undefined) throw new Error('bad'); return body; } }), '/x');
+
+  it('tells a missing route from a missing topic, and an error from both', async () => {
+    assert.deepEqual(await read(404, { error: 'Not found' }), { state: 'absent' });
+    assert.deepEqual(await read(404), { state: 'absent' });
+    assert.deepEqual(await read(404, { error: 'no help topic "x"', code: 'TOPIC_NOT_FOUND' }), { state: 'error', message: 'no help topic "x"' });
+    assert.equal((await read(401, {})).message, 'Sign in to read the help.');
+    assert.equal((await read(503, {})).message, 'The help could not be read (status 503).');
+    assert.match((await read(200)).message, /could not be read \(bad\)/);
+    assert.match((await help.readHelp(async () => { throw new Error('offline'); }, '/x')).message, /Could not reach TangleClaw \(offline\)/);
+  });
+
+  it('falls back to the older manual search only when the new one is missing', async () => {
+    const asked = [];
+    const server = (first) => async (url) => { asked.push(url); return url.includes('/help/') ? first : { ok: true, status: 200, json: async () => ({ results: [] }) }; };
+    const old = await help.searchHelp(server({ ok: false, status: 404, json: async () => ({}) }), 'a&b');
+    assert.equal(old.manualOnly, true);
+    assert.deepEqual(asked, ['/api/v6/help/search?q=a%26b&budget=2048', '/api/v6/kb/search?q=a%26b&budgetTokens=2048']);
+    const broken = await help.searchHelp(server({ ok: false, status: 503, json: async () => ({ error: 'down' }) }), 'x');
+    assert.deepEqual(broken, { state: 'error', message: 'down' });
+  });
+
+  it('shows a value only as the server sent it', () => {
+    assert.deepEqual(help.settingFacts(THEME), [['Now', 'light'], ['Default', 'dark'], ['Comes from', 'Set for this whole install']]);
+    assert.deepEqual(help.settingFacts({ redacted: true, configured: true, restart: true, riskLevel: 'sensitive' }), [['Now', 'Set (the value is never shown)'], ['Risk', 'sensitive'], ['Takes effect', 'After TangleClaw restarts']]);
+    assert.deepEqual(help.settingFacts({ redacted: true }), [['Now', 'Hidden']]);
+    assert.deepEqual(help.settingFacts({ disclosure: 'metadata-only' }), []);
+    assert.deepEqual([true, false, null, '', 0, ['a']].map(help.showValue), ['On', 'Off', 'Not set', 'Not set', '0', '["a"]']);
+  });
+
+  it('offers "Show me" only for settings it can reach', () => {
+    assert.equal(help.targetOfSection('settings-registry-global', 'Theme (`theme`)'), 'global.theme');
+    assert.equal(help.targetOfSection('settings-registry-project', 'Theme (`theme`)'), null);
+    assert.equal(help.targetOfSection('settings-registry-global', 'Port (`serverPort`)'), null);
+    assert.equal(help.targetOfSection('help-settings', 'Theme (`theme`)'), null);
+    assert.equal(help.targetOfSection('settings-registry-constructor', 'x (`name`)'), null);
+  });
+
+  it('escapes everything a server sends into the drawer', () => {
+    const evil = '"><script>x</script>';
+    const drawn = [help.topicsMarkup({ state: 'ok', data: { topics: [{ slug: evil, title: evil, summary: evil }] } }),
+      help.resultsMarkup({ state: 'ok', data: { results: [{ pageId: evil, pageTitle: evil, heading: evil, anchor: evil, text: evil }] } }, evil),
+      help.resultsMarkup({ state: 'ok', data: { results: [] } }, evil), help.topicMarkup({ state: 'ok', data: { title: evil, slug: 'a', sections: [{ heading: evil, anchor: evil, text: evil }] } }),
+      help.settingMarkup({ state: 'ok', data: { entries: [{ scope: 'global', summary: evil, value: evil, default: evil, help: evil }] } }, 'global'), help.topicMarkup({ state: 'error', message: evil })];
+    drawn.forEach((html) => { assert.doesNotMatch(html, /<script/); assert.match(html, /&lt;script&gt;/); });
+  });
+});
+
+describe('#3486 the page', () => {
+  it('has a control for every setting "Show me" lists, and lists every control', () => {
+    const inPage = [...UI.matchAll(/data-tc-setting="([A-Za-z]\w*)"/g)].map((m) => m[1]);
+    const listed = [...help.SETTINGS.global, ...help.SETTINGS.project];
+    assert.deepEqual([...inPage, ...Object.values(help.ANCHOR_BY_ID)].sort(), [...listed].sort());
+    assert.equal(new Set(listed).size, listed.length, 'a bare key names one setting');
+  });
+
+  it('names every tab and header panel', () => {
+    const tabs = [...INDEX.matchAll(/data-(gs|ps)-category="(\w+)" data-tc-tab="(\w+)\.(\w+)"/g)].map(([, kind, cat, scope, tab]) => { assert.equal(cat, tab); return `${kind === 'gs' ? 'global' : 'project'}` === scope && tab; });
+    assert.deepEqual(tabs, ['engine', 'fleet', 'rules', 'advanced', 'general', 'storage', 'engines', 'security', 'backups', 'bridge']);
+    const panels = [...INDEX.matchAll(/data-tc-panel="(\w+)"/g)].map((m) => m[1]);
+    help.OPENABLE_PANELS.forEach((p) => assert.ok(panels.includes(p), p));
+    assert.ok(!help.OPENABLE_PANELS.includes('master') && !help.OPENABLE_PANELS.includes('advisor'), 'opening these starts a session');
+  });
+
+  it('loads before ui.js, and is cached with it', () => {
+    assert.ok(INDEX.indexOf('src="/help-ui.js"') > 0 && INDEX.indexOf('src="/help-ui.js"') < INDEX.indexOf('src="/ui.js"'));
+    const sw = fs.readFileSync(path.join(PUBLIC, 'sw.js'), 'utf8');
+    assert.equal(sw.split("'/help-ui.js'").length, 3, 'STATIC_ASSETS and NETWORK_FIRST_PATHS');
+  });
+
+  it('keeps rows the settings search hides hidden, covers rather than blurs, and has 44px targets', () => {
+    assert.match(CSS, /\.tc-help-group\[hidden\] \{ display: none; \}/);
+    assert.match(CSS, /::highlight\(tc-private\) \{ color: transparent; background-color: #7a7a7a; \}/);
+    assert.match(CSS, /\.tc-help-btn \{[^}]*width: 44px;\s*height: 44px;/);
+    assert.doesNotMatch(CSS.slice(CSS.indexOf('In-app help (#3486)'), CSS.indexOf('#3580: the pre-existing Charter')), /blur\(/);
+  });
+
+  it('brings back the rows a settings search hid when the search is left', () => {
+    const row = { hidden: true };
+    const section = { hidden: true, getAttribute: () => 'general', querySelectorAll: () => [row] };
+    const doc = { getElementById: () => null, querySelectorAll: (s) => (s === '.gs-category-section' ? [section] : []) };
+    new Function('document', 'window', `const GS_CATEGORIES=['general']; const GS_HASH_PREFIX='#settings/'; let gsActiveCategory; let _gsReturnHash='#x'; const _gsSetSearchEmptyState=()=>{}; ${liftDeclaration(UI, 'function _gsShowCategory(')}; _gsShowCategory('general');`)(doc, {});
+    assert.deepEqual([section.hidden, row.hidden], [false, false]);
+  });
+});
+
+describe('#3486 the Help drawer', () => {
+  const answer = (url) => (url === '/api/v6/help/topics' ? { body: { topics: [{ slug: 'help-settings', title: 'Settings', summary: 'All of them.' }] } }
+    : url.startsWith('/api/v6/help/topic/') ? { body: { slug: 'help-settings', title: 'Settings', sections: [{ anchor: 'top', heading: 'Settings', text: 'x' }, { anchor: 'global-settings', heading: 'Global', text: 'y' }] } }
+      : url.startsWith('/api/v6/help/setting/') ? { body: { entries: [THEME, { ...THEME, scope: 'project', key: 'tags', provenance: 'override' }] } } : { body: { results: [{ pageId: 'settings-registry-project', pageTitle: 'Reg', anchor: 'tags', heading: 'Tags (`tags`)', text: 'words' }], omittedForBudget: 1 } });
+
+  it('opens from the ? with the search ready, lists topics, opens one at a section, and gives focus back', async () => {
+    const p = page({ answer });
+    p.$('#helpBtn').focus(); p.$('#helpBtn').click(); await p.settle();
+    assert.ok(p.$('#helpDrawer').classList.contains('open') && p.doc.activeElement.id === 'helpSearch' && p.doc.activeElement.selected);
+    p.$('[data-help-topic]').click(); await p.settle();
+    assert.equal(p.doc.activeElement.tagName, 'H3');
+    p.ui.open('help-settings#global-settings'); await p.settle();
+    assert.equal(p.doc.activeElement.getAttribute('data-help-section'), 'global-settings');
+    assert.equal(p.$('#helpBody').querySelectorAll('h4').length, 1, 'the page title is not repeated as a section heading');
+    p.$('[data-help-back]').click(); await p.settle();
+    assert.ok(p.$('[data-help-topic]'));
+    const e = p.esc();
+    assert.ok(e.prevented && !p.$('#helpDrawer').classList.contains('open'));
+    assert.equal(p.doc.activeElement.id, 'helpBtn');
+  });
+
+  it('says what a server without the help routes cannot do', async () => {
+    const p = page();
+    p.ui.open(); await p.settle();
+    assert.match(p.$('#helpBody').textContent, /cannot list the help by topic yet/);
+    p.dash.openGlobalSettings(); p.doc.flush();
+    p.$('[data-tc-setting="theme"] .tc-help-btn').click(); await p.settle();
+    assert.match(p.$('.tc-help-pop').textContent, /cannot explain single settings yet/);
+  });
+
+  it('drops an answer that comes back after something newer was asked for', async () => {
+    const p = page({ answer, hold: true });
+    p.ui.open(); await p.settle();
+    p.ui.open('help-settings'); await p.settle();
+    p.waiting[1](); await p.settle();
+    p.waiting[0](); await p.settle();
+    assert.ok(p.$('[data-help-section]') && !p.$('[data-help-topic]'), 'the late topic list did not replace the topic');
+  });
+
+  it('asks which project a project setting is wanted in, then goes there', async () => {
+    const p = page({ answer });
+    p.ui.open(); p.$('#helpSearch').value = 'tags';
+    p.doc.send(p.$('#helpSearch'), 'input'); await new Promise((r) => { setTimeout(r, 230); }); await p.settle();
+    assert.match(p.$('#helpBody').textContent, /1 more match is not shown/);
+    p.$('[data-help-show="project.tags"]').click();
+    const pick = p.$('.tc-help-pick select');
+    assert.deepEqual(pick.querySelectorAll('option').map((o) => o.textContent), ['Alpha', 'Beta']);
+    pick.value = 'Beta'; p.$('[data-help-picked]').click(); await p.settle();
+    assert.ok(!p.$('#helpDrawer').classList.contains('open'));
+    assert.deepEqual(p.log, ['open Beta', 'tab advanced']);
+    assert.ok(p.$('[data-tc-setting="tags"]').classList.contains('tc-spotlight'));
+  });
+
+  it('puts one ? beside each setting, outside its label, and opens the setting it is for', async () => {
+    const p = page({ answer });
+    p.dash.openGlobalSettings(); p.doc.flush(); p.doc.flush();
+    assert.equal(p.doc.querySelectorAll('.tc-help-btn').length, 3);
+    const late = p.$('#late'); late.innerHTML = '<label class="form-label">Model</label><select id="gsDefaultModel"></select>'; p.doc.flush();
+    assert.equal(p.$('#gsDefaultModel').previousElementSibling.getAttribute('aria-label'), 'Help for Model');
+    assert.equal(p.$('#gsDefaultModel').getAttribute('data-tc-setting'), 'defaultModel');
+    p.doc.querySelectorAll('.tc-help-btn').forEach((b) => assert.equal(b.closest('label'), null, 'a button in a label would flip its switch'));
+    const b = p.$('[data-tc-setting="chimeMuted"] .tc-help-btn'); b.click(); await p.settle();
+    assert.equal(p.asked.pop(), '/api/v6/help/setting/chimeMuted');
+    assert.ok(p.$('#globalSettingsModal [role="dialog"]').contains(p.$('.tc-help-pop')), 'inside the window, so Tab can reach it');
+    assert.match(p.$('.tc-help-pop').textContent, /Set for this whole install/);
+    assert.equal(b.getAttribute('aria-expanded'), 'true');
+    p.esc();
+    assert.ok(!p.$('.tc-help-pop') && p.$('#globalSettingsModal').classList.contains('open') && p.doc.activeElement === b && b.getAttribute('aria-expanded') === 'false');
+    b.click(); p.$('#card').click();
+    assert.equal(p.$('.tc-help-pop'), null, 'a click elsewhere closes it');
+  });
+
+  it('asks about the project whose settings are open, and opens the guide over them', async () => {
+    const p = page({ answer });
+    p.dash.openSettings('Beta'); p.doc.flush();
+    p.$('[data-tc-setting="tags"] .tc-help-btn').click(); await p.settle();
+    assert.equal(p.asked.pop(), '/api/v6/help/setting/tags?projectId=8');
+    assert.match(p.$('.tc-help-pop').textContent, /Set for this project/);
+    p.$('[data-help-cite]').click(); await p.settle();
+    assert.equal(p.asked.pop(), '/api/v6/help/topic/help-settings');
+    let reached = 0; p.doc.addEventListener('keydown', () => { reached++; });
+    p.esc();
+    assert.ok(p.$('#settingsModal').classList.contains('open') && !p.$('#helpDrawer').classList.contains('open'));
+    assert.equal(reached, 0, 'the settings window never hears that Escape');
+    p.esc(); assert.equal(reached, 1, 'and does hear the next one');
+  });
+});
+
+describe('#3486 Show me', () => {
+  it('knows its targets and refuses anything else', () => {
+    const { plan } = page().ui.spotlight;
+    for (const bad of ['', null, 'nope', 'global.tags', 'global.__proto__', 'constructor.name', 'panel.nope', 'panel."],*', 'tab.global.nope', 'a.b.c.d']) assert.equal(plan(bad).reason, 'unknown-target', String(bad));
+    assert.equal(plan('theme').scope, 'global');
+    assert.equal(plan('project.tags', { project: 'Beta' }).project, 'Beta');
+    assert.equal(plan('project.tags', { project: 'Nope' }).reason, 'unknown-project');
+    assert.deepEqual(plan('project.tags').projects, ['Alpha', 'Beta']);
+    assert.equal(page({ projects: [{ id: 1, name: 'Only' }] }).ui.spotlight.plan('tags').project, 'Only');
+    assert.match(page({ projects: [] }).ui.spotlight.plan('tags').message, /there is no project yet/);
+  });
+
+  it('opens, turns to the tab, scrolls, rings, captions as text, and cleans up', async () => {
+    const p = page(); p.win.matchMedia = () => ({ matches: true });
+    assert.deepEqual(await p.ui.spotlight.show('theme', { caption: '<b>here</b>' }), { ok: true });
+    const el = p.$('[data-tc-setting="theme"]');
+    assert.deepEqual(p.log, ['open global', 'tab general']);
+    assert.deepEqual(el.scrolled, { block: 'center', behavior: 'auto' }, 'no glide for someone who asked for less motion');
+    assert.equal(p.$('.tc-spotlight-caption span').textContent, '<b>here</b>');
+    assert.ok(p.$('.tc-spotlight-caption').closest('[role="dialog"]'));
+    assert.equal(p.doc.activeElement, p.$('#t'));
+    await p.ui.spotlight.show('chimeMuted');
+    assert.deepEqual([p.doc.querySelectorAll('.tc-spotlight').length, p.doc.querySelectorAll('.tc-spotlight-caption').length, p.log.filter((l) => l === 'open global').length], [1, 1, 1], 'one ring at a time, and an open window is not drawn again over your edits');
+    assert.equal(p.$('.tc-spotlight-caption span').textContent, 'Here it is: Mute');
+    p.esc();
+    assert.ok(!p.$('.tc-spotlight') && !p.$('.tc-spotlight-caption') && p.$('#globalSettingsModal').classList.contains('open'));
+    assert.deepEqual(await p.ui.spotlight.show('tab.global.security'), { ok: true });
+    assert.equal(p.log.pop(), 'tab security');
+  });
+
+  it('will not replace a window that may hold unsaved typing', async () => {
+    const p = page(); p.dash.openSettings('Alpha');
+    assert.equal(p.ui.spotlight.plan('tags').alreadyOpen, true);
+    for (const [t, o] of [['theme'], ['panel.ports'], ['tags', { project: 'Beta' }]]) assert.equal((await p.ui.spotlight.show(t, o)).reason, 'window-open', t);
+    assert.deepEqual(p.log, ['open Alpha']);
+  });
+
+  it('opens a panel, but only points at the ones that would start a session', async () => {
+    const p = page();
+    assert.ok((await p.ui.spotlight.show('panel.ports')).ok && p.$('#portsGrid').classList.contains('tc-spotlight'));
+    assert.equal(p.$('.tc-spotlight-caption span').textContent, 'Here it is: Ports', 'its name, not everything in it');
+    assert.ok((await p.ui.spotlight.show('panel.master')).ok && p.$('#masterToggle').classList.contains('tc-spotlight'));
+    assert.deepEqual(p.log, []);
+  });
+
+  it('says so when the control never appears', async () => {
+    const r = await page().ui.spotlight.show('defaultModel');
+    assert.equal(r.reason, 'not-on-page');
+  });
+});
+
+describe('#3486 the privacy mask', () => {
+  /** @param {string} t @param {string[]} [names] @returns {string[]} */
+  const hits = (t, names) => help.findPrivate(t, names).map(([a, b]) => t.slice(a, b));
+
+  it('finds paths, tailnet and email addresses and known names, and leaves ordinary text', () => {
+    assert.deepEqual(hits('Saved to /Users/pat/a.md, see ~/x/y.'), ['/Users/pat/a.md', '~/x/y']);
+    assert.deepEqual(hits('at C:\\Users\\pat\\x and /home/pat.'), ['C:\\Users\\pat\\x', '/home/pat']);
+    assert.deepEqual(hits('/Users/pat/My Work/x'), ['/Users/pat/My Work/x'], 'a path on its own, spaces and all');
+    assert.deepEqual(hits('open https://box.tail1.ts.net:8443/plans/1?a=b now, or box.tail1.ts.net'), ['https://box.tail1.ts.net:8443/plans/1?a=b', 'box.tail1.ts.net']);
+    assert.deepEqual(hits('100.101.2.3:80 100.20.2.3 1.100.101.2 http://100.64.0.1'), ['100.101.2.3:80', 'http://100.64.0.1']);
+    assert.deepEqual(hits('mail pat.lee+x@mail.test.org.'), ['pat.lee+x@mail.test.org']);
+    assert.deepEqual(hits('Pat and pat, not patch or spat', ['pat']), ['Pat', 'pat']);
+    assert.deepEqual(hits('a.b (pat)', ['a.b']), ['a.b']); assert.deepEqual(hits('axb', ['a.b']), []);
+    assert.deepEqual(hits('GET /api/users/home/x, v6.8.23, 3 / 4, docs/help/a.md, https://example.com/home/x'), []);
+  });
+
+  it('learns names from paths and addresses, but not words everyone uses', () => {
+    assert.deepEqual(help.learnNames('/Users/pat/x /home/sam:/y https://box.tail1.ts.net /Users/Shared/z /home/root/q'), ['pat', 'sam', 'box', 'tail1']);
+  });
+
+  it('covers what is there, what arrives, fields and tooltips, and puts everything back', () => {
+    const p = page({ user: '👤 robin', host: 'den.tail9.ts.net' });
+    const add = (html) => { const d = new Node(p.doc, 'div'); d.innerHTML = html; p.doc.body.appendChild(d); return d; };
+    add('<p title="/Users/pat/notes">hello pat</p><script>/Users/pat/s</script>'); const field = add('<input value="/Users/pat/dir">').children[0];
+    p.ui.privacy.set(true);
+    assert.deepEqual(p.covered().sort(), ['pat', 'robin']);
+    assert.equal(p.$('[title]').getAttribute('title'), '•••');
+    assert.ok(field.classList.contains('tc-private-field') && p.doc.documentElement.classList.contains('tc-privacy-blur') && p.saved.tc_privacyBlur === '1');
+    assert.match(p.$('#helpBtn').getAttribute('aria-label') || '', /^$|Help/);
+    const late = add('sam asked den to open /home/sam/x'); add('sam again'); p.doc.flush();
+    assert.deepEqual(p.covered().filter((t) => !/pat|robin/.test(t)).sort(), ['/home/sam/x', 'den', 'sam', 'sam'], 'a name learned late covers earlier text too');
+    late.childNodes[0].data = 'nothing private'; p.doc.changed({ type: 'characterData', target: late.childNodes[0] }); p.doc.flush();
+    assert.deepEqual(p.covered().filter((t) => /sam|den/.test(t)), ['sam']);
+    late.parentElement.children.filter((c) => /sam again/.test(c.textContent)).forEach((c) => c.remove()); p.doc.flush();
+    assert.deepEqual(p.covered().sort(), ['pat', 'robin'], 'text that left the page is forgotten');
+    field.value = 'plain'; p.doc.send(field, 'input'); assert.ok(!field.classList.contains('tc-private-field'));
+    field.value = '~/x'; p.doc.send(field, 'input'); assert.ok(field.classList.contains('tc-private-field'));
+    p.ui.privacy.set(false);
+    assert.ok(!p.highlights.has('tc-private') && !field.classList.contains('tc-private-field') && p.saved.tc_privacyBlur === '0' && !p.doc.documentElement.classList.contains('tc-privacy-blur'));
+    assert.equal(p.$('[title]').getAttribute('title'), '/Users/pat/notes');
+    add('/Users/pat/more'); p.doc.flush(); assert.ok(!p.highlights.has('tc-private'));
+  });
+
+  it('watches text, tooltips and values as well as new elements', () => {
+    const p = page(); let how; const Real = p.win.MutationObserver;
+    p.win.MutationObserver = class extends Real { observe(root, h) { how = h; super.observe(root, h); } };
+    p.ui.privacy.set(true);
+    assert.deepEqual(how, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['title', 'value'] });
+  });
+
+  it('is on again after a reload, shown on the ?, switched from the drawer', () => {
+    const p = page({ saved: { tc_privacyBlur: '1' } });
+    assert.ok(p.ui.privacy.on() && p.$('#helpBtn').classList.contains('is-private'));
+    assert.equal(p.$('#helpBtn').getAttribute('aria-label'), 'Help. Private details are hidden');
+    p.ui.open();
+    assert.equal(p.$('#helpPrivacy').getAttribute('aria-checked'), 'true');
+    p.$('#helpPrivacy').click();
+    assert.ok(!p.ui.privacy.on() && p.$('#helpPrivacy').getAttribute('aria-checked') === 'false' && !p.$('#helpBtn').classList.contains('is-private'));
+    assert.match(p.$('#helpPrivacyNote').textContent, /does not cover terminals, pictures or the browser's address bar/);
+  });
+
+  it('covers the whole element where the browser has no highlights', () => {
+    const p = page({ highlights: false });
+    const el = new Node(p.doc, 'p'); el.textContent = 'in /Users/pat/x'; p.doc.body.appendChild(el);
+    p.ui.privacy.set(true); assert.ok(el.classList.contains('tc-private-text'));
+    p.ui.privacy.set(false); assert.ok(!el.classList.contains('tc-private-text'));
+  });
+});

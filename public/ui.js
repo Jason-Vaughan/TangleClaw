@@ -2289,7 +2289,7 @@ function openSettings(name, options) {
 
   document.getElementById('settingsBody').innerHTML = `
       ${settingsCard('AI Engine, Model & Effort — Launch Mode', 'engine', `
-        <div class="form-group">
+        <div class="form-group" data-tc-setting="engine">
           <label class="form-label" for="settingsEngine">Engine</label>
           <select class="form-select" id="settingsEngine">${engineOpts}</select>
           <div class="form-hint">Takes effect on next session launch</div>
@@ -2299,7 +2299,7 @@ function openSettings(name, options) {
         <div id="settingsAiderContainer"></div>
         <div id="settingsLaunchModeContainer"></div>
         <div class="settings-toggles-grid">
-          <div id="settingsSilentPrimeContainer"></div>
+          <div id="settingsSilentPrimeContainer" data-tc-setting="silentPrime"></div>
           <div class="form-group">
             <label class="gs-toggle-label">
               <span>Enable Medusa session comms</span>
@@ -2328,13 +2328,13 @@ function openSettings(name, options) {
         <div id="settingsInheritedRules">${renderInheritedRulesStack(project)}</div>
         ${renderProjectRulesSection(project)}
         <div class="settings-toggles-grid">
-          <div class="form-group">
+          <div class="form-group" data-tc-setting="releaseMode">
             <label class="form-label" for="settingsReleaseMode">Release mode</label>
             <select class="form-select" id="settingsReleaseMode">${releaseModeOpts}</select>
             <div class="form-hint">Whether a wrap cuts a release: promote CHANGELOG <code>[Unreleased]</code> and bump the project's semver — from the Version file path setting if set, otherwise <code>version.json</code> then <code>package.json</code>. <strong>Agent</strong> cuts when the release checks pass (entries in <code>[Unreleased]</code>, the active build plan finished), holds mid-plan, and asks when it can't tell. <strong>Operator</strong> stops any wrap that has a release to cut at the version bump, for you to choose Cut or Hold. <strong>Off</strong> never cuts, for projects that manage their own versioning. The wrap dialog's Release choice overrides Agent and Operator for one wrap.</div>
             ${releaseOwnerHint}
           </div>
-          <div class="form-group">
+          <div class="form-group" data-tc-setting="wrapKeepSessionRunning">
             <label class="gs-toggle-label">
               <span>Keep the session running after a wrap</span>
               <input type="checkbox" id="settingsWrapKeepRunning" ${initialKeepRunningChecked ? 'checked' : ''}>
@@ -2356,22 +2356,22 @@ function openSettings(name, options) {
           <div class="form-hint" id="settingsPathBadge" style="font-family:monospace; word-break:break-all;">${esc(project.path || 'unknown')}</div>
           <div class="form-hint" id="settingsPathHealthBadge">${pathHealthBadgeHtml(project)}</div>
         </div>
-        <div class="form-group">
+        <div class="form-group" data-tc-setting="tags">
           <label class="form-label" for="settingsTags">Tags (comma-separated)</label>
           <input type="text" class="form-input" id="settingsTags" value="${esc((project.tags || []).join(', '))}"
                  autocomplete="off" autocorrect="off" autocapitalize="off">
         </div>
-        <div class="form-group">
+        <div class="form-group" data-tc-setting="versionFilePath">
           <label class="form-label" for="settingsVersionFilePath">Version file path</label>
           <input type="text" class="form-input" id="settingsVersionFilePath" placeholder="version.json" value="${esc(project.versionFilePath || '')}">
           <div class="form-hint">Leave blank to probe <code>version.json</code>, then <code>package.json</code>. Set this when the file has a different name or case (e.g. <code>VERSION.json</code>) — the probe only tests the lowercase name, so on a case-sensitive filesystem it would otherwise miss and bump <code>package.json</code> instead. Must be a relative path inside the project.</div>
         </div>
         <div class="settings-toggles-grid">
-          <div id="settingsFeatureIndexContainer"></div>
-          <div id="settingsProjectMapContainer"></div>
-          <div id="settingsEvalAuditContainer"></div>
+          <div id="settingsFeatureIndexContainer" data-tc-setting="featureIndexEnabled"></div>
+          <div id="settingsProjectMapContainer" data-tc-setting="projectMapEnabled"></div>
+          <div id="settingsEvalAuditContainer" data-tc-setting="evalAuditMode"></div>
           <div id="settingsSubagentParallelizationContainer"></div>
-          <div class="form-group">
+          <div class="form-group" data-tc-setting="acceptFolderTrust">
             <label class="gs-toggle-label">
               <span>Accept the folder-trust dialog at launch</span>
               <input type="checkbox" id="settingsAcceptFolderTrust" ${initialAcceptFolderTrustChecked ? 'checked' : ''}>
@@ -2379,7 +2379,7 @@ function openSettings(name, options) {
             </label>
             <div class="form-hint">Answer the engine's first-run "Do you trust this folder?" dialog for this project. Before the engine starts, and again the moment this is turned on, TangleClaw writes the engine's own trust record for the folder, so the dialog is not drawn; if the engine still draws it, TangleClaw sends the engine's declared answer only after positively seeing that dialog, never blind. A project created in TangleClaw or provisioned as a fleet seat starts with this on; an attached repository starts with it off. Accepting lets the folder's own hooks, MCP servers and permission rules run, so turn it off for a repository you do not trust.</div>
           </div>
-          <div class="form-group">
+          <div class="form-group" data-tc-setting="provenanceWatermark">
             <label class="gs-toggle-label">
               <span>Mark generated files with this project's name</span>
               <input type="checkbox" id="settingsProvenance" ${provenanceSetting.enabled ? 'checked' : ''}>
@@ -3162,13 +3162,13 @@ function renderLaunchModeSettings(engineId, preserveMode, preserveShow, resetFro
     `<option value="${esc(key)}" ${key === selected ? 'selected' : ''}>${esc(m.label || key)}${m.warning ? ' ⚠' : ''}</option>`
   ).join('');
   container.innerHTML = `
-    <div class="form-group">
+    <div class="form-group" data-tc-setting="defaultLaunchMode">
       <label class="form-label" for="settingsDefaultLaunchMode">Default launch mode</label>
       <select class="form-select" id="settingsDefaultLaunchMode">${opts}</select>
       <div class="form-hint">The mode this project launches in when no mode is chosen at launch — API launches, and direct launches with the picker hidden.</div>
       ${resetFrom ? `<div class="form-hint" id="settingsLaunchModeReset" role="status">Reset for this engine: the mode chosen for ${esc(resetFrom.name)} does not carry over. Choose one here if you want one.</div>` : ''}
     </div>
-    <div class="form-group">
+    <div class="form-group" data-tc-setting="showLaunchModePicker">
       <label class="gs-toggle-label">
         <span>Show launch mode picker</span>
         <input type="checkbox" id="settingsShowLaunchPicker" ${preserveShow ? 'checked' : ''}>
@@ -7516,7 +7516,7 @@ function openGlobalSettings() {
   body.innerHTML = `
     <section class="gs-category-section" data-gs-category="general" aria-label="General &amp; Server">
     <div class="gs-section-label">Appearance</div>
-    <div class="form-group">
+    <div class="form-group" data-tc-setting="theme">
       <label class="form-label" for="gsTheme">Theme</label>
       <select class="form-select" id="gsTheme">
         <option value="dark" ${c.theme === 'dark' ? 'selected' : ''}>Dark</option>
@@ -7524,7 +7524,7 @@ function openGlobalSettings() {
         <option value="high-contrast" ${c.theme === 'high-contrast' ? 'selected' : ''}>High Contrast</option>
       </select>
     </div>
-    <div class="form-group">
+    <div class="form-group" data-tc-setting="peekMode">
       <label class="form-label" for="gsPeekMode">Peek mode</label>
       <select class="form-select" id="gsPeekMode">
         <option value="drawer" ${c.peekMode === 'drawer' ? 'selected' : ''}>Drawer</option>
@@ -7532,7 +7532,7 @@ function openGlobalSettings() {
         <option value="alert" ${c.peekMode === 'alert' ? 'selected' : ''}>Alert</option>
       </select>
     </div>
-    <div class="form-group">
+    <div class="form-group" data-tc-setting="chimeMuted">
       <label class="gs-toggle-label">
         <span>Global chime mute</span>
         <input type="checkbox" id="gsChimeMuted" ${c.chimeMuted ? 'checked' : ''}>
@@ -7542,14 +7542,14 @@ function openGlobalSettings() {
     </div>
 
     <div class="gs-section-label">Project Defaults</div>
-    <div class="form-group">
+    <div class="form-group" data-tc-setting="projectsDir">
       <label class="form-label" for="gsProjectsDir">Projects directory</label>
       <input type="text" class="form-input" id="gsProjectsDir" value="${esc(c.projectsDir || '~/Projects')}"
              autocomplete="off" autocorrect="off" spellcheck="false">
     </div>
 
     <div class="gs-section-label">Port Scanner</div>
-    <div class="form-group">
+    <div class="form-group" data-tc-setting="portScannerEnabled">
       <label class="gs-toggle-label">
         <span>Port scanner enabled</span>
         <input type="checkbox" id="gsPortScannerEnabled" ${c.portScannerEnabled !== false ? 'checked' : ''}>
@@ -7557,7 +7557,7 @@ function openGlobalSettings() {
       </label>
       <div class="form-hint">Periodically scans for listening ports via lsof</div>
     </div>
-    <div class="form-group">
+    <div class="form-group" data-tc-setting="portScannerIntervalMs">
       <label class="form-label" for="gsPortScannerInterval">Scan interval (seconds)</label>
       <input type="number" class="form-input" id="gsPortScannerInterval" value="${scannerIntervalSec}" min="10" max="600">
       <div class="form-hint">Min 10s, max 600s (10 min)</div>
@@ -7566,7 +7566,7 @@ function openGlobalSettings() {
 
     <section class="gs-category-section" data-gs-category="storage" aria-label="Storage &amp; System Health" hidden>
     <div class="gs-section-label">Storage</div>
-    <div class="form-group">
+    <div class="form-group" data-tc-setting="diskWarningThresholdPercent">
       <label class="form-label" for="gsStorageWarningThresholdPct">Storage warning threshold (%)</label>
       <input type="number" class="form-input" id="gsStorageWarningThresholdPct"
              value="${storageWarningThresholdPct}" min="50" max="98">
@@ -7581,7 +7581,7 @@ function openGlobalSettings() {
 
     <section class="gs-category-section" data-gs-category="backups" aria-label="Backups &amp; Maintenance" hidden>
     <div class="gs-section-label">Commit hygiene</div>
-    <div class="form-group">
+    <div class="form-group" data-tc-setting="stripAiCoauthors">
       <label class="gs-toggle-label">
         <span>Strip AI co-author trailers from commits</span>
         <input type="checkbox" id="gsStripAiCoauthors" ${c.stripAiCoauthors !== false ? 'checked' : ''}>
@@ -7599,7 +7599,7 @@ function openGlobalSettings() {
 
     <section class="gs-category-section" data-gs-category="security" aria-label="Security &amp; Auth" hidden>
     <div class="gs-section-label">Service Token (M2M API)</div>
-    <div class="form-group">
+    <div class="form-group" data-tc-setting="serviceTokenEnabled">
       <label class="gs-toggle-label">
         <span>Require token on PortHub + shared-docs API</span>
         <input type="checkbox" id="gsServiceTokenEnabled" ${c.serviceTokenEnabled ? 'checked' : ''}>
@@ -7615,7 +7615,7 @@ function openGlobalSettings() {
     ${tokenManageMarkup}
 
     <div class="gs-section-label">Network Exposure</div>
-    <div class="form-group">
+    <div class="form-group" data-tc-setting="bindAllInterfaces">
       <label class="gs-toggle-label${bindLockedByCaddy ? ' gs-toggle-locked' : ''}"
              ${bindLockedByCaddy ? 'aria-disabled="true" title="Locked while the Caddy ingress is in use"' : ''}>
         <span>Accept connections from the network</span>
@@ -7709,7 +7709,7 @@ function openGlobalSettings() {
     <div class="form-group" id="gsSunsetAlertsBanner"></div>
 
     <div class="gs-section-label">Global Project Defaults</div>
-    <div class="form-group" id="gsGlobalDefaultsCard">
+    <div class="form-group" id="gsGlobalDefaultsCard" data-tc-setting="defaultEngine">
       <div class="form-hint">Loading…</div>
     </div>
 
@@ -7971,6 +7971,8 @@ function _gsShowCategory(category) {
   _gsSetSearchEmptyState(false); // #3664: a direct rail click always leaves search mode, empty-state included
   document.querySelectorAll('.gs-category-section').forEach((section) => {
     section.hidden = section.getAttribute('data-gs-category') !== cat;
+    // A search hides single rows, so leaving it has to bring them back (#3486).
+    section.querySelectorAll('.form-group').forEach((group) => { group.hidden = false; });
   });
   document.querySelectorAll('.gs-category-rail-item').forEach((item) => {
     const isActive = item.getAttribute('data-gs-category') === cat;
