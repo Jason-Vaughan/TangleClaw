@@ -10120,6 +10120,9 @@
         // itself is chrome extractLiveTurns throws away, so it needs the
         // lines as the pane actually sent them.
         live.rawLines = res.lines;
+        // #3547: the server's `source` (transcript turns, rendered-screen gate
+        // rows), folded in with its provenance by public/v6-live-source.js.
+        if (typeof tcV6LiveSource === 'function') live = tcV6LiveSource(live, res);
         // Once the pane shows it, it is placed by the pane.
         if (sent && live.turns.some((t) => t.role === 'user' && t.recorded && (sameMessage(sent.text, t.text) || sameMessage(sent.full, t.text)))) {
           lastSentByProject.delete(key);
@@ -10418,7 +10421,9 @@
       // extractLiveTurns parses chat turns from this same read, not just
       // what the drawer's own raw panel shows.
       // #3661: `composer=1` adds the composer's own reading, which sees the
-      // dim suggested prompt the uncoloured lines cannot.
+      // dim suggested prompt the uncoloured lines cannot, and (#3547) the live
+      // view's source (transcript turns and the rendered screen's gate rows),
+      // read by public/v6-live-source.js.
       const peekUrl = () => `/api/sessions/${name}/peek?lines=${PEEK_LINES_DEEP}&composer=1`;
       // #3076: the listener's state and unread count. Unlike opening the
       // inbox, this read marks nothing read and leaves the unread count
