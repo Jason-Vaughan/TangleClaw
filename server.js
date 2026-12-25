@@ -6262,7 +6262,11 @@ function resolveMasterMedusaTarget() {
     // session-scoped on purpose (its durable setting lives in project settings).
     afterToggle: (enabled) => {
       const config = store.config.load();
-      config.master = { ...master.masterSettings(config), medusaEnabled: enabled };
+      // Over what is STORED, never over `masterSettings()`: that lists only the
+      // settings the pages show, and saving it deleted the Master's API token
+      // and everything else beside them (#4013). A new object, because `load()`
+      // can hand out the shared defaults.
+      config.master = { ...config.master, medusaEnabled: enabled };
       store.config.save(config);
     }
   };
