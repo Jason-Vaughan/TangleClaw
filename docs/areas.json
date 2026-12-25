@@ -417,9 +417,10 @@
     },
     "fleet-quota-balancer": {
       "label": "area:fleet-quota-balancer",
-      "why": "Quota load balancing for a fleet (#3480): the policy schema (global, fleet, role group and seat layers), and the pure evaluator that decides which seats leave an engine that is running low and when they return. It only decides. Distinct from `lib/usage-windows.js` (`sessions` area: where headroom readings come from) and from `lib/engine-fallback-chain.js` (one seat's failover after an outage, which it carries out itself). Owned by no other family.",
+      "why": "Quota load balancing for a fleet (#3480): the policy schema (global, fleet, role group and seat layers), and the pure evaluator that decides which seats leave an engine that is running low and when they return. It only decides; `lib/fleet-rebalance-executor.js` (#3481) keeps the policy, queues the moves and carries each one out once its seat is at rest. Distinct from `lib/usage-windows.js` (`sessions` area: where headroom readings come from) and from `lib/engine-fallback-chain.js` (one seat's failover after an outage, which it carries out itself). Owned by no other family.",
       "paths": [
-        "lib/fleet-quota-balancer.js"
+        "lib/fleet-quota-balancer.js",
+        "lib/fleet-rebalance-executor.js"
       ]
     },
     "terminal-chrome": {

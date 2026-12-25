@@ -13287,7 +13287,12 @@ async function _v6SprintGithubActivity(scope = {}) {
 // operator, or a Fleet Coordinator's verified launch) the router tells apart
 // through `resolveCaller`; a coordinator is also held to its rotation epoch.
 //
-// ONLY these four. The same router also defines member add/remove/list
+// #3481 adds the quota rebalance: its policy and preview behind the same operator
+// proof, and apply and pin, which also need a signed-in operator. `rebalanceDeps`
+// hands it the observer that sees when a seat is at rest; without one, no seat
+// would ever move.
+//
+// ONLY these. The same router also defines member add/remove/list
 // routes, which carry no operator check of their own; mounting them would
 // open an unauthenticated write to a fleet's roster. Membership stays on
 // /api/groups/:id/members, which is operator-gated, until those handlers
@@ -13295,11 +13300,16 @@ async function _v6SprintGithubActivity(scope = {}) {
 const FLEET_GOVERNANCE_PATTERNS = new Set([
   '/api/v6/fleets/convert',
   '/api/v6/fleets/:groupId/settings',
-  '/api/v6/fleets/:groupId/bulk-config'
+  '/api/v6/fleets/:groupId/bulk-config',
+  '/api/v6/fleets/:groupId/rebalance/policy',
+  '/api/v6/fleets/:groupId/rebalance/preview',
+  '/api/v6/fleets/:groupId/rebalance/apply',
+  '/api/v6/fleets/:groupId/seats/:projectId/pin'
 ]);
 {
   const { createV6FleetsRouter } = require('./lib/routes/v6-fleets');
   const fleetGovernance = createV6FleetsRouter({
+    rebalanceDeps: { observer: activityObserver },
     resolveCaller: (req) => sharedDocsAccess.resolveAccess(req),
     coordinatorRefused: (req, res, projectId) => coordinatorGateRefused(req, res, projectId, 'control-mutate'),
     authorizeOperator: (req, res, action) => _requireOperatorWrite(req, res, {
@@ -14780,6 +14790,9 @@ if (require.main === module) {
     } catch (err) {
       log.warn('Admin Fleet utility-seat monitor failed to start; automatic model-retirement recovery is unavailable for these seats', { error: err.message });
     }
+    // Start the quota rebalance monitor (#3481): moves a queued seat once that
+    // same observer sees it at rest. It does nothing for a fleet with no policy.
+    require('./lib/fleet-rebalance-executor').startFleetRebalanceMonitor({ observer: activityObserver });
     // Start the Medusa delivery watchdog (#1839): a deterministic pass over
     // durable exchange state that re-arms a wake through the monitor's gates
     // on a durable trigger: a nudge provably not accepted, or the session
@@ -14918,6 +14931,7 @@ if (require.main === module) {
     // Stop the utility-seat monitor BEFORE the observer it reads from, so no
     // in-flight tick can call into a stopped observer (#3443, #3467, Ruling A683-3443-3467-2).
     adminUtilitySeats.stopUtilitySeatMonitor();
+    require('./lib/fleet-rebalance-executor').stopFleetRebalanceMonitor();
     activityObserver.stop();
     medusaWatchdog.stop();
     launchUnready.stop();
