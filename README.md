@@ -459,6 +459,8 @@ chmod +x .git/hooks/pre-commit .git/hooks/commit-msg .git/hooks/post-commit
 - **commit-msg**: validates first line is non-empty and ≤72 characters
 - **post-commit**: tags the version from `version.json` on the main branch
 
+These are copies: after an update that changes `hooks/`, copy them again.
+
 ## Service Management
 
 ```bash

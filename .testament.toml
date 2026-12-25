@@ -890,6 +890,7 @@ files = [
   "test/handoff-orchestration.test.js",
   "test/handoff-publish.test.js",
   "test/head-requests.test.js",
+  "test/hooks-pre-commit-worktree.test.js",
   "test/host-check.test.js",
   "test/http-settle.test.js",
   "test/https-setup.test.js",
