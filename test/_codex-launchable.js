@@ -39,6 +39,26 @@ function standInCodex(codexAdapter, version = '0.157.1') {
 }
 
 /**
+ * Answers the launch route's login question, so that a test does not ask the
+ * machine's own Codex.
+ *
+ * Before it launches a Codex project, `POST /api/sessions/:project` runs
+ * `codex login status` and refuses the launch when Codex says it is not logged
+ * in (#3202). Left alone, a test of that route passes or fails with the login
+ * of whoever runs it (#4020). The route's other checks still run.
+ *
+ * @param {object} sessions - `require('../lib/sessions')`, the module the route asks.
+ * @param {{authenticated: boolean, reason?: string}} [answer] - What the check finds; logged in by default.
+ * @returns {() => void} Puts the previous check back.
+ */
+function standInCodexLogin(sessions, answer = { authenticated: true }) {
+  const previous = sessions.preflightSessionLaunch;
+  // `options` last, so a stand-in laid over this one gives the answer.
+  sessions.preflightSessionLaunch = (name, options) => previous(name, { probeEngineAuth: () => answer, ...options });
+  return () => { sessions.preflightSessionLaunch = previous; };
+}
+
+/**
  * An engine-detection stub for tests that launch several engines on made-up
  * installs. Codex resolves to an executable named `codex`, because a launch
  * identified as Codex whose executable has another name is refused as a
@@ -95,4 +115,4 @@ function twoCodexInstalls(dir, versions) {
   };
 }
 
-module.exports = { standInCodex, detectWithCodex, twoCodexInstalls, STAND_IN_CODEX_PATH };
+module.exports = { standInCodex, standInCodexLogin, detectWithCodex, twoCodexInstalls, STAND_IN_CODEX_PATH };
