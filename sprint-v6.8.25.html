@@ -1,0 +1,1945 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TangleClaw Sprint v6.8.25: Live Report</title>
+  <!-- TANGLECLAW_OG_META_START -->
+  <meta name="description" content="8 of 13 pull requests are merged and 8 of 14 issues are closed. 4 are accepted by both reviewers. Next to merge: #4234 . This page is updated while the sprint runs, so its numbers will change." />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="TangleClaw Autonomous Sprint Reports" />
+  <meta property="og:title" content="TangleClaw Sprint v6.8.25: Live Report" />
+  <meta property="og:description" content="8 of 13 pull requests are merged and 8 of 14 issues are closed. 4 are accepted by both reviewers. Next to merge: #4234 . This page is updated while the sprint runs, so its numbers will change." />
+  <meta property="og:url" content="https://jason-vaughan.github.io/TangleClaw/reports/v6.8.25/" />
+  <meta property="og:image" content="https://jason-vaughan.github.io/TangleClaw/reports/assets/og-card.png" />
+  <meta property="og:image:type" content="image/png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="TangleClaw Sprint v6.8.25: Live Report" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="TangleClaw Sprint v6.8.25: Live Report" />
+  <meta name="twitter:description" content="8 of 13 pull requests are merged and 8 of 14 issues are closed. 4 are accepted by both reviewers. Next to merge: #4234 . This page is updated while the sprint runs, so its numbers will change." />
+  <meta name="twitter:image" content="https://jason-vaughan.github.io/TangleClaw/reports/assets/og-card.png" />
+  <link rel="icon" type="image/png" href="https://jason-vaughan.github.io/TangleClaw/reports/assets/logo-icon.png" />
+  <link rel="apple-touch-icon" href="https://jason-vaughan.github.io/TangleClaw/reports/assets/apple-touch-icon.png" />
+  <!-- TANGLECLAW_OG_META_END -->
+  <meta property="og:title" content="TangleClaw Sprint v6.8.25: Live Report" />
+  <meta property="og:description" content="8 of 13 listed pull requests merged and 8 of 14 issues closed. Live progress for TangleClaw v6.8.25, a small patch that corrects token counts and clears up smaller faults." />
+  <meta property="og:image" content="https://jason-vaughan.github.io/TangleClaw/reports/assets/og-card.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <link rel="apple-touch-icon" href="https://jason-vaughan.github.io/TangleClaw/reports/assets/apple-touch-icon.png" />
+  <style>
+    :root {
+      --bg: #070b14;
+      --bg-card: #0f172a;
+      --bg-card-alt: #131c31;
+      --border: #1e293b;
+      --border-hi: #334155;
+      --text: #f8fafc;
+      --text-muted: #94a3b8;
+      --cyan: #38bdf8;
+      --green: #34d399;
+      --purple: #c084fc;
+      --amber: #fbbf24;
+      --rose: #fb7185;
+      --indigo: #818cf8;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, Helvetica, Arial, sans-serif;
+      background: radial-gradient(circle at 15% 0%, #0f1f3d 0%, var(--bg) 45%);
+      color: var(--text);
+      line-height: 1.55;
+    }
+    a { color: var(--cyan); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.88em;
+      background: rgba(148, 163, 184, 0.14);
+      padding: 0.12rem 0.38rem;
+      border-radius: 5px;
+      color: #e2e8f0;
+    }
+
+    /* Top Nav */
+    .topnav {
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      background: rgba(7, 11, 20, 0.88);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+      padding: 0.7rem 1.5rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 0.75rem;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 0.65rem;
+      font-weight: 800;
+      font-size: 1.05rem;
+      color: var(--text);
+    }
+    .brand-dot {
+      width: 11px;
+      height: 11px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, var(--cyan), var(--green));
+      box-shadow: 0 0 12px var(--cyan);
+    }
+    .nav-links {
+      display: flex;
+      gap: 1.1rem;
+      flex-wrap: wrap;
+      font-size: 0.86rem;
+      font-weight: 600;
+    }
+    .nav-links a { color: var(--text-muted); transition: color 0.15s; }
+    .nav-links a:hover { color: var(--cyan); text-decoration: none; }
+
+    .container {
+      max-width: 1220px;
+      margin: 0 auto;
+      padding: 2rem 1.25rem 4rem;
+    }
+
+    /* Hero */
+    .hero {
+      background: linear-gradient(145deg, rgba(15, 23, 42, 0.96), rgba(30, 27, 75, 0.72));
+      border: 1px solid var(--border-hi);
+      border-radius: 18px;
+      padding: 2.25rem 2rem;
+      margin-bottom: 2rem;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+    }
+    .hero-eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      background: rgba(52, 211, 153, 0.12);
+      border: 1px solid rgba(52, 211, 153, 0.4);
+      color: var(--green);
+      font-size: 0.78rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      padding: 0.28rem 0.75rem;
+      border-radius: 999px;
+      margin-bottom: 0.9rem;
+    }
+    .hero h1 {
+      margin: 0 0 0.65rem;
+      font-size: clamp(1.75rem, 3.2vw, 2.55rem);
+      letter-spacing: -0.02em;
+      line-height: 1.18;
+    }
+    .hero-sub {
+      margin: 0 0 1.4rem;
+      color: #cbd5e1;
+      font-size: 1.04rem;
+      max-width: 980px;
+    }
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.65rem;
+      margin-bottom: 1.75rem;
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      padding: 0.55rem 1rem;
+      border-radius: 10px;
+      font-size: 0.86rem;
+      font-weight: 600;
+      border: 1px solid var(--border-hi);
+      background: var(--bg-card);
+      color: var(--text);
+      transition: all 0.15s;
+    }
+    .btn:hover {
+      border-color: var(--cyan);
+      transform: translateY(-1px);
+      text-decoration: none;
+    }
+    .btn-primary {
+      background: linear-gradient(135deg, #0284c7, #2563eb);
+      border-color: #38bdf8;
+      color: #fff;
+    }
+
+    /* KPI Grid */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(245px, 1fr));
+      gap: 1rem;
+    }
+    .kpi-card {
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 1.1rem 1.2rem;
+      position: relative;
+      overflow: hidden;
+    }
+    .kpi-card::before {
+      content: "";
+      position: absolute;
+      top: 0; left: 0; right: 0;
+      height: 3px;
+      background: linear-gradient(90deg, var(--cyan), var(--green));
+    }
+    .kpi-label {
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-muted);
+      font-weight: 600;
+    }
+    .kpi-val {
+      font-size: 1.65rem;
+      font-weight: 800;
+      margin: 0.25rem 0 0.2rem;
+      color: var(--text);
+      letter-spacing: -0.02em;
+    }
+    .kpi-sub {
+      font-size: 0.82rem;
+      color: #cbd5e1;
+    }
+
+    /* Sections */
+    .section {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 1.75rem;
+      margin-bottom: 1.75rem;
+    }
+    .section-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      flex-wrap: wrap;
+      gap: 0.75rem;
+      margin-bottom: 1.25rem;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 0.85rem;
+    }
+    .section-title {
+      margin: 0;
+      font-size: 1.35rem;
+      font-weight: 800;
+    }
+    .section-desc {
+      margin: 0.25rem 0 0;
+      color: var(--text-muted);
+      font-size: 0.9rem;
+    }
+
+    .w-full { width: 100%; height: auto; display: block; }
+
+    /* Two-column & Three-column grids */
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
+      gap: 1.25rem;
+    }
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 1rem;
+    }
+
+    .subcard {
+      background: var(--bg-card-alt);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 1.2rem;
+    }
+    .subcard h3 {
+      margin: 0 0 0.6rem;
+      font-size: 1.02rem;
+    }
+
+    /* Stacked horizontal bars */
+    .bar-row {
+      margin-bottom: 0.95rem;
+    }
+    .bar-label-row {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.84rem;
+      margin-bottom: 0.3rem;
+      gap: 0.5rem;
+    }
+    .bar-track {
+      width: 100%;
+      height: 12px;
+      background: #090d16;
+      border-radius: 999px;
+      overflow: hidden;
+      display: flex;
+    }
+    .bar-fill {
+      height: 100%;
+    }
+
+    /* Badges & Pills */
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 0.18rem 0.55rem;
+      border-radius: 999px;
+      font-size: 0.74rem;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+    }
+    .badge-cyan, .badge-blue { background: rgba(56, 189, 248, 0.15); color: var(--cyan); border: 1px solid rgba(56, 189, 248, 0.35); }
+    .badge-green { background: rgba(52, 211, 153, 0.15); color: var(--green); border: 1px solid rgba(52, 211, 153, 0.35); }
+    .badge-purple { background: rgba(192, 132, 252, 0.15); color: var(--purple); border: 1px solid rgba(192, 132, 252, 0.35); }
+    .badge-amber { background: rgba(251, 191, 36, 0.15); color: var(--amber); border: 1px solid rgba(251, 191, 36, 0.35); }
+    .badge-rose { background: rgba(251, 113, 133, 0.15); color: var(--rose); border: 1px solid rgba(251, 113, 133, 0.35); }
+
+    .text-muted { color: var(--text-muted); font-size: 0.82rem; }
+
+    /* Filter Controls */
+    .filter-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 1.2rem;
+    }
+    .filter-btns {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.4rem;
+    }
+    .filter-btn {
+      background: var(--bg-card-alt);
+      border: 1px solid var(--border-hi);
+      color: var(--text-muted);
+      padding: 0.42rem 0.8rem;
+      border-radius: 8px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .filter-btn:hover, .filter-btn.active {
+      background: rgba(56, 189, 248, 0.16);
+      border-color: var(--cyan);
+      color: var(--text);
+    }
+    .search-input {
+      background: var(--bg-card-alt);
+      border: 1px solid var(--border-hi);
+      color: var(--text);
+      padding: 0.48rem 0.85rem;
+      border-radius: 8px;
+      font-size: 0.84rem;
+      min-width: 250px;
+    }
+
+    /* Wave Cards */
+    .wave-card {
+      background: var(--bg-card-alt);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 1rem 1.15rem;
+      margin-bottom: 0.9rem;
+    }
+    .wave-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      flex-wrap: wrap;
+      gap: 0.65rem;
+      margin-bottom: 0.75rem;
+    }
+    .wave-num {
+      font-size: 0.74rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--cyan);
+    }
+    .wave-title {
+      margin: 0.1rem 0 0.15rem;
+      font-size: 1rem;
+    }
+    .wave-window {
+      font-size: 0.78rem;
+      color: var(--text-muted);
+    }
+    .wave-meta {
+      display: flex;
+      gap: 0.4rem;
+      flex-wrap: wrap;
+    }
+
+    .table-wrap { overflow-x: auto; }
+    .pr-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.84rem;
+    }
+    .pr-table th, .pr-table td {
+      padding: 0.52rem 0.65rem;
+      text-align: left;
+      border-top: 1px solid var(--border);
+      vertical-align: top;
+    }
+    .pr-table th {
+      color: var(--text-muted);
+      font-weight: 600;
+      font-size: 0.76rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      border-top: none;
+    }
+
+    /* Post-Mortem Lists */
+    .pm-list {
+      list-style: none;
+      padding: 0;
+      margin: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 0.85rem;
+    }
+    .pm-item {
+      background: rgba(7, 11, 20, 0.55);
+      border: 1px solid var(--border);
+      border-left: 4px solid var(--green);
+      border-radius: 10px;
+      padding: 0.85rem 1rem;
+      font-size: 0.88rem;
+    }
+    .pm-item.warn {
+      border-left-color: var(--amber);
+    }
+    .pm-item strong {
+      display: block;
+      margin-bottom: 0.25rem;
+      font-size: 0.94rem;
+    }
+
+    footer {
+      text-align: center;
+      color: var(--text-muted);
+      font-size: 0.82rem;
+      padding: 2rem 1rem 1rem;
+      border-top: 1px solid var(--border);
+      margin-top: 2rem;
+    }
+  
+    .legend {
+      display: flex;
+      gap: 1rem;
+      flex-wrap: wrap;
+      font-size: 0.82rem;
+      color: var(--text-muted);
+    }
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+    }
+    .legend-swatch {
+      width: 11px;
+      height: 11px;
+      border-radius: 3px;
+    }
+    .issue-pill {
+      display: inline-block;
+      background: rgba(129, 140, 248, 0.15);
+      border: 1px solid rgba(129, 140, 248, 0.35);
+      color: #a5b4fc;
+      padding: 0.1rem 0.45rem;
+      border-radius: 6px;
+      font-size: 0.76rem;
+      font-weight: 600;
+      margin: 0.1rem 0.15rem 0.1rem 0;
+    }
+    .pr-link { font-weight: 700; color: var(--cyan); }
+    .sha-link code {
+      background: rgba(148, 163, 184, 0.12);
+      color: #e2e8f0;
+      padding: 0.12rem 0.4rem;
+      border-radius: 5px;
+      font-size: 0.78rem;
+    }
+      .badge { white-space: nowrap; }
+    @media (max-width: 720px) { .table-wrap table:has(tr > :nth-child(4)) { min-width: 620px; } .table-wrap table:has(tr > :nth-child(5)) { min-width: 760px; } }
+  </style>
+  <style>
+    /* Classes the shared page markup uses but the shared stylesheet does not define. */
+    :root { --text-dim: #94a3b8; --accent2: #38bdf8; }
+    .topnav-inner { width: 100%; max-width: 1220px; margin: 0 auto; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.75rem; }
+    .brand-badge { background: linear-gradient(135deg, #0284c7, #2563eb); border-radius: 8px; padding: 0.3rem 0.5rem; font-size: 0.85rem; }
+    .hero-top { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 1rem; margin-bottom: 1.25rem; }
+    .hero-top > div:first-child { flex: 1 1 520px; min-width: 0; }
+    .eyebrow, .section-tag, .pillar-num { font-size: 0.76rem; font-weight: 700; color: var(--green); }
+    .section-tag, .pillar-num { color: var(--cyan); }
+    .hero-subtitle { margin: 0; color: #cbd5e1; font-size: 1.02rem; max-width: 880px; }
+    .status-pill { background: rgba(52, 211, 153, 0.14); color: var(--green); border: 1px solid rgba(52, 211, 153, 0.4); border-radius: 999px; padding: 0.4rem 0.9rem; font-size: 0.8rem; font-weight: 700; }
+    .kpi-value { font-size: 1.55rem; font-weight: 800; margin: 0.25rem 0 0.2rem; letter-spacing: -0.02em; }
+    .kpi-meta { font-size: 0.82rem; color: #cbd5e1; overflow-wrap: anywhere; }
+    .svg-wrap { background: var(--bg-card-alt); border: 1px solid var(--border); border-radius: 12px; padding: 1rem; margin-bottom: 1.25rem; overflow-x: auto; }
+    .svg-caption { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem; font-size: 0.84rem; color: var(--text-muted); margin-bottom: 0.7rem; }
+    .svg-caption span:first-child { color: var(--text); font-weight: 700; }
+    .table-wrap { margin-bottom: 1.4rem; }
+    .explorer-controls { display: grid; gap: 0.8rem; margin-bottom: 1.2rem; }
+    .filter-group { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+    .filter-btn { min-height: 44px; }
+    .search-input { width: 100%; max-width: 460px; min-height: 44px; }
+    .wave-card-header { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 0.65rem; }
+    .wave-card h3 { margin: 0.4rem 0 0; font-size: 1rem; }
+    .wave-card p { font-size: 0.88rem; color: #cbd5e1; margin: 0.6rem 0 0; }
+    .subcard h4, .pm-item h4 { margin: 0.35rem 0 0.4rem; font-size: 0.98rem; }
+    .subcard p, .pm-item p { margin: 0 0 0.5rem; font-size: 0.88rem; color: #cbd5e1; }
+    .pm-item { margin-bottom: 0.85rem; }
+    .pm-item strong { display: inline; margin: 0; font-size: inherit; }
+    .grid-2 { grid-template-columns: repeat(auto-fit, minmax(min(380px, 100%), 1fr)); }
+    .pr-table td:first-child strong { white-space: nowrap; }
+    h3.block { margin: 1.6rem 0 0.6rem; font-size: 1.08rem; }
+    .container, .section, .subcard, .wave-card { min-width: 0; overflow-wrap: break-word; }
+    .filter-btn:focus-visible, .search-input:focus-visible, .btn:focus-visible, a:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+    @media (max-width: 640px) { .section, .hero { padding: 1.15rem 1rem; } .topnav { position: static; } .section-title { font-size: 1.15rem; } }
+    @media print { .topnav, .explorer-controls { display: none; } }
+  </style>
+</head>
+<body>
+  <!-- AUTO_GENERATED_LIVE_SPRINT_REPORT -->
+  <script type="application/json" id="observer-live-state">{"version": "6.8.25", "merged": 8, "total": 13, "ready": 3, "updatedAt": "2026-12-25 21:19 UTC", "summary": "8 of 13 pull requests are merged and 8 of 14 issues are closed. 4 are accepted by both reviewers. Next to merge: #4234."}</script>
+  <header class="topnav">
+    <div class="topnav-inner">
+      <div class="brand">
+        <div class="brand-badge">TC</div>
+        <div>
+          <div style="font-size:0.94rem;">TangleClaw Sprint Report</div>
+          <div style="font-size:0.74rem;color:var(--text-dim);font-weight:500;">v6.8.25 · Live · 2026-12-25 21:19 UTC</div>
+        </div>
+      </div>
+      <nav class="nav-links" id="navLinks" aria-label="Report sections">
+        <a href="../">← All Sprint Reports</a>
+        <a href="#overview" class="active">Overview</a>
+        <a href="#plain-english">Plain-English</a>
+        <a href="#architecture">Architecture</a>
+        <a href="#velocity">Velocity</a>
+        <a href="#deliverables">Deliverables</a>
+        <a href="#telemetry">Telemetry</a>
+        <a href="#postmortem">Post-Mortem</a>
+        <a href="#waves">Wave Explorer</a>
+        <a href="#next-sprint">Next Sprint</a>
+      </nav>
+      <div class="nav-actions">
+        <button type="button" class="btn" onclick="window.print()">Print or save PDF</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="hero" id="overview">
+      <div class="hero-top">
+        <div>
+          <div class="eyebrow">LIVE REPORT · UPDATED 2026-12-25 21:19 UTC</div>
+          <h1>TangleClaw Sprint v6.8.25: Correct Token Counts, Orderly Test Runs &amp; Small Fixes</h1>
+          <p class="hero-subtitle">8 of 13 pull requests are merged and 8 of 14 issues are closed. 4 are accepted by both reviewers. Next to merge: <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4234">#4234</a>. This page is updated while the sprint runs, so its numbers will change.</p>
+        </div>
+        <div class="status-pill" style="background:rgba(251,191,36,0.14);color:var(--amber);border-color:rgba(251,191,36,0.4);">● LIVE TRACKING · 8 OF 13 MERGED</div>
+      </div>
+      <div id="plain-english" class="subcard" style="margin-bottom:1.4rem;">
+        <span class="pillar-num">PLAIN-ENGLISH SUMMARY</span>
+        <h3 style="margin-top:0.4rem;">Plain-English Summary: a small patch before v6.9.0</h3>
+        <p>v6.8.24 shows far too many tokens in its usage panel, because it counts a Claude reply once for each of its parts. v6.8.25 corrects that. It also lets large test runs on one Mac take turns, keeps Codex replies visible, makes chat links readable in the light theme, and answers at once when a page file cannot be read. Nothing here is released yet.</p>
+        <p>The live check of v6.8.24 missed one limit: the server still paused ten times for a second or more in a busy hour. This sprint looks for the cause (<a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4238">#4238</a>). A fix comes later.</p>
+        <div class="grid-2">
+          <div>
+            <h4>Merged most recently</h4>
+            <ul>
+              <li><strong>Usage figures.</strong> Each Claude reply is counted once in the usage totals. Before, one reply could count several times. <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4229">#4229</a></li>
+              <li><strong>Chat.</strong> A Codex reply stays visible while Codex is holding messages back. <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4216">#4216</a></li>
+              <li><strong>Projects and settings.</strong> Renaming a project can no longer move the Claude conversations of another one whose name differs only in capital letters. <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4214">#4214</a></li>
+              <li><strong>Chat.</strong> Links in chat messages are dark enough to read in the light theme. <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4211">#4211</a></li>
+              <li><strong>Test runs.</strong> A new test command runs only the files you name, and leaves nothing running. <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4210">#4210</a></li>
+              <li><strong>Test runs.</strong> A test waits for the terminal program to answer, not for one second, so it stops failing on a busy machine. <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4187">#4187</a></li>
+            </ul>
+          </div>
+          <div>
+            <h4>Still to come</h4>
+            <ul>
+              <li><strong>Usage figures.</strong> Cached tokens of Codex and Grok are counted once. Before, their totals were about twice as high as they should be. <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4234">#4234</a></li>
+              <li><strong>Test runs.</strong> Large local test runs on one Mac take turns. <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4230">#4230</a></li>
+              <li><strong>Answers from the server.</strong> A view-only visitor gets an answer when a page file cannot be read. Before, the browser kept waiting. <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4232">#4232</a></li>
+              <li><strong>Answers from the server.</strong> The same for every other page and file: one that cannot be read gets an error message at once. Issue <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4228">#4228</a></li>
+            </ul>
+          </div>
+        </div>
+      </div>
+      <div class="kpi-grid">
+        <div class="kpi-card">
+          <div class="kpi-label">Pull requests merged</div>
+          <div class="kpi-value" style="color:var(--green)">8 of 13</div>
+          <div class="kpi-meta">3 of the 4 open ones have passed CI and do not conflict with <code>main</code>. 1 more has no pull request yet.</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Issues of the listed changes</div>
+          <div class="kpi-value" style="color:var(--green)">8 of 14 closed</div>
+          <div class="kpi-meta"><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/milestone/173">Milestone #173 on GitHub</a>. It lists a few more, see Section 03.</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Total Run Time (Start → Finish)</div>
+          <div class="kpi-value" style="color:var(--amber)">Still running</div>
+          <div class="kpi-meta">12h 02m 59s so far. First commit 09:16:52 UTC; the finish is the release.</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">CI on <code>main</code></div>
+          <div class="kpi-value" style="color:var(--green)">8 of 8 green</div>
+          <div class="kpi-meta">One full test run after every merge.</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">CI on pull requests</div>
+          <div class="kpi-value" style="color:var(--green)">21 of 21 green</div>
+          <div class="kpi-meta">0 runs failed while the changes were being built. Some open pull requests are not green yet.</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Code merged</div>
+          <div class="kpi-value" style="color:var(--cyan)">+1,756 / -101</div>
+          <div class="kpi-meta">Lines added and removed in the merged pull requests. All 12 opened so far: +2,819 / -223.</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Next to merge</div>
+          <div class="kpi-value" style="color:var(--amber)"><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4234">#4234</a></div>
+          <div class="kpi-meta">Count cached tokens once in the Codex and Grok totals</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Autonomous Delivery Efficiency (ADE)</div>
+          <div class="kpi-value" style="color:var(--cyan)">LIVE TRACKING</div>
+          <div class="kpi-meta">Not calculated until the sprint is finished and its hours are known.</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="architecture">
+      <div class="section-header">
+        <div>
+          <span class="section-tag">Section 01 · Architecture</span>
+          <h2 class="section-title">How the work is ordered</h2>
+          <p class="section-desc">The Integrator merges one pull request at a time, in an order fixed before the sprint opens.</p>
+        </div>
+      </div>
+      <div class="svg-wrap">
+        <div class="svg-caption"><span>The 13 listed pull requests, in merge order</span><span>As of 2026-12-25 21:19 UTC</span></div>
+<svg viewBox="0 0 1080 330" role="img" aria-label="8 of 13 pull requests merged, shown as tiles in three waves" class="w-full" style="min-width:820px">
+<text x="10.0" y="34.0" font-size="15" fill="#f8fafc" text-anchor="start" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">Wave 0</text>
+<text x="10.0" y="53.0" font-size="12" fill="#94a3b8" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">8 of 8 merged</text>
+<rect x="132.0" y="10.0" width="126.0" height="56.0" rx="8" fill="#131c31" stroke="#34d399" stroke-width="2.5"/>
+<text x="144.0" y="33.0" font-size="14" fill="#34d399" text-anchor="start" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#4179</text>
+<text x="246.0" y="33.0" font-size="11" fill="#94a3b8" text-anchor="end" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">E</text>
+<text x="144.0" y="53.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Merged 21:11</text>
+<rect x="267.0" y="10.0" width="126.0" height="56.0" rx="8" fill="#131c31" stroke="#34d399" stroke-width="2.5"/>
+<text x="279.0" y="33.0" font-size="14" fill="#34d399" text-anchor="start" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#4186</text>
+<text x="381.0" y="33.0" font-size="11" fill="#94a3b8" text-anchor="end" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">A</text>
+<text x="279.0" y="53.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Merged 21:11</text>
+<rect x="402.0" y="10.0" width="126.0" height="56.0" rx="8" fill="#131c31" stroke="#34d399" stroke-width="2.5"/>
+<text x="414.0" y="33.0" font-size="14" fill="#34d399" text-anchor="start" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#4187</text>
+<text x="516.0" y="33.0" font-size="11" fill="#94a3b8" text-anchor="end" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">B</text>
+<text x="414.0" y="53.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Merged 21:12</text>
+<rect x="537.0" y="10.0" width="126.0" height="56.0" rx="8" fill="#131c31" stroke="#34d399" stroke-width="2.5"/>
+<text x="549.0" y="33.0" font-size="14" fill="#34d399" text-anchor="start" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#4210</text>
+<text x="651.0" y="33.0" font-size="11" fill="#94a3b8" text-anchor="end" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">C</text>
+<text x="549.0" y="53.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Merged 21:12</text>
+<rect x="672.0" y="10.0" width="126.0" height="56.0" rx="8" fill="#131c31" stroke="#34d399" stroke-width="2.5"/>
+<text x="684.0" y="33.0" font-size="14" fill="#34d399" text-anchor="start" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#4211</text>
+<text x="786.0" y="33.0" font-size="11" fill="#94a3b8" text-anchor="end" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">A</text>
+<text x="684.0" y="53.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Merged 21:12</text>
+<rect x="807.0" y="10.0" width="126.0" height="56.0" rx="8" fill="#131c31" stroke="#34d399" stroke-width="2.5"/>
+<text x="819.0" y="33.0" font-size="14" fill="#34d399" text-anchor="start" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#4214</text>
+<text x="921.0" y="33.0" font-size="11" fill="#94a3b8" text-anchor="end" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">C</text>
+<text x="819.0" y="53.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Merged 21:12</text>
+<rect x="942.0" y="10.0" width="126.0" height="56.0" rx="8" fill="#131c31" stroke="#34d399" stroke-width="2.5"/>
+<text x="954.0" y="33.0" font-size="14" fill="#34d399" text-anchor="start" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#4216</text>
+<text x="1056.0" y="33.0" font-size="11" fill="#94a3b8" text-anchor="end" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">A</text>
+<text x="954.0" y="53.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Merged 21:12</text>
+<rect x="132.0" y="76.0" width="126.0" height="56.0" rx="8" fill="#131c31" stroke="#34d399" stroke-width="2.5"/>
+<text x="144.0" y="99.0" font-size="14" fill="#34d399" text-anchor="start" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#4229</text>
+<text x="246.0" y="99.0" font-size="11" fill="#94a3b8" text-anchor="end" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">B</text>
+<text x="144.0" y="119.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Merged 21:13</text>
+<text x="10.0" y="176.0" font-size="15" fill="#f8fafc" text-anchor="start" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">Wave 1</text>
+<text x="10.0" y="195.0" font-size="12" fill="#94a3b8" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">0 of 4 merged</text>
+<rect x="132.0" y="152.0" width="126.0" height="56.0" rx="8" fill="#131c31" stroke="#fbbf24" stroke-width="2.5"/>
+<text x="144.0" y="175.0" font-size="14" fill="#fbbf24" text-anchor="start" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#4234</text>
+<text x="246.0" y="175.0" font-size="11" fill="#94a3b8" text-anchor="end" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">B</text>
+<text x="144.0" y="195.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Next to merge</text>
+<rect x="267.0" y="152.0" width="126.0" height="56.0" rx="8" fill="#131c31" stroke="#38bdf8" stroke-width="1.2"/>
+<text x="279.0" y="175.0" font-size="14" fill="#38bdf8" text-anchor="start" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#4230</text>
+<text x="381.0" y="175.0" font-size="11" fill="#94a3b8" text-anchor="end" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">D</text>
+<text x="279.0" y="195.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Accepted</text>
+<rect x="402.0" y="152.0" width="126.0" height="56.0" rx="8" fill="#131c31" stroke="#38bdf8" stroke-width="1.2"/>
+<text x="414.0" y="175.0" font-size="14" fill="#38bdf8" text-anchor="start" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#4232</text>
+<text x="516.0" y="175.0" font-size="11" fill="#94a3b8" text-anchor="end" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">C</text>
+<text x="414.0" y="195.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Accepted</text>
+<rect x="537.0" y="152.0" width="126.0" height="56.0" rx="8" fill="#131c31" stroke="#38bdf8" stroke-width="1.2"/>
+<text x="549.0" y="175.0" font-size="14" fill="#38bdf8" text-anchor="start" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#4235</text>
+<text x="651.0" y="175.0" font-size="11" fill="#94a3b8" text-anchor="end" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">C</text>
+<text x="549.0" y="195.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Accepted</text>
+<text x="10.0" y="252.0" font-size="15" fill="#f8fafc" text-anchor="start" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">Wave 2</text>
+<text x="10.0" y="271.0" font-size="12" fill="#94a3b8" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">0 of 1 merged</text>
+<rect x="132.0" y="228.0" width="126.0" height="56.0" rx="8" fill="#131c31" stroke="#c084fc" stroke-width="1.2"/>
+<text x="144.0" y="251.0" font-size="12" fill="#c084fc" text-anchor="start" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">Issue #4228</text>
+<text x="246.0" y="251.0" font-size="11" fill="#94a3b8" text-anchor="end" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">C</text>
+<text x="144.0" y="271.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Being built</text>
+<rect x="132.0" y="308.0" width="12.0" height="12.0" rx="3" fill="#34d399" />
+<text x="150.0" y="319.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Merged</text>
+<rect x="302.0" y="308.0" width="12.0" height="12.0" rx="3" fill="#fbbf24" />
+<text x="320.0" y="319.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Next to merge</text>
+<rect x="472.0" y="308.0" width="12.0" height="12.0" rx="3" fill="#38bdf8" />
+<text x="490.0" y="319.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Waiting its turn</text>
+<rect x="642.0" y="308.0" width="12.0" height="12.0" rx="3" fill="#c084fc" />
+<text x="660.0" y="319.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">No pull request yet</text>
+</svg>
+      </div>
+      <p class="section-desc">The letter in each tile is the Builder lane.</p>
+      <div class="grid-3">
+        <div class="subcard">
+          <span class="pillar-num">WAVE 0 · 8 OF 8 MERGED</span>
+          <h4>The first eight</h4>
+          <p>All eight were built and reviewed before the sprint started.</p>
+          <p>The usage panel counts Claude replies correctly, and several small faults are gone.</p>
+          <p><strong>Closes:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4166">#4166</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4165">#4165</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4183">#4183</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4162">#4162</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4194">#4194</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4193">#4193</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4203">#4203</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4227">#4227</a>.</p>
+        </div>
+        <div class="subcard">
+          <span class="pillar-num">WAVE 1 · 0 OF 4 MERGED</span>
+          <h4>The rest of what was built before the start</h4>
+          <p>These were ready too. <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4234">#4234</a> follows <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4229">#4229</a>, because it changes the same code.</p>
+          <p>Codex and Grok counts, test runs that take turns, and clear answers for view-only visitors.</p>
+          <p><strong>Closes:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4233">#4233</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4200">#4200</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4209">#4209</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4196">#4196</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4197">#4197</a>.</p>
+        </div>
+        <div class="subcard">
+          <span class="pillar-num">WAVE 2 · 0 OF 1 MERGED</span>
+          <h4>Built during the sprint</h4>
+          <p>Work on these started when the plan was accepted. The plan has a few more changes that are not listed here yet.</p>
+          <p>A change that is not ready by 00:10 UTC on 26 December moves to the next patch, with one exception.</p>
+          <p><strong>Closes:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4228">#4228</a>.</p>
+        </div>
+      </div>
+      <h3 class="block">What the live check will measure</h3>
+      <p class="section-desc">QA measures for 60 minutes on the live server, starting at least 10 minutes after its restart, while the lanes work as usual. The limits are the same as for v6.8.24.</p>
+      <div class="table-wrap">
+        <table class="pr-table">
+          <thead>
+            <tr>
+              <th scope="col">What QA measures</th>
+              <th scope="col">v6.8.23</th>
+              <th scope="col">v6.8.24</th>
+              <th scope="col">Limit for v6.8.25</th>
+              <th scope="col">Result on v6.8.25</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>Share of an hour the server is paused</td><td>0.0% in a quiet hour, 0.64% in normal work</td>
+                <td>0.34%</td>
+                <td>Under 1%</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td></tr>
+            <tr><td>Pauses of 1 second or more</td><td>48 in the first 4 hours</td>
+                <td>10 in a busy hour, none in a lighter one</td>
+                <td>None in the hour</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td></tr>
+            <tr><td>Longest pause</td><td>8.2 seconds, when a lane was restarted</td>
+                <td>1.6 seconds</td>
+                <td>Under 1 second</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td></tr>
+            <tr><td>Usage limits request, for 99 of every 100</td><td>Under 0.1 seconds</td>
+                <td>0.7 seconds</td>
+                <td>Under 1 second</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td></tr>
+            <tr><td>Unexpected server errors</td><td>None</td>
+                <td>None</td>
+                <td>None after the restart</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="section-desc">Test runs take turns now, so the measured hour will probably be lighter than the one in v6.8.24. Meeting the limits would not show that pauses under heavy load are gone.</p>
+      <h3 class="block">What happens after the last merge</h3>
+      <div class="table-wrap">
+        <table class="pr-table">
+          <thead>
+            <tr>
+              <th scope="col">Step</th>
+              <th scope="col">What it does</th>
+              <th scope="col">State</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>Records</td><td>One pull request updates the feature index, the guides and the change log for every change</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td></tr>
+            <tr><td>Release</td><td>One pull request prepares v6.8.25. Both reviewers and the Architect must accept the same version of it. The Operator is asked for the release when it is near</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td></tr>
+            <tr><td>Live update</td><td>The Integrator backs up the database, updates the live server and restarts it. The server answers nobody for a few seconds while it copies the database</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td></tr>
+            <tr><td>Live check</td><td>QA tests the live version, and the Architect decides whether to accept it</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="section" id="velocity">
+      <div class="section-header">
+        <div>
+          <span class="section-tag">Section 02 · Velocity</span>
+          <h2 class="section-title">Where the time goes</h2>
+          <p class="section-desc">All times are UTC, taken from GitHub. Times without a date are on 25 December.</p>
+        </div>
+      </div>
+
+      <div id="ade-efficiency-card" data-ade-locked="true" class="subcard" style="margin:0 0 1.4rem;">
+        <span class="pillar-num">AUTONOMOUS DELIVERY EFFICIENCY (ADE)</span>
+        <h3 style="margin-top:0.4rem;">Autonomous Delivery Efficiency (ADE): LIVE TRACKING</h3>
+        <p style="margin:0;">This score divides closed issues by hours and cost, so it means nothing until the sprint ends. The final report will show it.</p>
+      </div>
+      <div class="svg-wrap">
+        <div class="svg-caption"><span>Each pull request from opened to merged</span><span>As of 2026-12-25 21:19 UTC</span></div>
+<svg viewBox="0 0 1080 418" role="img" aria-label="Timeline of each pull request from opened to merged, or to 2026-12-25 21:19 UTC if still open" class="w-full" style="min-width:820px">
+<line x1="76.0" y1="34" x2="76.0" y2="358" stroke="#1e293b"/>
+<text x="76.0" y="24.0" font-size="12" fill="#94a3b8" text-anchor="middle" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">09:00</text>
+<line x1="147.1" y1="34" x2="147.1" y2="358" stroke="#1e293b"/>
+<text x="147.1" y="24.0" font-size="12" fill="#94a3b8" text-anchor="middle" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">10:00</text>
+<line x1="218.2" y1="34" x2="218.2" y2="358" stroke="#1e293b"/>
+<text x="218.2" y="24.0" font-size="12" fill="#94a3b8" text-anchor="middle" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">11:00</text>
+<line x1="289.2" y1="34" x2="289.2" y2="358" stroke="#1e293b"/>
+<text x="289.2" y="24.0" font-size="12" fill="#94a3b8" text-anchor="middle" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">12:00</text>
+<line x1="360.3" y1="34" x2="360.3" y2="358" stroke="#1e293b"/>
+<text x="360.3" y="24.0" font-size="12" fill="#94a3b8" text-anchor="middle" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">13:00</text>
+<line x1="431.4" y1="34" x2="431.4" y2="358" stroke="#1e293b"/>
+<text x="431.4" y="24.0" font-size="12" fill="#94a3b8" text-anchor="middle" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">14:00</text>
+<line x1="502.5" y1="34" x2="502.5" y2="358" stroke="#1e293b"/>
+<text x="502.5" y="24.0" font-size="12" fill="#94a3b8" text-anchor="middle" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">15:00</text>
+<line x1="573.5" y1="34" x2="573.5" y2="358" stroke="#1e293b"/>
+<text x="573.5" y="24.0" font-size="12" fill="#94a3b8" text-anchor="middle" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">16:00</text>
+<line x1="644.6" y1="34" x2="644.6" y2="358" stroke="#1e293b"/>
+<text x="644.6" y="24.0" font-size="12" fill="#94a3b8" text-anchor="middle" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">17:00</text>
+<line x1="715.7" y1="34" x2="715.7" y2="358" stroke="#1e293b"/>
+<text x="715.7" y="24.0" font-size="12" fill="#94a3b8" text-anchor="middle" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">18:00</text>
+<line x1="786.8" y1="34" x2="786.8" y2="358" stroke="#1e293b"/>
+<text x="786.8" y="24.0" font-size="12" fill="#94a3b8" text-anchor="middle" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">19:00</text>
+<line x1="857.8" y1="34" x2="857.8" y2="358" stroke="#1e293b"/>
+<text x="857.8" y="24.0" font-size="12" fill="#94a3b8" text-anchor="middle" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">20:00</text>
+<line x1="928.9" y1="34" x2="928.9" y2="358" stroke="#1e293b"/>
+<text x="928.9" y="24.0" font-size="12" fill="#94a3b8" text-anchor="middle" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">21:00</text>
+<line x1="1000.0" y1="34" x2="1000.0" y2="358" stroke="#1e293b"/>
+<text x="1000.0" y="24.0" font-size="12" fill="#94a3b8" text-anchor="middle" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">22:00</text>
+<text x="68.0" y="55.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#4179</text>
+<rect x="98.9" y="42.0" width="843.9" height="16.0" rx="3" fill="#34d399" />
+<text x="948.8" y="55.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">21:11</text>
+<text x="68.0" y="79.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#4186</text>
+<rect x="129.7" y="66.0" width="813.3" height="16.0" rx="3" fill="#34d399" />
+<text x="949.0" y="79.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">21:11</text>
+<text x="68.0" y="103.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#4187</text>
+<rect x="147.3" y="90.0" width="795.9" height="16.0" rx="3" fill="#34d399" />
+<text x="949.1" y="103.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">21:12</text>
+<text x="68.0" y="127.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#4210</text>
+<rect x="671.1" y="114.0" width="272.2" height="16.0" rx="3" fill="#34d399" />
+<text x="949.3" y="127.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">21:12</text>
+<text x="68.0" y="151.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#4211</text>
+<rect x="673.5" y="138.0" width="270.3" height="16.0" rx="3" fill="#34d399" />
+<text x="949.9" y="151.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">21:12</text>
+<text x="68.0" y="175.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#4214</text>
+<rect x="714.5" y="162.0" width="229.6" height="16.0" rx="3" fill="#34d399" />
+<text x="950.0" y="175.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">21:12</text>
+<text x="68.0" y="199.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#4216</text>
+<rect x="730.7" y="186.0" width="213.5" height="16.0" rx="3" fill="#34d399" />
+<text x="950.2" y="199.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">21:12</text>
+<text x="68.0" y="223.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#4229</text>
+<rect x="779.8" y="210.0" width="164.5" height="16.0" rx="3" fill="#34d399" />
+<text x="950.3" y="223.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">21:13</text>
+<text x="68.0" y="247.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#4234</text>
+<rect x="801.9" y="234.0" width="150.5" height="16.0" rx="3" fill="#fbbf24" opacity="0.55"/>
+<text x="958.4" y="247.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<text x="68.0" y="271.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#4230</text>
+<rect x="780.3" y="258.0" width="172.2" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="958.4" y="271.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<text x="68.0" y="295.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#4232</text>
+<rect x="786.8" y="282.0" width="165.6" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="958.4" y="295.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<text x="68.0" y="319.0" font-size="12" fill="#f8fafc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#4235</text>
+<rect x="804.6" y="306.0" width="147.9" height="16.0" rx="3" fill="#38bdf8" opacity="0.55"/>
+<text x="958.4" y="319.0" font-size="11" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">open</text>
+<text x="68.0" y="343.0" font-size="12" fill="#c084fc" text-anchor="end" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">#4228</text>
+<text x="84.0" y="343.0" font-size="11" fill="#c084fc" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Being built. The number is its issue.</text>
+<line x1="940.8" y1="34" x2="940.8" y2="362" stroke="#f472b6" stroke-width="2"/>
+<text x="940.8" y="378.0" font-size="12" fill="#f472b6" text-anchor="middle" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">Gate 0 passed 21:10</text>
+<rect x="76.0" y="396.0" width="12.0" height="12.0" rx="3" fill="#34d399" />
+<text x="94.0" y="407.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Opened to merged</text>
+<rect x="246.0" y="396.0" width="12.0" height="12.0" rx="3" fill="#fbbf24" />
+<text x="264.0" y="407.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Next to merge</text>
+<rect x="416.0" y="396.0" width="12.0" height="12.0" rx="3" fill="#38bdf8" />
+<text x="434.0" y="407.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Open, waiting its turn</text>
+</svg>
+      </div>
+      <h3 class="block">Merged so far</h3>
+      <div class="table-wrap">
+        <table class="pr-table">
+          <thead>
+            <tr>
+              <th scope="col">PR</th>
+              <th scope="col">Lane</th>
+              <th scope="col">Opened</th>
+              <th scope="col">Merged</th>
+              <th scope="col">Time open</th>
+              <th scope="col">Wait after Gate 0</th>
+              <th scope="col">Merge commit</th>
+              <th scope="col">Tests on main</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4179">#4179</a></td><td>E</td>
+                <td>09:19:21</td>
+                <td>21:11:43</td>
+                <td>11h 52m 22s</td>
+                <td>1m 43s</td>
+                <td><code>51e25420f</code></td>
+                <td><a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51848639949">green</a></td></tr>
+            <tr><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4186">#4186</a></td><td>A</td>
+                <td>09:45:19</td>
+                <td>21:11:51</td>
+                <td>11h 26m 32s</td>
+                <td>1m 51s</td>
+                <td><code>bfebf3805</code></td>
+                <td><a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51848657146">green</a></td></tr>
+            <tr><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4187">#4187</a></td><td>B</td>
+                <td>10:00:09</td>
+                <td>21:12:00</td>
+                <td>11h 11m 51s</td>
+                <td>2m 00s</td>
+                <td><code>dcecee571</code></td>
+                <td><a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51848674306">green</a></td></tr>
+            <tr><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4210">#4210</a></td><td>C</td>
+                <td>17:22:21</td>
+                <td>21:12:08</td>
+                <td>3h 49m 47s</td>
+                <td>2m 08s</td>
+                <td><code>c4530236b</code></td>
+                <td><a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51848693342">green</a></td></tr>
+            <tr><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4211">#4211</a></td><td>A</td>
+                <td>17:24:24</td>
+                <td>21:12:37</td>
+                <td>3h 48m 13s</td>
+                <td>2m 37s</td>
+                <td><code>268c91406</code></td>
+                <td><a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51848750713">green</a></td></tr>
+            <tr><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4214">#4214</a></td><td>C</td>
+                <td>17:58:58</td>
+                <td>21:12:45</td>
+                <td>3h 13m 47s</td>
+                <td>2m 45s</td>
+                <td><code>568fc63fa</code></td>
+                <td><a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51848765638">green</a></td></tr>
+            <tr><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4216">#4216</a></td><td>A</td>
+                <td>18:12:38</td>
+                <td>21:12:52</td>
+                <td>3h 00m 14s</td>
+                <td>2m 52s</td>
+                <td><code>79dc40bb4</code></td>
+                <td><a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51848781248">green</a></td></tr>
+            <tr><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4229">#4229</a></td><td>B</td>
+                <td>18:54:08</td>
+                <td>21:13:01</td>
+                <td>2h 18m 53s</td>
+                <td>3m 01s</td>
+                <td><code>de49a26e2</code></td>
+                <td><a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51848797331">green</a></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="section-desc">“Wait after Gate 0” runs from Gate 0, or from the last green CI run if that came later, to the merge. It covers both reviews, the Architect's acceptance and the merge itself.</p>
+      <h3 class="block">Stretches of the sprint</h3>
+      <div class="table-wrap">
+        <table class="pr-table">
+          <thead>
+            <tr>
+              <th scope="col">Stretch</th>
+              <th scope="col">Time</th>
+              <th scope="col">What happened</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>First commit to Gate 0 passed</td><td>11h 53m 08s</td>
+                <td>12 pull requests were built while v6.8.24 was being merged, released and tested</td></tr>
+            <tr><td>Gate 0 passed to first merge</td><td>1m 43s</td>
+                <td>Everything in the first two waves had been reviewed before Gate 0</td></tr>
+            <tr><td>First merge to latest merge</td><td>1m 18s</td>
+                <td>8 pull requests merged</td></tr>
+            <tr><td>Last merge to release</td><td><span class="badge badge-amber">LIVE TRACKING</span></td>
+                <td>Records, release checks and publishing</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="section" id="deliverables">
+      <div class="section-header">
+        <div>
+          <span class="section-tag">Section 03 · Deliverables</span>
+          <h2 class="section-title">The 13 pull requests listed so far</h2>
+          <p class="section-desc">In merge order. Together they close 14 issues. 1 has no pull request yet.</p>
+        </div>
+      </div>
+      <div class="svg-wrap">
+        <div class="svg-caption"><span>Issues closed, by area</span><span>8 of 14</span></div>
+<svg viewBox="0 0 1080 204" role="img" aria-label="Issues closed out of planned, by area" class="w-full" style="min-width:640px">
+<text x="176.0" y="27.0" font-size="13" fill="#f8fafc" text-anchor="end" font-weight="600" font-family="ui-sans-serif,system-ui,sans-serif">Usage figures</text>
+<rect x="190.0" y="8.0" width="360.0" height="28.0" rx="5" fill="#1e3a5f" />
+<rect x="190.0" y="8.0" width="180.0" height="28.0" rx="5" fill="#34d399" />
+<text x="562.0" y="27.0" font-size="13" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">1 of 2 closed</text>
+<text x="176.0" y="65.0" font-size="13" fill="#f8fafc" text-anchor="end" font-weight="600" font-family="ui-sans-serif,system-ui,sans-serif">Test runs</text>
+<rect x="190.0" y="46.0" width="540.0" height="28.0" rx="5" fill="#1e3a5f" />
+<rect x="190.0" y="46.0" width="360.0" height="28.0" rx="5" fill="#34d399" />
+<text x="742.0" y="65.0" font-size="13" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">2 of 3 closed</text>
+<text x="176.0" y="103.0" font-size="13" fill="#f8fafc" text-anchor="end" font-weight="600" font-family="ui-sans-serif,system-ui,sans-serif">Chat</text>
+<rect x="190.0" y="84.0" width="360.0" height="28.0" rx="5" fill="#1e3a5f" />
+<rect x="190.0" y="84.0" width="360.0" height="28.0" rx="5" fill="#34d399" />
+<text x="562.0" y="103.0" font-size="13" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">2 of 2 closed</text>
+<text x="176.0" y="141.0" font-size="13" fill="#f8fafc" text-anchor="end" font-weight="600" font-family="ui-sans-serif,system-ui,sans-serif">Projects and settings</text>
+<rect x="190.0" y="122.0" width="720.0" height="28.0" rx="5" fill="#1e3a5f" />
+<rect x="190.0" y="122.0" width="360.0" height="28.0" rx="5" fill="#34d399" />
+<text x="922.0" y="141.0" font-size="13" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">2 of 4 closed</text>
+<text x="176.0" y="179.0" font-size="13" fill="#f8fafc" text-anchor="end" font-weight="600" font-family="ui-sans-serif,system-ui,sans-serif">Answers from the server</text>
+<rect x="190.0" y="160.0" width="540.0" height="28.0" rx="5" fill="#1e3a5f" />
+<rect x="190.0" y="160.0" width="180.0" height="28.0" rx="5" fill="#34d399" />
+<text x="742.0" y="179.0" font-size="13" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">1 of 3 closed</text>
+</svg>
+      </div>
+      <div class="table-wrap">
+        <table class="pr-table">
+          <thead>
+            <tr>
+              <th scope="col">#</th>
+              <th scope="col">PR</th>
+              <th scope="col">Title</th>
+              <th scope="col">Closes</th>
+              <th scope="col">Lines</th>
+              <th scope="col">Files</th>
+              <th scope="col">Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>1</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4179">#4179</a></td>
+                <td>Hold the engine health probe to its one time limit</td>
+                <td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4166">#4166</a></td>
+                <td>+90 / -8</td>
+                <td>3</td>
+                <td><span class="badge badge-green">Merged</span> <code>51e25420f</code></td></tr>
+            <tr><td>2</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4186">#4186</a></td>
+                <td>Write Prawduct's state file into a new checkout that needs it</td>
+                <td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4165">#4165</a></td>
+                <td>+493 / -2</td>
+                <td>9</td>
+                <td><span class="badge badge-green">Merged</span> <code>bfebf3805</code></td></tr>
+            <tr><td>3</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4187">#4187</a></td>
+                <td>Wait for tmux in the activity observer test, not one second</td>
+                <td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4183">#4183</a></td>
+                <td>+16 / -6</td>
+                <td>2</td>
+                <td><span class="badge badge-green">Merged</span> <code>dcecee571</code></td></tr>
+            <tr><td>4</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4210">#4210</a></td>
+                <td>Add a test wrapper that runs only the files you name and leaves nothing running</td>
+                <td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4162">#4162</a></td>
+                <td>+521 / -8</td>
+                <td>8</td>
+                <td><span class="badge badge-green">Merged</span> <code>c4530236b</code></td></tr>
+            <tr><td>5</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4211">#4211</a></td>
+                <td>Make chat links dark enough to read in the light theme</td>
+                <td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4194">#4194</a></td>
+                <td>+19 / -1</td>
+                <td>3</td>
+                <td><span class="badge badge-green">Merged</span> <code>268c91406</code></td></tr>
+            <tr><td>6</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4214">#4214</a></td>
+                <td>Keep each project's Claude history apart when folder names differ only in letter case</td>
+                <td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4193">#4193</a></td>
+                <td>+435 / -31</td>
+                <td>7</td>
+                <td><span class="badge badge-green">Merged</span> <code>568fc63fa</code></td></tr>
+            <tr><td>7</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4216">#4216</a></td>
+                <td>Keep a Codex reply when empty rows stand above its held messages</td>
+                <td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4203">#4203</a></td>
+                <td>+71 / -29</td>
+                <td>3</td>
+                <td><span class="badge badge-green">Merged</span> <code>79dc40bb4</code></td></tr>
+            <tr><td>8</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4229">#4229</a></td>
+                <td>Count a Claude reply once in the usage totals</td>
+                <td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4227">#4227</a></td>
+                <td>+111 / -16</td>
+                <td>3</td>
+                <td><span class="badge badge-green">Merged</span> <code>de49a26e2</code></td></tr>
+            <tr><td>9</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4234">#4234</a></td>
+                <td>Count cached tokens once in the Codex and Grok totals</td>
+                <td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4233">#4233</a></td>
+                <td>+52 / -3</td>
+                <td>3</td>
+                <td><span class="badge badge-amber">Next to merge</span></td></tr>
+            <tr><td>10</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4230">#4230</a></td>
+                <td>Let every wide local test run take its turn on a machine</td>
+                <td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4200">#4200</a></td>
+                <td>+843 / -103</td>
+                <td>9</td>
+                <td><span class="badge badge-cyan">Open, accepted</span></td></tr>
+            <tr><td>11</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4232">#4232</a></td>
+                <td>Answer a view-only page request when the page file cannot be read</td>
+                <td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4209">#4209</a></td>
+                <td>+55 / -7</td>
+                <td>4</td>
+                <td><span class="badge badge-cyan">Open, accepted</span></td></tr>
+            <tr><td>12</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4235">#4235</a></td>
+                <td>Say what happened when view-only access refuses</td>
+                <td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4196">#4196</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4197">#4197</a></td>
+                <td>+113 / -9</td>
+                <td>10</td>
+                <td><span class="badge badge-cyan">Open, accepted</span></td></tr>
+            <tr><td>13</td><td>–</td>
+                <td>The same for every other page and file: one that cannot be read gets an error message at once.</td>
+                <td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4228">#4228</a></td>
+                <td>–</td>
+                <td>–</td>
+                <td><span class="badge badge-cyan">Being built</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <h3 class="block">Also planned</h3>
+      <div class="table-wrap">
+        <table class="pr-table">
+          <thead>
+            <tr>
+              <th scope="col">Issue</th>
+              <th scope="col">What it is</th>
+              <th scope="col">State</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4238">#4238</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4239">#4239</a></td><td>Find the cause of the short pauses and of the slow project list. This is an investigation, and it changes no code</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td></tr>
+            <tr><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4241">#4241</a></td><td>The Kill window keeps the keyboard after a wrong password. It is fixed together with another change</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <h3 class="block">Release facts</h3>
+      <div class="table-wrap">
+        <table class="pr-table">
+          <thead>
+            <tr>
+              <th scope="col">Item</th>
+              <th scope="col">Result</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>Tag and GitHub release</td><td><span class="badge badge-amber">LIVE TRACKING</span></td></tr>
+            <tr><td>Live install</td><td><span class="badge badge-amber">LIVE TRACKING</span> The live install still runs v6.8.24</td></tr>
+            <tr><td>Release approval</td><td>Not asked for yet. The last release lease ended at 18:51 UTC on 25 December</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <h3 class="block">Open, but not part of v6.8.25</h3>
+      <p class="section-desc">These pull requests do not count toward this sprint's numbers.</p>
+      <div class="table-wrap">
+        <table class="pr-table">
+          <thead>
+            <tr>
+              <th scope="col">Version</th>
+              <th scope="col">Pull requests</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>Not scheduled</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3956">#3956</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4148">#4148</a></td></tr>
+            <tr><td>v6.10.0</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4117">#4117</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4122">#4122</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4126">#4126</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4133">#4133</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4136">#4136</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4137">#4137</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4140">#4140</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4142">#4142</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4146">#4146</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4152">#4152</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4156">#4156</a></td></tr>
+            <tr><td>v6.9.0</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3865">#3865</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3868">#3868</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3869">#3869</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3872">#3872</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3876">#3876</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3880">#3880</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4017">#4017</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4114">#4114</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4141">#4141</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4236">#4236</a></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="section" id="telemetry">
+      <div class="section-header">
+        <div>
+          <span class="section-tag">Section 04 · Telemetry</span>
+          <h2 class="section-title">Waits, CI and reviews</h2>
+          <p class="section-desc">Bars are scaled to the longest value in each chart.</p>
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="bar-chart">
+          <h3 class="block">Wait after Gate 0, merged pull requests</h3>
+        <div class="bar-row">
+          <div class="bar-label-row">
+            <span><strong>#4179</strong> · Lane E</span>
+            <span style="color:var(--green)"><strong>1m 43s</strong></span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" style="width:56.9%;background:var(--green);"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label-row">
+            <span><strong>#4186</strong> · Lane A</span>
+            <span style="color:var(--green)"><strong>1m 51s</strong></span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" style="width:61.3%;background:var(--green);"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label-row">
+            <span><strong>#4187</strong> · Lane B</span>
+            <span style="color:var(--green)"><strong>2m 00s</strong></span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" style="width:66.3%;background:var(--green);"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label-row">
+            <span><strong>#4210</strong> · Lane C</span>
+            <span style="color:var(--green)"><strong>2m 08s</strong></span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" style="width:70.7%;background:var(--green);"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label-row">
+            <span><strong>#4211</strong> · Lane A</span>
+            <span style="color:var(--green)"><strong>2m 37s</strong></span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" style="width:86.7%;background:var(--green);"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label-row">
+            <span><strong>#4214</strong> · Lane C</span>
+            <span style="color:var(--green)"><strong>2m 45s</strong></span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" style="width:91.2%;background:var(--green);"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label-row">
+            <span><strong>#4216</strong> · Lane A</span>
+            <span style="color:var(--green)"><strong>2m 52s</strong></span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" style="width:95.0%;background:var(--green);"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label-row">
+            <span><strong>#4229</strong> · Lane B</span>
+            <span style="color:var(--green)"><strong>3m 01s</strong></span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" style="width:100.0%;background:var(--green);"></div></div>
+        </div>
+          <p class="section-desc">Green: 30 minutes or less. Amber: up to an hour. Red: over an hour.</p>
+        </div>
+        <div class="bar-chart">
+          <h3 class="block">Pull requests per Builder lane</h3>
+        <div class="bar-row">
+          <div class="bar-label-row">
+            <span><strong>Lane A</strong> · 3 merged</span>
+            <span style="color:var(--cyan)"><strong>3 pull requests</strong></span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" style="width:60.0%;background:var(--cyan);"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label-row">
+            <span><strong>Lane B</strong> · 2 merged</span>
+            <span style="color:var(--cyan)"><strong>3 pull requests</strong></span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" style="width:60.0%;background:var(--cyan);"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label-row">
+            <span><strong>Lane C</strong> · 2 merged</span>
+            <span style="color:var(--cyan)"><strong>5 pull requests</strong></span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" style="width:100.0%;background:var(--cyan);"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label-row">
+            <span><strong>Lane D</strong> · 0 merged</span>
+            <span style="color:var(--cyan)"><strong>1 pull request</strong></span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" style="width:20.0%;background:var(--cyan);"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label-row">
+            <span><strong>Lane E</strong> · 1 merged</span>
+            <span style="color:var(--cyan)"><strong>1 pull request</strong></span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" style="width:20.0%;background:var(--cyan);"></div></div>
+        </div>
+        </div>
+      </div>
+      <div class="bar-chart">
+        <h3 class="block">How far each wave has come</h3>
+        <div class="bar-row">
+          <div class="bar-label-row">
+            <span><strong>Wave 0</strong> · 8 of 8 merged</span>
+            <span style="color:var(--green)"><strong>100%</strong></span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" style="width:100.0%;background:var(--green);"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label-row">
+            <span><strong>Wave 1</strong> · 0 of 4 merged</span>
+            <span style="color:var(--amber)"><strong>0%</strong></span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" style="width:0.0%;background:var(--amber);"></div></div>
+        </div>
+        <div class="bar-row">
+          <div class="bar-label-row">
+            <span><strong>Wave 2</strong> · 0 of 1 merged</span>
+            <span style="color:var(--amber)"><strong>0%</strong></span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" style="width:0.0%;background:var(--amber);"></div></div>
+        </div>
+      </div>
+      <h3 class="block">Longitudinal Sprint Comparison</h3>
+      <div class="table-wrap">
+        <table class="pr-table">
+          <thead>
+            <tr>
+              <th scope="col">Measure</th>
+              <th scope="col">v6.8.23</th>
+              <th scope="col">v6.8.24</th>
+              <th scope="col">v6.8.25 so far</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>Planned issues closed</td><td>49 of 49</td>
+                <td>70 of 70</td>
+                <td>8 of the 14 listed</td></tr>
+            <tr><td>Pull requests merged</td><td>44</td>
+                <td>62</td>
+                <td>8 of the 15 listed</td></tr>
+            <tr><td>Failed CI attempts on pull requests</td><td>3 of 63</td>
+                <td>5 of 122</td>
+                <td>0 of 21</td></tr>
+            <tr><td>Share of time the live server was paused</td><td>0.64% in normal work</td>
+                <td>0.34% in a busy hour</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td></tr>
+            <tr><td>Hours from first commit to release</td><td>17.87</td>
+                <td>17.6</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td></tr>
+            <tr><td>Release merged to published</td><td>5m 10s</td>
+                <td>5m 30s</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td></tr>
+            <tr><td>Published to live</td><td>15m 28s</td>
+                <td>1m 15s</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="section-desc">The pull request counts include the records and release pull requests, which come after the 13 listed ones.</p>
+      <h3 class="block">Review findings at the merged version</h3>
+      <div class="table-wrap">
+        <table class="pr-table">
+          <thead>
+            <tr>
+              <th scope="col">PR</th>
+              <th scope="col">Reviewer A: blocking / warning / note</th>
+              <th scope="col">Reviewer B: blocking / warning / note</th>
+              <th scope="col">Full test run</th>
+              <th scope="col">Worth knowing</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4179">#4179</a></td><td>0 / 0 / 0</td>
+                <td>0 / 0 / 0</td>
+                <td>38,513 passed, 0 failed</td>
+                <td>Sent back once. Its test expected an older command of the terminal program.</td></tr>
+            <tr><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4186">#4186</a></td><td>0 / 0 / 0</td>
+                <td>0 / 0 / 0</td>
+                <td>38,526 passed, 0 failed</td>
+                <td>Sent back once. A file with many empty lines could stop the server.</td></tr>
+            <tr><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4187">#4187</a></td><td>0 / 0 / 0</td>
+                <td>Accepted. Counts to come</td>
+                <td>38,509 passed, 0 failed</td>
+                <td>–</td></tr>
+            <tr><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4210">#4210</a></td><td>0 / 0 / 1</td>
+                <td>0 / 0 / 0</td>
+                <td>38,525 passed, 0 failed</td>
+                <td>Reviewer A sent it back once, over file names with special characters.</td></tr>
+            <tr><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4211">#4211</a></td><td>0 / 0 / 0</td>
+                <td>0 / 0 / 0</td>
+                <td>38,510 passed, 0 failed</td>
+                <td>–</td></tr>
+            <tr><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4214">#4214</a></td><td>0 / 0 / 1</td>
+                <td>0 / 0 / 1</td>
+                <td>38,524 passed, 0 failed</td>
+                <td>–</td></tr>
+            <tr><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4216">#4216</a></td><td>0 / 0 / 2</td>
+                <td>0 / 0 / 2</td>
+                <td>38,513 passed, 0 failed</td>
+                <td>–</td></tr>
+            <tr><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4229">#4229</a></td><td>0 / 0 / 3</td>
+                <td>0 / 0 / 2</td>
+                <td>38,514 passed, 0 failed</td>
+                <td>On one week of real logs, the old count gave 3.3 times the written tokens.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="section-desc">Across the 15 of 16 reviews counted so far: 0 blocking findings, 0 warnings and 12 notes at the merged versions. 3 of 8 merged pull requests were sent back at least once: <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4179">#4179</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4186">#4186</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4210">#4210</a>. Counts come from the reviewers.</p>
+      <h3 class="block">CI runs that failed on a pull request</h3>
+      <div class="table-wrap">
+        <table class="pr-table">
+          <thead>
+            <tr>
+              <th scope="col">PR</th>
+              <th scope="col">Run</th>
+              <th scope="col">Started</th>
+              <th scope="col">State now</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>None</td><td>–</td>
+                <td>–</td>
+                <td>–</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="section-desc">GitHub can show a red mark beside a merge commit on <code>main</code> even when its tests passed. The mark also counts other jobs. The table in Section 02 reads the test run itself.</p>
+    </section>
+
+    <section class="section" id="postmortem">
+      <div class="section-header">
+        <div>
+          <span class="section-tag">Section 05 · Post-Mortem</span>
+          <h2 class="section-title">What Worked, What Didn't, and the audit so far</h2>
+          <p class="section-desc">Early notes. The final version comes after the live check. The Observer takes part in this sprint, so read this as an insider's account. Every lane may read it.</p>
+        </div>
+      </div>
+      <div class="grid-2">
+        <div>
+          <h3 class="block" style="color:var(--green);">What Worked</h3>
+          <div class="pm-item">
+            <h4>1. The first two waves were ready before the start</h4>
+            <p>All of their pull requests were built, reviewed and green in CI when the plan was accepted.</p>
+          </div>
+          <div class="pm-item">
+            <h4>2. The merge order was tried out first</h4>
+            <p>The Observer and the Integrator each merged all of them in order, in trials that changed nothing. Both got the same result, without a conflict.</p>
+          </div>
+          <div class="pm-item">
+            <h4>3. Every lesson from v6.8.24 has an answer</h4>
+            <p>All 24 findings have a decision: 7 are scheduled, 9 are being watched, and 8 are put off with a written reason.</p>
+          </div>
+          <div class="pm-item">
+            <h4>4. The first merge did not wait</h4>
+            <p>It went in 1m 43s after the plan was accepted. In v6.8.24 the first merge waited about five and a half hours for one permission.</p>
+          </div>
+        </div>
+        <div>
+          <h3 class="block" style="color:var(--amber);">What Didn't Work</h3>
+          <div class="pm-item warn">
+            <h4>1. v6.8.24 missed its limit for pauses</h4>
+            <p>The server still paused ten times for 1.0 to 1.6 seconds in a busy hour, and nobody knows why. <strong>Fix:</strong> none yet. <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4238">#4238</a> looks for the cause in this sprint.</p>
+          </div>
+          <div class="pm-item warn">
+            <h4>2. The token counts were too high</h4>
+            <p>The usage panel counted one Claude reply several times, and the Observer copied such figures into the v6.8.23 report. <strong>Fix:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4229">#4229</a> and <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4234">#4234</a>.</p>
+          </div>
+          <div class="pm-item warn">
+            <h4>3. The public page fell behind in v6.8.24</h4>
+            <p>It was rebuilt only when a message woke the Observer, so it was wrong for 85 minutes while the merges ran. <strong>Guardrail:</strong> a timer now rebuilds this page while merges run.</p>
+          </div>
+          <div class="pm-item warn">
+            <h4>4. A refused command can still stop everything unseen</h4>
+            <p>In v6.8.24 one refused merge command held up all merges for about five and a half hours. <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4199">#4199</a>, which would report it at once, is not in this patch. <strong>Guardrail:</strong> the plan puts the first merge at a time when the Operator can answer.</p>
+          </div>
+        </div>
+      </div>
+      <h3 class="block">Release gates</h3>
+      <div class="table-wrap">
+        <table class="pr-table">
+          <thead>
+            <tr>
+              <th scope="col">Gate</th>
+              <th scope="col">Owner</th>
+              <th scope="col">Result</th>
+              <th scope="col">Evidence</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>Gate 0</strong> · Charter and scope</td><td>Observer, Architect</td>
+                <td><span class="badge badge-green">PASSED</span></td>
+                <td>The Operator asked for this patch before v6.9.0. The Observer passed the plan at 21:10 UTC, and the Architect accepted it in the same minute</td></tr>
+            <tr><td><strong>Gate 1</strong> · Code review</td><td>Reviewers A and B</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
+                <td>8 of 13 merged with both reviewers accepting. 4 are accepted and wait to merge</td></tr>
+            <tr><td><strong>Gate 2</strong> · Integration and CI</td><td>Integrator</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
+                <td>8 true merge commits, 8 green test runs on <code>main</code></td></tr>
+            <tr><td><strong>Gate 3</strong> · Architecture and records</td><td>Architect</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
+                <td>The Architect accepted 2 of these pull requests at the exact version. The others are ordinary changes, which the two reviewers decide. The records update comes later. The release pull request comes after it</td></tr>
+            <tr><td><strong>Gate 4</strong> · Live QA and final report</td><td>QA, Architect, Observer</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
+                <td>Starts after the release</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <h3 class="block">Rule #283 16-Point Governance &amp; Process Audit (so far)</h3>
+      <div class="table-wrap">
+        <table class="pr-table">
+          <thead>
+            <tr>
+              <th scope="col">#</th>
+              <th scope="col">Measure</th>
+              <th scope="col">Verdict</th>
+              <th scope="col">Expected and measured</th>
+              <th scope="col">One suggested change</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>1</td><td>Operator Interventions &amp; Causes</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
+                <td>No target set.<br/>Counted from the start of the sprint. The Operator asked for this patch before v6.9.0. No hold-up that needed them is known so far.</td>
+                <td>Record the time and the reason for each one as it happens.</td></tr>
+            <tr><td>2</td><td>Dispatch-to-Merge Timing Breakdown</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
+                <td>No target set.<br/>8 merged. The wait before a merge ran from 1m 43s to 3m 01s. Reviewer time is not recorded separately.</td>
+                <td>Record when each review starts and ends.</td></tr>
+            <tr><td>3</td><td>Active vs Allowed Builders &amp; Parallelism</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
+                <td>Expected: 5 Builders at work.<br/>Listed pull requests per Builder: A 3, B 3, C 5, D 1, E 1. Large local test runs take turns, so the wait for a turn is measured too.</td>
+                <td>Record how long each lane waits for its turn.</td></tr>
+            <tr><td>4</td><td>Forced Re-Syncs / Rebases When main Moves</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
+                <td>Expected: 0.<br/>None so far.</td>
+                <td>Run the merge trial again whenever a pull request opens or changes.</td></tr>
+            <tr><td>5</td><td>Open PR Age Since Current main</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
+                <td>Expected: none left open at the end.<br/>4 listed and open. The oldest is <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4230">#4230</a>, opened 18:54:31 UTC.</td>
+                <td>Merge the changes that others build on first.</td></tr>
+            <tr><td>6</td><td>CI Red After Ready (#2595 Pre-Push Hook)</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
+                <td>Expected: 0 red.<br/>0 of 21 runs failed.</td>
+                <td>Note the cause of each red run in the pull request.</td></tr>
+            <tr><td>7</td><td>PRR Review Rounds &amp; Findings by Severity</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
+                <td>No target set.<br/>3 of 8 merged pull requests were sent back at least once: <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4179">#4179</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4186">#4186</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4210">#4210</a>. In the 15 of 16 reviews counted so far, the merged versions had 0 blocking findings, 0 warnings and 12 notes.</td>
+                <td>Put the round number in every review receipt.</td></tr>
+            <tr><td>8</td><td>Post-Merge Defects on main</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
+                <td>Expected: 0.<br/>8 of 8 test runs on <code>main</code> passed. Live QA has not run yet, so this stays open.</td>
+                <td>Judge this only after the live check.</td></tr>
+            <tr><td>9</td><td>Clears, Retries &amp; Stalls</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
+                <td>No target set.<br/>None is known so far.</td>
+                <td>Report a refused command to the Operator within minutes.</td></tr>
+            <tr><td>10</td><td>Wrong Triage / Scope Fields</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
+                <td>Expected: 0.<br/>Before the start, the milestone and the plan held the same pull requests and issues. Every one of the pull requests has a label. 1 issue filed since the start.</td>
+                <td>Compare the plan with the milestone before each wave, in both directions.</td></tr>
+            <tr><td>11</td><td>Rule Breaches &amp; Governance Discipline</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
+                <td>Expected: 0.<br/>None is known so far.</td>
+                <td>Report each one the day it happens.</td></tr>
+            <tr><td>12</td><td>Unlabelled PRs, Dirty Clones &amp; Worktrees</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
+                <td>Expected: 100% labelled; clean clones.<br/>12 of 12 listed pull requests are labelled. Clones are checked at the end.</td>
+                <td>Add the label when the pull request is opened.</td></tr>
+            <tr><td>13</td><td>Release-Status Lag &amp; Finish-Line Honesty</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
+                <td>Expected: records current at release.<br/>Starts at the release. This page is rebuilt by a timer while merges run, because in v6.8.24 it fell 85 minutes behind.</td>
+                <td>Show the age of the data on the page.</td></tr>
+            <tr><td>14</td><td>Conflict Resolution Time</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
+                <td>Expected: 0 surprises.<br/>Before the start, the Observer merged every open pull request of this sprint in order, in a trial that changed nothing. All went in without a conflict, and the Integrator's own trial gave the same result. All 8 merges so far are true merge commits, in the planned order.</td>
+                <td>Repeat the trial for every change that is built after the start.</td></tr>
+            <tr><td>15</td><td>Wakes, Tokens &amp; Turns by Role &amp; Model</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
+                <td>No target set.<br/>Counted at the end, from the engines' own records.</td>
+                <td>Export turns and tokens after every sprint.</td></tr>
+            <tr><td>16</td><td>4 End-of-Sprint Maintenance Gates</td>
+                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
+                <td>Expected: all 4 met at the end.<br/>Checked when the sprint closes.</td>
+                <td>Define a clean finish for lanes that hold early work.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <h3 class="block">Issues filed since the sprint started</h3>
+      <div class="table-wrap">
+        <table class="pr-table">
+          <thead>
+            <tr>
+              <th scope="col">Issue</th>
+              <th scope="col">Title</th>
+              <th scope="col">Planned for</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>None</td><td>–</td>
+                <td>–</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="section-desc">The table leaves out issues that nobody has ruled on yet.</p>
+    </section>
+
+    <section class="section" id="waves">
+      <div class="section-header">
+        <div>
+          <span class="section-tag">Section 06 · Wave Explorer</span>
+          <h2 class="section-title">Look up any pull request</h2>
+          <p class="section-desc">Filter the 13, or search by number, lane, issue or file.</p>
+        </div>
+      </div>
+      <div class="explorer-controls">
+        <input type="text" id="waveSearch" class="search-input" aria-label="Search pull requests" placeholder="Search by number, lane, issue or file" />
+        <div class="filter-group">
+          <button type="button" class="filter-btn active" data-filter="all">All 13</button>
+          <button type="button" class="filter-btn" data-filter="merged">Merged</button>
+          <button type="button" class="filter-btn" data-filter="open">Still open</button>
+          <button type="button" class="filter-btn" data-filter="building">Being built</button>
+          <button type="button" class="filter-btn" data-filter="wave-0">Wave 0</button>
+          <button type="button" class="filter-btn" data-filter="wave-1">Wave 1</button>
+          <button type="button" class="filter-btn" data-filter="wave-2">Wave 2</button>
+          <button type="button" class="filter-btn" data-filter="usage">Usage figures</button>
+          <button type="button" class="filter-btn" data-filter="test">Test runs</button>
+          <button type="button" class="filter-btn" data-filter="chat">Chat</button>
+          <button type="button" class="filter-btn" data-filter="set">Projects and settings</button>
+          <button type="button" class="filter-btn" data-filter="speed">Answers from the server</button>
+          <button type="button" class="filter-btn" data-filter="lane-a">Lane A</button>
+          <button type="button" class="filter-btn" data-filter="lane-b">Lane B</button>
+          <button type="button" class="filter-btn" data-filter="lane-c">Lane C</button>
+          <button type="button" class="filter-btn" data-filter="lane-d">Lane D</button>
+          <button type="button" class="filter-btn" data-filter="lane-e">Lane E</button>
+        </div>
+      </div>
+      <div class="wave-grid" id="waveGrid">
+        <div class="wave-card" data-tags="wave-0 lane-e speed merged">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-green">#4179 · Wave 0</span>
+              <h3>Hold the engine health probe to its one time limit</h3>
+            </div>
+            <div style="font-size:0.8rem;color:var(--text-dim);">
+              <div>TC-Lane-E</div>
+              <div>Merged 21:11:43 UTC as <code>51e25420f</code></div>
+            </div>
+          </div>
+          <p>The check whether an AI engine still answers stops after 5 seconds in all. Before, each step could take the full time.</p>
+          <p><strong>Closes:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4166">#4166</a>. <strong>PR:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4179">#4179</a>, <code>34439332d</code>. <strong>Labels:</strong> bug.</p>
+          <p><strong>Files:</strong> 3 changed, including <code>lib/engine-health.js</code>, <code>test/engine-health.test.js</code>.</p>
+          <p><strong>Checks:</strong> Both reviewers accepted, with 0 warnings and 0 notes. CI run <a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51817778486">51817778486</a>.</p>
+        </div>
+        <div class="wave-card" data-tags="wave-0 lane-a set merged">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-green">#4186 · Wave 0</span>
+              <h3>Write Prawduct's state file into a new checkout that needs it</h3>
+            </div>
+            <div style="font-size:0.8rem;color:var(--text-dim);">
+              <div>TC-Lane-A</div>
+              <div>Merged 21:11:51 UTC as <code>bfebf3805</code></div>
+            </div>
+          </div>
+          <p>A new checkout gets the one-line project file it needs, so its old task list is not imported a second time.</p>
+          <p><strong>Closes:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4165">#4165</a>. <strong>PR:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4186">#4186</a>, <code>e9a0a81ce</code>. <strong>Labels:</strong> chore.</p>
+          <p><strong>Files:</strong> 9 changed, including <code>CONTRIBUTING.md</code>, <code>lib/project-prawduct-state.js</code>, <code>lib/projects.js</code>.</p>
+          <p><strong>Checks:</strong> Both reviewers accepted, with 0 warnings and 0 notes. The Architect accepted it too. CI run <a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51821371556">51821371556</a>.</p>
+        </div>
+        <div class="wave-card" data-tags="wave-0 lane-b test merged">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-green">#4187 · Wave 0</span>
+              <h3>Wait for tmux in the activity observer test, not one second</h3>
+            </div>
+            <div style="font-size:0.8rem;color:var(--text-dim);">
+              <div>TC-Lane-B</div>
+              <div>Merged 21:12:00 UTC as <code>dcecee571</code></div>
+            </div>
+          </div>
+          <p>A test waits for the terminal program to answer, not for one second, so it stops failing on a busy machine.</p>
+          <p><strong>Closes:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4183">#4183</a>. <strong>PR:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4187">#4187</a>, <code>5b4cb66e4</code>. <strong>Labels:</strong> bug.</p>
+          <p><strong>Files:</strong> 2 changed, including <code>test/activity-observer.test.js</code>.</p>
+          <p><strong>Checks:</strong> Both reviewers accepted, with 0 warnings and 0 notes. CI run <a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51818267183">51818267183</a>.</p>
+        </div>
+        <div class="wave-card" data-tags="wave-0 lane-c test merged">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-green">#4210 · Wave 0</span>
+              <h3>Add a test wrapper that runs only the files you name and leaves nothing running</h3>
+            </div>
+            <div style="font-size:0.8rem;color:var(--text-dim);">
+              <div>TC-Lane-C</div>
+              <div>Merged 21:12:08 UTC as <code>c4530236b</code></div>
+            </div>
+          </div>
+          <p>A new test command runs only the files you name, and leaves nothing running.</p>
+          <p><strong>Closes:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4162">#4162</a>. <strong>PR:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4210">#4210</a>, <code>151724443</code>. <strong>Labels:</strong> chore.</p>
+          <p><strong>Files:</strong> 8 changed, including <code>CONTRIBUTING.md</code>, <code>docs/test-pyramid.md</code>, <code>lib/exec.js</code>.</p>
+          <p><strong>Checks:</strong> Both reviewers accepted, with 0 warnings and 1 note. CI run <a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51825256939">51825256939</a>.</p>
+        </div>
+        <div class="wave-card" data-tags="wave-0 lane-a chat merged">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-green">#4211 · Wave 0</span>
+              <h3>Make chat links dark enough to read in the light theme</h3>
+            </div>
+            <div style="font-size:0.8rem;color:var(--text-dim);">
+              <div>TC-Lane-A</div>
+              <div>Merged 21:12:37 UTC as <code>268c91406</code></div>
+            </div>
+          </div>
+          <p>Links in chat messages are dark enough to read in the light theme.</p>
+          <p><strong>Closes:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4194">#4194</a>. <strong>PR:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4211">#4211</a>, <code>07747628d</code>. <strong>Labels:</strong> bug.</p>
+          <p><strong>Files:</strong> 3 changed, including <code>public/style.css</code>, <code>test/theme-contrast.test.js</code>.</p>
+          <p><strong>Checks:</strong> Both reviewers accepted, with 0 warnings and 0 notes. CI run <a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51821487743">51821487743</a>.</p>
+        </div>
+        <div class="wave-card" data-tags="wave-0 lane-c set merged">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-green">#4214 · Wave 0</span>
+              <h3>Keep each project's Claude history apart when folder names differ only in letter case</h3>
+            </div>
+            <div style="font-size:0.8rem;color:var(--text-dim);">
+              <div>TC-Lane-C</div>
+              <div>Merged 21:12:45 UTC as <code>568fc63fa</code></div>
+            </div>
+          </div>
+          <p>Renaming a project can no longer move the Claude conversations of another one whose name differs only in capital letters.</p>
+          <p><strong>Closes:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4193">#4193</a>. <strong>PR:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4214">#4214</a>, <code>75b44cd62</code>. <strong>Labels:</strong> bug.</p>
+          <p><strong>Files:</strong> 7 changed, including <code>docs/user-guide.md</code>, <code>lib/workspace-rename-check.js</code>, <code>test/workspace-rename-check-step.test.js</code>.</p>
+          <p><strong>Checks:</strong> Both reviewers accepted, with 0 warnings and 2 notes. The Architect accepted it too. CI run <a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51830115018">51830115018</a>.</p>
+        </div>
+        <div class="wave-card" data-tags="wave-0 lane-a chat merged">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-green">#4216 · Wave 0</span>
+              <h3>Keep a Codex reply when empty rows stand above its held messages</h3>
+            </div>
+            <div style="font-size:0.8rem;color:var(--text-dim);">
+              <div>TC-Lane-A</div>
+              <div>Merged 21:12:52 UTC as <code>79dc40bb4</code></div>
+            </div>
+          </div>
+          <p>A Codex reply stays visible while Codex is holding messages back.</p>
+          <p><strong>Closes:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4203">#4203</a>. <strong>PR:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4216">#4216</a>, <code>2703a79a7</code>. <strong>Labels:</strong> bug.</p>
+          <p><strong>Files:</strong> 3 changed, including <code>public/v6-shell.js</code>, <code>test/codex-held-messages.test.js</code>.</p>
+          <p><strong>Checks:</strong> Both reviewers accepted, with 0 warnings and 4 notes. CI run <a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51827330455">51827330455</a>.</p>
+        </div>
+        <div class="wave-card" data-tags="wave-0 lane-b usage merged">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-green">#4229 · Wave 0</span>
+              <h3>Count a Claude reply once in the usage totals</h3>
+            </div>
+            <div style="font-size:0.8rem;color:var(--text-dim);">
+              <div>TC-Lane-B</div>
+              <div>Merged 21:13:01 UTC as <code>de49a26e2</code></div>
+            </div>
+          </div>
+          <p>Each Claude reply is counted once in the usage totals. Before, one reply could count several times.</p>
+          <p><strong>Closes:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4227">#4227</a>. <strong>PR:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4229">#4229</a>, <code>5800ee27d</code>. <strong>Labels:</strong> bug.</p>
+          <p><strong>Files:</strong> 3 changed, including <code>lib/usage-scan-child.js</code>, <code>test/usage-scan-child.test.js</code>.</p>
+          <p><strong>Checks:</strong> Both reviewers accepted, with 0 warnings and 5 notes. CI run <a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51832383563">51832383563</a>.</p>
+        </div>
+        <div class="wave-card" data-tags="wave-1 lane-b usage open">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-amber">#4234 · Wave 1</span>
+              <h3>Count cached tokens once in the Codex and Grok totals</h3>
+            </div>
+            <div style="font-size:0.8rem;color:var(--text-dim);">
+              <div>TC-Lane-B</div>
+              <div>Next to merge</div>
+            </div>
+          </div>
+          <p>Cached tokens of Codex and Grok are counted once. Before, their totals were about twice as high as they should be.</p>
+          <p><strong>Closes:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4233">#4233</a>. <strong>PR:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4234">#4234</a>, <code>c0b97f892</code>. <strong>Labels:</strong> bug.</p>
+          <p><strong>Files:</strong> 3 changed, including <code>lib/usage-scan-child.js</code>, <code>test/usage-scan-child.test.js</code>.</p>
+          <p><strong>Checks:</strong> Both reviewers accepted, and so did the Architect (receipt <code>False</code>). CI run <a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51848856320">51848856320</a>.</p>
+        </div>
+        <div class="wave-card" data-tags="wave-1 lane-d test open">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-cyan">#4230 · Wave 1</span>
+              <h3>Let every wide local test run take its turn on a machine</h3>
+            </div>
+            <div style="font-size:0.8rem;color:var(--text-dim);">
+              <div>TC-Lane-D</div>
+              <div>Waiting, number 10 in the order</div>
+            </div>
+          </div>
+          <p>Large local test runs on one Mac take turns.</p>
+          <p><strong>Closes:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4200">#4200</a>. <strong>PR:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4230">#4230</a>, <code>b25e76228</code>. <strong>Labels:</strong> chore.</p>
+          <p><strong>Files:</strong> 9 changed, including <code>docs/lane-ci-evidence.md</code>, <code>docs/test-pyramid.md</code>, <code>scripts/ci-complement.js</code>.</p>
+          <p><strong>Checks:</strong> Both reviewers accepted, and so did the Architect (receipt <code>True</code>). CI run <a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51842806765">51842806765</a>.</p>
+        </div>
+        <div class="wave-card" data-tags="wave-1 lane-c speed open">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-cyan">#4232 · Wave 1</span>
+              <h3>Answer a view-only page request when the page file cannot be read</h3>
+            </div>
+            <div style="font-size:0.8rem;color:var(--text-dim);">
+              <div>TC-Lane-C</div>
+              <div>Waiting, number 11 in the order</div>
+            </div>
+          </div>
+          <p>A view-only visitor gets an answer when a page file cannot be read. Before, the browser kept waiting.</p>
+          <p><strong>Closes:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4209">#4209</a>. <strong>PR:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4232">#4232</a>, <code>2c5108498</code>. <strong>Labels:</strong> bug.</p>
+          <p><strong>Files:</strong> 4 changed, including <code>docs/qa-browser-tooling.md</code>, <code>server.js</code>, <code>test/api-view-access.test.js</code>.</p>
+          <p><strong>Checks:</strong> Both reviewers accepted, and so did the Architect (receipt <code>True</code>). CI run <a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51833059950">51833059950</a>.</p>
+        </div>
+        <div class="wave-card" data-tags="wave-1 lane-c set open">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-cyan">#4235 · Wave 1</span>
+              <h3>Say what happened when view-only access refuses</h3>
+            </div>
+            <div style="font-size:0.8rem;color:var(--text-dim);">
+              <div>TC-Lane-C</div>
+              <div>Waiting, number 12 in the order</div>
+            </div>
+          </div>
+          <p>View-only access says clearly why a request was refused, and how to get back to the login after a session has ended.</p>
+          <p><strong>Closes:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4196">#4196</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4197">#4197</a>. <strong>PR:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4235">#4235</a>, <code>fcb76b9b1</code>. <strong>Labels:</strong> bug.</p>
+          <p><strong>Files:</strong> 10 changed, including <code>docs/qa-browser-tooling.md</code>, <code>lib/routes/view-access.js</code>, <code>lib/store/view-access.js</code>.</p>
+          <p><strong>Checks:</strong> Both reviewers accepted, and so did the Architect (receipt <code>True</code>). CI run <a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51834909732">51834909732</a>.</p>
+        </div>
+        <div class="wave-card" data-tags="wave-2 lane-c speed open building">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-cyan">Wave 2 · Being built</span>
+              <h3>The same for every other page and file: one that cannot be read gets an error message at once.</h3>
+            </div>
+            <div style="font-size:0.8rem;color:var(--text-dim);">
+              <div>TC-Lane-C</div>
+              <div>Number 13 in the order</div>
+            </div>
+          </div>
+          <p><strong>Closes:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4228">#4228</a>. It has no pull request yet.</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="next-sprint">
+      <div class="section-header">
+        <div>
+          <span class="section-tag">Section 07 · Next Sprint</span>
+          <h2 class="section-title">What v6.9.0 may take on</h2>
+          <p class="section-desc"><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/milestone/142">Milestone #142</a> holds 11 open issues. Its scope is not final, and it needs its own go from the Operator.</p>
+        </div>
+      </div>
+      <div class="grid-3">
+        <div class="subcard">
+          <span class="pillar-num">HELP DATA</span>
+          <h4>One source for every setting</h4>
+          <p>Each setting is described once, and the app and its help use the same text. A search works without the internet.</p>
+          <p><strong>Issues:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3484">#3484</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3485">#3485</a>.</p>
+        </div>
+        <div class="subcard">
+          <span class="pillar-num">HELP DRAWER</span>
+          <h4>Help inside the app</h4>
+          <p>A drawer that opens with the question mark key, short explanations beside each setting, and a Show me button that points to the right place.</p>
+          <p><strong>Issues:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3486">#3486</a>.</p>
+        </div>
+        <div class="subcard">
+          <span class="pillar-num">WEBSITE</span>
+          <h4>The same help on the website</h4>
+          <p>The help pages are also published as a site that can be searched.</p>
+          <p><strong>Issues:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3487">#3487</a>.</p>
+        </div>
+        <div class="subcard">
+          <span class="pillar-num">FIRST STEPS</span>
+          <h4>Guided walkthroughs</h4>
+          <p>Short tours for new users, and a guide for people who know other tools of this kind.</p>
+          <p><strong>Issues:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3549">#3549</a>.</p>
+        </div>
+        <div class="subcard">
+          <span class="pillar-num">FEEDBACK</span>
+          <h4>Report friction during a sprint</h4>
+          <p>A lane or the Operator can note a small problem when it happens, not only at the end.</p>
+          <p><strong>Issues:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3551">#3551</a>.</p>
+        </div>
+        <div class="subcard">
+          <span class="pillar-num">NAMES</span>
+          <h4>One name for each manager role</h4>
+          <p>The app calls the Project Master by an old name that reads like a fleet's Project Manager.</p>
+          <p><strong>Issues:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3584">#3584</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4016">#4016</a>.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div>
+      <strong>TangleClaw Sprint v6.8.25 · Live Report</strong> · Written by TC-Lane-Obsr, 2026-12-25 21:19 UTC
+    </div>
+    <div style="margin-top:0.5rem;"><a href="../">← All Sprint Reports</a></div>
+  </footer>
+  <script>
+    (function () {
+      const buttons = document.querySelectorAll('.filter-btn');
+      const search = document.getElementById('waveSearch');
+      const cards = document.querySelectorAll('.wave-card');
+      let currentFilter = 'all';
+
+      function applyFilters() {
+        const q = (search && search.value ? search.value : '').trim().toLowerCase();
+        cards.forEach(function (card) {
+          const cardTags = (card.getAttribute('data-tags') || '').split(/\s+/);
+          const cardSearch = (card.getAttribute('data-search') || '') + ' ' + card.innerText.toLowerCase();
+          const rows = card.querySelectorAll('tbody tr[data-row-tags]');
+          if (rows.length > 0) {
+            let visibleRows = 0;
+            rows.forEach(function (row) {
+              const rTags = (row.getAttribute('data-row-tags') || '').split(/\s+/);
+              const rText = ((row.getAttribute('data-row-search') || '') + ' ' + row.innerText).toLowerCase();
+              const matchTag = currentFilter === 'all' || rTags.indexOf(currentFilter) !== -1 || cardTags.indexOf(currentFilter) !== -1 && currentFilter.indexOf('wave-') === 0;
+              const matchSearch = !q || rText.indexOf(q) !== -1;
+              if (matchTag && matchSearch) {
+                row.style.display = '';
+                visibleRows++;
+              } else {
+                row.style.display = 'none';
+              }
+            });
+            card.style.display = visibleRows > 0 ? '' : 'none';
+          } else {
+            const matchTag = currentFilter === 'all' || cardTags.indexOf(currentFilter) !== -1;
+            const matchSearch = !q || cardSearch.indexOf(q) !== -1;
+            card.style.display = (matchTag && matchSearch) ? '' : 'none';
+          }
+        });
+      }
+
+      buttons.forEach(function (btn) {
+        btn.removeAttribute('onclick');
+        btn.addEventListener('click', function () {
+          buttons.forEach(function (b) { b.classList.remove('active'); });
+          btn.classList.add('active');
+          currentFilter = btn.getAttribute('data-filter') || 'all';
+          applyFilters();
+        });
+      });
+
+      if (search) {
+        search.removeAttribute('oninput');
+        search.addEventListener('input', applyFilters);
+      }
+
+      window.filterWaves = function (tag, btn) {
+        buttons.forEach(function (b) { b.classList.remove('active'); });
+        if (btn) btn.classList.add('active');
+        currentFilter = tag || 'all';
+        applyFilters();
+      };
+      window.searchWaves = function () { applyFilters(); };
+    })();
+  </script>
+</body>
+</html>
