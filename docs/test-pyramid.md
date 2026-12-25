@@ -410,6 +410,11 @@ verdict stays on `stdout`, alongside everything else this file prints. A CI gate
 run: CI sets its own bypass, deliberately, so a gate's suite evidence never depends on an external
 pool being up.
 
+**Children get no `GIT_DIR`.** Every `testament` and `node --test` process that `test-stage.js`
+starts runs without the variables `git rev-parse --local-env-vars` lists. A push from a linked
+worktree gives its hooks a `GIT_DIR` that points into the shared clone, and any `git init --bare`
+run with it turns that clone bare (#4081).
+
 **The pool is the Operator's to set up.** Testament's own guide is the authority
 (`testament guide pool`, `testament guide machine`), and it marks the steps only the owner can
 take. In outline, from the Operator's machine, which reaches each host over SSH:

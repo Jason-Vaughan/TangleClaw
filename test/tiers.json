@@ -871,6 +871,7 @@
     "test/pin-https-listener.test.js",
     "test/port-scanner.test.js",
     "test/porthub.test.js",
+    "test/pre-push-gate-worktree.test.js",
     "test/primary-checkout-guard.test.js",
     "test/prime-hook-output.test.js",
     "test/prime-rule-count-after-clear.test.js",

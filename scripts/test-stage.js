@@ -192,8 +192,25 @@ function resolveTestamentBin() {
 }
 
 /**
+ * This process's environment without the variables that tie git to one
+ * repository, for a child that works in repositories of its own.
+ *
+ * A push from a linked worktree gives its hooks `GIT_DIR`, which points into
+ * the clone all the worktrees share. With it set, `git init --bare` in any
+ * folder turns that clone bare instead of making a new repository (#4081).
+ * Git names the variables itself, so the list always fits the git in use.
+ *
+ * @returns {Object<string, string>}
+ */
+function envForAnyRepo() {
+  const env = { ...process.env };
+  for (const name of execFileSync('git', ['rev-parse', '--local-env-vars'], { encoding: 'utf8' }).split('\n')) delete env[name];
+  return env;
+}
+
+/**
  * Run `testament` with the given arguments and parse its `--json` output.
- * Never throws: a missing binary, a spawn error, a timeout or unparseable
+ * Never throws for what `testament` does: a missing binary, a spawn error, a timeout or unparseable
  * output are all reported as `ok: false` / `parsed: null` for the caller to
  * treat as "fall back to a local run".
  *
@@ -206,7 +223,7 @@ function runTestament(argv, timeoutMs, seam = {}) {
   const bin = 'bin' in seam ? seam.bin : resolveTestamentBin();
   if (!bin) return { ok: false, exitCode: null, parsed: null };
   const spawn = seam.spawnSync || spawnSync;
-  const r = spawn(bin, argv, { encoding: 'utf8', timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024 });
+  const r = spawn(bin, argv, { env: envForAnyRepo(), encoding: 'utf8', timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024 });
   if (r.error || typeof r.status !== 'number') return { ok: false, exitCode: r.status ?? null, parsed: null };
   let parsed = null;
   try { parsed = JSON.parse(r.stdout || ''); } catch { /* unparseable: caller falls back */ }
@@ -577,7 +594,8 @@ function staticSteps(io = {}) {
 
 /**
  * Run node with the given arguments in the repository, as a top-level runner
- * rather than a subtest of whatever test is running this script.
+ * rather than a subtest of whatever test is running this script, and without
+ * a hook's git variables (`envForAnyRepo`): tests make repositories of their own.
  *
  * @param {string[]} argv - Arguments after `node`
  * @param {string} root - Working directory
@@ -585,7 +603,7 @@ function staticSteps(io = {}) {
  * @returns {{status: number|null, stdout?: string, stderr?: string}}
  */
 function runNode(argv, root, stdio) {
-  const env = { ...process.env };
+  const env = envForAnyRepo();
   delete env.NODE_TEST_CONTEXT;
   const r = spawnSync(process.execPath, argv, { cwd: root, env, stdio: ['ignore', stdio, stdio], encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   return { status: r.status, stdout: r.stdout, stderr: r.stderr };
