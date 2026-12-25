@@ -9121,7 +9121,20 @@ const CHECKOUT_WRITING_ROUTES = new Set([
 ]);
 
 /**
- * What a request has to wait for before its handler may run, if anything.
+ * Does this request change the checkout this server runs from?
+ * @param {object} matched - `matchRoute`'s answer.
+ * @returns {boolean}
+ */
+function _writesToInstall(matched) {
+  if (!CHECKOUT_WRITING_ROUTES.has(`${matched.method} ${matched.pattern}`)) return false;
+  const project = store.projects.getByName(matched.params.project || matched.params.name);
+  return !!project && updateGate.isInstallCheckout(project.path);
+}
+
+/**
+ * What a request has to wait for before its handler may run, if anything. An
+ * update that itself still waits here is not being applied yet and holds
+ * nothing back, so the work it waits for can finish.
  * @param {object} matched - `matchRoute`'s answer.
  * @param {object|null} body - The request's body.
  * @returns {string|null} A sentence for the operator.
@@ -9129,18 +9142,17 @@ const CHECKOUT_WRITING_ROUTES = new Set([
 function _updateInTheWay(matched, body) {
   const rule = matched.options.waitsForUpdate;
   const always = typeof rule === 'function' ? rule(body) : rule === true;
-  const perProject = CHECKOUT_WRITING_ROUTES.has(`${matched.method} ${matched.pattern}`);
-  if (!always && !perProject) return null;
-  if (updateGate.isUpdating()) {
-    const project = always ? null : store.projects.getByName(matched.params.project || matched.params.name);
-    if (always || (project && updateGate.isInstallCheckout(project.path))) return updateGate.UPDATE_RUNNING_MESSAGE;
-  }
+  if ((always || _writesToInstall(matched)) && updateGate.isUpdating()) return updateGate.UPDATE_RUNNING_MESSAGE;
   if (matched.options.waitsForInstallWrap) {
     // The other way round: a wrap that is writing to this checkout goes first.
     const wrapping = store.projects.list().find((p) => updateGate.isInstallCheckout(p.path) && wrapRunRegistry.get(p.name).running);
     if (wrapping) {
       return `A session wrap is running for "${wrapping.name}", the project TangleClaw itself runs from. `
         + 'The update was not started; update again when the wrap has finished.';
+    }
+    if (updateGate.isAtWork()) {
+      return 'A change to the project TangleClaw itself runs from is still being made, for example a session launch or a model switch. '
+        + 'The update was not started; update again when it has finished.';
     }
   }
   return null;
@@ -9608,17 +9620,23 @@ async function handleRequest(req, res) {
     let binding = _admitApiRequest(req, res, matched, method, pathname);
     if (!binding) return;
 
+    let workDone = null;
     try {
       const body = await parseBody(req, matched.options.maxBodySize);
-      const { outcome, reason, waited } = await updateGate.waitUntilFree({ res, reason: () => _updateInTheWay(matched, body) });
-      if (outcome === 'gone') return;
-      if (outcome === 'busy') return errorResponse(res, 409, reason, 'UPDATE_RUNNING');
-      // The caller may have lost its launch or its login while it waited. What
-      // the route asks for itself, it asks from here on.
-      if (waited) {
-        binding = _admitApiRequest(req, res, matched, method, pathname);
-        if (!binding) return;
-      }
+      // Asked once more right before the handler, in the same step: something
+      // else can have started since the wait ended.
+      do {
+        const { outcome, reason, waited } = await updateGate.waitUntilFree({ res, reason: () => _updateInTheWay(matched, body) });
+        if (outcome === 'gone') return;
+        if (outcome === 'busy') return errorResponse(res, 409, reason, 'UPDATE_RUNNING');
+        // The caller may have lost its launch or its login while it waited. What
+        // the route asks for itself, it asks from here on.
+        if (waited) {
+          binding = _admitApiRequest(req, res, matched, method, pathname);
+          if (!binding) return;
+        }
+      } while (_updateInTheWay(matched, body));
+      if (_writesToInstall(matched)) workDone = updateGate.beginWork();
       await matched.handler(req, res, matched.params, body);
     } catch (err) {
       if (err.status) {
@@ -9628,6 +9646,10 @@ async function handleRequest(req, res) {
         method, path: pathname, error: err.message, stack: err.stack
       });
       return errorResponse(res, 500, 'Internal server error', 'INTERNAL_ERROR');
+    } finally {
+      // A launch can answer after its handler has returned.
+      if (workDone && !res.writableEnded && !res.destroyed) res.once('close', workDone);
+      else if (workDone) workDone();
     }
 
     const duration = Date.now() - startTime;

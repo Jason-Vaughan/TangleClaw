@@ -59,7 +59,9 @@ Concretely:
    its choice of ref are the definition of "taking an update," not one option among several.
 2. Surfaces reach it through a caller, never by reproducing its steps:
    - the dashboard button → `POST /api/update/apply`, which runs the module in a process of its
-     own (`lib/update-runner.js`, #4207) so that the server goes on answering;
+     own (`lib/update-runner.js`, #4207) so that the server goes on answering. Whatever would write
+     to the checkout meanwhile asks `lib/update-gate.js`, and an update starts only when no such
+     work is running;
    - the injected agent prompt and the documented manual path → `scripts/apply-update.js`, a CLI over
      the same module. It calls the module only for an invocation it recognizes in full (no
      arguments, or `--discard-tc-files`); `--help` prints usage, and any other argument is refused

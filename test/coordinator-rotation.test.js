@@ -1454,6 +1454,33 @@ describe('coordinator context rotation (#2032)', () => {
       assert.equal(clearRot.status, 404);
     });
 
+    it('a launch refused because of an update leaves the rotation to be claimed again (#4207)', async () => {
+      await serve();
+      channel();
+      const rot = (await prepare({ mode: 'relaunch' })).body.rotation;
+      endOld();
+      const sessionsLib = require('../lib/sessions');
+      const updateGate = require('../lib/update-gate');
+      const installRoot = updateGate._internal.installRoot;
+      const over = updateGate.begin();
+      updateGate._internal.installRoot = () => project.path;
+      try {
+        const refused = await rotation.claimRelaunch({ caller: operator, body: { rotationId: rot.rotationId } },
+          { ...relaunchDeps(), launch: (name) => sessionsLib.launchSession(name, { primePrompt: true }) });
+        assert.equal(refused.status, 502);
+        assert.equal(refused.body.code, 'ROTATION_RELAUNCH_FAILED');
+        assert.match(refused.body.error, /An update of TangleClaw is being applied/);
+      } finally {
+        over();
+        updateGate._internal.installRoot = installRoot;
+      }
+      assert.equal(store.coordinatorRotations.get(rot.rotationId).state, 'fenced');
+      server.state.threads = new Map([[SUCCESSOR_THREAD, { status: { type: 'idle' } }]]);
+      const claimed = await rotation.claimRelaunch({ caller: operator, body: { rotationId: rot.rotationId } }, relaunchDeps());
+      assert.equal(claimed.status, 200, JSON.stringify(claimed.body));
+      assert.equal(claimed.body.rotation.sessionId, successor.id);
+    });
+
     it('the claim binds exactly the successor it launched; that launch resumes, the old one cannot act', async () => {
       await serve();
       channel();

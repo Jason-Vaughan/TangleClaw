@@ -15,6 +15,7 @@ const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
+const { createRequire } = require('node:module');
 const os = require('node:os');
 const path = require('node:path');
 const { initRepo } = require('./_temp-repo');
@@ -89,7 +90,7 @@ describe('an update beside a working server (#4207)', () => {
     home = path.join(root, 'home');
     const origin = path.join(root, 'origin.git');
     for (const dir of [checkout, home, origin]) fs.mkdirSync(dir);
-    for (const entry of ['lib', 'data', 'version.json', 'README.md']) {
+    for (const entry of ['lib', 'data', 'scripts', 'version.json', 'README.md']) {
       fs.cpSync(path.join(REPO, entry), path.join(checkout, entry), { recursive: true });
     }
     fs.mkdirSync(path.join(checkout, 'public'));
@@ -114,14 +115,15 @@ describe('an update beside a working server (#4207)', () => {
     git('push', '-q', 'origin', 'main', 'v99.0.0');
     git('reset', '-q', '--hard', startSha);
 
-    store = require(path.join(checkout, 'lib', 'store'));
+    const load = createRequire(path.join(checkout, 'lib', 'index.js'));
+    store = load('./store');
     store._setBasePath(home);
     store.init();
     store.getDb().exec('CREATE TABLE update_test (n INTEGER, filler BLOB)');
     store.getDb().exec(`WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 4000)
       INSERT INTO update_test SELECT -n, randomblob(4000) FROM c`);
-    gate = require(path.join(checkout, 'lib', 'update-gate'));
-    runner = require(path.join(checkout, 'lib', 'update-runner'));
+    gate = load('./update-gate');
+    runner = load('./update-runner');
     original = { ...runner._internal };
   });
 
@@ -308,6 +310,27 @@ describe('an update beside a working server (#4207)', () => {
     assert.match(result.error, /nothing was changed\. Restart TangleClaw/);
     assert.equal(git('rev-parse', 'HEAD'), startSha);
     assert.deepEqual(backups(), []);
+  });
+
+  it('leaves the update by hand as the way out when its own code is broken', async () => {
+    for (const file of ['update-runner.js', 'update-apply-child.js']) fs.writeFileSync(path.join(checkout, 'lib', file), NEW_CODE);
+    git('commit', '-q', '-a', '-m', 'a release whose update button is broken');
+    const failed = await runner.applyUpdate();
+    assert.equal(failed.code, 'git-error');
+    assert.match(failed.error, /ended before it changed anything/);
+    assert.deepEqual([backups(), gate.isUpdating()], [[], false]);
+
+    // On a release tag, as an install is after an update.
+    git('tag', '-f', 'v98.0.0');
+    git('checkout', '-q', 'v98.0.0');
+    const { NODE_TEST_CONTEXT: _runner, ...env } = process.env;
+    const out = execFileSync(process.execPath, [path.join(checkout, 'scripts', 'apply-update.js')], {
+      cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...env, HOME: home, TANGLECLAW_HOME: home }
+    });
+    assert.match(out, /v99\.0\.0/);
+    assert.equal(git('describe', '--tags', '--exact-match'), 'v99.0.0');
+    assert.equal(backups().length, 1);
+    assert.equal(gate.isUpdating(), false);
   });
 
   it('still updates on a Node that cannot copy in steps', async () => {

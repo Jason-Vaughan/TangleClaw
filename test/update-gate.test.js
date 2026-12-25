@@ -16,6 +16,7 @@ const path = require('node:path');
 const behindOrigin = require('../lib/behind-origin');
 const deployDecisions = require('../lib/deploy-decisions');
 const engines = require('../lib/engines');
+const modelSwitch = require('../lib/model-switch');
 const sessions = require('../lib/sessions');
 const store = require('../lib/store');
 const gate = require('../lib/update-gate');
@@ -25,6 +26,8 @@ const updateRunner = require('../lib/update-runner');
 const { oneAtATime } = require('../scripts/apply-update');
 const { createServer, _routePatterns } = require('../server');
 const { signInOperator } = require('./_shared-docs-callers');
+
+require('./_tmux-guard').installTmuxGuard();
 
 let home; let install; let elsewhere; let project; let other; let server; let operator;
 const saved = { ...gate._internal };
@@ -228,6 +231,78 @@ describe('the update gate (#4207)', () => {
     } finally {
       updateRunner._internal.run = run;
     }
+  });
+
+  describe('while an update only waits, nothing waits for it', () => {
+    let run; let pipeline; let started; let session;
+
+    beforeEach(() => {
+      run = updateRunner._internal.run;
+      pipeline = wrapPipeline.runWrapPipeline;
+      started = 0;
+      updateRunner._internal.run = async (_opts, over) => { started++; over(); return { ok: false, code: 'no-update' }; };
+      session = store.sessions.start({ projectId: project.id, engineId: 'claude' });
+    });
+
+    afterEach(() => {
+      updateRunner._internal.run = run;
+      wrapPipeline.runWrapPipeline = pipeline;
+      if (store.sessions.getActive(project.id)) store.sessions.kill(store.sessions.getActive(project.id).id, 'test');
+    });
+
+    it('a wrap whose step calls a held-back route ends normally, and then the update runs', async () => {
+      let update; let step; let startedInWrap;
+      wrapPipeline.runWrapPipeline = async () => {
+        update = send('POST', '/api/update/apply', {});
+        await aMoment();
+        step = await send('PATCH', '/api/projects/the-install', { tags: ['from-the-wrap'] });
+        startedInWrap = started;
+        return { ok: true, blockedAt: null, results: [], commitSha: null, error: null };
+      };
+      const wrapped = await sessions.triggerWrap('the-install', {});
+      assert.equal(step.status, 200, JSON.stringify(step.body));
+      assert.deepEqual([wrapped.ok, wrapped.lifecycleCompleted], [true, true]);
+      assert.equal(store.sessions.get(session.id).status, 'wrapped');
+      assert.equal(startedInWrap, 0, 'the update waited');
+      assert.equal((await update).body.code, 'no-update');
+      assert.equal(started, 1);
+    });
+
+    it('a model switch gets its new session before the update runs', async () => {
+      const switchModel = modelSwitch.switchSessionModel;
+      let update; let startedBefore;
+      modelSwitch.switchSessionModel = async (name) => {
+        // As the switch does it: the wrap ends the session, and what comes next is awaited.
+        wrapPipeline.runWrapPipeline = async () => ({ ok: true, blockedAt: null, results: [], commitSha: null, error: null });
+        await sessions.triggerWrap(name, {});
+        update = send('POST', '/api/update/apply', {});
+        await new Promise((resolve) => { setTimeout(resolve, 400); });
+        startedBefore = started;
+        assert.equal(gate.holdsBack(install), false, 'a launch would not be refused');
+        store.sessions.start({ projectId: project.id, engineId: 'claude' });
+        return { ok: true, mode: 'boundary' };
+      };
+      try {
+        const switched = await send('POST', '/api/sessions/the-install/switch-model', { engine: 'claude', model: 'opus' });
+        assert.equal(switched.status, 200, JSON.stringify(switched.body));
+      } finally {
+        modelSwitch.switchSessionModel = switchModel;
+      }
+      assert.equal(startedBefore, 0, 'the update waited for the whole switch');
+      assert.equal((await update).body.code, 'no-update');
+      assert.equal(started, 1);
+      assert.ok(store.sessions.getActive(project.id));
+    });
+
+    it('it says what it waited for when that took too long', async () => {
+      gate._internal.waitLimitMs = 0;
+      const done = gate.beginWork();
+      const { status, body } = await send('POST', '/api/update/apply', {});
+      done();
+      assert.deepEqual([status, body.code], [409, 'UPDATE_RUNNING']);
+      assert.match(body.error, /still being made.*The update was not started/);
+      assert.equal((await send('POST', '/api/update/apply', {})).body.code, 'no-update');
+    });
   });
 
   it('an update that was started is finished and settled when the browser has gone', async () => {
