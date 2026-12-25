@@ -1841,6 +1841,42 @@ describe('lib/usage-windows — #3132 automated CLI usage probe', () => {
       assert.equal(parsed.weeklyResetAt, new Date(Date.UTC(2026, 10, 19, 13, 0)).toISOString());
     });
 
+    it('reads the reset time past the "day N of N" part, as Claude Code 2.1.358 prints it (#3936)', () => {
+      const text = [
+        'You are currently using your subscription to power your Claude Code usage',
+        '',
+        'Current week (all models): 40% used · day 3 of 7 · resets Dec 28 at 5am (America/Los_Angeles)',
+        'Current week (Fable): 2% used · resets Dec 28 at 5am (America/Los_Angeles)',
+        ''
+      ].join('\n');
+      const parsed = uw._parseClaudeUsageCli(text, Date.UTC(2026, 11, 24, 12, 0));
+      assert.equal(parsed.weeklyRemainingPct, 60); // 100 - 40
+      assert.equal(parsed.weeklyResetAt, new Date(Date.UTC(2026, 11, 28, 13, 0)).toISOString()); // 5am PST = UTC-8
+      assert.equal(parsed.subTiers.fable.weeklyResetAt, parsed.weeklyResetAt);
+    });
+
+    it('skips any other parts before the reset time, on each of the three lines (#3936)', () => {
+      const read = (label, parts) => uw._parseClaudeUsageCli(
+        `${label}: 40% used · ${parts}resets Dec 28 at 5am (America/Los_Angeles)`, Date.UTC(2026, 11, 24, 12, 0));
+      const resetAt = new Date(Date.UTC(2026, 11, 28, 13, 0)).toISOString();
+      for (const parts of ['', 'day 3 of 7 · ', 'day 3 of 7 · on track · ']) {
+        assert.equal(read('Current week (all models)', parts).weeklyResetAt, resetAt, parts);
+        assert.equal(read('Current week (Fable)', parts).subTiers.fable.weeklyResetAt, resetAt, parts);
+        assert.equal(read('Current session (5h)', parts).fiveHourResetAt, resetAt, parts);
+      }
+    });
+
+    it('never takes the next line\'s reset time for a line that has none (#3936)', () => {
+      const text = [
+        'Current week (all models): 40% used · day 3 of 7',
+        'Current week (Fable): 2% used · resets Dec 28 at 5am (America/Los_Angeles)'
+      ].join('\n');
+      const parsed = uw._parseClaudeUsageCli(text, Date.UTC(2026, 11, 24, 12, 0));
+      assert.equal(parsed.weeklyRemainingPct, 60);
+      assert.equal(parsed.weeklyResetAt, null);
+      assert.notEqual(parsed.subTiers.fable.weeklyResetAt, null);
+    });
+
     it('returns null when neither line is present (a CLI revision that changed the wording)', () => {
       assert.equal(uw._parseClaudeUsageCli('nothing recognizable here', Date.now()), null);
     });
@@ -1865,7 +1901,30 @@ describe('lib/usage-windows — #3132 automated CLI usage probe', () => {
       assert.equal(parsed.weeklyRemainingPct, 90);
     });
 
+    it('reads a date written with a comma, as Claude Code 2.1.283 prints it on Windows (#3990)', () => {
+      const text = [
+        'Current session: 4% used · resets Sep 26, 12:10pm (America/Los_Angeles)',
+        'Current week (all models): 64% used · resets Sep 28, 11am (America/Los_Angeles)',
+        'Current week (Fable): 88% used · resets Sep 28, 11am (America/Los_Angeles)'
+      ].join('\n');
+      const parsed = uw._parseClaudeUsageCli(text, Date.UTC(2026, 8, 26, 8, 0));
+      assert.equal(parsed.fiveHourResetAt, new Date(Date.UTC(2026, 8, 26, 19, 10)).toISOString()); // 12:10pm PDT = UTC-7
+      assert.equal(parsed.weeklyResetAt, new Date(Date.UTC(2026, 8, 28, 18, 0)).toISOString()); // 11am PDT
+      assert.equal(parsed.subTiers.fable.weeklyResetAt, parsed.weeklyResetAt);
+    });
+
     describe('5-hour session line (#3174/Car V654-W1-B)', () => {
+      it('parses "Current session: NN% used · resets ...", the label Claude Code prints (#3990)', () => {
+        const text = 'Current session: 42% used · resets Nov 17 at 2:30pm (America/Los_Angeles)';
+        const parsed = uw._parseClaudeUsageCli(text, Date.UTC(2026, 10, 16, 12, 0));
+        assert.equal(parsed.fiveHourRemainingPct, 58); // 100 - 42
+        assert.equal(parsed.fiveHourResetAt, new Date(Date.UTC(2026, 10, 17, 22, 30)).toISOString()); // 2:30pm PST = UTC-8
+      });
+
+      it('does not take one model\'s session line for the 5-hour limit (#3990)', () => {
+        assert.equal(uw._parseClaudeUsageCli('Current session (Fable): 42% used', Date.now()), null);
+      });
+
       it('parses "Current session (5h): NN% used · resets ..."', () => {
         const text = [
           'Current week (all models): 82% used · resets Nov 19 at 4:59am (America/Los_Angeles)',
@@ -1964,6 +2023,27 @@ describe('lib/usage-windows — #3132 automated CLI usage probe', () => {
       });
     });
 
+    it('keeps a limit with no reset time, as agy 1.6.4 prints one at 100% (#3991)', () => {
+      const parsed = uw._parseAntigravityUsageCli([
+        'Gemini Models\tWeekly Limit Remaining\t100%\t',
+        'Gemini Models\tFive Hour Limit Remaining\t88%\t2026-12-24T10:45:57Z',
+        'Claude and GPT models\tWeekly Limit Remaining\t100%\t',
+        'Claude and GPT models\tFive Hour Limit Remaining\t100%\t',
+        ''
+      ].join('\n'));
+      assert.deepEqual(parsed, {
+        weeklyRemainingPct: 100,
+        weeklyResetAt: null,
+        fiveHourRemainingPct: 88,
+        fiveHourResetAt: '2026-12-24T10:45:57.000Z',
+        subTiers: {
+          'claude-and-gpt-models': {
+            weeklyRemainingPct: 100, weeklyResetAt: null, fiveHourRemainingPct: 100, fiveHourResetAt: null
+          }
+        }
+      });
+    });
+
     it('returns null on unrecognized output (no tab-separated rows at all)', () => {
       assert.equal(uw._parseAntigravityUsageCli('I am a prose response, not a table.'), null);
     });
@@ -2047,6 +2127,52 @@ describe('lib/usage-windows — #3132 automated CLI usage probe', () => {
 
     it('rejects an unknown provider', async () => {
       await assert.rejects(() => uw.refreshUsageProbe('bogus', {}), /unknown provider/);
+    });
+  });
+
+  // These run a real program in place of claude: the code that starts it is
+  // what the other tests replace.
+  describe('refreshUsageProbe — the program it starts (#3937)', () => {
+    let binDir;
+    let savedPath;
+
+    beforeEach(() => {
+      savedPath = process.env.PATH;
+      binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-usage-probe-bin-'));
+      process.env.PATH = `${binDir}${path.delimiter}${savedPath}`;
+    });
+
+    afterEach(() => {
+      process.env.PATH = savedPath;
+      fs.rmSync(binDir, { recursive: true, force: true });
+    });
+
+    /**
+     * Run the Claude usage check with a shell script as `claude`.
+     * @param {string} script
+     * @param {object} [deps]
+     * @returns {Promise<object>}
+     */
+    function checkWith(script, deps = {}) {
+      fs.writeFileSync(path.join(binDir, 'claude'), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+      return uw.refreshUsageProbe('claude', { probeStore: fakeProbeStore(), ...deps });
+    }
+
+    it('closes its input, so a program that reads to the end of it is not kept waiting', async () => {
+      const result = await checkWith("while read -r line; do :; done; echo 'Current week (all models): 70% used'");
+      assert.equal(result.error, null);
+      assert.equal(result.weeklyRemainingPct, 30);
+    });
+
+    it('still reports what a failing program wrote to its error output', async () => {
+      const result = await checkWith("echo 'not signed in' >&2; exit 3");
+      assert.equal(result.status, 'not-configured');
+      assert.match(result.error, /not signed in/);
+    });
+
+    it('still stops a program that is not done at the time limit', async () => {
+      const result = await checkWith('exec sleep 60', { timeoutMs: 200 });
+      assert.equal(result.status, 'not-configured');
     });
   });
 
