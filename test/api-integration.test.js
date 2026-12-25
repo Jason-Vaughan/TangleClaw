@@ -158,6 +158,13 @@ describe('Landing Page API Integration', () => {
     });
   });
 
+  describe('idle connections (#4041)', () => {
+    it('stay open for five minutes, and every answer says so', async () => {
+      const res = await request('/api/version');
+      assert.equal(res.headers['keep-alive'], 'timeout=300');
+    });
+  });
+
   describe('GET /api/config', () => {
     it('should return config with expected shape', async () => {
       const res = await request('/api/config');
@@ -661,6 +668,40 @@ describe('Landing Page API Integration', () => {
       assert.equal(second.status, 200);
       assert.equal(second.data.checkedAt, first.data.checkedAt,
         'an automatic check moments after a manual one must serve the cache');
+    });
+
+    // #4041: whatever goes wrong between this server and the remote, the page
+    // gets an answer that says the check failed, and never an error status.
+    describe('#4041: when the remote gives no answer', () => {
+      const updateChecker = require('../lib/update-checker');
+      const real = { ...updateChecker._internal };
+      let binDir;
+
+      before(() => { binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-update-check-')); });
+      after(() => {
+        Object.assign(updateChecker._internal, real);
+        updateChecker._reset();
+        fs.rmSync(binDir, { recursive: true, force: true });
+      });
+
+      for (const [what, script] of [
+        ['never answers', 'exec sleep 60'],
+        ['drops the connection', "echo 'fatal: unable to access: Recv failure: Connection reset by peer' >&2; exit 128"]
+      ]) {
+        it(`answers 200 with checkOk: false when it ${what}`, async () => {
+          fs.writeFileSync(path.join(binDir, 'git'), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+          const options = updateChecker._lsRemoteOptions();
+          updateChecker._internal.lsRemote = (cb) => updateChecker._queryRemoteTags(cb, {
+            ...options, timeoutMs: 500, env: { ...options.env, PATH: `${binDir}${path.delimiter}${options.env.PATH}` }
+          });
+          updateChecker._reset(); // an earlier check would answer for ten seconds
+          const res = await request('/api/update/check', { method: 'POST', body: { manual: true }, headers: operatorHeaders(server) });
+          assert.equal(res.status, 200);
+          assert.equal(res.data.checkOk, false);
+          assert.equal(res.data.updateAvailable, false);
+          assert.ok(res.data.checkedAt);
+        });
+      }
     });
   });
 });

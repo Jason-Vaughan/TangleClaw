@@ -364,6 +364,12 @@ actions are being added in parallel (#1415). The check is boot-time only: a
 port registered or fronted after boot is not re-checked until the next
 restart.
 
+> **If you put another proxy in front, or change Caddy's `keepalive`.** TangleClaw keeps an idle
+> connection open for 5 minutes, and Caddy reuses one for 2. Keep the proxy's time the shorter of the
+> two. A proxy that reuses connections for longer can send a request into one that TangleClaw is just
+> closing, and that request is lost. Caddy repeats a lost GET by itself, but answers a lost POST with
+> `502` (#4041).
+
 > **Reaching the dashboard from another device.** A gated caddy-mode install serves the machine's
 > own mDNS name (`<hostname>.local`) alongside `localhost`, so a phone or laptop on the same network
 > can reach it at `https://<hostname>.local:8443` and is asked for the password (#863). This is
@@ -781,7 +787,7 @@ Anything else is refused: `403 LAUNCH_BINDING_REQUIRED` when the request carries
 | `/api/config` | PATCH | Update config fields. The `200` answer is `{ok, config, requiresRestart, warnings}`. `warnings` is a list of sentences about settings the save changed that the request did not name, and is empty when there are none; today its sources are a Project Master launch mode reset by a change of engine, and one sent back that belongs to another engine (#2197, see `master.launchMode`) |
 | `/api/models/status` | GET | Upstream API status for all engines |
 | `/api/update-status` | GET | Last update-check result, from cache — no network, no side effect. `checkedAt: null` means never measured (the window after every boot) and `checkOk: false` means the last attempt failed; neither is "you are up to date" |
-| `/api/update/check` | POST | Measure now. `{"manual": true}` takes the 10s staleness floor, anything else the 5m one. Throttled and single-flight, so reloads and open tabs cannot multiply `git ls-remote` calls against `origin` |
+| `/api/update/check` | POST | Measure now. `{"manual": true}` takes the 10s staleness floor, anything else the 5m one. Throttled and single-flight, so reloads and open tabs cannot multiply `git ls-remote` calls against `origin`. A query that fails, or has no answer after 8 seconds, is still answered with `200`, and `checkOk: false` says so |
 
 ### Engines
 
