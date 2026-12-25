@@ -136,6 +136,7 @@ describe('a request that cannot be served, over the wire (#4228)', { timeout: WI
   let port;
   const lines = [];
   const accepted = [];
+  let minute = Date.now();
   const rejections = [];
   const onRejection = (reason) => rejections.push(String(reason && reason.stack));
 
@@ -258,6 +259,32 @@ describe('a request that cannot be served, over the wire (#4228)', { timeout: WI
     return { status: Number(raw.split(' ')[1]), head: raw.slice(0, at), body: raw.slice(at + 4) };
   }
 
+  /**
+   * Stop the clock in a minute no other test has used, and empty the log. The
+   * server keeps one record of what it logged, so a test that counts lines
+   * would otherwise find some of its own held back.
+   * @param {import('node:test').TestContext} t
+   * @returns {{next: () => void}} Moves the clock on by one minute
+   */
+  function freshMinute(t) {
+    minute += 2 * boundary.LOG_WINDOW_MS;
+    lines.length = 0;
+    t.mock.method(Date, 'now', () => minute);
+    return { next: () => { minute += boundary.LOG_WINDOW_MS; } };
+  }
+
+  /**
+   * The log lines that say something. Each is checked not to hold the address
+   * or the text of the error.
+   * @param {string} said
+   * @returns {string[]} What follows it on each line
+   */
+  function logged(said) {
+    const own = lines.filter((line) => line.includes(said));
+    for (const line of own) assert.doesNotMatch(line, new RegExp(MARK));
+    return own.map((line) => line.slice(line.indexOf(said) + said.length).trim());
+  }
+
   /** Every address here cannot be read, whoever asks and whatever it names. */
   const UNREADABLE = [
     ['//', {}], [`//${MARK}/api/health`, {}], [`/\\${MARK}/`, {}], ['http://', {}],
@@ -344,6 +371,7 @@ describe('a request that cannot be served, over the wire (#4228)', { timeout: WI
       }
       return read(file, ...rest);
     });
+    freshMinute(t);
     for (const [target, file] of [['/', 'index.html'], ['/session/alpha', 'session.html'], ['/style.css', 'style.css']]) {
       lines.length = 0;
       const got = await ask(target);
@@ -351,9 +379,8 @@ describe('a request that cannot be served, over the wire (#4228)', { timeout: WI
       assert.match(got.head, /Content-Type: text\/plain/);
       assert.match(got.body, /^This page cannot be shown/);
       assert.doesNotMatch(got.body, /EACCES|public|\.css|\.html/, target);
-      const logged = lines.filter((line) => line.includes('[ERROR]'));
-      assert.equal(logged.length, 1, lines.join(''));
-      assert.ok(logged[0].includes('EACCES') && logged[0].includes(file), logged[0]);
+      assert.deepEqual(logged('A request failed and was answered with an error'), [`code=EACCES file=${file} count=1`]);
+      assert.equal(lines.filter((line) => line.includes('[ERROR]')).length, 1, lines.join(''));
     }
     setLogin(true);
     assert.equal((await ask('/style.css')).status, 401, 'who is not signed in is still asked to sign in first');
@@ -363,25 +390,31 @@ describe('a request that cannot be served, over the wire (#4228)', { timeout: WI
     assert.equal((await ask('/')).status, 200, 'and the page is back when its file is');
   });
 
-  it('gives any other failure a clean 500', async () => {
-    lines.length = 0;
+  it('gives any other failure a clean 500', async (t) => {
+    freshMinute(t);
     const got = await ask('/ssot/boundary-test/fails/here');
     assert.equal(got.status, 500);
     assert.doesNotMatch(got.head, /left=over|9999/, 'nothing of the unfinished answer travels with it');
-    assert.doesNotMatch(got.head + got.body + lines.join(''), new RegExp(MARK));
-    assert.match(lines.join(''), /request-boundary\.test\.js:\d+/, 'the log says where');
+    assert.doesNotMatch(got.head + got.body, new RegExp(MARK));
+    const [line, ...more] = logged('A request failed and was answered with an error');
+    assert.match(line, /^code=Error place=test\/request-boundary\.test\.js:\d+ count=1$/, 'the log says where');
+    assert.deepEqual(more, []);
     const head = await ask('/ssot/boundary-test/fails/here', { method: 'HEAD' });
     assert.equal(head.status, 500);
     assert.equal(head.body, '');
   });
 
-  it('cuts an answer that broke off, and leaves a finished one alone', async () => {
+  it('cuts an answer that broke off, and leaves a finished one alone', async (t) => {
+    const clock = freshMinute(t);
     const half = await askTwice('/api/boundary-test/half');
     assert.equal(half.length, 1, 'nothing more is served on its connection');
     assert.match(half[0], /half$/);
+    assert.equal(logged('A request failed and was answered with an error').length, 1);
+    clock.next();
     const whole = await ask('/api/boundary-test/whole');
     assert.equal(whole.status, 200);
     assert.equal(whole.body.length, WHOLE_BYTES);
+    assert.equal(logged('A request failed and was answered with an error').length, 2, 'and is logged all the same');
   });
 
   it('cuts a question page that broke off after its first line', async (t) => {
@@ -390,15 +423,19 @@ describe('a request that cannot be served, over the wire (#4228)', { timeout: WI
     assert.match((await ask('/qa/ABCDEF')).head, /Content-Type: text\/html/, 'the page itself is served');
   });
 
-  it('writes no more than one line a minute for each kind of address, and never the address', async () => {
-    lines.length = 0;
+  it('writes one line a minute for each part that cannot be read, and never the address', async (t) => {
+    const clock = freshMinute(t);
+    const said = 'Refused a request whose address cannot be read';
     for (let i = 0; i < 3; i += 1) for (const [target, opts] of UNREADABLE) await ask(target, opts);
-    const text = lines.join('');
-    assert.doesNotMatch(text, new RegExp(MARK));
-    for (const part of ['address', 'host', 'path', 'query']) {
-      const own = lines.filter((line) => line.includes('Refused a request') && line.includes(`"${part}"`));
-      assert.ok(own.length <= 1, `${part}: ${own.join('')}`);
-    }
+    // The first line of a kind also counts what earlier tests had refused.
+    assert.deepEqual(logged(said).map((facts) => facts.replace(/ count=\d+$/, '')).sort(),
+      ['part=address', 'part=host', 'part=path', 'part=query']);
+    assert.equal(lines.length, 4, 'and nothing else about them');
+    assert.doesNotMatch(lines.join(''), new RegExp(MARK));
+    clock.next();
+    await ask('/?a=%zz');
+    const queries = 3 * UNREADABLE.filter(([target]) => target.includes('?')).length;
+    assert.equal(logged(said)[4], `part=query count=${queries}`, 'all since the line before, this one included');
   });
 
   describe('a WebSocket upgrade', () => {
@@ -432,21 +469,30 @@ describe('a request that cannot be served, over the wire (#4228)', { timeout: WI
       return requestText(target, { host, headers: { Connection: 'Upgrade', Upgrade: 'websocket' } });
     }
 
-    it('closes without an answer when its address cannot be read', async () => {
+    it('closes without an answer when its address cannot be read', async (t) => {
+      freshMinute(t);
       for (const [target, host] of [
         ['//', undefined], [`//${MARK}/terminal/ws`, undefined], ['/terminal/ws', 'a b'],
         ['/openclaw/%zz/ws', undefined], ['/openclaw-direct/%zz/ws', undefined], ['/a?b=%zz', undefined]
       ]) assert.equal(await untilClosed(upgradeText(target, host)), '', target);
       assert.equal(upstreamSockets.length, 0);
+      assert.deepEqual(logged('Closed a WebSocket upgrade whose address cannot be read').sort(),
+        ['address', 'host', 'path', 'query'].map((part) => `part=${part} count=1`));
+      assert.equal(lines.length, 4, 'and nothing else about them');
     });
 
     it('closes when a check fails', async (t) => {
+      freshMinute(t);
       t.mock.method(authGate, 'evaluateUpgrade', () => { throw new Error(MARK); });
-      assert.equal(await untilClosed(upgradeText('/terminal/ws')), '');
+      for (let i = 0; i < 3; i += 1) assert.equal(await untilClosed(upgradeText('/terminal/ws')), '');
       assert.equal(upstreamSockets.length, 0);
+      const [line, ...more] = logged('A WebSocket upgrade failed and was closed');
+      assert.match(line, /^code=Error place=test\/request-boundary\.test\.js:\d+ count=1$/);
+      assert.deepEqual(more, [], 'one line for all three');
     });
 
     it('closes both ends when it fails after the connection was opened', async (t) => {
+      freshMinute(t);
       let toTerminal;
       let fails;
       t.mock.method(ptyActivity, 'trackTerminalConnection', (_client, proxied) => {
@@ -459,7 +505,7 @@ describe('a request that cannot be served, over the wire (#4228)', { timeout: WI
         if (!toTerminal.destroyed) await new Promise((resolve) => { toTerminal.once('close', resolve); });
       }
       assert.equal(later.mock.callCount(), 1, 'the second one got as far as the terminal');
-      assert.doesNotMatch(lines.join(''), new RegExp(MARK));
+      assert.equal(logged('A WebSocket upgrade failed and was closed').length, 2, 'one for each place');
     });
 
     it('passes on unread what belongs to the program behind a proxy', async () => {
