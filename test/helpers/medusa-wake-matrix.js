@@ -70,6 +70,9 @@ const DEFAULT_COSTS = Object.freeze({
   listLiveAll: 0.3
 });
 
+/** How long after a timer's tick the answer arrives whether the Master runs, and its scan starts. */
+const MASTER_PROBE_MS = DEFAULT_COSTS.masterProbe;
+
 /** The synthetic Project Master's session id and workspace. */
 const MASTER_ID = 'syn-master';
 
@@ -202,6 +205,8 @@ function install(fleet, opts = {}) {
     scans: [],
     paneReads: [],
     pending: [],
+    // Questions whether the Master runs that have no answer yet, given by `advance`.
+    asks: [],
     // Deferred callbacks and timers the monitor has set, fired by `advance`.
     timers: [],
     // Every blocking tmux call, with whether it came from a tick or from the
@@ -243,15 +248,24 @@ function install(fleet, opts = {}) {
   s.now = () => 1_700_000_000_000 + Math.round(world.clockMs);
   s.listLiveAll = () => { spend(costs.listLiveAll); return world.fleet.filter((x) => !x.gone).map((x) => x.record); };
   // The real one probes the Master's pane with a blocking tmux command unless
-  // it is handed a stand-in for the tmux module.
+  // it is handed a stand-in for the tmux module, whose word it then takes.
   s.masterWakeRecord = (options) => {
-    if (!(options && options.tmuxLib)) {
+    const given = options && options.tmuxLib;
+    if (!given) {
       blocking('masterWakeRecord');
       spend(costs.masterProbe);
     }
     const m = world.master;
-    return m && !m.gone ? { ...m.record } : null;
+    return m && !m.gone && (!given || given.probeSession().live) ? { ...m.record } : null;
   };
+  // The timer's ticks ask without blocking (#4055), and get the answer later on
+  // the virtual clock, about the Master as it is THEN.
+  s.probeMaster = () => new Promise((resolve) => {
+    world.asks.push({
+      at: world.clockMs + costs.masterProbe,
+      settle: () => resolve({ live: Boolean(world.master && !world.master.gone), answered: true, cause: null })
+    });
+  });
   s.masterKey = () => MASTER_ID;
   s.getProject = (projectId) => { spend(costs.getProject); return find((x) => x.project.id === projectId).project; };
   s.wrapRunning = () => { spend(costs.wrapRunning); return false; };
@@ -386,11 +400,12 @@ const flush = () => new Promise((resolve) => setImmediate(resolve));
  */
 async function advance(world, toMs) {
   for (;;) {
-    // Reads and the monitor's own timers, whichever is due first.
-    const due = world.pending.concat(world.timers).sort((a, b) => a.at - b.at);
+    // Reads, the question about the Master and the monitor's own timers, whichever is due first.
+    const due = world.pending.concat(world.asks, world.timers).sort((a, b) => a.at - b.at);
     const next = due[0];
     if (!next || next.at > toMs) break;
     world.pending = world.pending.filter((e) => e !== next);
+    world.asks = world.asks.filter((e) => e !== next);
     world.timers = world.timers.filter((e) => e !== next);
     if (world.clockMs < next.at) world.clockMs = next.at;
     world.phase = 'answer';
@@ -589,7 +604,7 @@ const SIZES = Object.freeze([1, 2, 5, 10, 20, 30]);
 
 module.exports = {
   SIZES, INTERVAL_MS, DEFAULT_COSTS, P95_COSTS, FILLER_STATES,
-  READ_TIMEOUT_MS, MASTER_ID,
+  READ_TIMEOUT_MS, MASTER_PROBE_MS, MASTER_ID,
   makeSession, makeMaster, buildFleet, install, runTicks, runCell, runRestart, runDeparture,
   advance, flush, runTicksAsync, runCellAsync
 };

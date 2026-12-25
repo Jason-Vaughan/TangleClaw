@@ -92,6 +92,9 @@ function installWorld(overrides = {}) {
   };
   wake._internal.recordDelivery = (entry) => { world.recorded.push(entry); };
   wake._internal.masterWakeRecord = () => world.masterRecord;
+  // Asked by the timer's ticks (#4055). Stubbed for isolation, like `cursorInfo`
+  // below: the real one asks this machine's tmux about its own Project Master.
+  wake._internal.probeMaster = async () => ({ live: Boolean(world.masterRecord), answered: true, cause: null });
   wake._internal.injectMaster = (command) => {
     world.masterInjected.push(command);
     return world.injectResult;
