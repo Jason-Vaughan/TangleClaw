@@ -55,6 +55,7 @@
     "test/ci-workflow-checkout-step.test.js",
     "test/ci-workflow.test.js",
     "test/clipboard-copy.test.js",
+    "test/codex-held-messages.test.js",
     "test/config-write.test.js",
     "test/continuity.test.js",
     "test/control-auth.test.js",

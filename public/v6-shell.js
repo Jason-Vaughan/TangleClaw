@@ -4314,6 +4314,19 @@
   const MAX_CODEX_FOOTER_ROWS = 4;
 
   /**
+   * The three headings over the messages Codex holds back while it works
+   * (#4067). Matched without whitespace, because a narrow pane wraps a heading
+   * anywhere. The key it names is the operator's to change.
+   */
+  const CODEX_HELD_HEADING = /^•(?:Messagestobesubmitted(?:afternexttoolcall(?:\(press.+tointerruptandsendimmediately\))?|atendofturn)|Queuedfollow-upinputs)$/;
+
+  /**
+   * What Codex draws right under such a heading (#4067): the first message it
+   * holds, or how many questions of its own wait for an answer.
+   */
+  const CODEX_HELD_ENTRY = /^ {2}(?:↳|\? \d+ questions?\b)/;
+
+  /**
    * A row of nothing but braille dots (#4003). Before the first prompt Codex
    * sprinkles them over the blank cells around its composer.
    */
@@ -5454,6 +5467,34 @@
         || LIVE_FOOTER_NOISE.some((re) => re.test(t)) || LIVE_NOISE.some((re) => re.test(t));
     };
     /**
+     * Where the messages start that Codex holds back while it works (#4067). It
+     * lists them right above its composer, under up to three headings drawn with
+     * the same `•` as a reply. So they are known by their words and their place:
+     * from such a heading down to the composer, only another one may be drawn
+     * from the left edge. Codex shows no list while a dialog is open.
+     * @returns {{start: number, end: number}|null} From the first heading's row to
+     *   the composer's (`end`, not included), or null when there is no such list.
+     */
+    const locateCodexHeld = () => {
+      const edgeAbove = (idx) => {
+        let at = idx - 1;
+        while (at >= 0 && (!/^\S/.test(drawnAt(at)) || COMPOSER_RULE.test(plainAt(at)))) at--;
+        return at;
+      };
+      const end = edgeAbove(linesArr.length);
+      if (end < 0 || !CODEX_COMPOSER_ROW.test(drawnAt(end))) return null;
+      let start = end;
+      for (let at = edgeAbove(end); at >= 0; at = edgeAbove(at)) {
+        let entry = at + 1;
+        while (entry < start && !CODEX_HELD_ENTRY.test(drawnAt(entry))) entry++;
+        const heading = linesArr.slice(at, entry).map((_, k) => plainAt(at + k)).join('').replace(/\s+/g, '');
+        if (entry === start || !CODEX_HELD_HEADING.test(heading)) break;
+        start = at;
+      }
+      return start < end ? { start, end } : null;
+    };
+    const codexHeld = engine === 'codex' ? locateCodexHeld() : null;
+    /**
      * #3661: the drawn composer box at the bottom of the read, prompt row and
      * wrapped rows alike: the LAST prompt-glyph row whose nearest line above is
      * a rule, followed by at most `MAX_COMPOSER_ROWS - 1` further rows down to
@@ -5528,6 +5569,9 @@
       // eslint-disable-next-line no-control-regex
       const line = raw.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\s+$/, '');
       const text = line.trim();
+      // #4067: what Codex still holds back is not part of the conversation yet.
+      // The chat shows a message sent from it out of its own record.
+      if (codexHeld !== null && idx >= codexHeld.start && idx < codexHeld.end) return;
       // #4003: from Codex's composer down, the pane holds unsent text and its
       // footer, never a message, whatever they say. A draft left as the last
       // turn would read as a message still waiting for its reply.
