@@ -1744,6 +1744,17 @@ describe('the kaizen verb family (#3324)', () => {
     assert.equal((await run(['p-1'], [])).code, 1);
   });
 
+  it('pings shows a stored character that a reader could not see, and leaves other scripts readable (#3551)', async () => {
+    const row = {
+      id: 'p-1', created_at: '2026-01-01T00:00:00.000Z', source: 'session', project_id: 5, session_id: 9, lane: 'TC-Lane-A', kind: 'cli',
+      summary: 'Menü 日本語 🧱\u{E0041}\u3164\uFE0F\u202E\u2028\u0085 end', ref: 'a\u200B.js', sprint: null, caller_reported_branch: null,
+      caller_reported_commit: null, status: 'dismissed', promoted_item_id: null, dismiss_reason: 'known\u00AD'
+    };
+    const { stdout } = await kaizen.run({ ...noopCtx, argv: ['pings'], getJson: async () => ({ pings: [row] }) });
+    assert.ok(stdout.includes(String.raw`summary: "Menü 日本語 🧱\udb40\udc41\u3164\ufe0f\u202e\u2028\u0085 end"`), stdout);
+    assert.ok(stdout.includes(String.raw`ref: "a\u200b.js"`) && stdout.includes(String.raw`dismissed: "known\u00ad"`), stdout);
+  });
+
   it('disposition requires an item id, and --disposition, before any network call', async () => {
     const noId = await kaizen.run({ ...noopCtx, argv: ['disposition'] });
     assert.equal(noId.code, 1);
