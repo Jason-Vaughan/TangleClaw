@@ -17,6 +17,7 @@ if (Number.isFinite(_nodeMajor) && _nodeMajor < 22) {
 
 const { createLogger, setLevel, initFileLogging } = require('./lib/logger');
 const store = require('./lib/store');
+const configWrite = require('./lib/config-write');
 const { ruleLabel } = require('./lib/rule-label');
 const rulesRefresh = require('./lib/session-rules-refresh');
 
@@ -1561,7 +1562,7 @@ route('GET', '/api/master/authority', (_req, res) => {
 // disagreeing — masterAuthority.applyOperatorAuthorityChange itself refuses
 // a contradiction). The operator only: the Master cannot grant itself
 // standing fleet-mutation authority (#2132 acceptance criterion 2).
-route('POST', '/api/master/authority', (req, res, _params, body) => {
+route('POST', '/api/master/authority', async (req, res, _params, body) => {
   // PRR-B BLOCKING (on PR #2789, same class Ruling A491-W2A-R8 already
   // closed for PATCH /api/config's sibling transition): a project session
   // on an open install could forge the dashboard's shape (an Origin header,
@@ -1571,36 +1572,46 @@ route('POST', '/api/master/authority', (req, res, _params, body) => {
   // refuses any caller carrying a launch-binding header outright, first.
   const proof = _requireOperatorWriteExcludingLaunchBinding(req, res, _masterAuthorityProofOptions('change the Project Master\'s lifecycle authority'));
   if (!proof) return;
-  const config = store.config.load();
-  // `load()` shallow-spreads `DEFAULT_CONFIG` under a config that has no
-  // `master` key of its own (a fresh install, or a config.json saved before
-  // `master` ever existed on it) — so `config.master`, left untouched, can be
-  // the literal shared `DEFAULT_CONFIG.master` object. `applyOperatorAuthorityChange`
-  // mutates `config.master` in place; breaking the reference here, before that
-  // call, is what keeps a stored transition from corrupting every future
-  // config.load() for the life of this process.
-  if (config.master && typeof config.master === 'object') config.master = { ...config.master };
-  const previousAccessLevel = masterAuthority.getAuthorityState(config).accessLevel;
-  let next;
+  // Takes its turn after a settings save in progress, when it has to.
+  const arrived = store.config.load();
+  const releaseConfig = await configWrite.acquire({ maxWaitMs: masterAuthority.configWaitMs(arrived, body || {}) });
   try {
-    next = masterAuthority.applyOperatorAuthorityChange(config, {
-      accessLevel: body ? body.accessLevel : undefined,
-      toggleState: body ? body.toggleState : undefined,
-      actor: proof.actor || 'operator'
-    });
-  } catch (err) {
-    if (err.code === 'AUTHORITY_BAD_REQUEST') {
-      return errorResponse(res, 400, err.message, err.code);
+    const config = store.config.load();
+    if (masterAuthority.isOvertaken(config, body || {}, arrived)) {
+      return errorResponse(res, 409, configWrite.CHANGED_MESSAGE, 'CONFIG_CHANGED');
     }
-    throw err;
+    // `load()` shallow-spreads `DEFAULT_CONFIG` under a config that has no
+    // `master` key of its own (a fresh install, or a config.json saved before
+    // `master` ever existed on it) — so `config.master`, left untouched, can be
+    // the literal shared `DEFAULT_CONFIG.master` object. `applyOperatorAuthorityChange`
+    // mutates `config.master` in place; breaking the reference here, before that
+    // call, is what keeps a stored transition from corrupting every future
+    // config.load() for the life of this process.
+    if (config.master && typeof config.master === 'object') config.master = { ...config.master };
+    const previousAccessLevel = masterAuthority.getAuthorityState(config).accessLevel;
+    let next;
+    try {
+      next = masterAuthority.applyOperatorAuthorityChange(config, {
+        accessLevel: body ? body.accessLevel : undefined,
+        toggleState: body ? body.toggleState : undefined,
+        actor: proof.actor || 'operator'
+      });
+    } catch (err) {
+      if (err.code === 'AUTHORITY_BAD_REQUEST') {
+        return errorResponse(res, 400, err.message, err.code);
+      }
+      throw err;
+    }
+    masterAuthority.ensureApiTokenWhenEnabled(config);
+    store.config.save(config);
+    // Regenerate the Master's own file-write guard only when the level actually
+    // moved — `applyMasterAccessLevel` is a no-op when the Master has never been
+    // launched, but still touches disk and can throw when it has.
+    if (next.accessLevel !== previousAccessLevel) master.applyMasterAccessLevel(next.accessLevel);
+    jsonResponse(res, 200, next);
+  } finally {
+    releaseConfig();
   }
-  masterAuthority.ensureApiTokenWhenEnabled(config);
-  store.config.save(config);
-  // Regenerate the Master's own file-write guard only when the level actually
-  // moved — `applyMasterAccessLevel` is a no-op when the Master has never been
-  // launched, but still touches disk and can throw when it has.
-  if (next.accessLevel !== previousAccessLevel) master.applyMasterAccessLevel(next.accessLevel);
-  jsonResponse(res, 200, next);
 });
 
 // POST /api/master/api-token/rotate — put a new Master API token in place of
@@ -1641,31 +1652,41 @@ route('GET', '/api/master/fleet-provisioning', (_req, res) => {
 // lists, never the standing lifecycle authority `/api/master/authority`
 // governs, and never blanket operator mode — the Master cannot grant this
 // to itself, same as the lifecycle gate (#2132 acceptance criterion 2).
-route('POST', '/api/master/fleet-provisioning', (req, res, _params, body) => {
+route('POST', '/api/master/fleet-provisioning', async (req, res, _params, body) => {
   const proof = _requireOperatorWriteExcludingLaunchBinding(req, res,
     _masterAuthorityProofOptions('change Admin-PM\'s fleet-provisioning grant'));
   if (!proof) return;
   if (!body || typeof body.enabled !== 'boolean') {
     return errorResponse(res, 400, 'enabled (boolean) is required', 'BAD_REQUEST');
   }
-  const config = store.config.load();
-  // Same reference-break reasoning as `/api/master/authority` above: avoid
-  // mutating a shared `DEFAULT_CONFIG.master` object in place.
-  if (config.master && typeof config.master === 'object') config.master = { ...config.master };
-  let next;
+  // Takes its turn after a settings save in progress, when it has to.
+  const arrived = store.config.load();
+  const releaseConfig = await configWrite.acquire({ maxWaitMs: masterAuthority.configWaitMs(arrived, body || {}) });
   try {
-    next = masterAuthority.applyOperatorFleetProvisioningChange(config, {
-      enabled: body.enabled,
-      actor: proof.actor || 'operator'
-    });
-  } catch (err) {
-    if (err.code === 'AUTHORITY_BAD_REQUEST') {
-      return errorResponse(res, 400, err.message, err.code);
+    const config = store.config.load();
+    if (masterAuthority.isOvertaken(config, body || {}, arrived)) {
+      return errorResponse(res, 409, configWrite.CHANGED_MESSAGE, 'CONFIG_CHANGED');
     }
-    throw err;
+    // Same reference-break reasoning as `/api/master/authority` above: avoid
+    // mutating a shared `DEFAULT_CONFIG.master` object in place.
+    if (config.master && typeof config.master === 'object') config.master = { ...config.master };
+    let next;
+    try {
+      next = masterAuthority.applyOperatorFleetProvisioningChange(config, {
+        enabled: body.enabled,
+        actor: proof.actor || 'operator'
+      });
+    } catch (err) {
+      if (err.code === 'AUTHORITY_BAD_REQUEST') {
+        return errorResponse(res, 400, err.message, err.code);
+      }
+      throw err;
+    }
+    store.config.save(config);
+    jsonResponse(res, 200, next);
+  } finally {
+    releaseConfig();
   }
-  store.config.save(config);
-  jsonResponse(res, 200, next);
 });
 
 // POST /api/master/workspace-relocation/plan — dry-run plan for moving one

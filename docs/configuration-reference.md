@@ -251,6 +251,9 @@ install and cutover says so. To return to the fix, unset the variable and follow
 ## Global Configuration (`config.json`)
 
 Auto-created on first run with defaults. Editable directly or via `PATCH /api/config`.
+A `PATCH` changes only the settings it names, and what follows from them, on the config as it is
+stored at that moment. When the stored settings it was decided on change while it is being checked,
+it saves nothing and answers 409 `CONFIG_CHANGED`: read the config again and repeat the request.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
