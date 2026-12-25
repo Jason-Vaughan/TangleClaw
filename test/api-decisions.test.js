@@ -508,6 +508,30 @@ describe('decision-request routes (#2037)', () => {
         assert.equal(missing.data.code, 'RELEASE_LEASE_NOT_FOUND');
       });
 
+      it('#4048: a replayed requestId returns the same lease, an identical live mint is refused as RELEASE_LEASE_DUPLICATE, and a revoked twin frees the way', async () => {
+        // A shape no earlier case minted (the live-twin guard would otherwise refuse the first mint here, as it should).
+        const body = { requestId: 'panel-click-4048-a', approverProjectId: approver.id, allowedVersions: ['v6.8.23', 'v6.8.22'], maxUses: 3, ttlMs: 60000 };
+        const first = await sendAs(server, 'POST', '/api/release-leases', body, session);
+        assert.equal(first.status, 201, JSON.stringify(first.data));
+        assert.equal(first.data.lease.requestId, 'panel-click-4048-a');
+        const replay = await sendAs(server, 'POST', '/api/release-leases', body, session);
+        assert.equal(replay.status, 200, JSON.stringify(replay.data));
+        assert.equal(replay.data.replay, true);
+        assert.equal(replay.data.lease.leaseId, first.data.lease.leaseId, 'the same lease, no second row');
+        const twin = await sendAs(server, 'POST', '/api/release-leases', { ...body, requestId: 'panel-click-4048-b', allowedVersions: ['v6.8.22', 'v6.8.23'] }, session);
+        assert.equal(twin.status, 409, JSON.stringify(twin.data));
+        assert.equal(twin.data.code, 'RELEASE_LEASE_DUPLICATE');
+        assert.equal(twin.data.leaseId, first.data.lease.leaseId, 'the refusal names the live lease');
+        assert.match(twin.data.recovery, /revoke it first/);
+        const listed = await sendAs(server, 'GET', '/api/release-leases', undefined, session);
+        assert.equal(listed.data.leases.filter((l) => l.requestId === 'panel-click-4048-a').length, 1, 'exactly one live lease for the key');
+        const revoked = await sendAs(server, 'POST', `/api/release-leases/${first.data.lease.leaseId}/revoke`, { reason: 'twin test' }, session);
+        assert.equal(revoked.status, 200);
+        const again = await sendAs(server, 'POST', '/api/release-leases', { ...body, requestId: 'panel-click-4048-c' }, session);
+        assert.equal(again.status, 201, 'with the twin revoked, the same lease may be minted again');
+        await sendAs(server, 'POST', `/api/release-leases/${again.data.lease.leaseId}/revoke`, { reason: 'cleanup' }, session);
+      });
+
       it('end to end: three reviewer receipts, then the approver exercises the lease on another project\'s decision', async () => {
         const a = await receiptAs(bPrrA);
         const b = await receiptAs(bPrrB);

@@ -74,6 +74,18 @@
     tickTimer: null
   };
 
+  /**
+   * The idempotency key one Mint click carries (#4048): the server returns
+   * the same lease for a replay of it instead of minting a twin.
+   * @returns {string}
+   */
+  function newRequestId() {
+    try {
+      if (global.crypto && typeof global.crypto.randomUUID === 'function') return global.crypto.randomUUID();
+    } catch { /* fall through */ }
+    return `mint-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+  }
+
   /** The form controls and read-only containers, built once by buildSkeleton(). */
   const ui = {};
 
@@ -875,6 +887,7 @@
       const hours = Number(val(ui.mintTtl));
       const approver = (state.seats || []).find((s) => String(s.id) === String(approverProjectId));
       write('mint', ROUTES.leases, 'POST', {
+        requestId: newRequestId(),
         approverProjectId,
         allowedVersions: versions,
         maxUses: Number(val(ui.mintUses)) || 1,
