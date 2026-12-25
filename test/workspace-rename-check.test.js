@@ -312,7 +312,7 @@ describe('migrateEngineStateOnRename (#3196)', () => {
     assert.equal(result.migrated[0].reason, 'target directory already exists');
     assert.equal(result.warnings.length, 1);
     assert.match(result.warnings[0], /already exists/);
-    assert.match(result.warnings[0], new RegExp(`mv ${shellWord(sourceDir).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
+    assert.match(result.warnings[0], new RegExp(`mv -n ${shellWord(sourceDir).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/\\* `));
     // Neither side was touched: the pre-existing target content survives,
     // and the source was never moved out from under it.
     assert.equal(fs.existsSync(path.join(targetDir, 'existing-session.jsonl')), true);
@@ -465,6 +465,7 @@ describe('names that differ only by punctuation share one Claude folder (#4058)'
     assert.equal(decision.requiresConfirmation, false);
     assert.equal(decision.warning, null);
     const impact = wrc.inspectWorkspaceRenameImpact(underscore, dash, { claudeHome, codexHome });
+    assert.equal(impact.migrationSteps.length, 1, 'one folder, so nothing is in two');
     assert.match(impact.migrationSteps[0], /nothing to move/);
     assert.doesNotMatch(impact.migrationSteps[0], /^mv /);
 
@@ -595,7 +596,7 @@ describe('names that differ only by punctuation share one Claude folder (#4058)'
 });
 
 describe('names that differ only by letter case share one Claude folder on a disk that ignores it (#4193)', () => {
-  /** @type {(dir: string) => boolean} The real question asked of the disk. */
+  /** @type {(place: string) => boolean} The real question asked of the disk. */
   const askTheDisk = wrc._internal.ignoresLetterCase;
 
   afterEach(() => { wrc._internal.ignoresLetterCase = askTheDisk; });
@@ -700,21 +701,34 @@ describe('names that differ only by letter case share one Claude folder on a dis
 
   it('asks the disk itself, and says what a lookup in the other letter case finds', () => {
     fs.writeFileSync(path.join(tmp, 'Probe'), '');
-    assert.equal(askTheDisk(tmp), fs.existsSync(path.join(tmp, 'pROBE')));
+    const finds = fs.existsSync(path.join(tmp, 'pROBE'));
+    assert.equal(askTheDisk(path.join(tmp, 'Probe')), finds);
+    assert.equal(askTheDisk(path.join(tmp, 'gone')), finds, 'from its neighbour, once the place itself is gone');
+    fs.writeFileSync(path.join(tmp, '2026'), '');
+    assert.equal(askTheDisk(path.join(tmp, '2026')), finds, 'from its neighbour, when its own name has no letter');
+  });
+
+  it('needs no listing for a place that is there: a folder may be open to enter and closed to list', (t) => {
+    fs.writeFileSync(path.join(tmp, 'Probe'), '');
+    t.mock.method(fs, 'readdirSync', () => { throw new Error('EACCES'); });
+    t.mock.method(fs, 'lstatSync', () => ({ dev: 1, ino: 1 })); // both spellings find the same thing
+    assert.equal(askTheDisk(path.join(tmp, 'Probe')), true);
+    assert.equal(askTheDisk(path.join(tmp, 'gone')), false, 'and with nothing to ask about, letter case counts');
   });
 
   it('two names that differ only by letter case, both really there, are a disk where it counts', (t) => {
     fs.writeFileSync(path.join(tmp, 'Probe'), '');
     const real = fs.lstatSync;
     t.mock.method(fs, 'lstatSync', (p) => (path.basename(p) === 'pROBE' ? { dev: 1, ino: 2 } : real(p)));
-    assert.equal(askTheDisk(tmp), false);
+    assert.equal(askTheDisk(path.join(tmp, 'Probe')), false);
   });
 
-  it('answers no for a folder that is missing, empty, or has no letter in any name', () => {
-    assert.equal(askTheDisk(path.join(tmp, 'missing')), false);
-    assert.equal(askTheDisk(tmp), false);
+  it('answers no in a folder that is missing, empty, or has no letter in any name', () => {
+    assert.equal(askTheDisk(path.join(tmp, 'missing', 'gone')), false);
+    assert.equal(askTheDisk(path.join(tmp, 'gone')), false);
     fs.writeFileSync(path.join(tmp, '123'), '');
-    assert.equal(askTheDisk(tmp), false);
+    assert.equal(askTheDisk(path.join(tmp, 'gone')), false);
+    assert.equal(askTheDisk(path.join(tmp, '123')), false);
   });
 });
 
