@@ -476,6 +476,94 @@ describe('only the composer at rest is a prompt (#2128, A160)', () => {
       assert.equal(startupDialog.withholdFor(seen, null), null, 'the broader noncomposer reading alone does not refuse a later injection');
     });
 
+    // #4159: a launch's own send was refused at text nobody typed, which the idle gate lets through
+    // because the send clears it away. In a session held for an unobserved model that is the only
+    // send there is, so such a launch was never asked to begin.
+    describe('text nobody typed at the prompt (#4159)', () => {
+      const wakeTransports = require('../lib/wake-transports');
+      const REPLY = '[?1;2c';
+      const NUDGE = wakeTransports.withNonce(medusaWake._nudgeLineFor('/api/sessions/proj-a/medusa', 1, 'http://localhost:3102'), 'a1b2c3d4e5f6');
+      const LAUNCH = { launchSend: true, clearsLine: true };
+
+      /**
+       * A Claude pane whose input line holds this text, wrapped as Claude Code wraps it.
+       * @param {string} text - What the input line holds
+       * @param {{above?: string[], below?: string[], cursor?: (object|null)}} [frame] - Rows above and below the text, and what the cursor read differs in
+       * @returns {string[]} The rows, with the cursor stated for them
+       */
+      const holding = (text, { above = [...HEAD, BORDER], below = [BORDER, ...FOOTER], cursor = {} } = {}) => {
+        const rows = text.match(/.{1,96}/g).map((part, i) => `${i ? '  ' : '❯\u00a0'}${part}`);
+        const line = rows[rows.length - 1];
+        return at([...above, ...rows, ...below], cursor && { visible: true, x: [...line].length, y: 36, line, ...cursor });
+      };
+
+      for (const [what, text] of Object.entries({ 'the terminal\'s own reply': REPLY, 'a switchboard line that lost its Enter': NUDGE })) {
+        it(`${what}: lets a launch send through that clears the line first, and no other`, () => {
+          const seen = look(holding(text));
+          assert.deepEqual([seen.strayText, seen.noncomposer, seen.clear, seen.selector], [true, true, false, false], 'it is not an empty input line');
+          assert.equal(startupDialog.withholdFor(seen, null, LAUNCH), null);
+          assert.equal(startupDialog.withholdFor(seen, null, { launchSend: true }).code, startupDialog.NOT_AT_PROMPT, 'a key pressed on it would submit it');
+          assert.equal(startupDialog.withholdFor(seen, null), null, 'a later send is let through as before');
+          assert.equal(startupDialog.withholdFor(seen, STORED, LAUNCH).code, 'trust_required', 'and it answers no dialog');
+          assert.equal(startupDialog.withholdFor(seen, null, { ...LAUNCH, storedUnknown: 'the store is locked' }).code, 'launch_blocker_unreadable');
+        });
+
+        const MENU = [' Do you want to proceed?', ' ❯ 1. Yes', '   2. No'];
+        const REFUSED = {
+          'with something a person typed after it': holding(`${text} and rebase first`),
+          'with something a person typed before it': holding(`wait ${text}`),
+          'with a menu below it': holding(text, { below: [BORDER, ...MENU] }),
+          'with a menu below it, its footer still there': holding(text, { below: [BORDER, ...FOOTER, ...MENU] }),
+          'while a turn is running': holding(text, { below: [BORDER, '  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt'] }),
+          'with half a declared dialog below it': holding(text, { below: [BORDER, ' ❯ No, exit'] }),
+          'with the cursor hidden': holding(text, { cursor: { visible: false } }),
+          'with a cursor tmux did not say is shown': holding(text, { cursor: { visible: null } }),
+          'with the cursor on another row': holding(text, { cursor: { x: 0, line: '' } }),
+          'with no cursor reading': holding(text, { cursor: null })
+        };
+        for (const [how, frame] of Object.entries(REFUSED)) {
+          it(`${what}, ${how}: still stops a launch send`, () => {
+            const seen = look(frame);
+            assert.equal('strayText' in seen, false);
+            assert.ok(startupDialog.withholdFor(seen, null, LAUNCH), 'nothing is typed');
+          });
+        }
+      }
+
+      it('an option drawn faint under a shown cursor, which the idle gate takes for an empty prompt, still stops a launch send', () => {
+        const frame = at([...HEAD, ' Pick one', FRESH_ROW, '  Type something else', '', ' Esc to cancel'], FRESH_CURSOR);
+        assert.equal(medusaWake._assessPane(frame, WAKE, FRESH_CURSOR).idle, true, 'precondition');
+        const seen = look(frame);
+        assert.equal('strayText' in seen, false);
+        assert.equal(startupDialog.withholdFor(seen, null, LAUNCH).code, startupDialog.NOT_AT_PROMPT);
+      });
+
+      it('is read again when the first look caught half a dialog', () => {
+        const frames = [holding(REPLY, { below: [BORDER, ' ❯ No, exit'] }), holding(REPLY)];
+        startupDialog._internal.settleSync = () => {};
+        startupDialog._internal.capturePaneSync = () => served(frames.length > 1 ? frames.shift() : frames[0]);
+        const seen = startupDialog.check('t', CLAUDE);
+        assert.deepEqual([seen.suspect, seen.strayText, frames.length], [null, true, 1]);
+        assert.equal(startupDialog.withholdFor(seen, null, LAUNCH), null);
+      });
+
+      it('a switchboard line whose end was not seen still stops a launch send', () => {
+        const seen = look(holding(NUDGE, { below: [] }));
+        assert.equal('strayText' in seen, false);
+        assert.equal(startupDialog.withholdFor(seen, null, LAUNCH).code, startupDialog.NOT_AT_PROMPT);
+      });
+
+      it('a menu, a draft and a menu under a transcript still stop a launch send that clears the line', () => {
+        for (const [name, lines] of Object.entries(NOT_A_PROMPT)) {
+          const seen = look(lines);
+          assert.equal('strayText' in seen, false, name);
+          assert.ok(startupDialog.withholdFor(seen, null, LAUNCH), name);
+        }
+        const quoted = look(at([`❯ ${REPLY}`, '', ...MODEL_MENU], cursorOf(MODEL_MENU)));
+        assert.equal(startupDialog.withholdFor(quoted, null, LAUNCH).code, startupDialog.NOT_AT_PROMPT);
+      });
+    });
+
     it('declared text quoted ABOVE a located draft is a transcript: a later injection keeps its draft path, a launch send does not, and a blocker is not cleared', () => {
       const quoting = at([...QUOTING_SESSION.slice(0, 5), ...DRAFT], DRAFT_CURSOR);
       const seen = look(quoting);

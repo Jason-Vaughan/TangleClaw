@@ -159,8 +159,11 @@ with the session's launch baseline:
   every linked worktree with a digest of its status and of each dirty path's
   identity. A worktree created since launch that holds uncommitted or untracked
   files, or a pre-existing one whose digest changed, is the session's work. A
-  clean new worktree is not; its commits are counted below. A launch baseline
-  without the worktree record refuses whenever any linked worktree exists;
+  clean new worktree is not; its commits are counted below. The record can be up
+  to a minute older than the launch, because it is taken while the launch waits
+  for its other checks, so a worktree someone else changed in that minute is
+  reported as the session's too. A launch baseline without the worktree record
+  refuses whenever any linked worktree exists;
 - no commit made since the session started is reachable from any other local
   branch, any local tag (lightweight or annotated, so a commit a tag keeps
   after its branch was deleted still counts), or any worktree's HEAD (a

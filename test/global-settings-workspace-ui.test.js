@@ -169,11 +169,15 @@ describe('openGlobalSettings() re-bucketing and the new storage field (#3319)', 
       'gsServiceTokenEnabled', 'gsBindAllInterfaces',
       'gsOperatorBridgeSection', 'gsBridgeStepUpSection', 'gsBridgeSettingsSection',
       'gsIsolationOverrideSection', 'gsEngineSettingsContainer', 'gsRestartBtn',
-      'gsRecoveryCodesSection'
+      'gsRecoveryCodesSection', 'gsViewAccessSection'
     ];
     for (const id of existingIds) {
       assert.match(fn, new RegExp(`id="${id}"`), `must still render #${id}`);
     }
+  });
+
+  it('draws the view-only access panel into its section (#3836)', () => {
+    assert.match(fn, /tcCreateViewAccessPanel\(\{ rootId: 'gsViewAccessSection'/);
   });
 
   it('renders the Tailscale mode setting inside the "security" category (via its own helper call)', () => {

@@ -182,6 +182,15 @@ something was measured. After such a pause the footer's Health in the Fleet View
 `Server paused` line for each one. A part of TangleClaw that is down comes first there, for example
 `degraded (terminal)`.
 
+In the Fleet View this panel is not shown, so the footer's Health names each condition that has fired,
+for example `degraded (low disk space)`; open Classic View for the details and the fix. Health turns
+amber when it is anything but `healthy`. The footer refreshes about every 12 seconds and the conditions
+once a minute, while the tab is in view.
+
+On a phone the footer is one line across the full width, with Health first: swipe it sideways for the
+other readings and the AI usage meter. Tap the usage meter to open its breakdown above the footer, and
+tap it again to close it.
+
 ### PortHub Lease Import Banner
 
 If TangleClaw detects an existing PortHub installation with active leases that haven't been imported yet, a banner appears at the top of the landing page offering to import those leases into TangleClaw's built-in port registry. This is a one-time migration convenience — once imported, TangleClaw manages ports directly.
@@ -473,7 +482,7 @@ A newly launched session finishes its startup steps before TangleClaw treats it 
 
 Read the launch sequence in its stated order: banner, sequence, freshness and attestation, then propose the first action and stop. The prime, kickoff, and attestation pages use this same ordering (#1693). `tc start ready` is the fence after the steps have been read and acknowledged at the current revision. The attestation must state the preflight verdict shown in step 3; if it does not match, reread that step rather than guessing. READY records a durable receipt, and a later rule or shared-document drift is recorded as a separate reconciliation without changing the original READY (#1877, #2191).
 
-In **Launch readiness**, the unready monitor shows its latest verdict and time beside the nudge count. A verdict such as `pane-busy` explains why no nudge was sent; `nudged` and `already-nudged` distinguish delivery from a repeat check (#1596). For a pull-pointer prime that contains no rule text, the panel still shows whether its paste was delivered, rejected, timed out, withheld before the readiness gate, or lost its pane. That paste outcome is separate from the rule-delivery ledger (#1597).
+In **Launch readiness**, the unready monitor shows its latest verdict and time beside the nudge count. A verdict such as `pane-busy` explains why no nudge was sent; `nudged` and `already-nudged` distinguish delivery from a repeat check (#1596). Before that, TangleClaw asks a new session to read its launch context as soon as its screen stands still. It keeps looking for that moment until the unready window opens, 10 minutes after the launch by default (#4144). For a pull-pointer prime that contains no rule text, the panel still shows whether its paste was delivered, rejected, timed out, withheld before the readiness gate, or lost its pane. That paste outcome is separate from the rule-delivery ledger (#1597).
 
 If a handoff is damaged, corrupt, behind, or unclassified, the launch row shows the warning even when there is no applicable launch sequence. An active session in operator-cleared recovery offers **Clear recovery** to the operator; an ended session keeps the explanation but has no Clear button because clearing it cannot resume an ended session. A new session has its own launch and recovery decision (#1623).
 
@@ -507,13 +516,19 @@ The top banner shows:
 
 Every pill follows one contract: **hover** shows what kind of thing it is (*Project version*, *Session status*, *AI engine*, *Project group*, *Signed in to TangleClaw*), and **click** shows what it currently says — the engine's status message, the session's connection state, a group's member projects, or who is signed in with a Sign out button. On a phone there is no hover; the click popover repeats the label, so nothing is lost.
 
+On a page 640px wide or less the banner is one row: the back link, the project name, the status dot, **Fleet Shell (v6)**, **Aa** and **☰**. Everything else, including what the **⋯** menu holds on a wider page, is behind **☰**, which opens over the terminal. Tap ☰ again, or the dimmed terminal, to close it; it also closes when you pick an action. A red mark on ☰ means there are unread Medusa messages, a pending permission request or a Medusa error inside (#3858).
+
 #### Terminal Viewport
 
 The terminal fills the main area, showing the ttyd-powered terminal where your AI engine is running. Interact with it directly — type commands, paste text, scroll output.
 
+A session's terminal is 200 columns wide, which is more than a phone can show. On a phone the page keeps all 200 columns, so no line is cut off: swipe sideways to read along a line, up and down to scroll. **Aa** switches to smaller text and back. Held upright, that shows more rows and more of each line; held sideways, whole lines fit on most phones. The choice is remembered for each project (#3858).
+
+A browser window with room for fewer than 120 columns (about 870px at the default text size) works the same way: move sideways with the trackpad, with Shift and the mouse wheel, or with the scrollbar, or switch to smaller text with **Aa**. In a wider window the terminal takes the window's width, and longer lines wrap instead of being cut off (#4119). Everyone who watches a session shares one terminal size. While a page or program narrower than 120 columns is attached to it as well, the terminal stays 200 columns wide, and a window with less room than that cuts longer lines until the narrow one is closed.
+
 #### Command Bar
 
-Open it from the banner's **⋯** menu → **Command bar** (the ⋯ button stays highlighted while the bar is open). The command bar lets you inject commands without touching the terminal:
+Open it from the banner's **⋯** menu (**☰** on a phone) → **Command bar** (the ⋯ button stays highlighted while the bar is open). The command bar lets you inject commands without touching the terminal:
 
 - Type a command and tap **Send** (or press Enter)
 - **Quick command pills** appear below the input — tap to inject common commands
@@ -527,7 +542,7 @@ Direct command submissions through `POST /api/sessions/:project/command` reserve
 
 #### Peek
 
-Tap **⋯** → **Peek** in the session banner (on the dashboard, the eye icon on a project card) to open a bottom drawer showing the last few lines of terminal output. This lets you check on progress without scrolling through the terminal. Tap refresh to update. The drawer's **Copy** button puts the whole peek text on your device's clipboard — on a phone, where the terminal itself can't be selected, this is the way to grab output (#438).
+Tap **⋯** (**☰** on a phone) → **Peek** in the session banner (on the dashboard, the eye icon on a project card) to open a bottom drawer showing the last few lines of terminal output. This lets you check on progress without scrolling through the terminal. Tap refresh to update. The drawer's **Copy** button puts the whole peek text on your device's clipboard — on a phone, where the terminal itself can't be selected, this is the way to grab output (#438).
 
 #### Copy
 
@@ -535,7 +550,7 @@ Tap **Copy** in the banner to put the last terminal selection on *your* device's
 
 #### Paste (touch devices)
 
-On iPhone and other touch devices a **Paste** button appears in the session banner (#402) — iOS has no Cmd-V, and its native long-press Paste menu can't reach the terminal's hidden input, so this button is the paste path. Tap it and the clipboard is read directly (iOS shows its permission bubble the first time) and inserted into the terminal as a proper paste — multi-line text gets the same bracketed-paste framing a desktop Cmd-V would. When the clipboard can't be read directly (plain-HTTP setups have no clipboard API, or you decline the permission), a small **Paste into terminal** box opens instead: long-press the box, choose Paste from the iOS menu, and tap **Insert**. The button only appears on touch devices with a tmux-backed session — desktop keeps its normal Cmd-V.
+On iPhone and other touch devices a **Paste** button appears in the session banner, on a phone behind **☰** (#402) — iOS has no Cmd-V, and its native long-press Paste menu can't reach the terminal's hidden input, so this button is the paste path. Tap it and the clipboard is read directly (iOS shows its permission bubble the first time) and inserted into the terminal as a proper paste — multi-line text gets the same bracketed-paste framing a desktop Cmd-V would. When the clipboard can't be read directly (plain-HTTP setups have no clipboard API, or you decline the permission), a small **Paste into terminal** box opens instead: long-press the box, choose Paste from the iOS menu, and tap **Insert**. The button only appears on touch devices with a tmux-backed session — desktop keeps its normal Cmd-V.
 
 #### Upload
 
@@ -745,6 +760,8 @@ Older records never hold anything up. The Project Master is never held up by a p
 #### Killing a Session
 
 Tap **Kill** to forcefully terminate a session without wrapping. Use this when a session is stuck or you don't need wrap data. Password required if configured. Kill is also available from the project card on the landing page — look for the stop icon in the card row when a session is active.
+
+**From the Fleet view.** Each running lane on the Fleet & Workspace Overview has its own **Wrap** and **Kill**. Neither acts on the first tap: a dialog names the lane, and asks for the password if one is configured. A wrong password ends nothing, and the dialog stays open so you can correct it. The dialog closes as soon as a wrap has started. The lane then shows the step it is on, and what came of the wrap when it is over. **Kill** stays available during a wrap, in case the wrap is stuck. Once a session has ended, the lane says so and offers **▶ Relaunch**. To relaunch on another engine, pick it in the lane's engine list first. The status icon beside a lane in the sidebar also offers Wrap and Kill, but does not ask for the password, so where one is configured it is refused: use the lane's own buttons.
 
 ### Session Switchboard (Medusa)
 
@@ -970,7 +987,7 @@ On a phone (760px wide or less) the Fleet View shows a phone-first shell: one 48
 
 - **Tap** — buttons, pills, cards. In the terminal, a tap focuses it and brings up the keyboard; a tap on a web address (`http` or `https`) printed in the terminal opens it in a new tab instead, and the keyboard stays down (#1572).
 - **Swipe down** — pull to refresh on landing page
-- **Drag** — peek drawer handle to resize; one finger in the terminal scrolls it (#443)
+- **Drag** — peek drawer handle to resize; one finger in the terminal scrolls it (#443). On a phone a sideways drag in a session's Classic terminal moves along the line instead (#3858).
 - **Long press** — in the terminal, starts a selection; drag to extend it and lift to get a Copy pill (#445).
 - **Keyboard** — while the soft keyboard is up, the page shrinks to what is left visible so the terminal's prompt line stays above it, in the session view and in both Master terminals; dismissing the keyboard restores the layout (#1570).
 
@@ -1436,8 +1453,10 @@ servers and permission rules run.
 - Claude Code asks once per repository, so a later launch into the same folder is not affected.
 - If a launch stops at some other menu (a confirmation TangleClaw has no name for), it also types
   nothing and the launch's first turn is recorded as withheld with `pane_not_at_prompt`. Answer
-  the menu in the terminal, then type to start the session. The same happens if text was already
-  typed at the prompt when the launch's first turn was due.
+  the menu in the terminal, then type to start the session. The same happens if someone
+  had already typed at the prompt when the launch's first turn was due. Text nobody typed there (a
+  terminal's own reply such as `[?1;2c`, or a switchboard line that lost its Enter) is cleared away
+  instead, and the first turn is sent.
 - A later command or switchboard wake is also withheld with `pane_not_at_prompt` while a positively
   identified selector row is selected. Answer or close the menu in the terminal before retrying.
 

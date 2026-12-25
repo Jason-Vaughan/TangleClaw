@@ -258,7 +258,6 @@ describe('#3877: the top bar keeps one header row across fleet <-> member chats 
     assert.equal(identity['flex-wrap'], 'nowrap');
     assert.equal(identity.overflow, undefined, '#3914: the identity clips nothing, so Show Fleet, the rename pencil, Save and Cancel keep their focus rings whole');
     assert.ok(!Object.keys(identity).some((k) => k.startsWith('overflow')), 'no overflow declaration of any kind on the identity');
-    assert.equal(ruleIn('min-width: 1181px', `${HEADER} > .v6-telemetry-header`).flex, '0 1 auto', 'telemetry chips take their own width, nothing more');
     const talkingTo = ruleIn('min-width: 1181px', `${HEADER} .v6-chat-talking-to`);
     assert.equal(talkingTo['white-space'], 'nowrap');
     assert.equal(talkingTo.overflow, 'hidden', 'the text alone is what gives way');
@@ -268,6 +267,53 @@ describe('#3877: the top bar keeps one header row across fleet <-> member chats 
     for (const sel of [`${HEADER} > .v6-chat-identity`, `${HEADER} > .v6-chat-actions`, `${HEADER} > .v6-telemetry-header`, `${HEADER} .v6-chat-talking-to`]) {
       assert.equal(ruleIn('min-width: 761px', sel), null, `${sel} is not restyled from 761px`);
     }
+  });
+
+  it('above 1180px the readings keep every value on the row and give up only their labels (#3915)', () => {
+    const bar = ruleIn('min-width: 1181px', `${HEADER} > .v6-telemetry-header`);
+    assert.equal(bar.flex, '1 1 0', 'the row asks for the least it can and grows');
+    assert.equal(bar['min-width'], 'min-content', 'the least is every value whole; with less room the buttons wrap below');
+    assert.equal(bar['max-width'], 'max-content', 'never wider than the full text, so no reading takes 0px');
+    assert.equal(bar['flex-wrap'], 'nowrap');
+    assert.equal(bar.overflow, undefined, 'nothing cuts a reading off');
+    const label = ruleIn('min-width: 1181px', `${HEADER} .v6-telemetry-label`);
+    // `nowrap` here would make a label's smallest width its whole text, and the row's with it.
+    assert.equal(label['white-space'], 'normal');
+    assert.equal(label['word-break'], 'break-all');
+    assert.equal(label['-webkit-line-clamp'], '1', 'one line, with an ellipsis');
+    assert.equal(label.display, '-webkit-box');
+    assert.equal(label.overflow, 'hidden');
+    assert.equal(ruleIn('min-width: 1181px', `${HEADER} .v6-telemetry-value`), null, 'a value is never shortened');
+  });
+
+  it('above 1180px an open rename asks for its whole width, and Show Fleet stays on one line (#3915)', () => {
+    assert.equal(ruleIn('min-width: 1181px', `${HEADER} > .v6-chat-identity:has(.v6-chat-rename)`)['flex-basis'], 'auto',
+      'the buttons wrap below the rename box instead of covering its end');
+    assert.equal(ruleIn('min-width: 1181px', `${HEADER} .v6-chat-rename`)['min-width'], '0');
+    const show = ruleIn('min-width: 1181px', `${HEADER} .v6-chat-show-fleet`);
+    assert.equal(show['white-space'], 'nowrap');
+    assert.equal(show['flex-shrink'], '0');
+  });
+
+  it('from 761px to 1180px a fleet\'s header and a member\'s are the same two rows, which the first stand-in holds (#3915)', () => {
+    const FOLD = 'min-width: 761px) and (max-width: 1180px';
+    assert.equal(ruleIn(FOLD, `${HEADER}.is-held:not([style])`)['min-height'], '94px', 'two 44px rows and the header\'s edges');
+    assert.equal(ruleIn(FOLD, `${HEADER}.is-held`), null, 'a measured height is copied, never raised');
+    const actions = ruleIn(FOLD, `${HEADER} > .v6-chat-actions`);
+    assert.equal(actions.flex, '1 1 100%', 'always a row of their own, so a short set does not join the name\'s row');
+    assert.equal(actions.gap, '4px');
+    for (const cls of ['v6-chat-start', 'v6-chat-toggle-under-hood', 'v6-chat-settings-btn']) {
+      const btn = ruleIn(FOLD, `${HEADER} > .v6-chat-actions > .${cls}`);
+      assert.equal(btn['min-width'], '0', cls);
+      assert.equal(btn['text-overflow'], 'ellipsis', cls);
+      assert.equal(btn['white-space'], 'nowrap', cls);
+      assert.equal(btn.flex, '1 1 64px', cls);
+      assert.equal(btn['max-width'], 'max-content', cls);
+      assert.equal(btn.display, 'block', 'an ellipsis needs a block: .btn is a flex box');
+    }
+    assert.equal(ruleIn(FOLD, `${HEADER} > .v6-chat-actions > .v6-chat-start`)['flex-grow'], '1000', 'the project\'s Start is the last to be shortened');
+    assert.equal(ruleIn(FOLD, `${HEADER} > .v6-chat-actions > .v6-chat-start-fleet`), null,
+      'the fleet\'s Start is never shortened: cut off, it reads like the project\'s');
   });
 
   /**

@@ -9,6 +9,10 @@
   --primary: #8BC34A;
   --primary-bright: #9CCC65;
   --primary-dark: #558B2F;
+  /* Green for TEXT: --primary also fills backgrounds, dots and outlines, and
+     as text it is 2.1:1 on the Light theme's white card. Same value where the
+     background is dark, darker in the Light theme (#4096). */
+  --primary-text: #8BC34A;
   --chrome: #C0C0C0;
   --bg: #000000;
   --card-bg: #0D0D0D;
@@ -50,9 +54,16 @@
 /* ── Light Theme ── */
 [data-theme="light"] {
   --warning: #7A4F00;  /* 7.1:1 on the white card, 5.4:1 on the elevated grey */
+  /* #4106: the accent and engine colours are 2.1:1 to 4.8:1 on this theme's
+     white card. These clear 4.5:1 on every surface, their own tints included. */
+  --root-accent: #0B4F9E;
+  --engine-codex: #0D55A5;
+  --engine-aider: #7B1FA2;
+  --engine-antigravity: #005F6B;
   --bg: #F5F5F5;
   --card-bg: #FFFFFF;
   --elevated-bg: #E0E0E0;
+  --primary-text: #2A5D15;  /* 7.9:1 on the white card, 5.6:1 on a green tint over the elevated grey */
   --text: #1A1A1A;
   /* #2862 (A503-R1): #666 measured 4.35:1 on --elevated-bg, below the 4.5:1
      floor. #5f5f5f clears it (4.84:1) and still clears --card-bg/--bg
@@ -75,6 +86,7 @@
   --text-muted: #BBBBBB;
   --primary: #A4D65E;
   --primary-bright: #B8E070;
+  --primary-text: #A4D65E;
   --danger: #FF6B6B;
 }
 
@@ -331,7 +343,7 @@ html[data-tc-keyboard] body {
   padding: 2px 8px;
   border-radius: var(--radius-pill);
   background: rgba(139, 195, 74, 0.15);
-  color: var(--primary);
+  color: var(--primary-text);
   white-space: nowrap;
 }
 .banner-engine[data-engine="codex"] {
@@ -376,7 +388,7 @@ html[data-tc-keyboard] body {
 /* ── Engine Status Pill States ── */
 .banner-engine.engine-pill-degraded {
   background: rgba(255, 167, 38, 0.2);
-  color: var(--amber);
+  color: var(--warning);
 }
 .banner-engine.engine-pill-partial_outage {
   background: rgba(255, 112, 67, 0.2);
@@ -655,6 +667,7 @@ html[data-tc-keyboard] body {
   border-color: var(--accent, #6c63ff) !important;
   color: var(--accent, #6c63ff);
 }
+[data-theme="light"] .project-action-btn { color: var(--accent, #4B42D6); } /* #4106 */
 .project-action-btn:disabled {
   opacity: 0.5;
   cursor: progress;
@@ -911,7 +924,7 @@ html[data-tc-keyboard] body {
   background: rgba(255, 167, 38, 0.12);
   border-bottom: 1px solid rgba(255, 167, 38, 0.3);
   font-size: 14px;
-  color: var(--amber);
+  color: var(--warning);
   font-weight: 600;
 }
 .wrapping-indicator {
@@ -1124,7 +1137,7 @@ html[data-theme="light"] .tc-session-watermark img {
 /* The class's own `display: flex` is an author rule, so it beats the UA
    stylesheet's `[hidden] { display: none }` on a tie (same `hidden` attribute
    class this page's other toggled bars hit — see shared-controls.css's
-   `.medusa-panel[hidden]` family). Without this, the `hidden` attribute
+   `.medusa-badge[hidden]` family). Without this, the `hidden` attribute
    initSession() relies on to keep the bar off desktop/webui does nothing. */
 .mobile-keybar[hidden] {
   display: none;
@@ -1133,6 +1146,97 @@ html[data-theme="light"] .tc-session-watermark img {
   flex-shrink: 0;
   min-width: 44px;
   min-height: 44px;
+}
+
+/* ── Phone: one bar and a menu (#3858) ──
+   The two banner rows become one line of `data-keep` items; everything else
+   waits behind ☰. `display: contents` dissolves the rows and the ⋯ popover, so
+   one flex line holds the bar and the menu wraps under it, with each control
+   still the one element session.js knows. The open menu lies OVER the page
+   (the body keeps the bar's height free): in the flow it would resize the
+   terminal, and with it the tmux window every other viewer shares. */
+.banner-btn[hidden] { display: none; }
+.banner-menu-btn { display: none; }
+@media (max-width: 640px) {
+  :root { --phone-bar: calc(env(safe-area-inset-top, 0px) + 48px); }
+  .banner[data-phone-menu] {
+    position: relative;
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    height: var(--phone-bar);
+    padding: env(safe-area-inset-top, 0px) 8px 0;
+  }
+  .banner[data-phone-menu] .banner-row,
+  .banner[data-phone-menu] .banner-actions,
+  .banner[data-phone-menu] .banner-more-wrap,
+  .banner[data-phone-menu] .banner-more-menu { display: contents; }
+  .banner[data-phone-menu] #moreBtn,
+  .banner[data-phone-menu] .banner-sep { display: none; }
+  /* From no width of its own, so a long name never pushes ☰ off the first line. */
+  .banner[data-phone-menu] .banner-name { flex: 1 1 0; }
+  .banner[data-phone-menu] .banner-back,
+  .banner[data-phone-menu] .banner-btn { min-height: 44px; }
+  .banner[data-phone-menu] .status-pill { padding: 17px 4px; }
+  .banner[data-phone-menu] .v6-view-toggle { padding: 2px 6px; }
+  .banner[data-phone-menu] #terminalTextBtn { min-width: 40px; font-size: 14px; }
+  .banner[data-phone-menu] .banner-menu-btn { display: flex; position: relative; min-width: 44px; font-size: 18px; }
+
+  .banner[data-phone-menu]:not(.is-open) .banner-row > :not([data-keep], .beacon-anchor),
+  .banner[data-phone-menu]:not(.is-open) .beacon-anchor:not(:has(.beacon-dot)),
+  .banner[data-phone-menu]:not(.is-open) .banner-actions > :not([data-keep], .banner-more-wrap),
+  .banner[data-phone-menu]:not(.is-open) .banner-more-menu > * { display: none; }
+
+  /* Unread messages, a pending permission request or a Medusa error would be
+     out of sight in the closed menu, so ☰ carries a mark for them. */
+  .banner[data-phone-menu]:not(.is-open):has(
+    .medusa-control:not([hidden]) :is(.medusa-badge, #permissionRequestsChip):not([hidden]),
+    .medusa-control.is-error:not([hidden])
+  ) .banner-menu-btn::after {
+    content: '';
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--danger);
+    border: 2px solid var(--card-bg);
+  }
+
+  body:has(> .banner[data-phone-menu].is-open) { padding-top: var(--phone-bar); }
+  .banner[data-phone-menu].is-open {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 200;
+    flex-wrap: wrap;
+    row-gap: 8px;
+    height: auto;
+    padding-bottom: 10px;
+  }
+  /* The line break between the bar and the menu, and the backdrop under it. */
+  .banner[data-phone-menu].is-open::after { content: ''; order: 1; flex: 0 0 100%; height: 1px; background: var(--elevated-bg); }
+  .banner[data-phone-menu].is-open::before {
+    content: '';
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    height: 100vh;
+    background: rgba(0, 0, 0, 0.5);
+  }
+  .banner[data-phone-menu].is-open .banner-row > :not([data-keep]),
+  .banner[data-phone-menu].is-open .banner-actions > :not([data-keep]),
+  .banner[data-phone-menu].is-open .banner-more-menu > * { order: 2; }
+  .banner[data-phone-menu].is-open .banner-more-menu .banner-btn { width: auto; }
+  .banner[data-phone-menu].is-open .banner-actions .banner-btn:not([data-keep]) { padding: 2px 10px; font-size: 13px; }
+
+  /* A popover hangs from the whole bar or menu, as wide as the screen: its own
+     pill can be anywhere on the line, with no room left or right of it. */
+  .banner[data-phone-menu] :has(> .group-popover.open, > .medusa-panel:not([hidden])) { position: static; }
+  .banner[data-phone-menu] .group-popover:not(.banner-more-menu) { left: 8px; right: 8px; max-width: none; }
 }
 
 /* ── Peek Drawer ── */
@@ -1399,8 +1503,8 @@ html[data-theme="light"] .tc-session-watermark img {
   outline-offset: 2px;
 }
 .btn-primary {
-  border-color: var(--primary);
-  color: var(--primary);
+  border-color: var(--primary-text);
+  color: var(--primary-text);
 }
 .btn-primary:active {
   background: var(--primary-dark);
@@ -1595,7 +1699,7 @@ html[data-theme="light"] .tc-session-watermark img {
 }
 .upload-result-path {
   font-size: 13px;
-  color: var(--primary);
+  color: var(--primary-text);
   word-break: break-all;
   font-family: 'SF Mono', 'Menlo', monospace;
 }
@@ -1690,7 +1794,7 @@ html[data-theme="light"] .tc-session-watermark img {
 }
 .shared-doc-badge.inject {
   background: rgba(139, 195, 74, 0.15);
-  color: var(--primary);
+  color: var(--primary-text);
 }
 .shared-doc-meta {
   display: flex;
@@ -1703,11 +1807,12 @@ html[data-theme="light"] .tc-session-watermark img {
   color: #64B5F6;
   font-weight: 500;
 }
+[data-theme="light"] .shared-doc-group { color: #0D55A5; } /* #4106 */
 .shared-doc-lock {
   color: var(--text-muted);
 }
 .shared-doc-lock.locked {
-  color: var(--amber);
+  color: var(--warning);
 }
 .shared-doc-path {
   font-size: 11px;
@@ -1766,14 +1871,14 @@ html[data-theme="light"] .tc-session-watermark img {
   animation: breathe 2s ease-in-out infinite;
 }
 .sidecar-pill--running {
-  color: var(--primary);
+  color: var(--primary-text);
   background: rgba(139, 195, 74, 0.12);
 }
 .sidecar-pill--quiet .sidecar-pill-dot {
   background: var(--amber);
 }
 .sidecar-pill--quiet {
-  color: var(--amber);
+  color: var(--warning);
   background: rgba(255, 167, 38, 0.12);
 }
 .sidecar-pill--completed .sidecar-pill-dot {
@@ -1866,11 +1971,11 @@ html[data-theme="light"] .tc-session-watermark img {
   cursor: pointer;
 }
 .openclaw-pill.pill-ok {
-  color: var(--primary);
+  color: var(--primary-text);
   background: rgba(139, 195, 74, 0.12);
 }
 .openclaw-pill.pill-warn {
-  color: var(--amber);
+  color: var(--warning);
   background: rgba(255, 167, 38, 0.12);
 }
 .openclaw-pill.pill-alarm {
@@ -1963,8 +2068,8 @@ html[data-theme="light"] .tc-session-watermark img {
 }
 .sidecar-nav-btn:active { background: var(--elevated-bg); }
 .sidecar-nav-btn.active {
-  border-color: var(--primary);
-  color: var(--primary);
+  border-color: var(--primary-text);
+  color: var(--primary-text);
   background: rgba(139, 195, 74, 0.1);
 }
 .sidecar-nav-dot {
@@ -2009,11 +2114,11 @@ html[data-theme="light"] .tc-session-watermark img {
 }
 .sidecar-status-badge--running {
   background: rgba(139, 195, 74, 0.15);
-  color: var(--primary);
+  color: var(--primary-text);
 }
 .sidecar-status-badge--quiet {
   background: rgba(255, 167, 38, 0.15);
-  color: var(--amber);
+  color: var(--warning);
 }
 .sidecar-status-badge--completed {
   background: rgba(255,255,255,0.06);
@@ -2045,7 +2150,7 @@ html[data-theme="light"] .tc-session-watermark img {
   padding: 2px 8px;
   border-radius: var(--radius-pill);
   background: rgba(255, 167, 38, 0.15);
-  color: var(--amber);
+  color: var(--warning);
 }
 .sidecar-flag--danger {
   background: rgba(239, 83, 80, 0.15);
@@ -2282,7 +2387,7 @@ html[data-theme="light"] .tc-session-watermark img {
 }
 .wrap-step-remediation > summary {
   cursor: pointer;
-  color: var(--primary, #3b82f6);
+  color: var(--primary-text);
   font-weight: 600;
 }
 .wrap-step-remediation-body {
@@ -2327,6 +2432,33 @@ html[data-theme="light"] .tc-session-watermark img {
   margin-top: 4px;
   font-size: 0.8rem;
   color: #fbbf24;
+}
+/* #4101: the same fixed colours, chosen for a dark background, on the Light
+   theme's pale one. Orange and blue have no theme colour to take, so they are
+   darkened here. Not here: `.action-findings-panel`, dark in every theme. */
+[data-theme="light"] .wrap-drawer-status--blocked,
+[data-theme="light"] .wrap-drawer-status--warning,
+[data-theme="light"] .wrap-drawer-status--needs-operator,
+[data-theme="light"] .wrap-drawer-cancelnote,
+[data-theme="light"] .wrap-step-handback-status--problem,
+[data-theme="light"] .wrap-step-slow,
+[data-theme="light"] .wrap-step-status--needs-operator,
+[data-theme="light"] .wrap-step-status--unavailable {
+  color: var(--warning);
+}
+[data-theme="light"] .wrap-step-status--blocked,
+[data-theme="light"] .banner-engine.engine-pill-partial_outage {
+  color: #9A3412;  /* 5.1:1 on the badge's own tint */
+}
+[data-theme="light"] .banner-action-toast--error,
+[data-theme="light"] .wrap-drawer-status--error,
+[data-theme="light"] .wrap-step-blockers {
+  color: var(--danger);
+}
+[data-theme="light"] .wrap-drawer-status--provisional,
+[data-theme="light"] .wrap-step-handback-status--working,
+[data-theme="light"] .wrap-step-status--running {
+  color: #1E40AF;  /* 6.1:1 on the badge's own tint */
 }
 /* #1229 — copy a preflight block's text and remediation. */
 .wrap-step-copy-block {
@@ -2393,6 +2525,17 @@ html[data-theme="light"] .tc-session-watermark img {
   background: transparent;
   color: #fbbf24;
   box-shadow: inset 0 0 0 1px #78350f99;
+}
+/* #4096: greens whose own rules are for a dark background. */
+[data-theme="light"] .v6-view-toggle {
+  border-color: var(--primary-text);
+  color: var(--primary-text);
+}
+[data-theme="light"] .wrap-drawer-status--success,
+[data-theme="light"] .wrap-step-handback-status--ready,
+[data-theme="light"] .wrap-step-status--done,
+[data-theme="light"] .wrap-step-status--reused {
+  color: var(--primary-text);
 }
 /* #1515 — "Reused" / "Will reuse": outlined rather than filled, so it reads as
    carried over from the halted attempt rather than as work this Retry did. */
@@ -2812,7 +2955,7 @@ html[data-theme="light"] .tc-session-watermark img {
 }
 .master-enforcement-degraded-why {
   margin-top: 6px;
-  color: var(--amber, #FFA726);
+  color: var(--warning);
   line-height: 1.45;
 }
 .master-access-grid {

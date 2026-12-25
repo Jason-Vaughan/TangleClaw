@@ -10,7 +10,7 @@
 // even after they hit Cmd+Shift+R. The network-first carve-out below
 // is the structural fix; this bump is the one-time unblock for
 // existing installs.
-const CACHE_NAME = 'tangleclaw-v3-88';
+const CACHE_NAME = 'tangleclaw-v3-89';
 const STATIC_ASSETS = [
   '/',
   '/style.css',
@@ -99,6 +99,9 @@ const STATIC_ASSETS = [
   // copy of an authorization-approval or settings module.
   '/bridge-step-up.js',
   '/bridge-settings-ui.js',
+  // view-access-panel.js (#3836) approves access from the Settings modal:
+  // precached for offline coherence of '/', network-first below.
+  '/view-access-panel.js',
   // remote-ca-assist.js (#400) is now mounted into the Setup Wizard
   // (#2886) -- precached here for offline coherence of '/', network-first
   // below (where it already was, pre-emptively).
@@ -286,6 +289,7 @@ const NETWORK_FIRST_PATHS = new Set([
   // now that a page actually calls them.
   '/bridge-step-up.js',
   '/bridge-settings-ui.js',
+  '/view-access-panel.js',
   // fleet-recovery-panel.js sends an operator's clear of several launches
   // (#2049). A stale copy behind an active worker could word an outcome the
   // server has since changed, so it is fetched network-first.

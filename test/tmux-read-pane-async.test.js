@@ -127,6 +127,7 @@ describe('readPaneAsync — what it answers', () => {
   it('returns the pane tail and the cursor from four commands', async () => {
     const got = await tmux.readPaneAsync('proj', { lines: 15, timeout: ANSWER_TIMEOUT });
     assert.deepEqual(got.cap, { lines: ['line one', 'line two'], alternateScreen: false });
+    assert.equal(got.above, 0, 'it reports no height either, so no row is taken for one above the screen');
     // This stand-in reports no cursor flag, so whether the cursor is shown is "not known".
     assert.deepEqual(got.cursor, { x: 3, y: 1, line: 'line one\nline two', visible: null });
     assert.equal(logLines().filter((l) => l.startsWith('pid ')).length, 4);
@@ -141,7 +142,7 @@ describe('readPaneAsync — what it answers', () => {
     assert.equal((await tmux.readPaneAsync('proj', { timeout: ANSWER_TIMEOUT })).cursor.visible, false);
     mode('cursor-flag-odd');
     assert.equal((await tmux.readPaneAsync('proj', { timeout: ANSWER_TIMEOUT })).cursor.visible, null, 'anything but 1 or 0 is not known');
-    assert.ok(logLines().includes('arg #{alternate_on},#{cursor_x},#{cursor_y},#{cursor_flag}'), 'asked in the one query, not a fifth command');
+    assert.ok(logLines().includes('arg #{alternate_on},#{cursor_x},#{cursor_y},#{cursor_flag},#{pane_height}'), 'asked in the one query, not a fifth command');
   });
 
   it('rejects for a session tmux says is absent, and that is not a timeout', async () => {

@@ -13,7 +13,7 @@
  * already had its one nudge.
  */
 
-const { describe, it, before, beforeEach, after } = require('node:test');
+const { describe, it, before, beforeEach, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -27,6 +27,11 @@ const launchUnready = require('../lib/launch-unready');
 const launchSequence = require('../lib/launch-sequence');
 const projectConfig = require('../lib/project-config');
 const paneWriter = require('../lib/launch-pane-writer');
+const profileReconciler = require('../lib/profile-reconciler');
+const tmux = require('../lib/tmux');
+const { TRUST_DIALOG, COMPOSER, WAKE, at, cursorOf, served } = require('./_startup-dialog-fixtures');
+const medusaWake = require('../lib/medusa-wake');
+const wakeTransports = require('../lib/wake-transports');
 
 const MINUTE = 60_000;
 
@@ -163,25 +168,25 @@ describe('unready-launch monitor (Train 21, car 21.5)', () => {
    * The verdict a tick returns for one sequence.
    * @param {object} sequence - The sequence
    * @param {number} elapsedMs - How long after its creation the tick runs
-   * @returns {string}
+   * @returns {Promise<string>}
    */
-  function verdictFor(sequence, elapsedMs) {
+  async function verdictFor(sequence, elapsedMs) {
     const created = sessions._parseSqliteUtcMs(store.launchSequences.getByLaunchId(sequence.launchId).createdAt);
-    return launchUnready.tick(created + elapsedMs)[sequence.id];
+    return (await launchUnready.tick(created + elapsedMs))[sequence.id];
   }
 
-  it('does nothing while the launch is still inside its window', () => {
+  it('does nothing while the launch is still inside its window', async () => {
     const { session, sequence } = bindSequence('unready-inside');
-    assert.equal(verdictFor(sequence, 5 * MINUTE), 'within-window');
+    assert.equal(await verdictFor(sequence, 5 * MINUTE), 'within-window');
     const row = store.launchSequences.getByLaunchId(sequence.launchId);
     assert.equal(row.unreadyAt, null);
     assert.equal(row.nudgeCount, 0);
     assert.deepEqual(injectedFor(session.id), []);
   });
 
-  it('stamps the window and nudges once, in that session\'s own pane', () => {
+  it('stamps the window and nudges once, in that session\'s own pane', async () => {
     const { project, session, sequence } = bindSequence('unready-nudged');
-    assert.equal(verdictFor(sequence, 11 * MINUTE), 'nudged');
+    assert.equal(await verdictFor(sequence, 11 * MINUTE), 'nudged');
     const row = store.launchSequences.getByLaunchId(sequence.launchId);
     assert.ok(row.unreadyAt);
     assert.equal(row.nudgeCount, 1);
@@ -194,19 +199,19 @@ describe('unready-launch monitor (Train 21, car 21.5)', () => {
 
     // The budget is one. A later tick says so and types nothing.
     injected = [];
-    assert.equal(verdictFor(sequence, 30 * MINUTE), 'already-nudged');
+    assert.equal(await verdictFor(sequence, 30 * MINUTE), 'already-nudged');
     assert.deepEqual(injectedFor(session.id), []);
     assert.equal(store.launchSequences.getByLaunchId(sequence.launchId).nudgeCount, 1);
   });
 
   // #1937, end to end: the row the monitor reads carries the frozen recovery
   // fields, so a launch parked at the withheld task step gets the gate's line.
-  it('nudges a launch the operator is holding with the gate, never with a READY it would refuse', () => {
+  it('nudges a launch the operator is holding with the gate, never with a READY it would refuse', async () => {
     const { session, sequence } = bindSequence('unready-recovery', {
       preflight: { ...HEALTHY_PREFLIGHT, verdict: 'crash-recovery', reason: 'the last session was killed', requiresRecovery: true }
     });
     for (let i = 0; i < 3; i++) store.launchSequences.ackStep(sequence.id, sequence.revision, i);
-    assert.equal(verdictFor(sequence, 11 * MINUTE), 'nudged');
+    assert.equal(await verdictFor(sequence, 11 * MINUTE), 'nudged');
     const [nudge] = injectedFor(session.id);
     assert.ok(!nudge.command.includes('\n'));
     assert.match(nudge.command, /is waiting: its preflight asked for recovery/);
@@ -217,7 +222,7 @@ describe('unready-launch monitor (Train 21, car 21.5)', () => {
     assert.doesNotMatch(nudge.command, /tc start ready|tc start next/);
   });
 
-  it('nudges a cleared recovery the ordinary way, because the gate no longer withholds', () => {
+  it('nudges a cleared recovery the ordinary way, because the gate no longer withholds', async () => {
     const { session, sequence } = bindSequence('unready-recovery-cleared', {
       preflight: { ...HEALTHY_PREFLIGHT, verdict: 'crash-recovery', reason: 'the last session was killed', requiresRecovery: true }
     });
@@ -225,84 +230,82 @@ describe('unready-launch monitor (Train 21, car 21.5)', () => {
     store.launchSequences.clearRecoveryAsOperator(sequence.id, {
       sessionId: sequence.sessionId, recoveryRevision: sequence.recoveryRevision, clearance: 'operator-verified', clearedBy: 'op'
     });
-    assert.equal(verdictFor(sequence, 11 * MINUTE), 'nudged');
+    assert.equal(await verdictFor(sequence, 11 * MINUTE), 'nudged');
     const [nudge] = injectedFor(session.id);
     assert.doesNotMatch(nudge.command, /is waiting: its preflight asked for recovery/);
     assert.match(nudge.command, /tc start next/);
   });
 
-  it('stamps the window but never types into a launch that selected native startup control (#1825 F2)', () => {
+  it('stamps the window but never types into a launch that selected native startup control (#1825 F2)', async () => {
     const { session, sequence } = bindSequence('unready-native', { startupDelivery: 'native' });
-    // (#3581) `verdictFor`/`tick` is not async and awaits nothing -- this
-    // whole test runs to completion synchronously, which is itself
-    // structural proof that no real timer/Promise chain was ever started:
+    // (#3581) `tick` awaits only what it types, and types nothing here:
     // `_judge`'s native branch calls the STUBBED `retryKickoff` above,
     // never the real lib/launch-bootstrap.js function (which would arm a
     // real setTimeout-driven retry against the real store). The stub
     // fully replaces the real one; there is no real chain left to escape.
-    assert.equal(verdictFor(sequence, 11 * MINUTE), 'native-startup');
+    assert.equal(await verdictFor(sequence, 11 * MINUTE), 'native-startup');
     assert.deepEqual(retryKickoffCalls, [session.id], 'the native branch calls the retry-kickoff seam, not a real background chain');
     const row = store.launchSequences.getByLaunchId(sequence.launchId);
     assert.ok(row.unreadyAt, 'the observation is still recorded');
     assert.equal(row.nudgeCount, 0);
     assert.deepEqual(injectedFor(session.id), [], 'the nudge is a keystroke fallback and the native pane gets none');
     // And not on the next tick either: the answer is the launch's, not the tick's.
-    assert.equal(verdictFor(sequence, 30 * MINUTE), 'native-startup');
+    assert.equal(await verdictFor(sequence, 30 * MINUTE), 'native-startup');
     assert.deepEqual(retryKickoffCalls, [session.id, session.id], 'recovery is attempted again on a later tick, still through the stub only');
     assert.deepEqual(injectedFor(session.id), []);
   });
 
-  it('stamps the window even when the pane can never be nudged', () => {
+  it('stamps the window even when the pane can never be nudged', async () => {
     // The observation must not depend on a typeable pane: a session whose pane
     // cannot be typed into is exactly the one the operator needs to see.
     const { session, sequence } = bindSequence('unready-webui', { sessionMode: 'webui' });
-    assert.equal(verdictFor(sequence, 11 * MINUTE), 'no-pane');
+    assert.equal(await verdictFor(sequence, 11 * MINUTE), 'no-pane');
     assert.ok(store.launchSequences.getByLaunchId(sequence.launchId).unreadyAt);
     assert.deepEqual(injectedFor(session.id), []);
   });
 
-  it('holds the nudge while the pane is working or holds unsent input', () => {
+  it('holds the nudge while the pane is working or holds unsent input', async () => {
     const { session, sequence } = bindSequence('unready-busy');
     launchUnready._internal.assessIdle = () => ({ idle: false, reason: 'composer-has-input', digest: 'd', idleTicks: 0 });
-    assert.equal(verdictFor(sequence, 11 * MINUTE), 'pane-busy');
+    assert.equal(await verdictFor(sequence, 11 * MINUTE), 'pane-busy');
     assert.ok(store.launchSequences.getByLaunchId(sequence.launchId).unreadyAt, 'the window is still recorded');
     assert.equal(store.launchSequences.getByLaunchId(sequence.launchId).nudgeCount, 0);
     assert.deepEqual(injectedFor(session.id), []);
 
     // The next tick tries again, and this one lands.
     launchUnready._internal.assessIdle = () => ({ idle: true, reason: 'at-prompt', digest: 'd', idleTicks: 2 });
-    assert.equal(verdictFor(sequence, 12 * MINUTE), 'nudged');
+    assert.equal(await verdictFor(sequence, 12 * MINUTE), 'nudged');
     assert.equal(injectedFor(session.id).length, 1);
   });
 
-  it('counts a nudge only when the pane actually took it', () => {
+  it('counts a nudge only when the pane actually took it', async () => {
     const { sequence } = bindSequence('unready-inject-failed');
     launchUnready._internal.inject = () => ({ ok: false, error: 'tmux session not found' });
-    assert.equal(verdictFor(sequence, 11 * MINUTE), 'inject-failed');
+    assert.equal(await verdictFor(sequence, 11 * MINUTE), 'inject-failed');
     assert.equal(store.launchSequences.getByLaunchId(sequence.launchId).nudgeCount, 0,
       'a failed paste told the session nothing, so nothing is counted');
   });
 
-  it('a held lane is reported as control-held, never as an inject failure, and nothing is counted (#1861)', () => {
+  it('a held lane is reported as control-held, never as an inject failure, and nothing is counted (#1861)', async () => {
     const { sequence } = bindSequence('unready-control-held');
     launchUnready._internal.inject = () => ({
       ok: false, error: 'CONTROL_HELD: held', controlRefusal: { status: 423, code: 'CONTROL_HELD', message: 'held', details: {} }
     });
-    assert.equal(verdictFor(sequence, 11 * MINUTE), 'control-held');
+    assert.equal(await verdictFor(sequence, 11 * MINUTE), 'control-held');
     assert.equal(store.launchSequences.getByLaunchId(sequence.launchId).nudgeCount, 0);
   });
 
-  it('refuses to type into an engine with no probed pane signature', () => {
+  it('refuses to type into an engine with no probed pane signature', async () => {
     const { session, sequence } = bindSequence('unready-unprofiled');
     launchUnready._internal.wakeProfiles = () => ({});
-    assert.equal(verdictFor(sequence, 11 * MINUTE), 'unprofiled-engine');
+    assert.equal(await verdictFor(sequence, 11 * MINUTE), 'unprofiled-engine');
     assert.deepEqual(injectedFor(session.id), []);
   });
 
-  it('survives a pane that cannot be read, and retries next tick', () => {
+  it('survives a pane that cannot be read, and retries next tick', async () => {
     const { sequence } = bindSequence('unready-capture-failed');
     launchUnready._internal.capturePane = () => { throw new Error('pane vanished'); };
-    assert.equal(verdictFor(sequence, 11 * MINUTE), 'pane-capture-failed');
+    assert.equal(await verdictFor(sequence, 11 * MINUTE), 'pane-capture-failed');
     assert.equal(store.launchSequences.getByLaunchId(sequence.launchId).nudgeCount, 0);
   });
 
@@ -327,15 +330,15 @@ describe('unready-launch monitor (Train 21, car 21.5)', () => {
     assert.notEqual(changed.lastUnreadyVerdictAt, first, 'a changed verdict is re-stamped to when it changed');
   });
 
-  it('honours each project\'s own window', () => {
+  it('honours each project\'s own window', async () => {
     const { sequence } = bindSequence('unready-short-window', {
       config: { launchSequence: { unreadyWindowMinutes: 2 } }
     });
-    assert.equal(verdictFor(sequence, 1 * MINUTE), 'within-window');
-    assert.equal(verdictFor(sequence, 3 * MINUTE), 'nudged');
+    assert.equal(await verdictFor(sequence, 1 * MINUTE), 'within-window');
+    assert.equal(await verdictFor(sequence, 3 * MINUTE), 'nudged');
   });
 
-  it('stops watching a sequence once it attests', () => {
+  it('stops watching a sequence once it attests', async () => {
     const { sequence } = bindSequence('unready-attested');
     const id = { launchId: sequence.launchId, projectId: sequence.projectId };
     for (let i = 0; i < store.LAUNCH_STEP_IDS.length; i++) {
@@ -352,26 +355,180 @@ describe('unready-launch monitor (Train 21, car 21.5)', () => {
         proposedFirstAction: 'confirm the next chunk with the operator'
       }
     }).status, 200);
-    assert.equal(verdictFor(sequence, 60 * MINUTE), undefined, 'an attested launch is not judged at all');
+    assert.equal(await verdictFor(sequence, 60 * MINUTE), undefined, 'an attested launch is not judged at all');
   });
 
   // #1596: the tick's verdict is durable, not just the in-memory map `tick`
   // returns to its caller — a dashboard reading the store between ticks must
   // see the same answer the last tick reached.
-  it('persists each tick\'s verdict on the sequence row, and overwrites it next tick', () => {
+  it('persists each tick\'s verdict on the sequence row, and overwrites it next tick', async () => {
     const { sequence } = bindSequence('unready-verdict-persisted');
-    assert.equal(verdictFor(sequence, 5 * MINUTE), 'within-window');
+    assert.equal(await verdictFor(sequence, 5 * MINUTE), 'within-window');
     let row = store.launchSequences.getByLaunchId(sequence.launchId);
     assert.equal(row.lastUnreadyVerdict, 'within-window');
     assert.ok(row.lastUnreadyVerdictAt, 'the tick stamped when it reached this verdict');
 
-    assert.equal(verdictFor(sequence, 11 * MINUTE), 'nudged');
+    assert.equal(await verdictFor(sequence, 11 * MINUTE), 'nudged');
     row = store.launchSequences.getByLaunchId(sequence.launchId);
     assert.equal(row.lastUnreadyVerdict, 'nudged', 'the later tick\'s verdict replaces the earlier one');
 
-    assert.equal(verdictFor(sequence, 30 * MINUTE), 'already-nudged');
+    assert.equal(await verdictFor(sequence, 30 * MINUTE), 'already-nudged');
     row = store.launchSequences.getByLaunchId(sequence.launchId);
     assert.equal(row.lastUnreadyVerdict, 'already-nudged');
+  });
+
+  // The kickoff is refused or never typed, nothing has run a first turn, and so
+  // no record says which model the engine runs. Only a launch's own send may
+  // pass that hold, and this nudge is the last one a launch has.
+  describe('a launch whose model was not observed yet (#4144)', () => {
+    const OPUS = 'claude-opus-5-5';
+    const SEAMS = ['hasSession', 'capturePane', 'sendKeys', 'probeSessionAsync', 'readPaneAsync', 'sendKeysAsync'];
+    const realTmux = Object.fromEntries(SEAMS.map((fn) => [fn, tmux[fn]]));
+    const realRecheck = profileReconciler.recheckUnobservedModel;
+    let typed;
+    let asked;
+    let screen;
+    let recordShows;
+
+    beforeEach(() => {
+      typed = [];
+      asked = [];
+      screen = COMPOSER;
+      recordShows = null;
+      require('./helpers/background-tmux').throughStandIns();
+      tmux.hasSession = () => true;
+      tmux.capturePane = () => served(screen);
+      tmux.sendKeys = (name, text) => { typed.push({ name, text }); };
+      profileReconciler.recheckUnobservedModel = () => ({ ok: false, observed: recordShows });
+      // The real way in, with every check a line for a session meets there.
+      launchUnready._internal.inject = (name, line, options) => {
+        asked.push([options.sessionId, options.launchSend === true ? 'launch' : 'ordinary']);
+        return realSeams.inject(name, line, options);
+      };
+    });
+
+    afterEach(() => {
+      Object.assign(tmux, realTmux);
+      profileReconciler.recheckUnobservedModel = realRecheck;
+    });
+
+    /**
+     * How the nudge was sent to one session; a tick judges the other tests' sessions too.
+     * @param {{id: number}} session - The session
+     * @returns {string[]} 'ordinary' or 'launch' per attempt
+     */
+    const askedFor = (session) => asked.filter(([id]) => id === session.id).map(([, as]) => as);
+
+    /**
+     * A launch that asked for a model and whose verification ended without a yes.
+     * @param {string} name - Project name
+     * @param {{engine: string, model: string}|null} observed - What the verification saw the engine run
+     * @returns {{project: object, session: object, sequence: object}} From `bindSequence`
+     */
+    function held(name, observed) {
+      const launch = bindSequence(name);
+      store.activity.log({
+        projectId: launch.project.id, sessionId: launch.session.id, eventType: 'session.model-launch-verified',
+        detail: { model: OPUS, effort: null, engine: 'claude', ok: false, state: 'hold', observed }
+      });
+      assert.equal(sessions.injectCommand(launch.project.name, 'work', { sessionId: launch.session.id }).code, 'MODEL_ADMISSION_HELD',
+        'precondition: an ordinary line is held');
+      return launch;
+    }
+
+    it('gets the nudge, which is its first turn, and the passage is on record', async () => {
+      const { session, sequence } = held('unready-unobserved', null);
+      assert.equal(await verdictFor(sequence, 11 * MINUTE), 'nudged');
+      assert.deepEqual(typed.map((t) => t.name), [session.tmuxSession]);
+      assert.match(typed[0].text, /^\[TangleClaw\] Your launch context is not acknowledged/);
+      const passed = store.activity.query({ sessionId: session.id, eventType: 'session.model-admission-launch-first-turn' });
+      assert.equal(passed.length, 1);
+      assert.equal(sessions.injectCommand('unready-unobserved', 'work', { sessionId: session.id }).code, 'MODEL_ADMISSION_HELD',
+        'and other lines stay held until the model is seen');
+      assert.deepEqual(askedFor(session), ['ordinary', 'launch'], 'it is a launch send only because the ordinary one was held');
+      assert.equal(store.launchSequences.getByLaunchId(sequence.launchId).nudgeCount, 1);
+    });
+
+    it('gets no nudge when it began to read between the two asks', async () => {
+      const { session, sequence } = held('unready-moved-on', null);
+      const { inject } = launchUnready._internal;
+      launchUnready._internal.inject = async (name, line, options) => {
+        const answer = await inject(name, line, options);
+        if (options.sessionId === session.id && !options.launchSend) store.launchSequences.recordNudge(sequence.id);
+        return answer;
+      };
+      assert.equal(await verdictFor(sequence, 11 * MINUTE), 'pane-busy');
+      assert.deepEqual([typed, askedFor(session)], [[], ['ordinary', 'launch']]);
+    });
+
+    for (const [what, model] of [['another model', 'claude-sonnet-5'], ['the model it asked for, by a verification that still said no', OPUS]]) {
+      it(`gets no nudge once the launch was seen running ${what}`, async () => {
+        const { sequence } = held(`unready-observed-${model}`, { engine: 'claude', model });
+        assert.equal(await verdictFor(sequence, 11 * MINUTE), 'inject-failed');
+        assert.deepEqual(typed, []);
+        assert.equal(store.launchSequences.getByLaunchId(sequence.launchId).nudgeCount, 0);
+      });
+    }
+
+    it('gets no nudge when the engine\'s own record shows another model by now', async () => {
+      const { sequence } = held('unready-observed-late', null);
+      recordShows = { engine: 'claude', model: 'claude-sonnet-5' };
+      const realNow = Date.now;
+      Date.now = () => realNow() + MINUTE; // past the pause between two reads of that record
+      try {
+        assert.equal(await verdictFor(sequence, 11 * MINUTE), 'inject-failed');
+      } finally {
+        Date.now = realNow;
+      }
+      assert.deepEqual(typed, []);
+    });
+
+    it('gets no nudge while a startup dialog is up', async () => {
+      const { session, sequence } = held('unready-dialog', null);
+      screen = TRUST_DIALOG;
+      assert.equal(await verdictFor(sequence, 11 * MINUTE), 'inject-failed');
+      assert.deepEqual(typed, []);
+      assert.equal(store.launchSequences.getByLaunchId(sequence.launchId).nudgeCount, 0);
+      assert.deepEqual(askedFor(session), ['ordinary'], 'a refusal that is not the hold is not asked again');
+    });
+
+    // Every send clears such text away, and the idle gate lets it through for that reason. A launch's
+    // own send also goes past a model hold, so it is not the first try where nothing is held.
+    describe('a session without a hold whose input line holds text nobody typed', () => {
+      const HOLDS = {
+        'the terminal\'s own reply': '[?1;2c',
+        'a switchboard line that lost its Enter': wakeTransports.withNonce(
+          medusaWake._nudgeLineFor('/api/sessions/proj-a/medusa', 1, 'http://localhost:3102'), 'a1b2c3d4e5f6')
+      };
+
+      /**
+       * A Claude pane at rest whose input line holds this text, wrapped as Claude Code wraps it.
+       * @param {string} text - What the input line holds
+       * @returns {string[]} The rows, with the cursor stated for them
+       */
+      function holding(text) {
+        const rows = text.match(/.{1,60}/g).map((part, i) => `${i ? '  ' : '❯\u00a0'}${part}`);
+        const line = rows[rows.length - 1];
+        return at([...COMPOSER.slice(0, 5), ...rows, ...COMPOSER.slice(6)], { visible: true, x: line.length, y: 4 + rows.length, line });
+      }
+
+      for (const [what, text] of Object.entries(HOLDS)) {
+        it(`${what}: gets the nudge, once`, async () => {
+          const { session, sequence } = bindSequence(`unready-holds-${text.length}`);
+          screen = holding(text);
+          Object.assign(launchUnready._internal, {
+            wakeProfiles: () => ({ claude: WAKE }), assessIdle: realSeams.assessIdle,
+            capturePane: () => served(screen), cursorInfo: () => cursorOf(screen)
+          });
+          assert.equal(await verdictFor(sequence, 11 * MINUTE), 'pane-busy', 'one look is not yet rest');
+          assert.equal(await verdictFor(sequence, 11 * MINUTE), 'nudged');
+          assert.equal(await verdictFor(sequence, 12 * MINUTE), 'already-nudged');
+          assert.equal(typed.filter((t) => t.name === session.tmuxSession).length, 1);
+          assert.deepEqual(askedFor(session), ['ordinary']);
+          assert.equal(store.launchSequences.getByLaunchId(sequence.launchId).nudgeCount, 1);
+        });
+      }
+    });
   });
 
   describe('the verdict vocabulary', () => {
@@ -583,34 +740,41 @@ describe('launch-pane-writer (#1669)', () => {
   });
 
   describe('injectLine', () => {
-    it('classifies a successful send as sent', () => {
-      const { code, sent } = paneWriter.injectLine(
+    it('classifies a successful send as sent', async () => {
+      const { code, sent } = await paneWriter.injectLine(
         () => ({ ok: true, error: null }), 'proj', 'one line', { sessionId: 1 }
       );
       assert.equal(code, 'sent');
       assert.equal(sent.ok, true);
     });
 
-    it('classifies a control refusal as control-held, not inject-failed', () => {
+    it('classifies a control refusal as control-held, not inject-failed', async () => {
       const refusal = { status: 423, code: 'CONTROL_HELD', message: 'held', details: {} };
-      const { code, sent } = paneWriter.injectLine(
+      const { code, sent } = await paneWriter.injectLine(
         () => ({ ok: false, error: 'CONTROL_HELD: held', controlRefusal: refusal }), 'proj', 'one line', {}
       );
       assert.equal(code, 'control-held');
       assert.equal(sent.controlRefusal, refusal);
     });
 
-    it('classifies an ordinary failed send as inject-failed', () => {
-      const { code, sent } = paneWriter.injectLine(
+    it('classifies an ordinary failed send as inject-failed', async () => {
+      const { code, sent } = await paneWriter.injectLine(
         () => ({ ok: false, error: 'tmux session not found' }), 'proj', 'one line', {}
       );
       assert.equal(code, 'inject-failed');
       assert.equal(sent.error, 'tmux session not found');
     });
 
-    it('passes the project name, line and options through unchanged', () => {
+    it('says that another send had the pane, and that the line no longer holds, apart from a failed send', async () => {
+      const refusedWith = (sent) => paneWriter.injectLine(async () => ({ ok: false, error: 'no', ...sent }), 'proj', 'one line', {});
+      assert.equal((await refusedWith({ code: 'PANE_TAKEN' })).code, 'pane-taken');
+      assert.equal((await refusedWith({ moot: true })).code, 'moot');
+      assert.equal((await refusedWith({ code: 'MODEL_ADMISSION_HELD' })).code, 'inject-failed');
+    });
+
+    it('passes the project name, line and options through unchanged', async () => {
       let seen;
-      paneWriter.injectLine((projectName, line, options) => {
+      await paneWriter.injectLine((projectName, line, options) => {
         seen = { projectName, line, options };
         return { ok: true, error: null };
       }, 'my-project', 'the line', { sessionId: 7, launchSend: true });

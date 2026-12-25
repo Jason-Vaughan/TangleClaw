@@ -1,8 +1,9 @@
 'use strict';
 
-const { describe, it } = require('node:test');
+const { describe, it, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const tmux = require('../lib/tmux');
@@ -82,7 +83,7 @@ describe('no test creates a real tmux session under a fixed name (#1983)', () =>
 
   // The files that start a real tmux session. A new one belongs in this list;
   // the scan below is what finds it.
-  const REAL_SESSION_FILES = ['activity-observer.test.js', 'engine-health.test.js', 'startup-dialog-blocker-send.test.js', 'startup-dialog-boot-watch.test.js', 'tmux-draft-capture.test.js', 'tmux-named-paste-buffer.test.js', 'tmux-pane-start-commands.test.js', 'tmux-sandbox.test.js', 'tmux-tcc.test.js', 'tmux.test.js', 'with-scratch-server.test.js'];
+  const REAL_SESSION_FILES = ['activity-observer.test.js', 'engine-health.test.js', 'scratch-reaper.test.js', 'startup-dialog-blocker-send.test.js', 'startup-dialog-boot-watch.test.js', 'tmux-draft-capture.test.js', 'tmux-named-paste-buffer.test.js', 'tmux-pane-start-commands.test.js', 'tmux-sandbox.test.js', 'tmux-tcc.test.js', 'tmux.test.js', 'with-scratch-server.test.js'];
 
   /**
    * Matches a call that starts a real session: the lib helper, or tmux itself
@@ -170,5 +171,148 @@ describe('no test creates a real tmux session under a fixed name (#1983)', () =>
     assert.deepEqual(bad("tmux.createSession(undeclared);"), ['undeclared']);
     assert.deepEqual(bad("const n = uniqueSessionName('a');\nconst m = `${n}-longer`;\ntmux.createSession(m);\n" +
       "execFileSync('tmux', ['new-session', '-d', '-s', `${n}-x`]);\ntmux.createSession('invalid name!');\ntmux.createSession('');"), []);
+  });
+});
+
+describe('lib/tmux.js refuses an ordinary session on the machine\'s own server under test (#4022)', () => {
+  const ORDINARY = 'an-ordinary-project';
+  const saved = {
+    PATH: process.env.PATH, TMUX_TMPDIR: process.env.TMUX_TMPDIR, NODE_TEST_CONTEXT: process.env.NODE_TEST_CONTEXT
+  };
+  const savedHomedir = tmux._tccSeams.homedir;
+  const savedSettle = tmux._tccSeams.settle;
+  let root;
+  let calls;
+
+  /**
+   * Set or remove one environment variable.
+   * @param {string} key - The variable
+   * @param {string|undefined} value - Its value; undefined removes it
+   * @returns {void}
+   */
+  function setEnv(key, value) {
+    if (value === undefined) delete process.env[key]; else process.env[key] = value;
+  }
+
+  // A stand-in `tmux` that writes down what it is asked and starts nothing, so
+  // a broken guard fails these tests instead of launching something. It says
+  // no session exists and every server is up. `osascript` is stood in for too:
+  // the protected-folder path can open Terminal.app.
+  beforeEach(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-4022-'));
+    calls = path.join(root, 'calls.log');
+    const bin = path.join(root, 'bin');
+    fs.mkdirSync(bin);
+    fs.mkdirSync(path.join(root, 'private'));
+    fs.mkdirSync(path.join(root, 'Documents', 'project'), { recursive: true });
+    fs.writeFileSync(calls, '');
+    fs.writeFileSync(path.join(bin, 'tmux'),
+      `#!/bin/sh\nprintf '%s\\n' "$*" >> '${calls}'\n` +
+      'case "$*" in *has-session*) exit 1 ;; *new-session*) echo "%1 1.1" ;; esac\nexit 0\n', { mode: 0o755 });
+    fs.writeFileSync(path.join(bin, 'osascript'), `#!/bin/sh\necho osascript >> '${calls}'\n`, { mode: 0o755 });
+    process.env.PATH = `${bin}${path.delimiter}${saved.PATH}`;
+    process.env.NODE_TEST_CONTEXT = 'child-v8';
+    delete process.env.TMUX_TMPDIR;
+    tmux._tccSeams.homedir = () => root;
+    tmux._tccSeams.settle = () => {};
+  });
+
+  afterEach(() => {
+    for (const [key, value] of Object.entries(saved)) setEnv(key, value);
+    tmux._tccSeams.homedir = savedHomedir;
+    tmux._tccSeams.settle = savedSettle;
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  /** @returns {string[]} Every command the stand-in tmux was given */
+  const asked = () => fs.readFileSync(calls, 'utf8').split('\n').filter(Boolean);
+  /** @returns {number} How many sessions of this name the stand-in was told to start */
+  const started = (name) => asked().filter((c) => c.includes('new-session') && c.includes(`-s ${name}`)).length;
+
+  // `count` is how many `new-session` calls one launch makes: a protected
+  // folder gets the real session and the one on the default server attached to it.
+  const LAUNCHES = [
+    { label: 'createSession', count: 1, run: (name) => tmux.createSession(name, { cwd: root }) },
+    { label: 'createSessionWithTccBootstrap, ordinary folder', count: 1, run: (name) => tmux.createSessionWithTccBootstrap(name, { cwd: root }) },
+    { label: 'createSessionWithTccBootstrap, protected folder', count: 2,
+      run: (name) => tmux.createSessionWithTccBootstrap(name, { cwd: path.join(root, 'Documents', 'project') }) }
+  ];
+
+  for (const { label, count, run } of LAUNCHES) {
+    it(`${label}: refused before tmux is asked anything, and the error names both fixes`, () => {
+      assert.throws(() => run(ORDINARY), (err) => {
+        assert.match(err.message, /an-ordinary-project/);
+        assert.match(err.message, /installTmuxGuard/);
+        assert.match(err.message, /uniqueSessionName/);
+        return true;
+      });
+      assert.deepEqual(asked(), []);
+    });
+
+    it(`${label}: a name from uniqueSessionName starts`, () => {
+      const name = uniqueSessionName('guard-4022');
+      assert.equal(run(name), true);
+      assert.equal(started(name), count);
+    });
+
+    it(`${label}: an ordinary name starts on a private server, as in with-scratch-server`, () => {
+      process.env.TMUX_TMPDIR = path.join(root, 'private');
+      assert.equal(run(ORDINARY), true);
+      assert.equal(started(ORDINARY), count);
+    });
+
+    it(`${label}: an ordinary name starts when no test is running`, () => {
+      delete process.env.NODE_TEST_CONTEXT;
+      assert.equal(run(ORDINARY), true);
+      assert.equal(started(ORDINARY), count);
+    });
+  }
+
+  it('a test that replaced createSession still gets its own, whatever the name', () => {
+    const real = tmux.createSession;
+    tmux.createSession = () => 'stand-in';
+    try {
+      assert.equal(tmux.createSessionWithTccBootstrap(ORDINARY, { cwd: root }), 'stand-in');
+    } finally {
+      tmux.createSession = real;
+    }
+  });
+
+  it('a refused launch leaves no earlier pane id behind', () => {
+    const born = { paneId: '%9', server: '9.9' };
+    assert.throws(() => tmux.createSession(ORDINARY, { born }), /#4022/);
+    assert.deepEqual(born, { paneId: null, server: null });
+  });
+
+  it('decides on the folder tmux would really use', () => {
+    const temp = path.join(root, 'temp');
+    const inside = path.join(temp, 'scratch');
+    const elsewhere = path.join(root, 'elsewhere');
+    fs.mkdirSync(inside, { recursive: true });
+    fs.mkdirSync(elsewhere);
+    fs.mkdirSync(`${temp}-sibling`);
+    const linkOut = path.join(temp, 'link-out');
+    fs.symlinkSync(elsewhere, linkOut);
+    const linkIn = path.join(root, 'link-in');
+    fs.symlinkSync(inside, linkIn);
+    // Not under `/tmp` on any machine, whatever this run's temp directory is.
+    const system = fs.realpathSync('/usr');
+    const refuses = (TMUX_TMPDIR, tmpdir = temp) => tmux._refusesHostSessionUnderTest(ORDINARY,
+      { env: { NODE_TEST_CONTEXT: 'child-v8', TMUX_TMPDIR }, tmpdir: () => tmpdir });
+
+    assert.equal(refuses(undefined), true, 'unset: tmux uses /tmp');
+    assert.equal(refuses(''), true, 'empty: tmux uses /tmp');
+    assert.equal(refuses(path.join(temp, 'missing')), true, 'missing: tmux falls back to /tmp');
+    assert.equal(refuses('/tmp'), true, '/tmp itself is where the machine\'s own server is');
+    assert.equal(refuses(temp), true, 'the temp directory itself is shared');
+    assert.equal(refuses(system), true, 'a folder outside temp may be how this machine runs tmux');
+    assert.equal(refuses(inside), false, 'a folder inside temp is private');
+    assert.equal(refuses(linkIn), false, 'a link is followed to where it points');
+    // Where this run's own temp directory lies under /tmp, everything in it is
+    // inside a temp directory, and these two have nothing outside to point at.
+    if (!fs.realpathSync(root).startsWith(fs.realpathSync('/tmp') + path.sep)) {
+      assert.equal(refuses(linkOut), true, 'a link in temp that points outside it');
+      assert.equal(refuses(`${temp}-sibling`), true, 'a name that only starts like the temp directory');
+    }
   });
 });

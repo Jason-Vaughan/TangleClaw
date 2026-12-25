@@ -1174,30 +1174,7 @@ describe('the live-loop glow must not erase the mark\'s state channel (#556)', (
  *      open; this only pins that a future car has somewhere to put the answer.
  */
 
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
-
-/**
- * Lift `api-helper.js` then `medusa-loops-ui.js` into ONE sandbox — the
- * second file reads `global.tcMedusaIds`/`tcMessageSize`/`tcTooLongText`/
- * `tcApiFailureText`/`tcEscapeHtml`, all published by the first, exactly the
- * way they run on a real page (api-helper.js's script tag loads first).
- * @returns {object} The sandbox, carrying every `tc*` global both files publish.
- */
-function loadMedusaLoopsGlobals() {
-  const apiHelperSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'api-helper.js'), 'utf8');
-  const loopsSrc = fs.readFileSync(path.join(__dirname, '..', 'public', 'medusa-loops-ui.js'), 'utf8');
-  const sandbox = { console, setTimeout, clearTimeout };
-  sandbox.window = sandbox;
-  sandbox.globalThis = sandbox;
-  vm.createContext(sandbox);
-  vm.runInContext(apiHelperSrc, sandbox);
-  vm.runInContext(loopsSrc, sandbox);
-  return sandbox;
-}
-
-const L = loadMedusaLoopsGlobals();
+const L = loadApiHelperGlobals({ loops: true });
 
 /**
  * A document holding one loops-UI instance's elements, plus a recording

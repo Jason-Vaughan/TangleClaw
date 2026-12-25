@@ -367,6 +367,19 @@ describe('usage reader: slices', () => {
   });
 });
 
+describe('usage reader: a synthetic Claude line (#4074)', () => {
+  it('skips an assistant line whose model is "<synthetic>" and keeps the real turns around it', () => {
+    // Claude Code writes this line itself (an API error relayed into the
+    // transcript, an interrupted-turn notice): type assistant, a timestamp,
+    // an all-zero usage block. No model ran, so it is not a turn.
+    fs.writeFileSync(at('a.jsonl'), `${turn(1)}\n${turn(0, { model: '<synthetic>' })}\n${turn(2, { model: 'claude-opus-5-6' })}\n`);
+    const reader = createUsageReader();
+    reader.advance('claude', dir, {});
+    assert.deepEqual(inputs(reader), [1, 2]);
+    assert.deepEqual(reader.records('claude').map((r) => r.model), ['claude-sonnet-5-6', 'claude-opus-5-6']);
+  });
+});
+
 describe('usage reader: the sums', () => {
   const starts = { fiveHour: NOW - 5 * HOUR, weekly: NOW - 7 * DAY, monthly: NOW - 23 * DAY, sprint: NOW - 2 * DAY };
   const record = (agoMs, inputTokens, extra = {}) => ({

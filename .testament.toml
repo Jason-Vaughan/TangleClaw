@@ -65,6 +65,8 @@ files = [
   "test/ci-workflow-checkout-step.test.js",
   "test/ci-workflow.test.js",
   "test/clipboard-copy.test.js",
+  "test/codex-held-messages.test.js",
+  "test/config-write.test.js",
   "test/continuity.test.js",
   "test/control-auth.test.js",
   "test/control-docs.test.js",
@@ -158,6 +160,7 @@ files = [
   "test/medusa-drift.test.js",
   "test/medusa-escalation-watchdog.test.js",
   "test/medusa-listener.test.js",
+  "test/medusa-panels-visible.test.js",
   "test/merge-inbox-gate.test.js",
   "test/merge-queue-github.test.js",
   "test/merge-queue-release-guard.test.js",
@@ -194,7 +197,9 @@ files = [
   "test/project-authority-settings.test.js",
   "test/project-config.test.js",
   "test/project-deliveries-ledger.test.js",
+  "test/project-engines-hydrate.test.js",
   "test/project-import-rules.test.js",
+  "test/project-list-delivery.test.js",
   "test/project-paths.test.js",
   "test/project-rules-modal.test.js",
   "test/project-rules-unknown.test.js",
@@ -206,6 +211,7 @@ files = [
   "test/public-behavior-guard.test.js",
   "test/qa-browser-helper-lock.test.js",
   "test/qa-browser-helper.test.js",
+  "test/qa-view-access.test.js",
   "test/readme-version-pins.test.js",
   "test/reconnect-policy.test.js",
   "test/record-test-run.test.js",
@@ -216,6 +222,7 @@ files = [
   "test/release-certification-state-machine.test.js",
   "test/release-leases-mint-inflight.test.js",
   "test/release-leases-panel.test.js",
+  "test/release-leases-theme.test.js",
   "test/release-readiness.test.js",
   "test/release-workflow.test.js",
   "test/remote-ca-installer.test.js",
@@ -223,6 +230,7 @@ files = [
   "test/remote-output.test.js",
   "test/require-graph.test.js",
   "test/roadmap-admission.test.js",
+  "test/roadmap-feed-rest.test.js",
   "test/roadmap-feed.test.js",
   "test/roadmap-sync.test.js",
   "test/role-instruction-guard.test.js",
@@ -294,6 +302,7 @@ files = [
   "test/switchboard-swarm-stats.test.js",
   "test/tailscale-ingress.test.js",
   "test/tanglelens-engine.test.js",
+  "test/tanglelens-presenter-poll.test.js",
   "test/tanglelens-presenter-qa.test.js",
   "test/tanglelens-stage-layout.test.js",
   "test/tanglelens-stage-qa.test.js",
@@ -313,6 +322,7 @@ files = [
   "test/terminal-selection-fix.test.js",
   "test/terminal-tap-link.test.js",
   "test/terminal-touch-scroll.test.js",
+  "test/test-fragment-name-guard.test.js",
   "test/test-results.test.js",
   "test/test-size-guard.test.js",
   "test/test-skip-static-guard.test.js",
@@ -355,10 +365,12 @@ files = [
   "test/v6-b1-shell-10.test.js",
   "test/v6-b1-shell-11.test.js",
   "test/v6-b1-shell-12.test.js",
+  "test/v6-b1-shell-13.test.js",
   "test/v6-b3-settings-assistant.test.js",
   "test/v6-b4-telemetry-header.test.js",
   "test/v6-c2-fleet-templates.test.js",
   "test/v6-c3-merge-queue.test.js",
+  "test/v6-codex-pane-turns.test.js",
   "test/v6-conversation-readability.test.js",
   "test/v6-convert-to-fleet.test.js",
   "test/v6-e1-doc-planes-context-compiler.test.js",
@@ -369,7 +381,9 @@ files = [
   "test/v6-f1-knowledge-base.test.js",
   "test/v6-f2-code-doc-parity.test.js",
   "test/v6-f3-support-diagnostic-scrubber.test.js",
+  "test/v6-fleet-lane-stop-controls.test.js",
   "test/v6-fleet-template-spec.test.js",
+  "test/v6-footer-health.test.js",
   "test/v6-g2b-provider-adapters.test.js",
   "test/v6-g3-medusa-isolation.test.js",
   "test/v6-h1-branding-policy.test.js",
@@ -402,6 +416,8 @@ files = [
   "test/v6-usage-popover-and-composer-layout.test.js",
   "test/v6-uth-traffic-filter.test.js",
   "test/verify-intake-traceability.test.js",
+  "test/view-access-panel.test.js",
+  "test/view-session.test.js",
   "test/visual-viewport-layout.test.js",
   "test/workflow-action-pins.test.js",
   "test/workflow-queue-trigger.test.js",
@@ -451,7 +467,7 @@ control = ["test/check*", "test/control*", "test/interactive*", "test/merge-queu
 launch = ["test/chunk*", "test/ecosystem*", "test/feature-index*", "test/handoff*", "test/launch*", "test/launchagent*", "test/managed*", "test/provenance*", "test/recovery*", "test/session-reentry*", "test/startup*"]
 session-rules = ["test/rule*", "test/session-rules*", "test/team*"]
 sessions = ["test/advisor*", "test/continuity*", "test/folder*", "test/host-gui*", "test/jsonl*", "test/macho*", "test/master*", "test/orchestration*", "test/pty*", "test/session-banner*", "test/session-checkout*", "test/session-engine*", "test/session-governed*", "test/session-header*", "test/session-history*", "test/session-medusa*", "test/session-modal*", "test/session-permission*", "test/session-relaunch*", "test/session-secure*", "test/session-ui*", "test/session-unreachable*", "test/session-update*", "test/session-wrap*", "test/tick*", "test/transcript*", "test/ttyd*", "test/uploads*", "test/usage*", "test/workload*", "test/workspace*"]
-auth = ["test/auth-gate*", "test/auth-identity*", "test/auth-session*", "test/auth-status*", "test/bind-policy*", "test/gate*", "test/ingress*", "test/open-install*", "test/password*", "test/secret*", "test/service*", "test/setup-credential*", "test/ssh*"]
+auth = ["test/auth-gate*", "test/auth-identity*", "test/auth-session*", "test/auth-status*", "test/bind-policy*", "test/gate*", "test/ingress*", "test/open-install*", "test/password*", "test/secret*", "test/service*", "test/setup-credential*", "test/ssh*", "test/view*"]
 setup = ["test/caddy*", "test/path*", "test/pidfile*", "test/remote-ca*", "test/scratch*", "test/setup-engine*", "test/setup-wizard*", "test/tailscale*"]
 projects = ["test/git-hooks*", "test/plan*", "test/project*", "test/projects*", "test/stranded*"]
 engines = ["test/engine*", "test/model*"]
@@ -463,6 +479,7 @@ system = ["test/logger*", "test/server-pauses*"]
 tc = ["test/tc*"]
 dashboard-ux = ["test/public*"]
 tooling = ["test/release-certification*", "test/soak*", "test/test-results*"]
+config = ["test/config*"]
 external-code-security = ["test/untrusted*"]
 fleet-views = ["test/fleet-workload*", "test/switchboard*"]
 fleet-sdlc-policy = ["test/fleet-sdlc*"]
@@ -594,6 +611,7 @@ files = [
   "test/port-owner-kind-panel.test.js",
   "test/prime-golden.test.js",
   "test/prime-readiness-gate.test.js",
+  "test/prime-short-forms.test.js",
   "test/primer-launch-wiring.test.js",
   "test/profile-reconciler-codex-sqlite.test.js",
   "test/project-tags-shape.test.js",
@@ -651,6 +669,7 @@ files = [
   "test/store-shared-doc-prefs-migration.test.js",
   "test/store-shareddocs.test.js",
   "test/store-users.test.js",
+  "test/store-view-access.test.js",
   "test/store.test.js",
   "test/stranded-open-pr.test.js",
   "test/stranded-wraps.test.js",
@@ -712,7 +731,7 @@ openclaw = ["test/clawbridge*", "test/openclaw*", "test/ws*"]
 bridge = ["test/advisory*", "test/bridge*"]
 medusa = ["test/api-medusa*", "test/medusa*"]
 control = ["test/check-watch*", "test/control*", "test/decision*", "test/merge*", "test/permission*"]
-launch = ["test/chunk*", "test/coordinator*", "test/handoff*", "test/launch*", "test/pane*", "test/recovery*", "test/startup*"]
+launch = ["test/chunk*", "test/coordinator*", "test/handoff*", "test/launch*", "test/pane*", "test/prime-short*", "test/recovery*", "test/startup*"]
 session-rules = ["test/session-rule*", "test/session-rules*"]
 sessions = ["test/lifecycle*", "test/master*", "test/orchestration*", "test/profile*", "test/session-wrapper*", "test/workload*"]
 auth = ["test/admin-credential*", "test/api-ingress*", "test/auth*"]
@@ -774,6 +793,7 @@ files = [
   "test/api-permissions.test.js",
   "test/api-plan-docs.test.js",
   "test/api-ports.test.js",
+  "test/api-projects-delivery.test.js",
   "test/api-projects-master-provisioning.test.js",
   "test/api-projects.test.js",
   "test/api-recovery-codes.test.js",
@@ -790,6 +810,7 @@ files = [
   "test/api-stranded-wraps.test.js",
   "test/api-system.test.js",
   "test/api-uploads.test.js",
+  "test/api-view-access.test.js",
   "test/api-wrap-handback.test.js",
   "test/api-wrap-pr-status.test.js",
   "test/api-wrap-status.test.js",
@@ -834,6 +855,7 @@ files = [
   "test/codex-launch-modes.test.js",
   "test/codex-modern-version-compat.test.js",
   "test/condition-log.test.js",
+  "test/config-save-concurrency.test.js",
   "test/conflict-marker-scan.test.js",
   "test/contracts.test.js",
   "test/control-coordinator-self-hold-release.test.js",
@@ -885,6 +907,7 @@ files = [
   "test/handoff-orchestration.test.js",
   "test/handoff-publish.test.js",
   "test/head-requests.test.js",
+  "test/hooks-pre-commit-worktree.test.js",
   "test/host-check.test.js",
   "test/http-settle.test.js",
   "test/https-setup.test.js",
@@ -953,6 +976,7 @@ files = [
   "test/pin-https-listener.test.js",
   "test/port-scanner.test.js",
   "test/porthub.test.js",
+  "test/pre-push-gate-worktree.test.js",
   "test/primary-checkout-guard.test.js",
   "test/prime-hook-output.test.js",
   "test/prime-rule-count-after-clear.test.js",
@@ -1000,7 +1024,9 @@ files = [
   "test/rule-id-display.test.js",
   "test/rule-receipt-redelivery-digest.test.js",
   "test/rule-receipt-redelivery.test.js",
+  "test/scratch-reaper.test.js",
   "test/secure-clipboard.test.js",
+  "test/senders-off-server-thread.test.js",
   "test/server-info.test.js",
   "test/server-pauses-live.test.js",
   "test/server.test.js",
@@ -1076,11 +1102,13 @@ files = [
   "test/tc-verbs.test.js",
   "test/temp-repo.test.js",
   "test/test-skip-audit.test.js",
+  "test/test-stage-pool-outage.test.js",
   "test/test-stage.test.js",
   "test/test-tiers.test.js",
   "test/tmux-draft-capture.test.js",
   "test/tmux-guard.test.js",
   "test/tmux-named-paste-buffer.test.js",
+  "test/tmux-off-server-thread.test.js",
   "test/tmux-pane-start-commands.test.js",
   "test/tmux-read-pane-async.test.js",
   "test/tmux-sandbox.test.js",
@@ -1109,6 +1137,7 @@ files = [
   "test/v6-t2-server-routes-integration.test.js",
   "test/version-bump-pyproject.test.js",
   "test/version-visibility.test.js",
+  "test/wakes-off-server-thread.test.js",
   "test/with-scratch-server.test.js",
   "test/workload-fleet.test.js",
   "test/workload-guidance.test.js",
@@ -1160,8 +1189,8 @@ control = ["test/api-control*", "test/check-watch*", "test/control*", "test/depl
 launch = ["test/api-chunk*", "test/api-coordinator*", "test/api-launch*", "test/api-recovery*", "test/codex-compat*", "test/handoff*", "test/launch*", "test/legacy*", "test/prime-hook*", "test/provenance*", "test/recorded*", "test/recovery*", "test/startup*"]
 session-rules = ["test/api-session-rules*", "test/rule-receipt*", "test/session-rule*", "test/session-rules*"]
 sessions = ["test/activity*", "test/advisor-discord*", "test/advisor.test.js", "test/api-continuity*", "test/api-lifecycle*", "test/api-session-finalize*", "test/api-sessions*", "test/api-uploads*", "test/condition*", "test/exec*", "test/http-settle*", "test/master*", "test/model-switch*", "test/profile*", "test/secure*", "test/session-clipboard*", "test/session-hierarchy*", "test/session-leftovers*", "test/session-lifecycle*", "test/session-model*", "test/session-ownership*", "test/session-status*", "test/sessions-launch*", "test/sessions-prime*", "test/sessions-retry*", "test/sessions-silent*", "test/sessions-standalone*", "test/sessions-switch*", "test/sessions-webui*", "test/sessions-wrap*", "test/tmux*", "test/ttyd*", "test/usage*", "test/workload*"]
-auth = ["test/api-auth*", "test/api-gate*", "test/api-service*", "test/auth-credential*", "test/auth-gate*", "test/bind*", "test/gate-fallback*", "test/setup-credential*"]
-setup = ["test/api-setup*", "test/caddy*", "test/host*", "test/https*", "test/port-scanner*", "test/setup-ingress*", "test/setup-provisioning*", "test/setup-scan*", "test/setup-wizard*", "test/tangleclaw*"]
+auth = ["test/api-auth*", "test/api-gate*", "test/api-service*", "test/api-view*", "test/auth-credential*", "test/auth-gate*", "test/bind*", "test/gate-fallback*", "test/setup-credential*"]
+setup = ["test/api-setup*", "test/caddy*", "test/host*", "test/https*", "test/port-scanner*", "test/scratch*", "test/setup-ingress*", "test/setup-provisioning*", "test/setup-scan*", "test/setup-wizard*", "test/tangleclaw*"]
 projects = ["test/actions*", "test/api-actions*", "test/api-plan*", "test/api-projects*", "test/api-stranded*", "test/dir*", "test/git-template*", "test/project*", "test/projects*", "test/ssot*", "test/stranded*", "test/workspace*"]
 engines = ["test/aider-agent*", "test/aider-task*", "test/engine*", "test/engines*", "test/subagent*"]
 shared-docs = ["test/shared*"]
@@ -1171,7 +1200,7 @@ checkouts = ["test/branch*", "test/checkout*", "test/git-budget*", "test/git.tes
 system = ["test/api-system*", "test/server-info*", "test/server-pauses*", "test/system*"]
 tc = ["test/tc*"]
 tooling = ["test/docs-parity*", "test/release-certification*", "test/roadmap*", "test/soak*"]
-config = ["test/api-config*"]
+config = ["test/api-config*", "test/config*"]
 fleet-provisioner = ["test/fleet-provisioner*"]
 sprint-tracking = ["test/native*"]
 v6 = ["test/v6*"]
