@@ -16,6 +16,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
+const { GROUP_KILL_GRACE_MS } = require('../lib/exec');
 const { DEFAULT_TIMEOUT_S, MAX_TIMEOUT_S, parseArgs } = require('../scripts/run-tests');
 
 const SCRIPT = path.join(__dirname, '..', 'scripts', 'run-tests.js');
@@ -23,6 +24,15 @@ const SCRIPT = path.join(__dirname, '..', 'scripts', 'run-tests.js');
 const PATIENT_MS = 60000;
 /** When what the test files start ends by itself, so that a failed test leaves nothing for good. */
 const LAST_RESORT_MS = 180000;
+
+/** Names `node --test` does not run as that file, each with a file it would run instead, if any. */
+const MISREAD = [
+  ['a[1].test.js', 'a1.test.js'], ['b{c,d}.test.js', 'bc.test.js'], ['s*r.test.js', 'star.test.js'], ['q?.test.js', 'qq.test.js'],
+  ['+(z).test.js', 'z.test.js'], ['@(y).test.js', 'y.test.js'], ['!(x).test.js', 'w.test.js'], ['v\\u.test.js', 'vu.test.js'],
+  ['d[1]/t.test.js', 'd1/t.test.js']
+];
+/** Names that look odd and are run as they are. */
+const ODD_BUT_FINE = ['p(1).test.js', '@scope/t.test.js', 'plus+.test.js', '#h.test.js', '!n.test.js', 'a b.test.js', 'c,d.test.js', 'my_node_modules/t.test.js'];
 
 let dir;
 const leftPids = [];
@@ -103,6 +113,15 @@ before(() => {
   fs.writeFileSync(path.join(dir, 'test', 'marks.test.js'), `
     const { it } = require('node:test');
     it('marks', () => require('node:fs').appendFileSync(${JSON.stringify(path.join(dir, 'ran'))}, 'x'));`);
+  const inside = 'node_modules/t.test.js';
+  for (const name of [...MISREAD.flat(), inside]) {
+    fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+    fs.copyFileSync(path.join(dir, 'test', 'marks.test.js'), path.join(dir, name));
+  }
+  for (const name of ODD_BUT_FINE) {
+    fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true });
+    fs.writeFileSync(path.join(dir, name), "require('node:test')(__filename, () => {});");
+  }
   fs.writeFileSync(path.join(dir, 'two.test.js'), `
     const { it } = require('node:test');
     it('good', () => {});
@@ -126,6 +145,8 @@ describe('run-tests refuses, and then runs nothing (#4162)', () => {
     ['a missing file beside a good one', [good, 'missing.test.js'], /no such file: missing\.test\.js/],
     ['a pattern the shell did not expand', ['test/*.nothing.js'], /no such file: test\/\*\.nothing\.js/],
     ['a folder', ['test'], /not a file: test/],
+    ['a file under node_modules beside a good one', [good, 'node_modules/t.test.js'], /leaves out what is under node_modules/],
+    ['names it would misread beside a good one', [good, ...MISREAD.map(([name]) => name)], /as a pattern.*a\[1\]\.test\.js/],
     ['an option it does not know', ['--watch', good], /unknown option: --watch/],
     ['a time limit that is no number', ['--timeout', 'soon', good], /--timeout needs whole seconds/],
     ['a time limit of nothing', ['--timeout=0', good], /--timeout needs whole seconds/],
@@ -143,12 +164,25 @@ describe('run-tests refuses, and then runs nothing (#4162)', () => {
     assert.equal(fs.existsSync(path.join(dir, 'ran')), false, 'a refused run started a test');
   });
 
+  it('says so for each name the test runner would misread', () => {
+    for (const [name] of MISREAD) {
+      assert.match(parseArgs([path.join(dir, name)]).problems.join(), /Node reads this name as a pattern/, name);
+    }
+  });
+
   it('names every problem at once', () => {
     assert.deepEqual(parseArgs(['', '--watch', '/no/such.test.js']).problems.length, 3);
   });
 });
 
 describe('run-tests runs the files it was given', () => {
+  it('runs each file whose name only looks odd, and one under node_modules by its full path', async () => {
+    const files = [...ODD_BUT_FINE, path.join(dir, 'node_modules', 't.test.js')];
+    const r = await start(['--test-reporter=tap', ...files]).done;
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.out, new RegExp(`^# pass ${files.length}$`, 'm'));
+  });
+
   it('passes on the exit code and the options of the test runner', async () => {
     const [all, one] = await Promise.all([
       start(['--test-reporter=tap', 'two.test.js']).done,
@@ -190,7 +224,9 @@ describe('nothing a run started outlives it', { concurrency: true }, () => {
     assert.equal(alive(left()), false);
   });
 
-  for (const [name, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) {
+  // SIGUSR2 has one number on a Mac and another on Linux.
+  const stops = [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129], ['SIGQUIT', 131], ['SIGALRM', 142], ['SIGUSR2', 128 + os.constants.signals.SIGUSR2]];
+  for (const [name, code] of stops) {
     it(`when ${name} stops it, also when it comes twice`, async () => {
       const { file, left } = leaves(name, true);
       const { child, done } = start([file]);
@@ -205,6 +241,23 @@ describe('nothing a run started outlives it', { concurrency: true }, () => {
       assert.equal(alive(pid), false);
     });
   }
+
+  it('when the caller kills it too, half a second after asking it to stop, as lib/exec.js does', async () => {
+    // A little sooner than that, so that a clean-up which takes just as long can't win by luck.
+    // A stalled machine can miss it once; a clean-up that is too slow misses it every time.
+    const seen = [];
+    while (seen.length < 4 && !seen.includes('gone')) {
+      const { file, left } = leaves(`impatient-${seen.length}`, true);
+      const { child, done } = start([file]);
+      const pid = await until(left, 'the test started its process');
+      child.kill('SIGTERM');
+      await new Promise((r) => { setTimeout(r, GROUP_KILL_GRACE_MS - 100); });
+      child.kill('SIGKILL');
+      await done;
+      seen.push(alive(pid) ? 'runs on' : 'gone');
+    }
+    assert.equal(seen.at(-1), 'gone', seen.join(', '));
+  });
 
   it('and it says so, and fails, when it cannot tell that the rest is gone', async () => {
     // Nothing real survives SIGKILL, so the question "is the group still there?" always answers yes here.

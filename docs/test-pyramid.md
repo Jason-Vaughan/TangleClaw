@@ -148,19 +148,26 @@ It runs `node --test` on the files you name, and is the safer of the two in a sc
 
 - **It runs those files or nothing.** `node --test` without a file looks for test files itself, which
   here is the whole suite, and it leaves out a missing file without a word when another one exists.
-  This refuses no file, an empty name, a missing file, a folder and a pattern the shell did not
-  expand, with every reason and exit code 2, before anything starts.
+  It also reads a name as a pattern: with `a[1].test.js` and `a1.test.js` side by side, naming the
+  first runs the second. This refuses no file, an empty name, a missing file, a folder, a pattern the
+  shell did not expand, a name with `*`, `?`, `[`, `]`, `{`, `}`, `\`, `+(`, `@(` or `!(` in it, and a
+  relative path through `node_modules`, which Node leaves out. It gives every reason and exit code 2,
+  before anything starts.
 - **It leaves nothing running.** The run has a process group of its own, and the whole group is
   ended when the tests finish, when the time is up (`--timeout`, in seconds; 600 if you don't say)
-  and when Ctrl-C, SIGTERM or SIGHUP stops it. It says when it had to end something the tests left.
+  and when a signal stops it: Ctrl-C, Ctrl-\, SIGTERM, SIGHUP, SIGALRM or SIGUSR2. What ignores the
+  request to stop is killed 0.2 s later, so that the script is done before TangleClaw's own
+  `execShell`, which allows 0.5 s, kills the script itself. It says when it had to end something the
+  tests left.
 
 Any `--test-…` option goes to Node unchanged; write its value with `=`. The exit code is the test
 runner's own, or 124 when the time was up, 128 plus the signal's number when it was stopped, and 1
 when the tests passed but what they left could not be ended.
 
-It can't help with two things. After a `kill -9` of the script itself the tests run on. And a
-process that a test puts in a group of its own (`detached: true`, a tmux server) is outside the
-run's group, so that test has to end it. It takes no turn (below, #3959) and is not suite evidence.
+It can't help with three things. When any other signal ends the script (`kill -9`, a crash), the tests
+run on. While the script is paused (Ctrl-Z), the tests go on and the time limit waits until you
+continue it. And a process that a test puts in a group of its own (`detached: true`, a tmux server)
+is outside the run's group, so that test has to end it. It takes no turn (below, #3959) and is not suite evidence.
 
 ## A documentation-only pull request: Stage 1 and CI, no suite slot
 

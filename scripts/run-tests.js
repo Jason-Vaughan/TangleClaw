@@ -9,17 +9,21 @@
  * A plain `node --test` is easy to start wrongly from a script. Without a file
  * it looks for test files itself, which here is the whole suite. A name that
  * does not exist is left out without a word when another one does, and the run
- * passes. This refuses both before anything starts.
+ * passes. It also reads a name as a pattern: with `a[1].test.js` and
+ * `a1.test.js` side by side, naming the first runs the second. This refuses all
+ * of these before anything starts.
  *
  * It also leaves nothing behind. `node --test` starts a process per file, and
  * the tests start more: when the runner is stopped, or a test forgets to end
  * what it started, those run on. So the run gets a process group of its own,
  * and that whole group is ended when the run finishes, runs out of time or is
- * stopped with Ctrl-C, SIGTERM or SIGHUP.
+ * stopped by one of STOP_SIGNALS.
  *
- * Two things it can't do. A `kill -9` of this script leaves the group running,
- * because nobody is told. And a process that a test puts in a group of its own
- * (`detached: true`, a tmux server) is outside this one: that test has to end it.
+ * Three things it can't do. When any other signal ends this script (`kill -9`,
+ * a crash), the group runs on, because nobody is told. While this script is
+ * paused (Ctrl-Z), the tests go on and the time limit waits. And a process that
+ * a test puts in a group of its own (`detached: true`, a tmux server) is outside
+ * this one: that test has to end it.
  *
  * Exit code: the test runner's own; 2 refused, nothing ran; 124 out of time;
  * 128 plus the signal's number when stopped; 1 when the tests passed but what
@@ -29,6 +33,7 @@
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
+const path = require('node:path');
 const { _killProcessGroupUntilGone, _groupAlive, TIMEOUT_EXIT_CODE } = require('../lib/exec');
 
 /** How long a run may take unless `--timeout` says otherwise. */
@@ -37,8 +42,23 @@ const DEFAULT_TIMEOUT_S = 600;
 /** The longest `--timeout`: a day. Node turns a longer timer than 24.8 days into 1 ms. */
 const MAX_TIMEOUT_S = 86400;
 
-/** The signals that end the run and what it started. */
-const STOP_SIGNALS = Object.freeze(['SIGINT', 'SIGTERM', 'SIGHUP']);
+/**
+ * The signals that end the run and what it started: those a terminal, a person
+ * or a time limit sends (`perl -e 'alarm N; exec …'` stands in for `timeout` on
+ * a Mac). Left out are the ones that report a crash, which are not safe to
+ * handle, and SIGUSR1, which starts Node's debugger.
+ */
+const STOP_SIGNALS = Object.freeze(['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT', 'SIGALRM', 'SIGUSR2']);
+
+/**
+ * How long what is left of the run gets to end by itself before it is killed.
+ * Well under the 500 ms that lib/exec.js gives a command it stops: when this
+ * script is that command, it has to be done before it is killed itself.
+ */
+const GRACE_MS = 200;
+
+/** What `node --test` reads as a pattern in a name. It then runs what matches, which need not be that file. */
+const PATTERN_IN_NAME = /[*?[\]{}\\]|[+@!]\(/;
 
 const USAGE = 'usage: node scripts/run-tests.js [--timeout <seconds>] [--test-<option>=<value> ...] <file> [<file> ...]';
 
@@ -56,7 +76,12 @@ function whyNotAFile(name) {
   } catch (err) {
     return err.code === 'ENOENT' ? `no such file: ${name}` : `can't read ${name} (${err.code})`;
   }
-  return st.isFile() ? null : `not a file: ${name}`;
+  if (!st.isFile()) return `not a file: ${name}`;
+  if (PATTERN_IN_NAME.test(name)) return `Node reads this name as a pattern and could run other files: ${name}`;
+  if (!path.isAbsolute(name) && path.normalize(name).split(path.sep).includes('node_modules')) {
+    return `Node leaves out what is under node_modules, unless you give the full path: ${name}`;
+  }
+  return null;
 }
 
 /**
@@ -139,7 +164,7 @@ function runGroup(files, testOptions, timeoutMs) {
  */
 async function endGroup(pid) {
   if (!pid || !_groupAlive(pid)) return 'nothing';
-  await _killProcessGroupUntilGone(pid);
+  await _killProcessGroupUntilGone(pid, GRACE_MS);
   // Asked again here: that function also answers "gone" when it was not allowed to signal the group.
   return _groupAlive(pid) ? 'unconfirmed' : 'ended';
 }
