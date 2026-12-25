@@ -10,9 +10,10 @@
  * reading into the healthy branch", which is how the watcher's own 0-on-error
  * reading would render if it were reused as-is.
  *
- * The other property is that NOTHING here waits on a spawn: the ttyd reading is
+ * The other property is that NOTHING here holds the event loop: the ttyd reading is
  * cached and refreshed off the request path, so a measurement that never
- * completes cannot hold the route.
+ * completes cannot hold the route, and other requests are served while `tmux` is
+ * being asked (#3987).
  */
 
 const { describe, it, beforeEach, afterEach, before, after } = require('node:test');
@@ -725,17 +726,23 @@ describe('lib/system-health (#345)', () => {
       // overrides `tccSocketHealth` directly (as production code itself
       // never could — the override IS the test), so none of them can
       // prove the REAL, non-overridden probe actually measures readable in
-      // production rather than leaving it permanently null. A source
-      // check, not a probe override, is how the ACTUAL wiring is verified
-      // — the same style `server.js`'s own exec/execSync source-probe test
-      // at the end of this file already uses for the same reason.
-      it('the real (non-overridden) tccSocketHealth probe passes a cwd, so GET /api/system/health actually measures readable in production (source check)', () => {
-        const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'system-health.js'), 'utf8');
-        const line = src.split('\n').find((l) => l.includes('tccSocketHealth:') && l.includes('probeTccServerHealth('));
-        assert.ok(line, 'the default tccSocketHealth probe must call tmux.probeTccServerHealth');
-        assert.doesNotMatch(line, /probeTccServerHealth\(\)/, 'must not call it with no cwd — that is exactly the bug BLOCKING 2 found');
-        assert.match(line, /probeTccServerHealth\(\{\s*cwd:/, 'must pass a cwd so readable is actually measured');
-        assert.match(line, /os\.homedir\(\)/, 'the cwd must be rooted at the real home directory, not a placeholder');
+      // production rather than leaving it permanently null. This one leaves
+      // the probe alone and answers in the place of `tmux`.
+      it('the real (non-overridden) tccSocketHealth probe measures whether the real ~/Documents is readable', async () => {
+        const tmux = require('../lib/tmux');
+        const { execFile } = tmux._async;
+        const asked = [];
+        tmux._async.execFile = (_bin, args, _options, done) => { asked.push(args); setImmediate(done, null, '', ''); };
+        try {
+          const { tccSocketHealth: _overridden, ...probes } = CLEAR_PROBES;
+          systemHealth._setProbes(probes);
+          const c = await systemHealth.detectFullDiskAccess();
+          assert.deepEqual(asked.map((args) => args[2]), ['list-sessions', 'has-session', 'run-shell'], 'through the call that does not block (#3987)');
+          assert.deepEqual(c.reading.tccSocket, { name: tmux.TCC_SOCKET, running: true, anchorAlive: true, readable: true });
+          assert.ok(asked[2].at(-1).includes(`'${path.join(os.homedir(), 'Documents')}'`), 'rooted at the real home directory, not a placeholder');
+        } finally {
+          tmux._async.execFile = execFile;
+        }
       });
     });
   });
@@ -1002,6 +1009,69 @@ describe('the Medusa Bridge condition (#1130)', () => {
       const { data } = await get('/api/system/health');
       assert.ok(Array.isArray(data.conditions), 'the health route answers with conditions, not CPU stats');
       assert.equal(data.cpu, undefined);
+    });
+
+    describe('while tmux has not answered yet (#3987)', () => {
+      const tmux = require('../lib/tmux');
+      const QUESTIONS = ['list-sessions', 'has-session', 'run-shell'];
+
+      /**
+       * Ask for the health report, and make another request during each question to `tmux`.
+       *
+       * `tmux` is a stand-in here, but a real program: for each question it
+       * notes its process id and then waits to be released. So this measures no
+       * time, which a busy host would spoil. The other request was either
+       * answered while that program was still running, or it was not.
+       * @param {object} probes - Probes to use instead of the real ones.
+       * @param {number} patience - Seconds until the stand-in gives up and fails.
+       * @returns {Promise<string[]>} The questions during which the other request was answered.
+       */
+      async function servedDuring(probes, patience) {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tangleclaw-slow-tmux-'));
+        fs.writeFileSync(path.join(dir, 'tmux'), `#!/bin/sh
+echo $$ > "${dir}/new" && mv "${dir}/new" "${dir}/$3.pid"
+giveUpAt=$(($(date +%s) + ${patience}))
+until [ -e "${dir}/$3.go" ] || [ "$(date +%s)" -ge $giveUpAt ]; do sleep 0.05; done
+[ -e "${dir}/$3.go" ]
+`, { mode: 0o755 });
+        const realPath = process.env.PATH;
+        const { execFile } = tmux._async;
+        process.env.PATH = `${dir}:${realPath}`;
+        // The stand-in decides when it ends, not the check's own time limits.
+        tmux._async.execFile = (bin, args, options, done) => execFile(bin, args, { ...options, timeout: 0 }, done);
+        try {
+          const { tccSocketHealth: _overridden, ...rest } = DARWIN;
+          systemHealth._setProbes({ ...rest, measureLeak: async () => healthyLeak(), serverInfo: () => syncedInfo(), probeDir: async () => ({ entries: 0 }), ...probes });
+          const served = [];
+          let reported = false;
+          const report = get('/api/system/health').finally(() => { reported = true; });
+          for (const question of QUESTIONS) {
+            const pidFile = path.join(dir, `${question}.pid`);
+            while (!reported && !fs.existsSync(pidFile)) await new Promise((resolve) => setTimeout(resolve, 10));
+            if (reported) break;
+            assert.equal((await get('/api/version')).status, 200);
+            try {
+              process.kill(Number(fs.readFileSync(pidFile, 'utf8')), 0);
+              served.push(question);
+            } catch { /* that program had already ended */ }
+            fs.writeFileSync(path.join(dir, `${question}.go`), '');
+          }
+          assert.equal((await report).status, 200);
+          return served;
+        } finally {
+          process.env.PATH = realPath;
+          tmux._async.execFile = execFile;
+          fs.rmSync(dir, { recursive: true, force: true });
+        }
+      }
+
+      it('serves other requests during every question — the mutation this catches is execSync back on this path', async () => {
+        assert.deepEqual(await servedDuring({}, 30), QUESTIONS);
+      });
+
+      it('control: with the blocking check in its place, no other request is served', async () => {
+        assert.deepEqual(await servedDuring({ tccSocketHealth: () => tmux.probeTccServerHealth({ cwd: '/' }) }, 1), []);
+      });
     });
   });
 });

@@ -7,6 +7,8 @@
  * that the loop keeps turning while it is waited on, and that a session name
  * reaches the program as one argument, never as shell text.
  *
+ * `tmux.probeTccServerHealthAsync` (#3987) is held to its blocking twin at the end.
+ *
  * Every bound on elapsed time here is loose on purpose. The assertions are
  * about which thing happened, and a loaded machine must not turn them red.
  */
@@ -77,6 +79,7 @@ for a in "$@"; do echo "arg $a" >> "${dir}/log"; done
 case "$mode" in
   hang) exec sleep 120 ;;
   absent) [ "$1" = "has-session" ] && { echo "can't find session" >&2; exit 1; } ;;
+  down) [ "$1" = "list-sessions" ] && { echo "no server running" >&2; exit 1; } ;;
   slow-each) sleep 0.4 ;;
   no-cursor) [ "$1" = "display-message" ] && { echo ","; exit 0; } ;;
   capture-fails) [ "$1" = "capture-pane" ] && exit 1 ;;
@@ -88,6 +91,7 @@ case "$1" in
   has-session) exit 0 ;;
   display-message) echo "0,3,1" ;;
   capture-pane) printf 'line one\\nline two\\n' ;;
+  run-shell) for script; do :; done; exec sh -c "$script" ;;
 esac
 `, { mode: 0o755 });
 });
@@ -286,5 +290,91 @@ describe('probeSessionAsync — the three answers', () => {
     tmux._async.bin = path.join(dir, 'no-such-program');
     assert.deepEqual(await tmux.probeSessionAsync('proj', 2000), { live: false, answered: false, cause: 'probe-failed' });
     await assert.rejects(tmux.readPaneAsync('proj'), (err) => err.tcTimedOut === true && /no answer/.test(err.message));
+  });
+});
+
+describe('probeTccServerHealthAsync — the health check that does not block (#3987)', () => {
+  /** A folder whose name would break any shell text it was not quoted in. */
+  let folder;
+  before(() => {
+    folder = path.join(dir, 'it\'s a "$HOME"; folder');
+    fs.mkdirSync(folder);
+  });
+
+  /**
+   * Run every child under this limit instead of its own, and note its own.
+   * @param {number} timeout - Milliseconds each child is really given
+   * @returns {number[]} The limits the code under test asked for, filled in as children start.
+   */
+  function relimit(timeout) {
+    const asked = [];
+    tmux._async.execFile = (bin, args, options, done) => {
+      asked.push(options.timeout);
+      return saved.execFile(bin, args, { ...options, timeout }, done);
+    };
+    return asked;
+  }
+
+  /**
+   * The blocking twin's answer. It finds the stand-in as `tmux` on the PATH.
+   * @param {string} cwd - The folder to ask about
+   * @returns {{socket: string, running: boolean, anchorAlive: boolean, readable: boolean|null}}
+   */
+  function blockingAnswer(cwd) {
+    const realPath = process.env.PATH;
+    fs.symlinkSync(fake, path.join(dir, 'tmux'));
+    process.env.PATH = `${dir}:${realPath}`;
+    try {
+      const execFn = (command, options) => tmux._exec(command, { ...options, timeout: ANSWER_TIMEOUT });
+      return tmux.probeTccServerHealth({ cwd, execFn });
+    } finally {
+      process.env.PATH = realPath;
+      fs.rmSync(path.join(dir, 'tmux'));
+    }
+  }
+
+  /**
+   * Every argument tmux was given, in order, since the last call of this function.
+   * @returns {string[]}
+   */
+  function takeArguments() {
+    const args = logLines().filter((l) => !l.startsWith('pid '));
+    fs.rmSync(path.join(dir, 'log'), { force: true });
+    return args;
+  }
+
+  for (const [state, how, suffix, running, anchorAlive, readable, limits] of [
+    ['a folder it can read', 'ok', '', true, true, true, [5000, 5000, 1500]],
+    ['a folder it cannot read', 'ok', ' that is gone', true, true, false, [5000, 5000, 1500]],
+    ['no anchor session', 'absent', '', true, false, null, [5000, 5000]],
+    ['no server', 'down', '', false, false, null, [5000]]
+  ]) {
+    it(`asks tmux what the blocking check asks, and gives its answer: ${state}`, async () => {
+      mode(how);
+      const cwd = folder + suffix;
+      const expected = { socket: tmux.TCC_SOCKET, running, anchorAlive, readable };
+      assert.deepEqual(blockingAnswer(cwd), expected);
+      const blockingArguments = takeArguments();
+      assert.equal(blockingArguments.filter((a) => a === 'arg -L').length, limits.length, 'so there is something to compare');
+
+      const asked = relimit(ANSWER_TIMEOUT);
+      assert.deepEqual(await tmux.probeTccServerHealthAsync({ cwd }), expected);
+      assert.deepEqual(takeArguments(), blockingArguments);
+      assert.deepEqual(asked, limits, 'each question keeps its own time limit');
+    });
+  }
+
+  it('does not ask about a folder when it is given none', async () => {
+    const asked = relimit(ANSWER_TIMEOUT);
+    assert.equal((await tmux.probeTccServerHealthAsync()).readable, null, 'not checked, which is not the same as unreadable');
+    assert.equal(asked.length, 2);
+  });
+
+  it('stops a tmux that hangs, and asks it nothing more', async () => {
+    mode('hang');
+    const asked = relimit(300);
+    assert.deepEqual(await tmux.probeTccServerHealthAsync({ cwd: folder }),
+      { socket: tmux.TCC_SOCKET, running: false, anchorAlive: false, readable: null });
+    assert.deepEqual(asked, [5000]);
   });
 });
