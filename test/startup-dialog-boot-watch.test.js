@@ -497,7 +497,7 @@ describe('the pane writer refuses a declared dialog (#2128)', () => {
     let calls = 0;
     for (const file of files) {
       const src = fs.readFileSync(file, 'utf8');
-      const re = /\bsendKeys\(/g;
+      const re = /\bsendKeys(?:Async)?\(/g;
       let m;
       while ((m = re.exec(src)) !== null) {
         const lineStart = src.lastIndexOf('\n', m.index) + 1;

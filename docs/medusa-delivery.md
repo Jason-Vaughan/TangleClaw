@@ -255,6 +255,27 @@ same time, and returns. Each answer is judged when it arrives:
 - **Judging an answer asks tmux nothing**, so a wedged tmux server cannot hold
   the server through it.
 
+**Typing does not hold the server either (#4129).** A nudge is a dozen or more
+tmux commands and a pause of half a second between the pasted line and its
+Enter. The commands run in the background and the pause is a timer, so the
+server answers requests while any number of sessions are being woken. What the
+held server used to guarantee is asked for instead:
+
+- **What may be typed is decided again** on a fresh reading of the pane, right
+  before the first keystroke and right before the paste. A HOLD, a wrap, a
+  startup dialog or the end of the session in between refuses the line.
+- **One such line per pane.** A second one is refused, and nothing of it is
+  typed. A send from elsewhere, such as the command bar, goes first: a line not
+  yet pasted is given up and tried again later, and one already pasted gets its
+  Enter before anything else is typed.
+- **A session being typed into is not looked at**, and its verdict is recorded
+  when the outcome is known. Requested looks take turns, one per session, with
+  the server free to answer in between.
+- **A server that stops** sends the Enter a pasted line still waits for.
+
+The check whether a line was taken reads the pane in the background too. Only
+the recovery of a lost Enter still holds the server, for a few tmux commands.
+
 **Something happening asks for a look (#2086).** The monitor does not wait
 for its timer when one of these is recorded for a session: mail arrives, its
 listener returns to `listening`, its project's wrap finishes, or its

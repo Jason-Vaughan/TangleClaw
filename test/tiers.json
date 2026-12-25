@@ -1021,6 +1021,7 @@
     "test/v6-t2-server-routes-integration.test.js",
     "test/version-bump-pyproject.test.js",
     "test/version-visibility.test.js",
+    "test/wakes-off-server-thread.test.js",
     "test/with-scratch-server.test.js",
     "test/workload-fleet.test.js",
     "test/workload-guidance.test.js",
