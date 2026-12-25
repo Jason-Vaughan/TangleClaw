@@ -244,7 +244,13 @@ describe('#991 the launch route warms the cache before the synchronous launch re
     const warmup = require('../lib/launch-warmup');
     const ciStatus = require('../lib/ci-status');
     const checkoutFreshness = require('../lib/checkout-freshness');
+    const launchBaseline = require('../lib/launch-baseline');
+    const profileReconciler = require('../lib/profile-reconciler');
     const real = { refresh: ciStatus.refresh, refreshForLaunch: checkoutFreshness.refreshForLaunch };
+    const realReads = { early: launchBaseline.recordWorktreesEarly, sessions: profileReconciler.snapshotExistingSessionIdsAsync };
+    // What it also reads ahead (#4150) starts git and reads the home folder; test/launch-baseline.test.js covers it.
+    launchBaseline.recordWorktreesEarly = async () => {};
+    profileReconciler.snapshotExistingSessionIdsAsync = async () => new Set();
     const order = [];
     let release;
     ciStatus.refresh = async (projectPath) => { order.push(`ci:${projectPath}`); await new Promise((resolve) => { release = resolve; }); order.push('ci done'); };
@@ -259,6 +265,8 @@ describe('#991 the launch route warms the cache before the synchronous launch re
     } finally {
       ciStatus.refresh = real.refresh;
       checkoutFreshness.refreshForLaunch = real.refreshForLaunch;
+      launchBaseline.recordWorktreesEarly = realReads.early;
+      profileReconciler.snapshotExistingSessionIdsAsync = realReads.sessions;
     }
   });
 });

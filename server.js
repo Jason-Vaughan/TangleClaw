@@ -147,6 +147,7 @@ const tangleclawHome = require('./lib/tangleclaw-home');
 const behindOrigin = require('./lib/behind-origin');
 const checkoutState = require('./lib/checkout-state');
 const checkoutFreshness = require('./lib/checkout-freshness');
+const launchWarmup = require('./lib/launch-warmup');
 const checkoutFleet = require('./lib/checkout-fleet');
 const launchIsolationInventory = require('./lib/launch-isolation-inventory');
 const bindPolicy = require('./lib/bind-policy');
@@ -14754,6 +14755,9 @@ if (require.main === module) {
     // Measure from here on how long the server stands still (#4035), for the
     // health route and the footer.
     serverPauses.start();
+    // Read ahead what the first launch would otherwise hold the server to read
+    // (#4150). Fire-and-forget, a few files at a time.
+    launchWarmup.readSessionFiles();
     // Start OpenClaw tunnel liveness monitor (#294) — auto-recreates tunnels
     // that die out from under an open Web UI so they self-heal without a
     // manual re-launch.
