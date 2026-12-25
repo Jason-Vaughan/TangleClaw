@@ -41,6 +41,15 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 <!-- Older entries live in .prawduct/change-log-archive/YYYY-MM.md, moved there verbatim by `prawduct-hook archive-change-log`. -->
 
+## 2026-12-25 — v6.8.24 release cut, W-REL
+
+<!-- prawduct: type=chore | scope=release-v6824 -->
+
+- Compiled 69 changelog fragments, bumped `version.json` to 6.8.24, and wrote the release records.
+- The release document says what to do before and after the deploy: a checked database backup, because #3836 adds a
+  table (schema 89), and a reload of every open window, because the project list has a new form (#4075).
+- It also says that the phone layouts are not yet seen on a real iPhone.
+
 ## 2026-12-25 — Leave the messages Codex holds back out of its reply, v6.8.24 W4 PR #4090
 
 <!-- prawduct: type=fix | scope=codex-held-message-preview-4067 -->
