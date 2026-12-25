@@ -67,6 +67,31 @@ describe('v6 Stage 3-4 E2E: fleet, wave and report, against the live server (#30
     store.config.save(cfg);
   });
 
+  /** Requests sent through the real handler and not answered yet. */
+  const unanswered = new Set();
+
+  /**
+   * Wait until a mounted page has nothing left to do: every route it loads
+   * has finished and every request it sent is answered. A late reply can
+   * redraw the whole page, and the test DOM keeps ids but not nested markup
+   * across that, so a panel read before it comes back empty (#4188).
+   * @param {Promise<void>[]} routes - Route loads in progress; emptied here.
+   * @returns {Promise<void>}
+   */
+  async function settlePage(routes) {
+    const deadline = Date.now() + 10000;
+    for (let quiet = 0; quiet < 20; quiet++) {
+      while (routes.length) await routes.shift();
+      if (unanswered.size) {
+        assert.ok(Date.now() < deadline, `no answer in 10 s: ${[...unanswered].map((r) => r.url).join(', ')}`);
+        quiet = -1;
+        await new Promise((r) => setTimeout(r, 1));
+      } else {
+        await new Promise((r) => setImmediate(r));
+      }
+    }
+  }
+
   /**
    * One request through the real handler, as the dashboard operator unless
    * `operator: false`.
@@ -98,7 +123,15 @@ describe('v6 Stage 3-4 E2E: fleet, wave and report, against the live server (#30
       writeHead(status, h) { this.statusCode = status; for (const [k, v] of Object.entries(h || {})) this.headers[k.toLowerCase()] = v; },
       end(chunk) { if (chunk != null) this.body = String(chunk); }
     };
-    await handleRequest(req, res);
+    unanswered.add(req);
+    try {
+      // The usage reply redraws the whole page. It always comes last here, so
+      // a wait that misses it fails every time and not only on a busy machine.
+      if (url === '/api/usage/windows') await new Promise((r) => setTimeout(r, 25));
+      await handleRequest(req, res);
+    } finally {
+      unanswered.delete(req);
+    }
     return res;
   }
   const post = (url, body, opts) => send('POST', url, Object.assign({ body: body || {} }, opts));
@@ -220,7 +253,7 @@ describe('v6 Stage 3-4 E2E: fleet, wave and report, against the live server (#30
       const win = { location: { hash: `#/resources/${projectId}/conversation` }, addEventListener() {}, removeEventListener() {} };
       shell = G.tcCreateV6Shell(doc, { root, window: win, storage: null, onRender: (r) => pending.push(live.handleRoute(r)) });
       pending.push(live.handleRoute(shell.getRoute()));
-      const settle = async () => { while (pending.length) await pending.shift(); for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); };
+      const settle = () => settlePage(pending);
       await settle();
       withIdParsingInnerHTML(doc.getElementById('v6WorkspacePanel'), doc);
       doc.getElementById('v6WorkspaceMode-charter').dispatch('click');
@@ -236,13 +269,13 @@ describe('v6 Stage 3-4 E2E: fleet, wave and report, against the live server (#30
       const outcome = () => doc.getElementById('v6TrainOutcome').innerHTML
         || ((/<div id="v6TrainOutcome">([\s\S]*?<\/div>)\s*<\/section>/.exec(panel()) || [])[1] || '');
       doc.getElementById('v6TrainComputeWaves').dispatch('click');
-      for (let i = 0; i < 100 && /Working…/.test(outcome()); i++) await new Promise((r) => setImmediate(r));
+      await settle();
       assert.match(outcome(), /is-ok" role="status">2 waves\.<\/p><div id="v6TrainResult" class="v6-train-result"><ol class="v6-train-waves"><li><code>schema<\/code><\/li><li><code>api<\/code><\/li><\/ol>/);
       doc.getElementById('v6TrainValidate').dispatch('click');
-      for (let i = 0; i < 100 && /Working…/.test(outcome()); i++) await new Promise((r) => setImmediate(r));
+      await settle();
       assert.match(outcome(), /is-ok" role="status">Disjoint\./);
       doc.getElementById('v6TrainStartRun').dispatch('click');
-      for (let i = 0; i < 100 && /Working…/.test(outcome()); i++) await new Promise((r) => setImmediate(r));
+      await settle();
       const started = /Started wave run <code>([^<]+)<\/code> with 2 waves\./.exec(outcome());
       assert.ok(started, outcome());
       const run = json(await get(`/api/v6/projects/${projectId}/wave-runs/${encodeURIComponent(started[1])}`));
@@ -250,7 +283,7 @@ describe('v6 Stage 3-4 E2E: fleet, wave and report, against the live server (#30
       assert.deepEqual(run.waves, [['schema'], ['api']]);
       // The new run is the current sprint: Sprint & Cars draws its cars, gates inferred from their stage.
       doc.getElementById('v6WorkspaceMode-sprint').dispatch('click');
-      for (let i = 0; i < 100 && !/sprint-gate-matrix/.test(panel()); i++) await new Promise((r) => setImmediate(r));
+      await settle();
       assert.match(panel(), /<tr class="sprint-gate-wave"><th scope="rowgroup" colspan="10">Wave 1<\/th><\/tr><tr class="sprint-gate-row" data-car-id="schema">/);
       assert.match(panel(), /<span class="sprint-gate-pill is-pass is-inferred" role="img" title="Gate 0 \(charter &amp; disjointness\): passed \(from stage\)"/);
       assert.doesNotMatch(panel(), /sprint-gate-head"><code>/, 'no head SHA is invented');
@@ -298,7 +331,7 @@ describe('v6 Stage 3-4 E2E: fleet, wave and report, against the live server (#30
       const win = { location: { hash: `#/resources/${projectId}/conversation` }, addEventListener() {}, removeEventListener() {} };
       shell = G.tcCreateV6Shell(doc, { root, window: win, storage: null, onRender: (r) => pending.push(live.handleRoute(r)) });
       pending.push(live.handleRoute(shell.getRoute()));
-      const settle = async () => { while (pending.length) await pending.shift(); for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); };
+      const settle = () => settlePage(pending);
       await settle();
       withIdParsingInnerHTML(doc.getElementById('v6WorkspacePanel'), doc);
       doc.getElementById('v6WorkspaceMode-charter').dispatch('click');
@@ -315,14 +348,13 @@ describe('v6 Stage 3-4 E2E: fleet, wave and report, against the live server (#30
       const outcome = () => doc.getElementById('v6TrainOutcome').innerHTML
         || ((/<div id="v6TrainOutcome">([\s\S]*?<\/div>)\s*<\/section>/.exec(panel()) || [])[1] || '');
       doc.getElementById(`v6CharterActivate-${draft.versionId}`).dispatch('click');
-      for (let i = 0; i < 100 && /Activating…/.test(outcome()); i++) await new Promise((r) => setImmediate(r));
+      await settle();
       assert.match(outcome(), /is-error" role="status">Not activated: [^<]*APPROVALS_INCOMPLETE/, 'an unapproved version is refused, and says why');
       for (const role of ['sponsor', 'pm']) charters.recordApproval(db, { projectId, versionId: draft.versionId, approverRole: role, approverActor: 'op' });
       doc.getElementById(`v6CharterActivate-${draft.versionId}`).dispatch('click');
-      for (let i = 0; i < 100 && /Activating…/.test(outcome()); i++) await new Promise((r) => setImmediate(r));
+      await settle();
       assert.match(outcome(), /is-ok" role="status">Version 2 is active\./, 'named by its number, not its database id');
       assert.equal(json(await get(`/api/v6/projects/${projectId}/charter/startup-summary`)).versionNumber, 2);
-      await settle();
       assert.match(panel(), /<div class="sprint-panel-title">Ship v6\.4, amended<\/div>/, 'the panel reloads with the new active version');
     });
   });
