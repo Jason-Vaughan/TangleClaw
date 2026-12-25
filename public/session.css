@@ -2334,6 +2334,33 @@ html[data-theme="light"] .tc-session-watermark img {
   font-size: 0.8rem;
   color: #fbbf24;
 }
+/* #4101: the same fixed colours, chosen for a dark background, on the Light
+   theme's pale one. Orange and blue have no theme colour to take, so they are
+   darkened here. Not here: `.action-findings-panel`, dark in every theme. */
+[data-theme="light"] .wrap-drawer-status--blocked,
+[data-theme="light"] .wrap-drawer-status--warning,
+[data-theme="light"] .wrap-drawer-status--needs-operator,
+[data-theme="light"] .wrap-drawer-cancelnote,
+[data-theme="light"] .wrap-step-handback-status--problem,
+[data-theme="light"] .wrap-step-slow,
+[data-theme="light"] .wrap-step-status--needs-operator,
+[data-theme="light"] .wrap-step-status--unavailable {
+  color: var(--warning);
+}
+[data-theme="light"] .wrap-step-status--blocked,
+[data-theme="light"] .banner-engine.engine-pill-partial_outage {
+  color: #9A3412;  /* 5.1:1 on the badge's own tint */
+}
+[data-theme="light"] .banner-action-toast--error,
+[data-theme="light"] .wrap-drawer-status--error,
+[data-theme="light"] .wrap-step-blockers {
+  color: var(--danger);
+}
+[data-theme="light"] .wrap-drawer-status--provisional,
+[data-theme="light"] .wrap-step-handback-status--working,
+[data-theme="light"] .wrap-step-status--running {
+  color: #1E40AF;  /* 6.1:1 on the badge's own tint */
+}
 /* #1229 — copy a preflight block's text and remediation. */
 .wrap-step-copy-block {
   display: inline-block;
