@@ -16783,6 +16783,7 @@
       const active = doc.activeElement;
       const focusId = active && typeof active.id === 'string' && /^v6(Usage|EngineUsage)/.test(active.id) ? active.id : null;
       const sideways = captureSidewaysScroll();
+      const down = usageScrollTop();
       slot.innerHTML = usageMarkupNow();
       restoreSidewaysScroll(sideways);
       Object.keys(typed).forEach((id) => {
@@ -16792,6 +16793,21 @@
       const back = focusId ? doc.getElementById(focusId) : null;
       if (back && typeof back.focus === 'function') back.focus({ preventScroll: true });
       wireUsage();
+      restoreUsageScroll(down);
+    }
+
+    /** @returns {number} How far the open usage breakdown is scrolled down (#4184). */
+    function usageScrollTop() {
+      return (doc.getElementById('v6EngineUsagePopover') || {}).scrollTop || 0;
+    }
+
+    /**
+     * Scroll the usage breakdown back to where it was before a redraw (#4184).
+     * @param {number} top - From {@link usageScrollTop}.
+     */
+    function restoreUsageScroll(top) {
+      const popover = top ? doc.getElementById('v6EngineUsagePopover') : null;
+      if (popover) popover.scrollTop = top;
     }
 
     /**
@@ -17562,7 +17578,7 @@
      * What a full re-render would otherwise lose: the sidebar's scroll
      * position, the Settings page's, and which shell control had focus (with
      * its caret), since replacing `innerHTML` replaces every element.
-     * @returns {{scrollTop: number, focusId: string|null, selection: Array<number>|null, settingsScroll: Object<string, number>|null, inputScrollTop: number|null, sideways: Array<[string, number]>}}
+     * @returns {{scrollTop: number, focusId: string|null, selection: Array<number>|null, settingsScroll: Object<string, number>|null, inputScrollTop: number|null, sideways: Array<[string, number]>, usageScroll: number}}
      */
     function captureViewState() {
       const sidebar = doc.getElementById('v6ShellSidebar');
@@ -17591,7 +17607,8 @@
         // long draft's scroll position must survive a background repoll
         // whether or not the composer currently has focus.
         inputScrollTop: inputEl ? inputEl.scrollTop : null,
-        sideways: captureSidewaysScroll()
+        sideways: captureSidewaysScroll(),
+        usageScroll: usageScrollTop()
       };
     }
 
@@ -17970,6 +17987,7 @@
       // expanding one of them has usually settled.
       pinIfPinned();
       restoreSidewaysScroll(saved.sideways); // after onRender, which moves the stats into the status bar
+      restoreUsageScroll(saved.usageScroll);
       restoreWorkspacePanelScroll(doc.getElementById('v6WorkspacePanel'), doc.getElementById('v6ShellMain'), panelState);
     }
 

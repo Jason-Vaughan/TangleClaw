@@ -239,6 +239,11 @@ describe('v6 Fleet View + Classic terminal mobile layout (#3452)', () => {
     assert.equal(ruleIn(phone, PHONE_QUERY, '.v6-usage-table tr').decls.display, 'contents');
   });
 
+  it('#4160: on a phone an engine\'s reset times wrap, so a breakdown with real readings is no wider than the screen', () => {
+    P('.v6-usage-table .v6-usage-probe-reset', { 'white-space': 'normal' });
+    P('.v6-usage-window-row .v6-usage-reset', { 'grid-column': '1 / -1', 'white-space': 'normal' });
+  });
+
   it('req 3: the Overview heading shrinks from the browser default so it does not crowd the pinned footer', () => {
     const decls = ruleIn(phone, PHONE_QUERY, '.v6-shell-title').decls;
     const size = decls['font-size'];

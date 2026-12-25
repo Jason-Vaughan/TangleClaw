@@ -7199,6 +7199,10 @@ p.v6-history-secret {
   .v6-usage-table td:last-child {
     grid-column: 1 / -1;
   }
+  /* Once an engine has been read, its reset times stand under "Left". */
+  .v6-usage-table .v6-usage-probe-reset {
+    white-space: normal;
+  }
   .v6-usage-input {
     width: 6.5em;
   }
@@ -7331,6 +7335,13 @@ p.v6-history-secret {
   font-size: 0.8em;
   opacity: 0.7;
   white-space: nowrap;
+}
+/* #4160: a phone has no room for the reset time beside the bar and the "% left". */
+@media (max-width: 760px) {
+  .v6-usage-window-row .v6-usage-reset {
+    grid-column: 1 / -1;
+    white-space: normal;
+  }
 }
 .v6-usage-subtiers {
   list-style: none;

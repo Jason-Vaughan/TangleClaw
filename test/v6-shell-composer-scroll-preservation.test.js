@@ -272,3 +272,32 @@ describe('the rows a phone scrolls sideways keep their place across a redraw (#4
     calls.forEach((options) => assert.equal(options && options.preventScroll, true));
   });
 });
+
+describe('the open usage breakdown stays where it was scrolled (#4184)', () => {
+  const USAGE = { windows: { windows: {} }, sessions: { sessions: [] } };
+
+  /** A chat with the usage breakdown open. @returns {Promise<object>} {@link mountChat}'s result, with `popover()`. */
+  async function withBreakdown() {
+    const m = mountChat();
+    await m.settle();
+    m.shell.setUsage(USAGE);
+    withIdParsingInnerHTML(m.doc.getElementById('v6EngineUsageSlot'), m.doc);
+    m.shell.setUsage(USAGE);
+    m.doc.getElementById('v6EngineUsageMeter').dispatch('click');
+    return { ...m, popover: () => m.doc.getElementById('v6EngineUsagePopover') };
+  }
+
+  for (const [why, redraw] of [
+    ['new usage readings', (m) => m.shell.setUsageProbe({ usage: {}, interval: '30m' })],
+    ['a redraw of the whole page', (m) => m.shell.setTelemetry({ k: 9 })]
+  ]) {
+    it(`through ${why}`, async () => {
+      const m = await withBreakdown();
+      const before = m.popover();
+      before.scrollTop = 747;
+      redraw(m);
+      assert.notEqual(m.popover(), before, 'the breakdown was drawn again');
+      assert.equal(m.popover().scrollTop, 747);
+    });
+  }
+});
