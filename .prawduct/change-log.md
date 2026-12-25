@@ -41,6 +41,323 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 <!-- Older entries live in .prawduct/change-log-archive/YYYY-MM.md, moved there verbatim by `prawduct-hook archive-change-log`. -->
 
+## 2026-12-24 — The Leases panel says why a reviewer no longer counts, v6.8.23 W5 PR #3982
+
+<!-- prawduct: type=fix | scope=leases-problem-reason-3903 -->
+
+- Fixed #3903. The panel names the holder and the reason: also an Architect, project archived or deleted, or a role
+  that no longer matches. The holder is also marked beside its Revoke button.
+- If the coordinator roles cannot be read, the panel says so and keeps the last ones it read, so an Architect's seat
+  does not start to look eligible.
+- Left open: #4088, pale red and orange text in the light theme.
+
+## 2026-12-24 — Usage totals come from a reader of their own, v6.8.23 W5 PR #4063
+
+<!-- prawduct: type=fix | scope=usage-scan-child-4044 -->
+
+- Fixed #4044. The server read gigabytes of engine logs itself and stopped after 1.5 seconds, so it never got to the
+  end. `lib/usage-scan-child.js` now reads them in a process of its own, from server start on, and each time only
+  what was added since.
+- Until the first read is finished, the panel and `tc usage windows` say so and show the totals so far.
+- A model or session with no use in any window is no longer listed, and a sprint start more than 180 days ago is
+  refused.
+
+## 2026-12-24 — A double Mint click creates one Release Lease, v6.8.23 W5 PR #4052
+
+<!-- prawduct: type=fix | scope=lease-mint-idempotency-4048 -->
+
+- Fixed #4048. Each mint carries a request id that the server stores once, and a replay returns the existing lease.
+- A mint equal to a live lease in approver, versions and uses is refused with `RELEASE_LEASE_DUPLICATE`, naming that
+  lease. The panel's buttons stay disabled until the answer.
+- Adds the nullable column `release_leases.request_id` and a partial unique index at first start. Older leases keep
+  NULL. No store schema version moves.
+
+## 2026-12-24 — The Operator sees every waiting decision, v6.8.23 W4 PR #4009
+
+<!-- prawduct: type=fix | scope=every-waiting-decision-3910 -->
+
+- Fixed #3910. Only the Operator can answer a decision today, but the dashboard and the Discord notice left out those
+  raised for the Architect, the PM, a role or a lease, which waited unseen until they expired.
+- Both now cover every class. The dashboard names a class other than the Operator's in an "Asked of" chip, and the
+  notice takes the class from a fixed set of words, never from the decision's text.
+
+## 2026-12-24 — A deploy decision closes once its version is installed, v6.8.23 W5 PR #4054
+
+<!-- prawduct: type=fix | scope=deploy-decision-closes-4034 -->
+
+- Fixed #4034. After **Update now**, an open deploy request stayed under "Waiting on: YOU", and a late Approve read as
+  consent to something already done.
+- `lib/deploy-decisions.js` closes a `--gate deploy` request whose commit is installed, after a dashboard update and at
+  every server start. The request records why and no answer, and a late answer is refused.
+- A request that names no commit, or a commit of another repository, stays open.
+
+## 2026-12-24 — The directory scanner's tests hold on a busy machine, v6.8.23 W5 PR #4051
+
+<!-- prawduct: type=test | scope=dir-scanner-busy-host-4043 -->
+
+- Fixed #4043. One test compared everything a helper process printed, so a warning about a slow `git` failed it. It now
+  reads only the answer, and the other timing-bound tests have longer limits or a clock of their own.
+
+## 2026-12-24 — The ttyd library check refuses a file that is not a Mach-O binary, v6.8.23 W4 PR #4011
+
+<!-- prawduct: type=fix | scope=macho-closure-4000 -->
+
+- Fixed #4000. Current macOS `otool` answers such a file with a message and exit 0, which read as "no dependencies". An
+  answer with no path header now counts as unreadable.
+
+## 2026-12-24 — The QA browser helper's tests clean up after themselves, v6.8.23 W4 PR #4004
+
+<!-- prawduct: type=test | scope=qa-helper-temp-folders-3890 -->
+
+- Fixed #3890. Every run left six empty `tc-qa-browser-profile-*` folders in the system's temp folder.
+
+## 2026-12-24 — The tmux pane folder tests wait for the pane, v6.8.23 W4 PR #3985
+
+<!-- prawduct: type=test | scope=tmux-pane-folder-3962 -->
+
+- Fixed #3962. tmux answers before a new pane has moved to its folder. Three tests now wait until the pane's own command
+  runs, and a slow Mac no longer gets a real Terminal.app window.
+
+## 2026-12-24 — The v6.8.21 release notes state the Roadmap fix exactly, v6.8.23 W4 PR #3984
+
+<!-- prawduct: type=docs | scope=v6821-roadmap-line-3934 -->
+
+- Fixed #3934. The file only: the published GitHub Release text does not come from it and is unchanged.
+
+## 2026-12-24 — The test-stage tests pass with `TANGLECLAW_NO_TESTAMENT=1`, v6.8.23 W4 PR #3981
+
+<!-- prawduct: type=test | scope=test-stage-no-testament-3979 -->
+
+- Fixed #3979. One test read that variable by accident, so a local run of the large tier was never green.
+
+## 2026-12-24 — The release-document tests state their version floors, v6.8.23 W4 PR #3970
+
+<!-- prawduct: type=test | scope=release-floor-literals-3966 -->
+
+- Fixed #3966. They read `STEADY_FLOOR` and `ADOPTION_FLOOR` from the script they check, so moving one by a single
+  version still passed. They now state `6.8.22` and `6.8.5`.
+
+## 2026-12-24 — The CI evidence guide matches what CI does, v6.8.23 W4 PR #3969
+
+<!-- prawduct: type=docs | scope=lane-ci-evidence-3894 -->
+
+- Fixed #3894. `docs/lane-ci-evidence.md` names the report each test job uploads and the accepted exemption values. It
+  no longer says a green `test` check covers everything outside the skip ledger.
+
+## 2026-12-24 — Nine test files no longer switch off commit signing, v6.8.23 W4 PR #3977
+
+<!-- prawduct: type=test | scope=commit-signing-tests-3935 -->
+
+- Fixed #3935. Since #3929 the shared helper `test/_temp-repo.js` keeps the machine's git settings away from them.
+
+## 2026-12-24 — Saving the Project Master's settings keeps its token and permissions, v6.8.23 W3 PR #4029
+
+<!-- prawduct: type=fix | scope=master-token-kept-4013 -->
+
+- Fixed #4013. Pressing the Medusa switch deleted the Project Master's API token and permissions, and saving setup with
+  another default engine deleted the token.
+- **An install already hit by this** needs one Save in the Project Master's settings and a restart of its session. A
+  permission to create projects must be granted again.
+
+## 2026-12-24 — The Release Leases panel has pickers and shows each write, v6.8.23 W3 PR #4047
+
+<!-- prawduct: type=feat | scope=leases-panel-ux-4036 -->
+
+- Fixed #4036. Seats come from dropdowns grouped by fleet, with refused seats greyed and the reason shown. A write
+  disables its form until the answer, and the 30-second refresh no longer wipes what is being typed.
+- A bare `X.Y.Z` in the Mint form gets its `v`, and a hint shows what will be sent.
+- The panel, two modules and the v6.8.20 to v6.8.22 release notes name Rule #541, which replaced #292. The notes keep
+  their shipped wording beside one dated line each.
+
+## 2026-12-24 — Buttons and headings stay inside a narrow window, v6.8.23 W4 PR #4005
+
+<!-- prawduct: type=fix | scope=narrow-window-layout-3923 -->
+
+- Fixed #3923, #3924 and #3925. The Settings gear stays on screen below 900px, the port-lease import banner keeps its
+  three buttons at 320px, and a phone's page heading and status lines line up with the text under them.
+
+## 2026-12-24 — Two launch tests no longer depend on who is logged in to Codex, v6.8.23 W4 PR #4025
+
+<!-- prawduct: type=test | scope=launch-tests-codex-login-4020 -->
+
+- Fixed #4020. `test/_codex-launchable.js` now answers the login question. A new test checks that the launch-isolation
+  override does not let a logged-out Codex start.
+
+## 2026-12-24 — The advisor cannot read a TangleClaw folder moved with `TANGLECLAW_HOME`, v6.8.23 W4 PR #3994
+
+<!-- prawduct: type=fix | scope=advisor-protected-roots-3947 -->
+
+- Fixed #3947. The moved folder joins the real `~/.tangleclaw` among the protected roots, so both stay protected.
+
+## 2026-12-24 — Codex's own screen text stays out of the chat's messages, v6.8.23 W4 PR #4030
+
+<!-- prawduct: type=fix | scope=codex-pane-text-4001 -->
+
+- Fixed #4001 and #4003. The pinned copy of the last prompt, the start screen, the footer and text not sent yet are told
+  apart by where Codex draws them. Dialogs still show.
+
+## 2026-12-24 — Fleet View has a phone-first shell, v6.8.23 W3 PR #4038
+
+<!-- prawduct: type=feat | scope=phone-first-shell-4032 -->
+
+- Added #4032. At 760px and below: one 48px top row, a `⋮` App Menu, a session sheet behind the session's name, one tab
+  row and a one-row composer. Wider windows, and Classic View on a phone, are unchanged.
+- It is one stylesheet and one script (`public/v6-phone-shell.css`, `public/v6-phone-shell.js`), and changes neither
+  `style.css` nor `v6-shell.js`. `docs/user-guide.md` "Mobile Tips" describes it.
+- The Operator looks at it on a real phone after the deploy.
+
+## 2026-12-24 — TangleLens windows do not jump back when the relay is slow, v6.8.23 W4 PR #4026
+
+<!-- prawduct: type=fix | scope=tanglelens-relay-races-3899 -->
+
+- Fixed #3899 and #3926. The relay returns each change's own clock, so a window can tell a late copy of a change it has
+  already replaced. A presenter window publishes nothing until the first relay read settles, or eight seconds pass.
+
+## 2026-12-24 — TangleLens draws the audience questions as a panel, v6.8.23 W4 PR #4046
+
+<!-- prawduct: type=fix | scope=tanglelens-questions-panel-4042 -->
+
+- Fixed #4042. The block has the margins, buttons and labels of the panels above it, with one card per question. The
+  retry buttons take no Tab stop while there is nothing to retry.
+
+## 2026-12-24 — The TangleLens presenter keeps its QR setting, v6.8.23 W4 PR #3992
+
+<!-- prawduct: type=fix | scope=tanglelens-idle-poll-3961 -->
+
+- Fixed #3961. An idle window deleted the saved setting within three seconds and logged a 404 each time.
+- `GET /api/v6/tanglelens/qa/queue` now answers 200 with an empty list and `NO_SESSION` when no session exists. No
+  document describes that route, so none changed.
+
+## 2026-12-24 — TangleLens draws the audience QR code, v6.8.23 W4 PR #3986
+
+<!-- prawduct: type=fix | scope=tanglelens-qr-code-3933 -->
+
+- Fixed #3933. The caption and link showed, but the space for the code stayed blank.
+
+## 2026-12-24 — The Operator can replace the Project Master's API token, v6.8.23 W3 PR #4021
+
+<!-- prawduct: type=feat | scope=replace-master-token-3978 -->
+
+- Added #3978. **Replace token** on the Project Master's control bar ends the old token at once and never shows the new
+  one. A running Project Master gets the new one when its session is restarted, and the bar says so.
+- `docs/configuration-reference.md` describes it.
+
+## 2026-12-24 — An archived project's reviewer role stops counting, v6.8.23 W3 PR #3989
+
+<!-- prawduct: type=fix | scope=archived-reviewer-role-3904 -->
+
+- Fixed #3904. Readiness reports `project-archived`, and its receipts are refused. The grant is kept, so unarchiving the
+  project restores it. Granting a role to an archived project is refused.
+
+## 2026-12-24 — A lease is not minted for a reviewer or an Architect, v6.8.23 W3 PR #3971
+
+<!-- prawduct: type=fix | scope=lease-mint-reviewer-guard-3964 -->
+
+- Fixed #3964. Such a lease could never be used, because its holder's receipts are refused. The mint is refused with
+  `RELEASE_LEASE_APPROVER_HOLDS_REVIEWER_ROLE`, naming the role and how to clear it.
+
+## 2026-12-24 — Kaizen items are stored under `lp-<id>`, v6.8.23 W2 PR #3980
+
+<!-- prawduct: type=fix | scope=kaizen-project-ids-3963 -->
+
+- Fixed #3963. 28 older items recorded a bare project number, so a query for `lp-114` missed them.
+- **The first ledger read after the deploy repairs them in place:** 22 rows of `114` and 6 of `74`. It runs once per
+  database, changes no item's history and moves no schema version. The database is backed up and checked first.
+
+## 2026-12-24 — Usage readings match what Claude and Antigravity print now, v6.8.23 W2 PR #3993
+
+<!-- prawduct: type=fix | scope=usage-cli-lines-3936 -->
+
+- Fixed #3936, #3937, #3990 and #3991. Claude's weekly reset time and 5-hour limit show again, as do Antigravity limits
+  at 100%. The Claude check no longer waits three seconds for input that never comes.
+
+## 2026-12-24 — Requests survive a short stall behind Caddy, v6.8.23 W2 PR #4050
+
+<!-- prawduct: type=fix | scope=caddy-502-4041 -->
+
+- Fixed #4041. A click that arrived while the server stalled could fail with `502` without reaching it. It is now
+  carried out once the server goes on.
+- A link with no preview is no longer a server error, and the update check gives up after 8 seconds and says it failed.
+- `docs/configuration-reference.md` describes the update check and has a note for anyone who runs another proxy.
+
+## 2026-12-24 — The system-health tests do not depend on the machine's load, v6.8.23 W2 PR #3988
+
+<!-- prawduct: type=test | scope=system-health-tests-3974 -->
+
+- Fixed #3974. Two failed on a busy host, one checked nothing there, and one never caught the fault it is named after.
+
+## 2026-12-24 — The footer's Health shows what the server measures, v6.8.23 W2 PR #3975
+
+<!-- prawduct: type=fix | scope=footer-live-health-3958 -->
+
+- Fixed #3958. It always said "healthy". It now names what is down, for example "degraded (terminal)", and a busy server
+  no longer reports a working terminal server as down.
+- The page reads it when the Fleet View opens, so a later change shows after a reload.
+
+## 2026-12-24 — Reading the server's own version does not stop the server, v6.8.23 W2 PR #4007
+
+<!-- prawduct: type=fix | scope=server-info-async-3995 -->
+
+- Fixed #3995. Two requests every open dashboard makes once a minute waited for `git`, up to five seconds when it hung.
+
+## 2026-12-24 — The System health check does not stop the server, v6.8.23 W2 PR #3996
+
+<!-- prawduct: type=fix | scope=system-health-async-3987 -->
+
+- Fixed #3987. On macOS each check made every other request wait for `tmux`, up to five seconds when it hung.
+
+## 2026-12-24 — A newer Roadmap feed run no longer cancels a started one, v6.8.23 W1 PR #4045
+
+<!-- prawduct: type=chore | scope=roadmap-feed-concurrency-4040 -->
+
+- Fixed #4040. GitHub showed a good merge as failed. A started run now finishes, and a burst ends in one last run.
+
+## 2026-12-24 — A scratch server stops what it left running, v6.8.23 W1 PR #3998
+
+<!-- prawduct: type=fix | scope=scratch-server-late-programs-3997 -->
+
+- Fixed #3997. A `gh` command that started just after the stop signal could create the scratch home folder again.
+
+## 2026-12-24 — Two project-list tests wait for the refresh, v6.8.23 W1 PR #3972
+
+<!-- prawduct: type=test | scope=landing-projects-load-3965 -->
+
+- Fixed #3965. They guessed how long a background refresh takes, and failed when the folder scanner was slow.
+
+## 2026-12-24 — The tests start no real engine sessions, v6.8.23 W1 PR #4019
+
+<!-- prawduct: type=test | scope=no-real-sessions-4008 -->
+
+- Fixed #4008. Seven files launched one wherever an engine was installed, and one left two Claude sessions running after
+  every run. Every large-tier file that can start a session now installs `test/_tmux-guard.js` or is listed with its
+  reason, and a check names any other.
+
+## 2026-12-24 — Test runs stay out of the staged `tc` and the refused-merge log, v6.8.23 W1 PR #4006
+
+<!-- prawduct: type=fix | scope=staged-tc-home-3967 -->
+
+- Fixed #3967. Both paths follow `TANGLECLAW_HOME` now. Which merges are refused has not changed.
+- For all of v6.8.23, a local test run still set a throwaway `HOME` as well as `TANGLECLAW_HOME`.
+
+## 2026-12-24 — A session is told when its decision was answered, v6.8.23 W1 PR #4037
+
+<!-- prawduct: type=fix | scope=decision-answer-wake-4033 -->
+
+- Fixed #4033. Since v6.8.20 the wake monitor took every lane to be on HOLD, so no answer was ever announced.
+- Answers given before the first start of this version are not announced. The log names those still waiting, as
+  `docs/medusa-delivery.md` describes.
+
+## 2026-12-24 — The server no longer freezes while several sessions run, v6.8.23 W0 PR #4057
+
+<!-- prawduct: type=fix | scope=active-model-ends-4035 -->
+
+- Fixed #4035. To learn each session's model the server read every session's whole transcript, about half a minute with
+  fourteen sessions. It now reads the two ends of the session's own file, and again only when the file has grown.
+- `lib/server-pauses.js` measures how late the server's thread runs. `GET /api/system/health` reports it as `pauses`,
+  the footer's Health names the seconds lost, and the log has a line for each pause.
+- Known limits: a model last named more than 4 MB before the end of the record is not seen, and #4058 covers renaming a
+  project whose name differs from another's only in punctuation.
+
 ## 2026-12-24 — v6.8.22 release cut, W-REL
 
 <!-- prawduct: type=chore | scope=release-v6822 -->
