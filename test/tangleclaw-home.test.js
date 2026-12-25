@@ -30,6 +30,9 @@ const REPO_ROOT = path.join(__dirname, '..');
 // temporary base relocates all of them too.
 const SITES = [
   ['store (database)', 'require("./lib/store")._getBasePath()', ''],
+  ['memory backups', 'require("./lib/backup").defaultBackupsRoot()', 'backups/memory'],
+  ['merge-role-guard wrapper, when PATH names none', 'require("./lib/tmux")._tccSafeWrapperDir(null)', 'merge-role-guard-wrapper'],
+  ['managed workspaces', 'require("./lib/wrap-steps/learnings-coverage")._managedFallbackPath("/checkouts/p", "l.md", { projectName: "p" })', 'workspaces/p/l.md'],
   ['master state', 'require("./lib/master").masterHome()', 'master'],
   ['git template', 'require("./lib/git-template").templateDir()', 'git-template'],
   ['ttyd attach script', 'require("./lib/ttyd-attach").attachScriptPath()', 'deploy/ttyd-attach.sh'],
@@ -225,7 +228,7 @@ describe('#3943: under the test runner, an un-overridden base directory is a tem
   it('(4) every derivation site lands under the one temporary base, none under the home', () => {
     const childEnv = { ...process.env };
     delete childEnv[tangleclawHome.HOME_ENV];
-    // One child for all four sites: the first derivation makes the base and
+    // One child for all the sites: the first derivation makes the base and
     // writes it back, and every later module must land under the same root.
     const script = 'const r = {}; '
       + SITES.map(([label, expr]) => `r[${JSON.stringify(label)}] = String(${expr});`).join(' ')
@@ -288,6 +291,42 @@ describe('#3943: under the test runner, an un-overridden base directory is a tem
     } finally {
       fs.rmSync(second, { recursive: true, force: true });
     }
+  });
+});
+
+describe('paneEnv: what a pane is told about the base directory (#4010)', () => {
+  /**
+   * `paneEnv()` as a process with this `TANGLECLAW_HOME`, outside the test runner, answers it.
+   * @param {string|undefined} override - `TANGLECLAW_HOME`, or undefined to leave it unset.
+   * @param {object} [extra] - Further environment entries.
+   * @returns {{pane: object, base: string}}
+   */
+  function paneEnvWith(override, extra = {}) {
+    const env = { ...process.env, ...extra };
+    delete env[tangleclawHome.HOME_ENV];
+    if (!('NODE_TEST_CONTEXT' in extra)) delete env.NODE_TEST_CONTEXT;
+    if (override !== undefined) env[tangleclawHome.HOME_ENV] = override;
+    const script = 'const h = require("./lib/tangleclaw-home"); process.stdout.write(JSON.stringify({ pane: h.paneEnv(), base: h.baseDir() }));';
+    return JSON.parse(execFileSync(process.execPath, ['-e', script], { cwd: REPO_ROOT, env, encoding: 'utf8' }));
+  }
+
+  it('names the overridden base, made absolute because a pane has its own working directory', () => {
+    assert.deepEqual(paneEnvWith('/tmp/tc-scratch').pane, { TANGLECLAW_HOME: '/tmp/tc-scratch' });
+    assert.deepEqual(paneEnvWith('scratch-base').pane, { TANGLECLAW_HOME: path.join(REPO_ROOT, 'scratch-base') });
+  });
+
+  it('is empty, not missing, without an override, so tmux cannot hand the pane another install\'s base', () => {
+    for (const none of [undefined, '', '  ']) {
+      const got = paneEnvWith(none);
+      assert.deepEqual(got.pane, { TANGLECLAW_HOME: '' });
+      assert.equal(got.base, tangleclawHome.canonicalBaseDir(), 'and the pane then derives the same base as this process');
+    }
+  });
+
+  it('names the temporary base under the test runner, so a pane opened by a test never uses the real one', () => {
+    const got = paneEnvWith(undefined, { NODE_TEST_CONTEXT: 'child-v8' });
+    assert.deepEqual(got.pane, { TANGLECLAW_HOME: got.base });
+    assert.notEqual(got.base, tangleclawHome.canonicalBaseDir());
   });
 });
 

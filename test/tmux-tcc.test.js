@@ -1258,16 +1258,15 @@ describe('_tccSafeWrapperDir / _stageTccSafeWrapperModules (#3108 secondary bug)
     assert.equal(tmux._tccSafeWrapperDir(envPath), wrapperDir);
   });
 
-  it('_tccSafeWrapperDir falls back to ~/.tangleclaw/merge-role-guard-wrapper when PATH has no such entry', () => {
-    createdFakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-tcc-fakehome-'));
-    tmux._tccSeams.homedir = () => createdFakeHome;
+  it('_tccSafeWrapperDir falls back to merge-role-guard-wrapper under the base directory when PATH has no such entry (#4010)', () => {
+    const base = require('../lib/tangleclaw-home').baseDir();
     assert.equal(
       tmux._tccSafeWrapperDir('/usr/local/bin:/usr/bin'),
-      path.join(createdFakeHome, '.tangleclaw', 'merge-role-guard-wrapper')
+      path.join(base, 'merge-role-guard-wrapper')
     );
     assert.equal(
       tmux._tccSafeWrapperDir(null),
-      path.join(createdFakeHome, '.tangleclaw', 'merge-role-guard-wrapper'),
+      path.join(base, 'merge-role-guard-wrapper'),
       'a missing/non-string PATH falls back the same way as one with no match'
     );
   });
@@ -1345,20 +1344,25 @@ describe('_tccSafeWrapperDir / _stageTccSafeWrapperModules (#3108 secondary bug)
     }
   });
 
-  it('_stageTccSafeWrapperModules is a true no-op — never even reads the homedir — when no env object is given at all (PRR-A R1 BLOCKING 2)', () => {
+  it('_stageTccSafeWrapperModules is a true no-op — never even reads the base directory — when no env object is given at all (PRR-A R1 BLOCKING 2)', () => {
     // Now that createSessionWithTccBootstrap calls this unconditionally, a
     // bare test call with no options.env (the shape dozens of existing
     // tests use) must never reach for the host's real
-    // ~/.tangleclaw/merge-role-guard-wrapper. Proven by making homedir()
-    // throw: if this function read it at all, the call below would throw.
-    const realHomedir = tmux._tccSeams.homedir;
-    tmux._tccSeams.homedir = () => { throw new Error('must not read homedir() when no env object was given'); };
+    // ~/.tangleclaw/merge-role-guard-wrapper. Proven by counting the reads of
+    // the base directory: a seam that threw would prove nothing, because this
+    // function logs an error instead of passing it on.
+    const realBaseDir = tmux._tccSeams.baseDir;
+    let reads = 0;
+    tmux._tccSeams.baseDir = () => { reads += 1; return path.join(os.tmpdir(), uniqueSessionName('tc-tcc-no-base')); };
     try {
       assert.doesNotThrow(() => tmux._stageTccSafeWrapperModules(undefined));
       assert.doesNotThrow(() => tmux._stageTccSafeWrapperModules(null));
       assert.doesNotThrow(() => tmux._stageTccSafeWrapperModules('not an object'));
+      assert.equal(reads, 0, 'nothing was looked up without an env object');
+      tmux._stageTccSafeWrapperModules({});
+      assert.equal(reads, 1, 'and the count does see a lookup: an env without PATH uses the base directory');
     } finally {
-      tmux._tccSeams.homedir = realHomedir;
+      tmux._tccSeams.baseDir = realBaseDir;
     }
   });
 
