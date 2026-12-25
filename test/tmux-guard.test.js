@@ -359,8 +359,19 @@ describe('tmux-guard: evaluateTmuxKillGuard (#2946)', () => {
     // alone reports "not the real one" (true) here, which is NOT the same
     // as "safe to kill": an arbitrary existing directory elsewhere on the
     // filesystem could host a real, important, named server.
-    const nonTempDir = fs.mkdtempSync(path.join(os.homedir(), '.tc-guard-nontemp-'));
+    //
+    // It lives inside this checkout, not under os.homedir() (#4087): a lane
+    // runs its tests with HOME fenced to a mktemp directory, which puts the
+    // home under /var/folders or /tmp -- exactly the verified-test-root
+    // shape the guard rightly allows -- so a home-rooted fixture turned this
+    // case red for a reason that had nothing to do with the guard. The
+    // precondition below says so plainly if the checkout itself is ever
+    // under a temp root, where this case cannot be proved.
+    const nonTempDir = fs.mkdtempSync(path.join(__dirname, '.tc-guard-nontemp-'));
     try {
+      const real = fs.realpathSync(nonTempDir);
+      assert.equal(/^\/(private\/)?(tmp|var\/folders)(\/|$)/.test(real), false,
+        `this case needs a directory outside every temp root, but the checkout itself is under one: ${real}`);
       for (const basename of ['default', 'tangleclaw-tcc-authorized']) {
         const r = tmuxGuard.evaluateTmuxKillGuard({ commandText: `tmux -S ${path.join(nonTempDir, basename)} kill-server` });
         assert.equal(r.ok, false, basename);

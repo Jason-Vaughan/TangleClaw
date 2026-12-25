@@ -1777,6 +1777,8 @@ async function loadUpdateStatus(opts) {
 async function loadSystemHealth() {
   const data = await api('/api/system/health');
   if (!data) return;
+  // #3973: the Fleet View hides this panel, so its footer names what has fired.
+  window.dispatchEvent(new CustomEvent('tc-system-health', { detail: data }));
   const panel = document.getElementById('systemHealthPanel');
   if (!panel || typeof window.tcRenderHealthPanel !== 'function') return;
   window.tcRenderHealthPanel(panel, data, { omit: ['stale-server'] });
@@ -1883,7 +1885,8 @@ async function loadStartupPrompt() {
   const projectsAlreadyLoaded = Array.isArray(state.projects) && state.projects.length > 0;
   const [prompt, projectsData] = await Promise.all([
     api('/api/startup-prompt'),
-    projectsAlreadyLoaded ? { projects: state.projects } : api('/api/projects')
+    // #4075: fold the hoisted `engines` map back into the rows (api-helper.js).
+    projectsAlreadyLoaded ? { projects: state.projects } : api('/api/projects').then((body) => (typeof tcHydrateProjectEngines === 'function' ? tcHydrateProjectEngines(body) : body))
   ]);
   if (!prompt) return;
   state.startupPrompt = prompt;
@@ -2229,7 +2232,12 @@ async function loadProjects() {
     }
   });
 
-  const data = await projectsPromise;
+  // #4075: the server sends each engine's client payload once, in `engines`;
+  // fold it back into the rows before anything reads them. A bare `typeof`
+  // so a harness that lifts this function without api-helper.js gets the
+  // body back as it was instead of a ReferenceError.
+  const fetched0 = await projectsPromise;
+  const data = typeof tcHydrateProjectEngines === 'function' ? tcHydrateProjectEngines(fetched0) : fetched0;
   if (!data) {
     // A failed fetch used to return here with zero visible sign of it — the
     // project list simply stayed whatever it last was, indistinguishable from
@@ -3044,8 +3052,24 @@ let wrapTarget = null;
  */
 let wrapInFlight = false;
 
-function openWrapModal(name) {
+/**
+ * Where a wrap asked for from the Fleet view (#3847) reports to, or null for
+ * one from a Classic card. With it the dialog closes as soon as the run has
+ * started, so one lane's wrap does not cover the whole fleet until it is done.
+ * @type {{onStarted: () => void, onSettled: (failure: string|null) => void}|null}
+ */
+let wrapHooks = null;
+
+/**
+ * Open the Wrap confirmation.
+ * @param {string} name - Project name.
+ * @param {{onStarted: () => void, onSettled: (failure: string|null) => void}} [hooks] - From the Fleet view (#3847).
+ */
+function openWrapModal(name, hooks) {
+  // A wrap still being started holds the dialog; it must not change lanes under it.
+  if (wrapInFlight) return;
   wrapTarget = name;
+  wrapHooks = hooks || null;
   document.getElementById('wrapText').innerHTML =
     `Wrap the session for <strong>${esc(name)}</strong>? This runs every wrap step, then ends the session unless you keep it running.`;
   document.getElementById('wrapError').classList.add('hidden');
@@ -3063,6 +3087,7 @@ function openWrapModal(name) {
     pwGroup.classList.add('hidden');
   }
   document.getElementById('wrapModal').classList.add('open');
+  if (wrapHooks) focusConfirmDialog(document.getElementById('wrapModal'));
 }
 
 /**
@@ -3116,7 +3141,9 @@ function syncWrapConfirmButton() {
 function closeWrapModal(force) {
   if (wrapInFlight && force !== true) return;
   document.getElementById('wrapModal').classList.remove('open');
+  if (wrapHooks) returnConfirmFocus(document.getElementById('wrapModal'));
   wrapTarget = null;
+  wrapHooks = null;
 }
 
 /**
@@ -3172,6 +3199,13 @@ async function confirmWrap() {
       // re-enable so the operator can fix and retry without reopening.
       document.getElementById('wrapError').textContent = api.lastError || 'Wrap failed.';
       document.getElementById('wrapError').classList.remove('hidden');
+      return;
+    }
+    if (wrapHooks) {
+      const hooks = wrapHooks;
+      awaitDashboardWrapFailure(target, data.runId).then(hooks.onSettled);
+      closeWrapModal(true);
+      hooks.onStarted();
       return;
     }
     // The POST answers 202 as soon as the run starts. The modal stays on

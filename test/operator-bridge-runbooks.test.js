@@ -967,7 +967,7 @@ describe('the operator bridge runbooks (#2031)', () => {
       const section = (switches) => primer.renderEcosystemPrimerSection(ctx, switches).join('\n');
       assert.match(section(['bridge-candidates']), /^## TangleClaw Ecosystem/);
       assert.ok(/`candidate`/.test(section(['bridge-candidates'])) && !/`candidate`/.test(section([])), 'the section names the verb only with the switch on');
-      assert.match(read('lib/sessions.js'), /add\(null, _yieldable\(0,\s+ecosystemPrimer\.buildEcosystemPrimerSection\(primerCtx\)/, 'the section belongs to no launch step, so a review of the steps never serves it');
+      assert.match(read('lib/sessions.js'), /add\(null, _yieldable\(PRIME_YIELD_ORDER\.ecosystem,\s+ecosystemPrimer\.buildEcosystemPrimerSection\(primerCtx\)/, 'the section belongs to no launch step, so a review of the steps never serves it');
     });
   });
 });

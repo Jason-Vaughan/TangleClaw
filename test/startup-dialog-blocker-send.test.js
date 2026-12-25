@@ -18,6 +18,9 @@ const launchKickoff = require('../lib/launch-kickoff');
 const { uniqueSessionName } = require('./_tmux-session-names');
 const launchBootstrap = require('../lib/launch-bootstrap');
 const fixtures = require('./_startup-dialog-fixtures');
+
+// The product types without holding the thread; the stand-ins below are the blocking functions.
+require('./helpers/background-tmux').throughStandIns();
 const { CLAUDE, TRUST_DIALOG, at, served, COMPOSER, QUOTING_SESSION, REAL_SEAMS } = fixtures;
 
 describe('startup dialogs — the session keeps its blocker: a later send (#2128)', () => {

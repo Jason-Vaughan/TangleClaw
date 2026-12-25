@@ -718,6 +718,10 @@ describe('#755 the access toggle is live, and paints only from server state', ()
 
     bar.setAccess(settings({ accessLevel: 'write' }));
     assert.equal(el('AccessOther').hidden, true, 'and it goes away again');
+    // #4014: `hidden` alone did not hide it: the rule that lays the readout out sets
+    // `display`, which outranks the browser's own rule for the attribute.
+    const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'shared-controls.css'), 'utf8');
+    assert.match(css, /\.master-access-other\[hidden\] \{ display: none; \}/, 'an empty field is not drawn beside Write');
   });
 
   it('a status it could not read leaves the control inert rather than guessing', () => {

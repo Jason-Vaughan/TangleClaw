@@ -380,9 +380,8 @@ describe('learnings-coverage.evaluate', () => {
         let tmpDir;
         let registeredProjectPath;
         let registeredProject;
-        let fakeHome;
         let managedWorkspacesRoot;
-        let realHomedir;
+        let realBase;
 
         before(() => {
           tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-learnings-cov-realstore-'));
@@ -396,19 +395,18 @@ describe('learnings-coverage.evaluate', () => {
           fs.mkdirSync(registeredProjectPath, { recursive: true });
           registeredProject = store.projects.create({ name: 'Registered-Name', path: registeredProjectPath, engine: 'claude' });
 
-          fakeHome = path.join(tmpDir, 'home');
-          managedWorkspacesRoot = path.join(fakeHome, '.tangleclaw', 'workspaces');
-          realHomedir = os.homedir;
-          // `evaluate()`'s own default `homedir` seam is `os.homedir` —
-          // stubbed at the MODULE level (not passed through `deps`, since
-          // this test calls `evaluate()` with none) so the production
-          // default path (`homedir() + '.tangleclaw/workspaces'`) resolves
-          // under this test's own scratch root instead of the real `~`.
-          os.homedir = () => fakeHome;
+          // `evaluate()` is called with no `deps`, so its default applies:
+          // `workspaces` under TangleClaw's base directory, which
+          // TANGLECLAW_HOME names (#4010).
+          const base = path.join(tmpDir, 'base');
+          managedWorkspacesRoot = path.join(base, 'workspaces');
+          realBase = process.env.TANGLECLAW_HOME;
+          process.env.TANGLECLAW_HOME = base;
         });
 
         after(() => {
-          os.homedir = realHomedir;
+          if (realBase === undefined) delete process.env.TANGLECLAW_HOME;
+          else process.env.TANGLECLAW_HOME = realBase;
           store.close();
           fs.rmSync(tmpDir, { recursive: true, force: true });
         });

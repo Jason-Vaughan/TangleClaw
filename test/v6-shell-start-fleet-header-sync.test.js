@@ -333,6 +333,61 @@ describe('switching chats while a launch is in flight never leaks a "Starting…
   });
 });
 
+// #4059: a Start this UI sent that timed out, or was refused CONFLICT
+// because the session was already coming up, left `launchState` saying
+// 'failed' for a member that was live all along; `memberIndicators` read
+// that in-memory verdict over the polled row's own `session.active ===
+// true`, and no later poll cleared it until a full page reload.
+describe('a stale client-side launch verdict never outlives a poll that sees the session live (#4059)', () => {
+  /**
+   * Refuse TC-Lane-A's Start, so its row reads failed, then make the next
+   * sidebar poll report it with `session.active` as `aState`.
+   * @param {true|'unknown'} aState
+   * @returns {Promise<object>} The mounted harness, after the poll.
+   */
+  async function refusedThenPolled(aState) {
+    const m = mountChat({
+      apiMutate: (url, method, body, api) => {
+        if (method === 'POST' && url === '/api/sessions/TC-Lane-A') {
+          api.lastError = 'TC-Lane-A is already active';
+          api.lastBody = { error: api.lastError, code: 'CONFLICT' };
+          return null;
+        }
+        return { ok: true };
+      }
+    });
+    await m.settle();
+    await m.live.startSession('TC-Lane-A');
+    await m.settle();
+    assert.match(m.root.innerHTML, /v6-status-pill--failed" title="Not started: TC-Lane-A is already active"/, 'the refusal shows on the row first');
+    m.map['/api/projects'] = { projects: fleetRows(aState, false) };
+    await m.firePolls();
+    return m;
+  }
+
+  it('the next poll reporting the session active clears the failed badge without a reload', async () => {
+    const m = await refusedThenPolled(true);
+    assert.doesNotMatch(m.root.innerHTML, /v6-status-pill--failed/, 'no failed pill survives a poll that saw the session live');
+    assert.doesNotMatch(m.root.innerHTML, /Not started: TC-Lane-A is already active/);
+    assert.doesNotMatch(m.root.innerHTML, /id="v6TreeMemberStart-m0-0-0"/, 'TC-Lane-A reads live, as the server says: a live member offers no Start');
+  });
+
+  it('a transient tmux-timeout unknown (active: null) is not that confirmation, so the verdict stays', async () => {
+    const m = await refusedThenPolled('unknown');
+    assert.match(m.root.innerHTML, /v6-status-pill--failed" title="Not started: TC-Lane-A is already active"/);
+  });
+
+  it('memberIndicators itself lets a live row outrank a stale failed or starting launchStatus, but not an unknown one', () => {
+    const G = loadV6Shell();
+    const at = (session, status) => G.tcV6MemberIndicators({ session, launchStatus: { status, message: 'Not started: x' } }, {}).state;
+    assert.equal(at({ active: true }, 'failed'), 'live');
+    assert.equal(at({ active: true }, 'starting'), 'live');
+    assert.equal(at({ active: null }, 'failed'), 'failed');
+    assert.equal(at(null, 'failed'), 'failed');
+    assert.equal(at(null, 'starting'), 'starting');
+  });
+});
+
 // #3782: `handleRoute`'s own route-identity key used to include `?tab=`,
 // so switching workspace tabs on a project/fleet route (same project,
 // only the tab differs) was read as a full route change — tearing down

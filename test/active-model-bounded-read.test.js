@@ -183,6 +183,13 @@ describe('how much the Claude reader reads', () => {
     assert.ok(read.bytes <= 640 * KB, `${read.bytes} bytes of about 2.3 MB`);
   });
 
+  it('reads further back past the messages Claude Code wrote itself (#4056)', () => {
+    transcript('-invented-lane', 'mine', '/invented/lane', [...Array(20).fill(words(100)), turn('model-a'), words(300), turn('<synthetic>')]);
+    const read = watched(() => claudeModel('/invented/lane'));
+    assert.equal(read.result, 'model-a');
+    assert.ok(read.bytes <= 640 * KB, `${read.bytes} bytes of about 2.3 MB`);
+  });
+
   it('reports an accepted /model switch that no turn has followed yet', () => {
     transcript('-invented-lane', 'mine', '/invented/lane', [turn('model-a'), words(500), ask('q', 'model-b'), accepted('q')]);
     assert.equal(claudeModel('/invented/lane'), 'model-b');

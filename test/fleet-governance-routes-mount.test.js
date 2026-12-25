@@ -7,7 +7,9 @@
 // carry no operator check of their own. Driven through the REAL request
 // handler (server.js#handleRequest) on an install with no login, where the
 // operator proof is a same-origin browser request carrying the dashboard's
-// open-install page token.
+// open-install page token. A browser sends no `Origin` on its own GET, so the
+// read has its own way to say where it came from (#4134), pinned below with
+// everything that must still be refused.
 
 const { describe, it, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
@@ -18,6 +20,7 @@ const store = require('../lib/store');
 const gateFallback = require('../lib/gate-fallback');
 const openInstallToken = require('../lib/open-install-token');
 const { _routePatterns } = require('../lib/routes/_kernel');
+const callers = require('../lib/routes/_callers');
 const { handleRequest, createServer } = require('../server');
 const { createV6FleetsRouter } = require('../lib/routes/v6-fleets');
 const { bindProject, sendAs, signInOperator } = require('./_shared-docs-callers');
@@ -71,6 +74,7 @@ describe('fleet governance routes are mounted, operator-only (#3463 prerequisite
    * @param {object} [opts.body] - JSON body.
    * @param {object} [opts.headers] - Extra headers, lowercase.
    * @param {boolean} [opts.browser] - Whether to look like a same-origin browser request (default true).
+   * @param {string} [opts.from] - The address the connection comes from (default loopback).
    * @returns {Promise<{statusCode: number, body: string, headers: object}>} The response.
    */
   async function send(method, url, opts = {}) {
@@ -87,7 +91,7 @@ describe('fleet governance routes are mounted, operator-only (#3463 prerequisite
       url,
       method,
       headers,
-      socket: { remoteAddress: '127.0.0.1', server: listener() },
+      socket: { remoteAddress: opts.from || '127.0.0.1', server: listener() },
       on(event, cb) {
         if (event === 'data' && raw !== null) cb(Buffer.from(raw));
         if (event === 'end') cb();
@@ -236,6 +240,170 @@ describe('fleet governance routes are mounted, operator-only (#3463 prerequisite
     }
     const settings = store.fleetGovernance.get(groupId);
     assert.equal(settings, null, 'no refused PATCH wrote governance');
+  });
+
+  describe('a read that carries no Origin, on an install with no login (#4134)', () => {
+    /** Another device on the tailnet, so the request is not a local process's. */
+    const REMOTE = '100.64.0.9';
+    let url;
+    let groupId;
+
+    beforeEach(() => {
+      ({ groupId } = fleet(1));
+      url = `/api/v6/fleets/${groupId}/settings`;
+    });
+
+    /**
+     * One GET of the fleet's settings with exactly these headers.
+     * @param {object} headers - Lowercase; `host` defaults to the served one, `undefined` leaves it out.
+     * @param {object} [opts] - `from`, as `send` takes it; `token: false` sends no page token.
+     * @returns {Promise<{status: number, code: (string|undefined), body: string}>}
+     */
+    async function read(headers, opts = {}) {
+      const token = opts.token === false ? {} : { 'x-tc-open-token': await pageToken() };
+      const res = await send('GET', url, { browser: false, from: opts.from, headers: { ...token, ...headers } });
+      return { status: res.statusCode, code: json(res).code, body: res.body };
+    }
+
+    it('serves the dashboard\'s own read: a browser says "same-origin" and sends no Origin', async () => {
+      const res = await read({ 'sec-fetch-site': 'same-origin' });
+      assert.equal(res.status, 200, res.body);
+      assert.equal(JSON.parse(res.body).settings.revision, 0);
+    });
+
+    it('serves a page on plain HTTP, whose browser sends neither header, by the Referer that names this host', async () => {
+      const pages = [
+        // By address on the tailnet: not a secure context, so no Sec-Fetch-Site.
+        [{ host: '100.64.0.1:3102', referer: 'http://100.64.0.1:3102/' }, REMOTE],
+        [{ host: '[fd7a:115c::1]:3102', referer: 'http://[fd7a:115c::1]:3102/v6?tab=fleet' }, REMOTE],
+        // Behind Caddy the page is on another port than the one Host names; the
+        // Origin check drops the port for the same reason.
+        [{ host: HOST, referer: 'https://localhost:8443/', 'x-forwarded-for': REMOTE }, '127.0.0.1']
+      ];
+      for (const [headers, from] of pages) {
+        const res = await read(headers, { from });
+        assert.equal(res.status, 200, `${JSON.stringify(headers)}: ${res.body}`);
+      }
+    });
+
+    it('refuses a browser that says anything but "same-origin", whatever its Referer says', async () => {
+      for (const site of ['cross-site', 'same-site', 'none', '', 'same-origin, cross-site']) {
+        const res = await read({ 'sec-fetch-site': site, referer: `http://${HOST}/` }, { from: REMOTE });
+        assert.deepEqual([res.status, res.code], [403, 'CROSS_SITE_FORBIDDEN'], `"${site}": ${res.body}`);
+      }
+    });
+
+    it('refuses a request with neither header unless its Referer names this very host', async () => {
+      const referers = [
+        undefined, '', 'not a url', '/v6', 'about:blank',
+        'http://evil.example/',
+        'http://evil.example/localhost:3102/',
+        'http://evil.example/?from=http://localhost:3102/',
+        'http://localhost.evil.example:3102/',
+        'http://localhost:3102@evil.example/',
+        'http://sub.localhost:3102/',
+        'http://127.0.0.1:3102/'
+      ];
+      for (const referer of referers) {
+        const res = await read({ referer }, { from: REMOTE });
+        assert.deepEqual([res.status, res.code], [403, 'CROSS_SITE_FORBIDDEN'], `"${referer}": ${res.body}`);
+        assert.match(JSON.parse(res.body).error, referer ? /the page that sent it is not on/ : /did not say which page sent it/);
+      }
+    });
+
+    it('asks a request that does carry an Origin exactly what it asked before', async () => {
+      const helpful = { referer: `http://${HOST}/` };
+      const own = `http://${HOST}`;
+      const cases = [
+        [{ origin: 'https://evil.example', 'sec-fetch-site': 'same-origin' }, 'that Origin is not'],
+        [{ origin: 'https://evil.example' }, 'that Origin is not'],
+        [{ origin: 'null', 'sec-fetch-site': 'same-origin' }, 'that Origin is not'],
+        [{ origin: '', 'sec-fetch-site': 'same-origin' }, 'carried no Origin'],
+        [{ origin: own, 'sec-fetch-site': 'same-site' }, 'reported itself as "same-site"']
+      ];
+      for (const [headers, says] of cases) {
+        const res = await read({ ...helpful, ...headers }, { from: REMOTE });
+        assert.deepEqual([res.status, res.code], [403, 'CROSS_SITE_FORBIDDEN'], `${JSON.stringify(headers)}: ${res.body}`);
+        assert.ok(res.body.replace(/\\"/g, '"').includes(says), res.body);
+      }
+      assert.equal((await read({ origin: own }, { from: REMOTE })).status, 200);
+    });
+
+    it('refuses a host this install does not serve, and a request that names no host', async () => {
+      // DNS pointed at this machine makes both kinds of evidence agree with Host.
+      for (const evidence of [{ 'sec-fetch-site': 'same-origin' }, { referer: 'http://evil.example:3102/' }]) {
+        const res = await read({ host: 'evil.example:3102', ...evidence }, { from: REMOTE });
+        assert.deepEqual([res.status, res.code], [403, 'HOST_NOT_ALLOWED'], `${JSON.stringify(evidence)}: ${res.body}`);
+      }
+      const nameless = await read({ host: undefined, 'sec-fetch-site': 'same-origin' }, { from: REMOTE });
+      assert.deepEqual([nameless.status, nameless.code], [403, 'HOST_NOT_ALLOWED'], nameless.body);
+      // The comparison reads a missing Host as "localhost"; a Referer must not profit from that.
+      const guessed = await read({ host: undefined, referer: 'http://localhost/' }, { from: REMOTE });
+      assert.deepEqual([guessed.status, guessed.code], [403, 'CROSS_SITE_FORBIDDEN'], guessed.body);
+    });
+
+    it('still asks for the page token', async () => {
+      for (const evidence of [{ 'sec-fetch-site': 'same-origin' }, { referer: `http://${HOST}/` }]) {
+        const none = await read(evidence, { from: REMOTE, token: false });
+        assert.deepEqual([none.status, none.code], [403, 'OPEN_INSTALL_TOKEN_INVALID'], none.body);
+        const forged = await read({ ...evidence, 'x-tc-open-token': 'not-the-token' }, { from: REMOTE });
+        assert.deepEqual([forged.status, forged.code], [403, 'OPEN_INSTALL_TOKEN_INVALID'], forged.body);
+      }
+    });
+
+    it('still refuses a local process, with the token and a Referer of its own making', async () => {
+      const res = await read({ referer: `http://${HOST}/` });
+      assert.deepEqual([res.status, res.code], [403, 'OPERATOR_REQUIRED'], res.body);
+    });
+
+    it('gives a write none of this: without an Origin it is refused and changes nothing', async () => {
+      const token = { 'x-tc-open-token': await pageToken() };
+      const writes = [
+        ['PATCH', url, { expectedRevision: 0, failoverPolicy: 'manual' }],
+        ['POST', `/api/v6/fleets/${groupId}/bulk-config`, { config: { effort: 'high' } }]
+      ];
+      for (const [method, target, body] of writes) {
+        for (const evidence of [{ 'sec-fetch-site': 'same-origin' }, { referer: `http://${HOST}/` }]) {
+          const res = await send(method, target, { browser: false, from: REMOTE, body, headers: { ...token, ...evidence } });
+          assert.equal(res.statusCode, 403, `${method} ${JSON.stringify(evidence)}: ${res.body}`);
+        }
+        const page = await send(method, target, { browser: false, body, headers: { ...token, 'sec-fetch-site': 'same-origin' } });
+        assert.equal(json(page).code, 'CROSS_SITE_FORBIDDEN', page.body);
+        assert.match(json(page).error, /carried no Origin/);
+      }
+      assert.equal(store.fleetGovernance.get(groupId), null);
+    });
+
+    it('answers every other login state, and every other method, as the write proof does', () => {
+      /** What a proof returns and writes for one request. @returns {object} */
+      const ask = (proof, req) => {
+        const out = { status: null, body: null };
+        const res = { setHeader() {}, writeHead(status) { out.status = status; }, end(chunk) { out.body = String(chunk); } };
+        out.proof = proof(req, res, {
+          logEvent: 'Refused a test read', logContext: {}, fallbackAction: 'read', sameOriginWhat: 'A read',
+          unauthenticated: 'Sign in.', machineClient: 'Not a process.', openToken: 'No token.',
+          gateUnsupported: (state) => `Not while "${state}".`
+        });
+        return out;
+      };
+      const tcSession = { username: 'jo', csrfToken: 'c'.repeat(64) };
+      const request = (method, tcGateState, more = {}) => ({
+        method, url, tcGateState, tcSession: more.tcSession || null, socket: { remoteAddress: REMOTE },
+        headers: { host: HOST, 'sec-fetch-site': 'same-origin', ...more.headers }
+      });
+      const requests = [
+        ...['armed', 'fallback', 'account-required', 'locked', 'unreadable', undefined, 'new-state'].map((s) => request('GET', s)),
+        request('GET', 'armed', { tcSession }),
+        request('GET', 'armed', { tcSession, headers: { 'x-csrf-token': tcSession.csrfToken } }),
+        ...['HEAD', 'PATCH', 'POST', 'DELETE'].map((m) => request(m, 'open', { headers: { 'x-tc-open-token': openInstallToken.mint() } }))
+      ];
+      for (const req of requests) {
+        assert.deepEqual(
+          ask(callers._requireOperatorPageRead, req), ask(callers._requireOperatorWrite, req),
+          `${req.method} while "${req.tcGateState}"`
+        );
+      }
+    });
   });
 
   it('leaves the unguarded member routes unmounted: a roster write there changes nothing', async () => {

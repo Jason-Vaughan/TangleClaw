@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
+const Module = require('node:module');
 const store = require('../lib/store');
 
 describe('store.globalRules (#240 canonical-source model)', () => {
@@ -267,6 +268,57 @@ describe('store.globalRules normalization (#100)', () => {
       const loaded = store.globalRules.load();
       assert.equal(loaded, clean);
       assert.equal(fs.statSync(userFile).mtimeMs, mtimeBefore, 'clean file is not rewritten');
+    });
+  });
+
+  describe('save() and the tracked file (#4073)', () => {
+    const STORE_FILE = path.join(__dirname, '..', 'lib', 'store.js');
+    const TEXT = '# Global Rules\n\n- The rule as committed\n';
+    let checkout;
+    let tracked;
+    let copy;
+
+    // The store of a stand-in checkout. Its tracked rules file is a temporary
+    // one, so no failure here can reach the real data/global-rules.md.
+    beforeEach(() => {
+      checkout = fs.mkdtempSync(path.join(tmpDir, 'checkout-'));
+      fs.symlinkSync(path.dirname(STORE_FILE), path.join(checkout, 'lib'));
+      fs.mkdirSync(path.join(checkout, 'data'));
+      tracked = path.join(checkout, 'data', 'global-rules.md');
+      fs.writeFileSync(tracked, TEXT);
+      const file = path.join(checkout, 'lib', 'store.js');
+      const mod = new Module(file, module);
+      mod.filename = file;
+      mod._compile(fs.readFileSync(STORE_FILE, 'utf8'), file);
+      copy = mod.exports.globalRules;
+      assert.equal(copy.load(), TEXT, 'precondition: the copy reads the stand-in checkout');
+    });
+
+    it('refuses the tracked file under the test runner, and leaves it as it was', () => {
+      assert.ok(process.env.NODE_TEST_CONTEXT, 'precondition: this is a test process');
+      assert.throws(() => copy.save('# Changed by a test\n'), { code: 'TRACKED_FILE_UNDER_TEST' });
+      assert.equal(fs.readFileSync(tracked, 'utf8'), TEXT);
+    });
+
+    it('saves to a file the test chose, and refuses again once the path is reset', () => {
+      const own = path.join(checkout, 'own-rules.md');
+      copy._setBundledGlobalRulesPath(own);
+      copy.save('# Changed by a test\n');
+      assert.equal(fs.readFileSync(own, 'utf8'), '# Changed by a test\n');
+      copy._resetBundledGlobalRulesPath();
+      assert.throws(() => copy.save('# Changed again\n'), { code: 'TRACKED_FILE_UNDER_TEST' });
+      assert.equal(fs.readFileSync(tracked, 'utf8'), TEXT);
+    });
+
+    it('saves an operator\'s edit to the tracked file outside the test runner', () => {
+      const context = process.env.NODE_TEST_CONTEXT;
+      delete process.env.NODE_TEST_CONTEXT;
+      try {
+        copy.save('# An operator edit\n');
+      } finally {
+        process.env.NODE_TEST_CONTEXT = context;
+      }
+      assert.equal(fs.readFileSync(tracked, 'utf8'), '# An operator edit\n');
     });
   });
 
