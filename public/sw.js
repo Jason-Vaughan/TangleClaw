@@ -48,6 +48,9 @@ const STATIC_ASSETS = [
   // offline coherence of '/', network-first below so an Operator never acts
   // on a stale copy of the lease panel.
   '/release-leases.js',
+  // medusa-queue-ui.js (#3508) is a plain <script src> on index.html that
+  // mounts itself. Dual-listed for the same reasons as release-leases.js.
+  '/medusa-queue-ui.js',
   // reconnect-policy.js is dual-listed for the same reason, with a sharper
   // failure mode: a network-first MISS while the network is down returns the
   // synthetic JSON 503, and a `<script src>` served a 503 leaves both pages
@@ -286,6 +289,7 @@ const NETWORK_FIRST_PATHS = new Set([
   // server has since changed, so it is fetched network-first.
   '/fleet-recovery-panel.js',
   '/release-leases.js',
+  '/medusa-queue-ui.js',
   // reconnect-policy.js is a shared frontend base like api-helper.js: both page
   // scripts call `tcCreateReconnectPolicy` at load, so a stale copy served
   // against a fresh landing.js or session.js is not a cosmetic skew but a

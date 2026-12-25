@@ -217,6 +217,8 @@ Sessions report what they are doing with `tc workload set`, and TangleClaw combi
 
 You can narrow a session's verdict (hold it at unknown, or mark it not safe to clear) through `POST /api/tc/workload/narrowing`. See [Fleet workload](fleet-workload.md). A dashboard view is deferred under the current operator UI freeze.
 
+The **Action Queue** button in the header shows what agents have asked each other to do: work items with an owner and a status, and messages nobody has decided about yet. It also shows which queues each agent may see or change, and why (#3508). See [The Medusa action queue](medusa-queue.md#the-screen).
+
 ### Fleet Recovery
 
 A launch whose handoff state needs recovering, in a project set to operator-cleared recovery, is held until a person clears it. Each project's **Launch readiness** panel clears its own. The **Recovery** button in the header opens a panel that lists every such launch on the install and clears several at once (#2049).

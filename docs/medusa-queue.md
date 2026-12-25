@@ -1,8 +1,8 @@
 # The Medusa action queue
 
 *Every message one session sends another is taken into a durable queue. A message that asks for something can be
-turned into a work item with an owner and a status, and followed until it is done. Use `tc actions` or the API below.
-There is no screen yet. (#3508)*
+turned into a work item with an owner and a status, and followed until it is done. The operator uses the **Action
+Queue** screen, sessions use `tc actions`, and both use the API below. (#3508)*
 
 ## Three facts that are kept apart
 
@@ -74,6 +74,24 @@ blocked, the history, or that other messages stand behind it. Filters and counts
 would give those away. To everyone else in another fleet the item answers `404`, the same as one that does not exist.
 A project cannot assign work to another fleet; the operator or the Master can.
 
+## The screen
+
+The **Action Queue** button in the dashboard header opens it. On a phone it is in the App Menu.
+
+- **Work** lists the work items, filtered by status, owner, who asked, priority and age. Open one to change its status,
+  owner, due date or next step, to merge another item into it, to take off a message that does not belong, and to read
+  its history. If someone changed the item while you were editing, your edits stay on the page and are not saved over
+  theirs.
+- **Messages** lists what came in. **Delivery** says whether it was read, **Work** says whether anyone has decided what
+  it asks for. Tick one or more, then make a work item of them, add them to one that is already open, or mark them as
+  needing no action. What a message says is not shown, because the queue does not keep it: read it in the agent's session.
+- **Agents and access** shows one agent's own queue, which queues it may see or change, who may see its queue, and the
+  reason for each. The operator gives and takes back extra access here. That needs TangleClaw's login to be on, and a
+  signed-in operator.
+
+The counts across the top are for everything you may see, whatever the filters say. The screen reads again every 30
+seconds, except while you are in a field.
+
 ## Commands
 
 [`tc actions`](tc-cli-reference.md#medusa-action-queue) lists them all. A usual round:
@@ -118,5 +136,5 @@ to watch for something waiting.
 ## Where it lives
 
 `lib/medusa-queue.js` holds the tables, the intake and every access rule. `lib/medusa-queue-routes.js` works out who is
-asking. `lib/medusa-queue-cli.js` is `tc actions`. The tables (`medusa_queue_*`) are created by the module when they are
+asking. `lib/medusa-queue-cli.js` is `tc actions`, and `public/medusa-queue-ui.js` is the screen. The tables (`medusa_queue_*`) are created by the module when they are
 missing.

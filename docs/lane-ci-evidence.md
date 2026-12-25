@@ -75,6 +75,7 @@ The values are a closed list, `LEDGER_REQUIREMENTS` in `scripts/test-skip-audit.
 | `user:mode-bits-enforced` | a folder set to mode 000 refuses the user running the suite (root, and some mounts, are not refused) |
 | `command:caddy` | Caddy is installed and runs |
 | `command:expect` | `expect` is on the `PATH` |
+| `command:chrome` | Chrome or Chromium is installed |
 | `path:/bin/zsh` | the file `/bin/zsh` exists |
 | `caddyfile:live` | the host has a live Caddyfile, where TangleClaw looks for one |
 | `prawduct:marketplace-checkout` | the Prawduct plugin's marketplace checkout is under the user's home (`~/.claude/plugins/marketplaces/prawduct`) |
@@ -183,6 +184,7 @@ earlier run is removed first, so it is never read as this run's.
 | `user:mode-bits-enforced` | a new temporary folder set to mode 000, then read: `EACCES` is yes, a read that works is no | the folder cannot be made, or the read fails some other way |
 | `command:caddy` | `lib/caddy.js#detectCaddy`, what the Caddy tiers themselves ask | it throws |
 | `command:expect` | `sh -c 'command -v expect'`, the runbook test's own check | `sh` cannot be run |
+| `command:chrome` | `scripts/qa-browser-helper.js#resolveChromeBinary`, the finder the browser tests use | it fails for another reason than finding none |
 | `path:/bin/zsh` | whether the file exists | never |
 | `caddyfile:live` | whether the file at `lib/caddy.js#getCaddyfilePath` exists | it throws |
 | `prawduct:marketplace-checkout` | whether `~/.claude/plugins/marketplaces/prawduct` exists | the home folder is unknown |
