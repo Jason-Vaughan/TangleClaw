@@ -13,6 +13,8 @@ const path = require('node:path');
 const vm = require('node:vm');
 const help = require('../public/help-ui.js');
 const { liftDeclaration } = require('./helpers/lift');
+const { makeDocument, withIdParsingInnerHTML } = require('./_mini-dom');
+const { loadV6Shell, makeFakeWindow, makeStorage } = require('./helpers/v6-shell');
 
 const PUBLIC = path.join(__dirname, '..', 'public');
 const INDEX = fs.readFileSync(path.join(PUBLIC, 'index.html'), 'utf8');
@@ -375,6 +377,48 @@ describe('#3486 the workspace Help tab', () => {
     assert.deepEqual(p.doc.querySelectorAll('[data-help-privacy]').map((b) => b.getAttribute('aria-checked')), ['true', 'true']);
     const ids = p.doc.documentElement.all.map((n) => n.id).filter(Boolean);
     assert.equal(new Set(ids).size, ids.length, 'no id is used twice');
+  });
+});
+
+describe('#3486 the workspace Help tab in the v6 shell', () => {
+  const G = loadV6Shell();
+
+  it('is handed its holder each time it is drawn, and says so if the help script is missing', () => {
+    const { doc } = makeDocument([]);
+    const root = doc.createElement('div');
+    root.id = 'v6ShellRoot';
+    withIdParsingInnerHTML(root, doc);
+    doc.body.appendChild(root);
+    const win = makeFakeWindow('#/projects/tc-lane');
+    const shell = G.tcCreateV6Shell(doc, { root, window: win, storage: makeStorage() });
+    const panel = doc.getElementById('v6WorkspacePanel');
+    withIdParsingInnerHTML(panel, doc);
+    shell.setWorkspaceMode('help');
+    assert.match(panel.innerHTML, /<h2 class="v6-workspace-panel-title">Help<\/h2><div id="v6HelpTab"><p[^>]*>Help did not load\. Reload the page to try again\.<\/p><\/div>/);
+    const got = [];
+    win.tcMountHelpTab = (place) => got.push(place.id);
+    shell.setWorkspaceMode('sprint');
+    assert.deepEqual(got, []);
+    shell.setWorkspaceMode('help');
+    assert.deepEqual(got, ['v6HelpTab']);
+  });
+
+  it('makes the shell read nothing for it', async () => {
+    const urls = [];
+    const panels = [];
+    let load = null;
+    const shell = { setWorkspaceLoader: (fn) => { load = fn; }, setWorkspacePanel: (mode) => panels.push(mode) };
+    const live = G.tcV6CreateLiveController({ getShell: () => shell, api: async (url) => { urls.push(url); return { ok: true, waves: [] }; },
+      apiMutate: async () => null, storage: null, window: {}, setTimeout: () => 0, setInterval: () => 0, clearInterval: () => {},
+      document: { head: { appendChild() {} }, createElement: () => ({ setAttribute() {}, addEventListener() {} }), getElementById: () => null, querySelector: () => null } });
+    await live.handleRoute(null);
+    urls.length = 0;
+    load('help');
+    await new Promise((r) => { setImmediate(r); });
+    assert.deepEqual([urls, panels], [[], []]);
+    load('sprint');
+    await new Promise((r) => { setImmediate(r); });
+    assert.notEqual(urls.length, 0, 'while a data tab does read');
   });
 });
 

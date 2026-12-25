@@ -829,8 +829,7 @@ describe('the workspace mode bar and wizard launcher (#3086)', () => {
       ['reports', false, 'false', 'v6WorkspacePanel', '-1', '📑', 'Reports'],
       ['kaizen', false, 'false', 'v6WorkspacePanel', '-1', '📈', 'Kaizen'],
       ['docs', false, 'false', 'v6WorkspacePanel', '-1', '📚', 'Docs'],
-      ['wizard', false, 'false', 'v6ShellWizard', '-1', '🧙', 'Wizard'],
-      ['help', false, 'false', 'v6WorkspacePanel', '-1', '❓', 'Help']
+      ['wizard', false, 'false', 'v6ShellWizard', '-1', '🧙', 'Wizard'], ['help', false, 'false', 'v6WorkspacePanel', '-1', '❓', 'Help']
     ]);
     assert.match(html, /<button type="button" id="v6ShellWizardOpenTop" class="btn btn-secondary btn-small v6-wizard-open v6-wizard-open--top"\s+data-workspace-mode="wizard" title="New project or fleet: open the wizard"\s+aria-label="New project or fleet: open the wizard"><span aria-hidden="true">＋<\/span> New<\/button>/);
     assert.match(G.tcV6WorkspaceModeBarMarkup('bogus'), /id="v6WorkspaceMode-chat" class="v6-workspace-mode is-active"/);
@@ -943,18 +942,6 @@ describe('the workspace mode bar and wizard launcher (#3086)', () => {
     assert.deepEqual(calls, [], 'templates already arrived — no redundant fetch on re-entry');
   });
 
-  it('hands the Help tab its holder each time it is drawn, and says so if the help script is missing (#3486)', () => {
-    const m = mount();
-    const got = [];
-    m.shell.setWorkspaceMode('help');
-    assert.match(m.doc.getElementById('v6WorkspacePanel').innerHTML, /<h2 class="v6-workspace-panel-title">Help<\/h2><div id="v6HelpTab"><p[^>]*>Help did not load\. Reload the page to try again\.<\/p><\/div>/);
-    m.win.tcMountHelpTab = (place) => got.push(place.id);
-    m.shell.setWorkspaceMode('sprint');
-    assert.deepEqual(got, []);
-    m.shell.setWorkspaceMode('help');
-    assert.deepEqual(got, ['v6HelpTab']);
-  });
-
   it('moves between tabs with the arrow keys, Home and End, choosing as it goes and wrapping at the ends', () => {
     const m = mount();
     m.key('v6WorkspaceMode-chat', 'ArrowRight');
@@ -972,10 +959,8 @@ describe('the workspace mode bar and wizard launcher (#3086)', () => {
     assert.deepEqual(m.selected(), ['help'], 'wraps to the last');
     m.key('v6WorkspaceMode-help', 'Home');
     assert.deepEqual(m.selected(), ['chat']);
-    m.key('v6WorkspaceMode-chat', 'ArrowLeft');
-    m.key('v6WorkspaceMode-help', 'ArrowLeft');
-    assert.deepEqual(m.selected(), ['wizard']);
-    m.key('v6WorkspaceMode-wizard', 'ArrowLeft');
+    m.key('v6WorkspaceMode-chat', 'ArrowLeft'); m.key('v6WorkspaceMode-help', 'ArrowLeft');
+    assert.deepEqual(m.selected(), ['wizard']); m.key('v6WorkspaceMode-wizard', 'ArrowLeft');
     assert.deepEqual(m.selected(), ['docs'], '#3580: the new last-before-wizard tab');
     assert.equal(m.doc.getElementById('v6WorkspacePanel').getAttribute('aria-labelledby'), 'v6WorkspaceMode-docs');
     m.key('v6WorkspaceMode-docs', 'a');
@@ -1367,15 +1352,6 @@ describe('the workspace data panels (#3086, Rulings A760, A761, A774)', () => {
       setInterval: () => 0, clearInterval: () => {} });
     return { live, scripts, timers, win, urls, panels, page, load: (mode) => loader(mode) };
   }
-
-  it('reads nothing for the Help tab, which help-ui.js fills itself (#3486)', async () => {
-    const c = controller();
-    await c.live.handleRoute(null);
-    const before = c.urls.length;
-    c.load('help');
-    await new Promise((r) => setImmediate(r));
-    assert.deepEqual([c.urls.slice(before), c.panels], [[], []]);
-  });
 
   it('adds the sprint UI script once, draws with it when it loads, and never adds it twice', async () => {
     const c = controller();
