@@ -10983,13 +10983,37 @@
     }
 
     /**
+     * Put a message this chat just recorded into the chat's own list at
+     * once (#4031), so it stays on screen between the "Sending…" bubble
+     * settling and the reload that fetches it back. Only for the chat still
+     * on screen, in the same session it was recorded against: a send whose
+     * chat the operator has left, or whose session has since restarted,
+     * changes nothing here (its reload, or the next load, fetches the
+     * record). The reload that follows replaces this copy with the server's.
+     * @param {{project: {id: *}, sessionId: *}} chat - `current` at send time.
+     * @param {object} event - What {@link recordUserEvent} wrote.
+     * @returns {void}
+     */
+    function adoptRecorded(chat, event) {
+      if (!event || !onScreen(chat) || !current || !current.view) return;
+      if (current.sessionId == null || String(current.sessionId) !== String(chat.sessionId)) return;
+      const events = Array.isArray(current.view.events) ? current.view.events : [];
+      if (events.some((e) => e && Number(e.seq) === Number(event.seq))) return;
+      const next = events.concat(event);
+      const lastSent = lastSentFor(current.project);
+      current.view = Object.assign({}, current.view, { events: next, chat: Object.assign({}, current.view.chat, { lastSent }) });
+      const sh = getShell();
+      if (sh && typeof sh.setRecorded === 'function') sh.setRecorded(current.project.id, next, lastSent);
+    }
+
+    /**
      * Record a sent message as a B2 user event (Tier A, `v6-chat-ui`), at
      * the next seq after every event the session holds — soft-deleted ones
      * too, since their seq stays taken — retrying once if another writer
      * took that seq first.
      * @param {object} chat - `current` at send time.
      * @param {string} message
-     * @returns {Promise<true|string>} true, or why it could not be recorded.
+     * @returns {Promise<object|string>} The recorded event (`seq`, `role`, `content`, …) once it is written; else why it was not
      */
     async function recordUserEvent(chat, message) {
       const base = `/api/v6/projects/${encodeURIComponent(chat.project.id)}/sessions/${encodeURIComponent(chat.sessionId)}`;
@@ -11008,10 +11032,14 @@
         const seqs = (Array.isArray(all.events) ? all.events : [])
           .map((e) => Number(e && e.seq)).filter((n) => Number.isSafeInteger(n));
         const next = (seqs.length ? Math.max(...seqs) : 0) + 1;
+        const launchId = chat.launchId || 'v6-chat-ui';
         const ok = await apiMutate(`${base}/conversation/events`, 'POST', {
-          launchId: chat.launchId || 'v6-chat-ui', seq: next, tier: 'A', adapter: 'v6-chat-ui', role: 'user', content: message
+          launchId, seq: next, tier: 'A', adapter: 'v6-chat-ui', role: 'user', content: message
         });
-        if (ok) return true;
+        // #4031: the recorded copy, in the shape the events route reads it
+        // back (`conversation_events` columns), so the chat can show it at
+        // once rather than wait for the reload to fetch it.
+        if (ok) return { seq: next, launch_id: launchId, tier: 'A', adapter: 'v6-chat-ui', role: 'user', content: message };
         // #3360: retry on SEQ_CONFLICT (as before) or a transient
         // connection failure (`lastErrorCode` null); anything else is a
         // real, structured refusal worth reporting immediately.
@@ -11202,12 +11230,19 @@
       // even if the operator has moved on: the conversation must not lose
       // what the session received. Only the on-screen update waits on the
       // operator still being here.
-      const recorded = await recordUserEvent(chat, toRecord);
+      const written = await recordUserEvent(chat, toRecord);
+      const recorded = written && typeof written === 'object' ? true : written;
       if (recorded === true) lastSentByProject.set(String(pid), { id: sendId, text: toRecord, full: message });
       if (toRecord !== message) {
         const whole = (sentWhole.get(String(pid)) || []).concat(message).slice(-SENT_WHOLE_KEPT);
         sentWhole.set(String(pid), whole);
       }
+      // #4031: the recorded copy joins the chat's own list BEFORE the bubble
+      // settles. #3405 moved `settle()` ahead of the reload below, and the
+      // reload is the only thing that used to bring the recorded copy on
+      // screen — so between the two the message was gone (7.1s measured on
+      // a busy Mac) unless a pane peek had already echoed it.
+      if (recorded === true) adoptRecorded(chat, written);
       // #3405: settle as soon as the event is recorded, not after the
       // conversation reload below — the message is already safely in the
       // session at this point, so the optimistic "Sending…" bubble has
@@ -18475,6 +18510,23 @@
         dismissQuestions(questionsNow());
         const input = doc.getElementById('v6ChatInput');
         if (input) input.value = '';
+        paintRecorded();
+      },
+      /**
+       * The chat's recorded events changed without a reload (#4031): a
+       * message this chat just recorded is drawn at once, in its place
+       * after the live turns, so it never vanishes between the pending
+       * bubble settling and the reload fetching it back. Only this
+       * project's conversation on screen; any other detail is left alone.
+       * @param {*} projectId - The chat the events belong to.
+       * @param {Array<object>} events - The recorded events, the new one included.
+       * @param {{id: *, text: string}|null} [lastSent] - What the chat last recorded, until the pane shows it.
+       */
+      setRecorded(projectId, events, lastSent) {
+        if (!detail || detail.kind !== 'conversation' || !detail.view || !detail.view.project) return;
+        if (String(detail.view.project.id) !== String(projectId)) return;
+        const chat = lastSent === undefined ? detail.view.chat : Object.assign({}, detail.view.chat, { lastSent });
+        detail = Object.assign({}, detail, { view: Object.assign({}, detail.view, { events: Array.isArray(events) ? events : [], chat }) });
         paintRecorded();
       },
       /**
