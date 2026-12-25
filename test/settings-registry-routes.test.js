@@ -152,7 +152,7 @@ describe('what an entry says about a route, tried on the real routes (A690-LA-R1
     return { string: 'probe', number: 123456, object: { probe: true }, array: ['probe'] }[type];
   };
 
-  it('a setting whose entry names a PATCH route is saved by it, and one whose entry does not is left as it was', async () => {
+  it('a setting whose entry names a PATCH route is saved by it, with a restart where the entry says so, and one whose entry does not is left as it was', async () => {
     const wrong = [];
     for (const e of registry.entries) {
       place(e.scope, STARTS[e.key]);
@@ -164,6 +164,9 @@ describe('what an entry says about a route, tried on the real routes (A690-LA-R1
       const value = sample !== undefined ? sample : other(e);
       const res = await sendAs(server, 'PATCH', url[e.scope], { [e.key]: value }, operatorHeaders(server));
       const saved = (await read()) !== was;
+      // What the route says about a restart is what the reader has to be told (review of #3865).
+      const needsRestart = res.data.requiresRestart === true;
+      if (says && needsRestart !== Boolean(e.restart)) wrong.push(`${e.scope}.${e.key}: the route answers requiresRestart ${needsRestart}, and the entry ${e.restart ? 'says a restart is needed' : 'does not say so'}`);
       if (saved !== says) wrong.push(`${e.scope}.${e.key} (${e.exposure}): the entry says ${says ? 'saved' : 'not saved'}, the route answered ${res.status} and ${saved ? 'saved it' : 'did not'} ${JSON.stringify(res.data.error || res.data.errors || '')}`);
     }
     place('global'); place('project');

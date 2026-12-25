@@ -12,11 +12,11 @@ The bridge is off by default. Enabling it lets the Discord helper deliver the op
 
 ## Waiting on YOU decisions
 
-A session blocked on a decision raises it as a durable request. The dashboard shows it under "Waiting on: YOU" and, with the bridge on, Discord receives a metadata-only notice with a link to the dashboard. The project's `decisionAuthorityPolicy` records the class a decision falls back to when it names none; every class still answers through the signed-in operator, or through a server-verified release lease the operator minted.
+A session blocked on a decision raises it as a durable request. The dashboard shows it under "Waiting on: YOU" and, with the bridge on, Discord receives a metadata-only notice, with a link to the dashboard when a remote address is configured. The project's `decisionAuthorityPolicy` records the class a decision falls back to when it names none; every class still answers through the signed-in operator, or through a server-verified release lease the operator minted.
 
 ## Switchboard messages
 
-Sessions coordinate through the Medusa switchboard. A project's `replyGuidance` adds standing instructions to its reply prompts, and `suppressNonActionableWakes` keeps an idle session asleep for messages that need nothing from it. A message that needs a reply stays open until the initiator closes it.
+Sessions coordinate through the Medusa switchboard. A project's `replyGuidance` is one line that replaces the standard text on how to reply. `suppressNonActionableWakes` keeps an idle session asleep while every unread message is only a shared-document notice; an ordinary message still wakes it, also one that needs no reply. A message that needs a reply stays open until the initiator closes it.
 
 ## Notification policy
 
