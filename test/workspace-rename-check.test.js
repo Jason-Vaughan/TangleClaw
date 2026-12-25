@@ -312,7 +312,7 @@ describe('migrateEngineStateOnRename (#3196)', () => {
     assert.equal(result.migrated[0].reason, 'target directory already exists');
     assert.equal(result.warnings.length, 1);
     assert.match(result.warnings[0], /already exists/);
-    assert.match(result.warnings[0], new RegExp(`mv ${shellWord(sourceDir).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
+    assert.match(result.warnings[0], new RegExp(`mv -n ${shellWord(sourceDir).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/\\* `));
     // Neither side was touched: the pre-existing target content survives,
     // and the source was never moved out from under it.
     assert.equal(fs.existsSync(path.join(targetDir, 'existing-session.jsonl')), true);
@@ -421,7 +421,7 @@ describe('names that differ only by punctuation share one Claude folder (#4058)'
     const decision = wrc.decideWorkspaceRename(underscore, other, { claudeHome, codexHome });
     assert.deepEqual(decision, { allowed: true, requiresConfirmation: false, warning: null, autoMigratable: ['claude'] });
     const impact = wrc.inspectWorkspaceRenameImpact(underscore, other, { claudeHome, codexHome });
-    assert.match(impact.migrationSteps[0], /^mkdir -p .* && mv .*sess-underscore\.jsonl.* .*\/$/, 'the manual step moves the file, never the shared folder');
+    assert.match(impact.migrationSteps[0], /^mkdir -p .* && mv -n .*sess-underscore\.jsonl.* .*\/$/, 'the manual step moves the file, never the shared folder');
 
     const result = wrc.migrateEngineStateOnRename(underscore, other, { claudeHome, codexHome });
     const targetDir = sharedDir(other);
@@ -465,6 +465,7 @@ describe('names that differ only by punctuation share one Claude folder (#4058)'
     assert.equal(decision.requiresConfirmation, false);
     assert.equal(decision.warning, null);
     const impact = wrc.inspectWorkspaceRenameImpact(underscore, dash, { claudeHome, codexHome });
+    assert.equal(impact.migrationSteps.length, 1, 'one folder, so nothing is in two');
     assert.match(impact.migrationSteps[0], /nothing to move/);
     assert.doesNotMatch(impact.migrationSteps[0], /^mv /);
 
@@ -504,7 +505,7 @@ describe('names that differ only by punctuation share one Claude folder (#4058)'
     assert.deepEqual(fs.readdirSync(sharedDir(dash)).sort(), ['sess-old.jsonl', 'sess-spaced.jsonl']);
     assert.equal(second.warnings.length, 1);
     assert.match(second.warnings[0], /^1 Claude Code transcript\(s\) stayed in .*do not say which of the two they belong to/);
-    assert.ok(second.warnings[0].endsWith(`&& mv ${shellWord(path.join(sharedDir(dash), 'sess-old.jsonl'))} ${shellWord(sharedDir(other))}/`));
+    assert.ok(second.warnings[0].endsWith(`&& mv -n ${shellWord(path.join(sharedDir(dash), 'sess-old.jsonl'))} ${shellWord(sharedDir(other))}/`));
   });
 
   it('the same warning is given when the renamed project has no transcript under its own name', () => {
@@ -531,7 +532,7 @@ describe('names that differ only by punctuation share one Claude folder (#4058)'
     const { warnings } = rename(underscore, other);
     assert.deepEqual(fs.readdirSync(sharedDir(other)), ['sess-new.jsonl']);
     assert.equal(warnings.length, 1);
-    assert.ok(warnings[0].endsWith(`&& mv ${shellWord(path.join(sharedDir(dash), 'sess-old.jsonl'))} ${shellWord(sharedDir(other))}/`));
+    assert.ok(warnings[0].endsWith(`&& mv -n ${shellWord(path.join(sharedDir(dash), 'sess-old.jsonl'))} ${shellWord(sharedDir(other))}/`));
   });
 
   it('a companion folder that could not be moved is named in the warning, and so is its command', (t) => {
@@ -548,7 +549,7 @@ describe('names that differ only by punctuation share one Claude folder (#4058)'
     const { migrated, warnings } = wrc.migrateEngineStateOnRename(underscore, other, { claudeHome, codexHome });
     assert.deepEqual([migrated[0].status, migrated[0].files], ['failed', 1]);
     assert.match(warnings[0], /busy; 1 of 1 transcripts moved, one without the folder that belongs to it/);
-    assert.ok(warnings[0].endsWith(`&& mv ${shellWord(companion)} ${shellWord(sharedDir(other))}/`));
+    assert.ok(warnings[0].endsWith(`&& mv -n ${shellWord(companion)} ${shellWord(sharedDir(other))}/`));
   });
 
   it('a partly failed per-file move reports failed, says how many moved, and leaves a manual step for the rest (never throws)', () => {
@@ -563,7 +564,7 @@ describe('names that differ only by punctuation share one Claude folder (#4058)'
     const collided = wrc.migrateEngineStateOnRename(underscore, other, { claudeHome, codexHome });
     assert.equal(collided.migrated[0].status, 'failed');
     assert.equal(collided.migrated[0].reason, 'target directory already exists');
-    assert.match(collided.warnings[0], /mkdir -p .* && mv .*sess-a\.jsonl/, 'the manual step for a shared source names the files, not the folder');
+    assert.match(collided.warnings[0], /mkdir -p .* && mv -n .*sess-a\.jsonl/, 'the manual step for a shared source names the files, not the folder');
     fs.rmSync(targetDir, { recursive: true, force: true });
 
     const projectsDir = path.join(claudeHome, 'projects');
@@ -591,6 +592,143 @@ describe('names that differ only by punctuation share one Claude folder (#4058)'
     const found = wrc.findOrphanedSibling(dash, [], { claudeHome, codexHome });
     assert.equal(found.hasOrphanedSibling, true, 'my-app has no history of its own; the shared folder\'s files are my_app\'s');
     assert.equal(found.sibling, underscore);
+  });
+});
+
+describe('names that differ only by letter case share one Claude folder on a disk that ignores it (#4193)', () => {
+  /** @type {(place: string) => boolean} The real question asked of the disk. */
+  const askTheDisk = wrc._internal.ignoresLetterCase;
+
+  afterEach(() => { wrc._internal.ignoresLetterCase = askTheDisk; });
+
+  /**
+   * Make every disk answer the same, so a test says the same thing on a Mac
+   * and on a Linux machine.
+   * @param {boolean} ignoresIt
+   */
+  const diskIgnoresCase = (ignoresIt) => { wrc._internal.ignoresLetterCase = () => ignoresIt; };
+
+  /** The folder a project's transcripts are looked for in. */
+  const folderOf = (ws) => path.join(claudeHome, 'projects', transcript._encodeDir(ws));
+
+  /**
+   * Put a transcript recorded for `cwd` into the folder named after `named`,
+   * which is where a disk that ignores letter case puts it.
+   * @param {string} named
+   * @param {string} cwd
+   * @param {string} id
+   */
+  function transcriptIn(named, cwd, id) {
+    fs.mkdirSync(folderOf(named), { recursive: true });
+    fs.writeFileSync(path.join(folderOf(named), `${id}.jsonl`), `${JSON.stringify({ type: 'message', cwd })}\n`);
+  }
+
+  /** Two projects, `My_App` and `my-app`, whose transcripts are in the one folder. */
+  function sharingPair() {
+    const [upper, lower] = ['My_App', 'my-app'].map((n) => path.join(tmp, n));
+    for (const p of [upper, lower]) fs.mkdirSync(p);
+    transcriptIn(upper, upper, 'sess-upper');
+    transcriptIn(upper, lower, 'sess-lower');
+    return { upper, lower };
+  }
+
+  it('renaming My_App leaves my-app\'s history where it is', () => {
+    diskIgnoresCase(true);
+    const { upper } = sharingPair();
+    const state = wrc.detectOrphanedEngineState(upper, { claudeHome, codexHome }).orphanedPaths[0];
+    assert.deepEqual([state.fileCount, state.shared], [1, true]);
+
+    const renamed = path.join(tmp, 'other');
+    fs.renameSync(upper, renamed);
+    const result = wrc.migrateEngineStateOnRename(upper, renamed, { claudeHome, codexHome });
+    assert.deepEqual(result, { migrated: [{ engine: 'claude', from: folderOf(upper), to: folderOf(renamed), status: 'migrated', files: 1 }], warnings: [] });
+    assert.deepEqual(fs.readdirSync(folderOf(renamed)), ['sess-upper.jsonl']);
+    assert.deepEqual(fs.readdirSync(folderOf(upper)), ['sess-lower.jsonl']);
+  });
+
+  it('on a disk where letter case counts, the two names are two folders, and a rename moves the whole of its own', () => {
+    diskIgnoresCase(false);
+    const { upper } = sharingPair();
+    const state = wrc.detectOrphanedEngineState(upper, { claudeHome, codexHome }).orphanedPaths[0];
+    assert.deepEqual([state.fileCount, state.shared], [2, false]);
+  });
+
+  it('renaming My_App to my-app is allowed and moves nothing: the folder already serves the new name', () => {
+    diskIgnoresCase(true);
+    const upper = path.join(tmp, 'My_App');
+    const lower = path.join(tmp, 'my-app');
+    transcriptIn(upper, upper, 'sess-1');
+    fs.mkdirSync(folderOf(lower), { recursive: true }); // there on every disk, as it is where both names are one folder
+    const decision = wrc.decideWorkspaceRename(upper, lower, { claudeHome, codexHome });
+    assert.deepEqual([decision.allowed, decision.requiresConfirmation, decision.warning], [true, false, null]);
+    assert.match(wrc.inspectWorkspaceRenameImpact(upper, lower, { claudeHome, codexHome }).migrationSteps[0], /nothing to move/);
+    const result = wrc.migrateEngineStateOnRename(upper, lower, { claudeHome, codexHome });
+    assert.deepEqual([result.migrated[0].status, result.warnings], ['unchanged', []]);
+    assert.equal(fs.existsSync(path.join(folderOf(upper), 'sess-1.jsonl')), true);
+  });
+
+  it('a transcript of unknown origin is not said to have stayed behind when the new name is the same folder', () => {
+    diskIgnoresCase(true);
+    const { upper, lower } = sharingPair();
+    transcriptIn(upper, path.join(tmp, 'long gone'), 'sess-unknown');
+    fs.rmSync(lower, { recursive: true });
+    const spaced = path.join(tmp, 'my app');
+    fs.mkdirSync(spaced);
+    transcriptIn(upper, spaced, 'sess-spaced');
+    assert.deepEqual(wrc.migrateEngineStateOnRename(upper, lower, { claudeHome, codexHome }).warnings, []);
+  });
+
+  it('a project whose folder was renamed by hand from App to app keeps its own history, before and after a rename', () => {
+    diskIgnoresCase(true);
+    const stored = path.join(tmp, 'App');
+    const onDisk = path.join(tmp, 'app');
+    fs.mkdirSync(onDisk);
+    transcriptIn(stored, onDisk, 'sess-1');
+    const state = wrc.detectOrphanedEngineState(stored, { claudeHome, codexHome }).orphanedPaths[0];
+    assert.deepEqual([state.fileCount, state.shared], [1, false], 'app is the same project, not another one');
+
+    // Another project shares the folder, so only what is known to be this one's moves.
+    const neighbour = path.join(tmp, 'a', 'pp');
+    fs.mkdirSync(neighbour, { recursive: true });
+    const nested = path.join(tmp, 'a-pp');
+    transcriptIn(nested, neighbour, 'sess-neighbour');
+    transcriptIn(nested, path.join(tmp, 'A-pp'), 'sess-own');
+    const renamed = path.join(tmp, 'renamed');
+    const result = wrc.migrateEngineStateOnRename(nested, renamed, { claudeHome, codexHome });
+    assert.deepEqual([result.migrated[0].files, result.warnings], [1, []]);
+    assert.deepEqual(fs.readdirSync(folderOf(renamed)), ['sess-own.jsonl']);
+  });
+
+  it('asks the disk itself, and says what a lookup in the other letter case finds', () => {
+    fs.writeFileSync(path.join(tmp, 'Probe'), '');
+    const finds = fs.existsSync(path.join(tmp, 'pROBE'));
+    assert.equal(askTheDisk(path.join(tmp, 'Probe')), finds);
+    assert.equal(askTheDisk(path.join(tmp, 'gone')), finds, 'from its neighbour, once the place itself is gone');
+    fs.writeFileSync(path.join(tmp, '2026'), '');
+    assert.equal(askTheDisk(path.join(tmp, '2026')), finds, 'from its neighbour, when its own name has no letter');
+  });
+
+  it('needs no listing for a place that is there: a folder may be open to enter and closed to list', (t) => {
+    fs.writeFileSync(path.join(tmp, 'Probe'), '');
+    t.mock.method(fs, 'readdirSync', () => { throw new Error('EACCES'); });
+    t.mock.method(fs, 'lstatSync', () => ({ dev: 1, ino: 1 })); // both spellings find the same thing
+    assert.equal(askTheDisk(path.join(tmp, 'Probe')), true);
+    assert.equal(askTheDisk(path.join(tmp, 'gone')), false, 'and with nothing to ask about, letter case counts');
+  });
+
+  it('two names that differ only by letter case, both really there, are a disk where it counts', (t) => {
+    fs.writeFileSync(path.join(tmp, 'Probe'), '');
+    const real = fs.lstatSync;
+    t.mock.method(fs, 'lstatSync', (p) => (path.basename(p) === 'pROBE' ? { dev: 1, ino: 2 } : real(p)));
+    assert.equal(askTheDisk(path.join(tmp, 'Probe')), false);
+  });
+
+  it('answers no in a folder that is missing, empty, or has no letter in any name', () => {
+    assert.equal(askTheDisk(path.join(tmp, 'missing', 'gone')), false);
+    assert.equal(askTheDisk(path.join(tmp, 'gone')), false);
+    fs.writeFileSync(path.join(tmp, '123'), '');
+    assert.equal(askTheDisk(path.join(tmp, 'gone')), false);
+    assert.equal(askTheDisk(path.join(tmp, '123')), false);
   });
 });
 

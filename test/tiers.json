@@ -1057,6 +1057,7 @@
     "test/workload-nudge-settings.test.js",
     "test/workload-receipts.test.js",
     "test/workspace-publish-routes.test.js",
+    "test/workspace-rename-check-step.test.js",
     "test/wrap-ai-content-capture.test.js",
     "test/wrap-changelog-coverage.test.js",
     "test/wrap-changelog-transaction.test.js",
