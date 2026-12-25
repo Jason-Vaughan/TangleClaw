@@ -397,22 +397,77 @@
   }
 
   /**
+   * One line per option a dropdown would show, in order, with everything
+   * the Operator can see or that decides eligibility: group, value, label,
+   * disabled, title. Two equal lists would render the same `<option>`s.
+   * @param {Array<{value: string, label: string, group: (string|null), disabled: boolean, title: string}>} options
+   * @param {string} placeholderText - The first, empty-valued option's text.
+   * @returns {string}
+   */
+  function optionsSignature(options, placeholderText) {
+    const rows = [`\u0000|${placeholderText}|0|`];
+    for (const o of options) rows.push(`${o.group || ''}\u0000${o.value}|${o.label}|${o.disabled ? 1 : 0}|${o.title || ''}`);
+    return rows.join('\n');
+  }
+
+  /**
+   * The same signature read back from what a dropdown holds right now, so a
+   * refresh can tell an unchanged list from a changed one before touching
+   * the DOM. Only element children count (optgroups and options).
+   * @param {HTMLSelectElement} select
+   * @returns {string}
+   */
+  function selectSignature(select) {
+    const rows = [];
+    const optionRow = (opt, group) => {
+      const title = typeof opt.getAttribute === 'function' ? (opt.getAttribute('title') || opt.title || '') : (opt.title || '');
+      rows.push(`${group}\u0000${opt.value}|${opt.textContent}|${opt.disabled ? 1 : 0}|${title}`);
+    };
+    let first = true;
+    for (const child of select.childNodes || []) {
+      if (!child || !child.tagName) continue;
+      if (String(child.tagName).toUpperCase() === 'OPTGROUP') {
+        const label = (typeof child.getAttribute === 'function' && child.getAttribute('label')) || child.label || '';
+        for (const opt of child.childNodes || []) if (opt && opt.tagName) optionRow(opt, label);
+      } else if (first) {
+        first = false;
+        rows.push(`\u0000|${child.textContent}|0|`);
+      } else {
+        optionRow(child, '');
+      }
+    }
+    return rows.join('\n');
+  }
+
+  /**
    * Rebuild a dropdown's options in place, keeping the Operator's selection
    * when that seat is still offered and still eligible. The `<select>` node
    * itself is never replaced, so focus and the selection survive a refresh.
+   * When the list it would build is the one already shown, nothing is
+   * touched at all: the periodic refresh repaints every 30 s, and rebuilding
+   * identical options makes macOS Chrome close and redraw a native dropdown
+   * the Operator has open (#4151).
    * @param {HTMLSelectElement} select
    * @param {Array<{value: string, label: string, group: (string|null), disabled: boolean, title: string}>} options
    * @param {string} placeholder
-   * @returns {void}
+   * @returns {boolean} Whether the options were rebuilt.
    */
   function fillSelect(select, options, placeholder) {
-    if (!select) return;
+    if (!select) return false;
+    const placeholderText = options.length ? placeholder : (state.seatsError || 'No seats to choose from');
     const previous = select.value || '';
+    const keep = options.find((o) => o.value === previous && !o.disabled);
+    if (selectSignature(select) === optionsSignature(options, placeholderText)) {
+      // Same list: the options stay as they are. A pick the list does not
+      // offer as eligible still falls back to none, a value write only.
+      if (!keep && previous) select.value = '';
+      return false;
+    }
     const doc = select.ownerDocument || document;
     clearChildren(select);
     const first = doc.createElement('option');
     first.value = '';
-    first.textContent = options.length ? placeholder : (state.seatsError || 'No seats to choose from');
+    first.textContent = placeholderText;
     select.appendChild(first);
     const groups = new Map();
     for (const o of options) {
@@ -435,8 +490,8 @@
       if (o.disabled) { opt.disabled = true; opt.setAttribute('disabled', ''); }
       parent.appendChild(opt);
     }
-    const keep = options.find((o) => o.value === previous && !o.disabled);
     select.value = keep ? previous : '';
+    return true;
   }
 
   // ── Read-only containers ────────────────────────────────────────────────
