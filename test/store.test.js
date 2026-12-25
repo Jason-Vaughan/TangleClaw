@@ -363,6 +363,54 @@ describe('store', () => {
         assert.equal(store.config.load().loginOptOutAt, '2026-09-10T12:00:00.000Z');
       });
 
+      describe('a Project Master API token that was replaced (#3978)', () => {
+        /** Save a config whose token was replaced `times` times so far. */
+        const saveToken = (apiToken, times) => {
+          const config = store.config.load();
+          config.master = {
+            accessLevel: 'write', apiToken, apiTokenReplacements: times, apiTokenReplacedAt: times && `time ${times}`
+          };
+          store.config.save(config);
+        };
+
+        it('is not brought back by a config that was read before the replacement', () => {
+          for (const times of [undefined, 1]) {
+            saveToken('old', times);
+            const early = store.config.load();
+            saveToken('new', (times || 0) + 1);
+
+            early.theme = 'light';
+            early.master.accessLevel = 'read-only';
+            store.config.save(early);
+
+            const { theme, master } = store.config.load();
+            assert.equal(theme, 'light', 'the rest is saved as given');
+            assert.deepEqual(master, {
+              accessLevel: 'read-only', apiToken: 'new',
+              apiTokenReplacements: (times || 0) + 1, apiTokenReplacedAt: `time ${(times || 0) + 1}`
+            });
+            assert.deepEqual(early.master, master, 'the caller holds what was written');
+          }
+        });
+
+        it('does not keep a token that a config read after the replacement takes away', () => {
+          saveToken('new', 1);
+          const config = store.config.load();
+          delete config.master.apiToken;
+          store.config.save(config);
+          assert.equal(store.config.load().master.apiToken, undefined);
+        });
+
+        it('does not stop a save over a config file that is missing or broken', () => {
+          const file = path.join(tmpDir, 'config.json');
+          for (const spoil of [() => fs.unlinkSync(file), () => fs.writeFileSync(file, '{'), () => fs.writeFileSync(file, 'null')]) {
+            spoil();
+            store.config.save({ master: { apiToken: 'mine' } });
+            assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).master.apiToken, 'mine');
+          }
+        });
+      });
+
       it('should persist config to disk', () => {
         const config = store.config.load();
         config.theme = 'light';

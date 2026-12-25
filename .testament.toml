@@ -549,6 +549,7 @@ files = [
   "test/launch-rule-drift-wiring.test.js",
   "test/lifecycle-handoff-daemon.test.js",
   "test/lifecycle-handoff.test.js",
+  "test/master-api-token-replace.test.js",
   "test/master-authority.test.js",
   "test/master-launch-mode-ui.test.js",
   "test/master-launch-mode.test.js",

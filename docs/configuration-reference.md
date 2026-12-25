@@ -277,6 +277,7 @@ Master's control bar.
 | `master.launchModeEngine` | string\|null | `null` | The engine id `master.launchMode` was chosen for. Written by TangleClaw with the mode, and `null` beside `"default"`. **Not settable**: `PATCH /api/config` answers `400` for it. A non-default mode stored before this field existed has none recorded and is read as chosen for the engine configured at that moment; the next save of Master settings or of `defaultEngine` records it. `GET /api/master/status` reports it as `settings.launchModeEngine`, beside `configuredEngine` (the engine set for the Master: `master.engine`, else `defaultEngine`, `null` when neither is set), `resolvedEngine` (the engine that will start, which is another one when the engine set is not installed) and `resolvedLaunchMode`. |
 | `master.scope` | `"all"`\|object | `"all"` | A focus setting rendered into the Master's identity (`{type:'group', groupId}` narrows it). **Not a security boundary.** |
 | `master.autoStart` | boolean | `false` | Launch the Master at TangleClaw boot instead of on first open. |
+| `master.apiTokenEnabled` | boolean | absent (off) | Whether the Master's API token is in force ([below](#the-project-masters-api-token)). Giving the Master `write` access turns it on, unless the same request sends `false`. |
 
 **Enforcement is engine-dependent, and the difference is real.** On the Claude engine the level is
 STRUCTURAL: a generated `PreToolUse` hook reads it from `<master home>/.access-level` on every tool
@@ -324,6 +325,26 @@ the level-derived Hard rule, whose previous text is recoverable through the rule
 **Editing this file by hand to raise the level is refused from inside the Master.** Below the `write`
 tier the guard denies writes to its own control surface, and that includes this file — otherwise one
 `suggest` confirmation here would buy permanent write at the next ensure.
+
+#### The Project Master's API token
+
+With `write` access the Master can start, stop and wrap other projects' sessions, and it proves that
+such a request is its own with an API token. TangleClaw creates the token when the Master is given
+`write` access, stores it in this file, and gives it to the Master's session when that session
+starts. It is never shown: `GET /api/config` says only whether there is one
+(`master.apiTokenConfigured`), and `PATCH /api/config` does not accept `master.apiToken`.
+
+**Replace it when it may have been seen by someone else:** press **Replace token** on the Master's
+control bar, beside the access toggle, or call `POST /api/master/api-token/rotate`. Only the operator
+can, with the same proof the access toggle asks for. The old token stops working at once, whatever
+the access level, and the answer does not contain the new one. Nothing else about the Master changes.
+Where there is no token to replace, the button is not shown and the route answers
+409 `MASTER_API_TOKEN_NOT_SET`.
+
+**A Master that is running does not get the new token until its session is restarted.** Until then
+TangleClaw refuses its requests to start, stop or wrap sessions. The control bar says so until the
+restart. `GET /api/master/status` reports it as `settings.apiTokenStale`: `true`, `false`, or `null`
+when tmux did not answer, with the time of the replacement in `settings.apiTokenReplacedAt`.
 
 ### Ingress and login gate
 

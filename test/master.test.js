@@ -1504,6 +1504,60 @@ describe('readMasterIdentityFreshness — has the RUNNING Master read this? (#96
       'and it must hand that probe on, or the freshness read spawns another tmux');
   });
 
+  describe('readMasterTokenState — does the RUNNING Master have the current API token? (#3978)', () => {
+    const REPLACED = '2026-12-24T12:00:00.500Z';
+    const second = Math.floor(Date.parse(REPLACED) / 1000);
+    const held = { accessLevel: 'write', apiTokenEnabled: true, apiToken: 'tc_master_x', apiTokenReplacedAt: REPLACED };
+    const started = (createdAt, more) => () => ({ createdAt, answered: true, cause: null, ...more });
+
+    it('compares when the session started with when the token was replaced', () => {
+      const stale = (sessionStart) => master.readMasterTokenState({ master: held }, sessionStart).apiTokenStale;
+      assert.equal(stale(started(second - 3600)), true);
+      assert.equal(stale(started(second)), true, 'the same second is not known to be later, and a restart settles it');
+      assert.equal(stale(started(second + 1)), false);
+      assert.equal(stale(started(null)), false, 'nothing is running');
+      assert.equal(stale(started(null, { answered: false, cause: 'read-timed-out' })), null);
+      assert.equal(stale(started(null, { cause: 'read-failed' })), null);
+      assert.equal(stale(started(null, { cause: 'unparseable' })), null);
+    });
+
+    it('asks nothing of tmux where a restart would not hand the Master a new token', () => {
+      const asked = () => assert.fail('tmux was asked');
+      for (const [why, change] of Object.entries({
+        'never replaced': { apiTokenReplacedAt: undefined },
+        'no write access': { accessLevel: 'read-only' },
+        'switched off': { apiTokenEnabled: false },
+        'no token': { apiToken: undefined }
+      })) {
+        assert.equal(master.readMasterTokenState({ master: { ...held, ...change } }, asked).apiTokenStale, false, why);
+      }
+      assert.deepEqual(master.readMasterTokenState({}, asked),
+        { apiTokenReplaceable: false, apiTokenReplacedAt: null, apiTokenStale: false });
+    });
+
+    it('is part of the status, without the token, for one question about the start time', () => {
+      const home = mk();
+      identityAt(home, 0);
+      let asked = 0;
+      const tmuxLib = Object.assign(fakeTmux({ alive: true }), {
+        sessionCreatedAt: () => { asked += 1; return { createdAt: second - 3600, answered: true, cause: null }; }
+      });
+      const load = store.config.load;
+      store.config.load = () => ({ ...load(), master: held });
+      try {
+        const status = master.getMasterStatus({ home, tmuxLib, enginesLib: availableEngines });
+        assert.equal(status.settings.apiTokenReplaceable, true);
+        assert.equal(status.settings.apiTokenReplacedAt, REPLACED);
+        assert.equal(status.settings.apiTokenStale, true);
+        assert.equal(status.settings.identityStale, true, 'the other check that needs the start time ran too');
+        assert.equal(asked, 1);
+        assert.equal(JSON.stringify(status).includes(held.apiToken), false);
+      } finally {
+        store.config.load = load;
+      }
+    });
+  });
+
   describe('#2120 continuity auto-measure', () => {
     it('measures a paneBuffer estimate from the live pane when no reading was supplied', () => {
       const home = mk();

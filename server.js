@@ -1609,6 +1609,30 @@ route('POST', '/api/master/authority', (req, res, _params, body) => {
   jsonResponse(res, 200, next);
 });
 
+// POST /api/master/api-token/rotate — put a new Master API token in place of
+// the stored one (#3978): the remedy when the old one may have been seen.
+// Operator only, by the proof the access level beside it asks for, so it works
+// on an install with no login too, where `/api/service-token/rotate` refuses:
+// a leaked token must not stay valid for want of a login. Unlike that route it
+// never answers with the token. The Master is handed it at launch, and nobody
+// else needs it, so there is no copy to lose in a browser or a transcript.
+route('POST', '/api/master/api-token/rotate', (req, res) => {
+  const proof = _requireOperatorWriteExcludingLaunchBinding(req, res,
+    _masterAuthorityProofOptions('replace the Project Master\'s API token'));
+  if (!proof) return;
+  const config = store.config.load();
+  const replaced = masterAuthority.replaceApiToken(config);
+  if (!replaced) {
+    return errorResponse(res, 409, 'The Project Master has no API token yet, so there is nothing to replace. '
+      + 'It gets one when it is given write access.', 'MASTER_API_TOKEN_NOT_SET');
+  }
+  store.config.save(config);
+  masterAuthority.recordApiTokenReplacement(config, replaced.replacedAt);
+  const restartNeeded = master.readMasterTokenState(config).apiTokenStale;
+  log.info('Project Master API token replaced', { by: proof.actor || 'operator', restartNeeded });
+  jsonResponse(res, 200, { replaced: true, replacedAt: replaced.replacedAt, restartNeeded });
+});
+
 // GET /api/master/fleet-provisioning — Admin-PM's additive
 // fleet-provisioning capability state (#3697): whether it is enabled, and
 // the shared authority generation it is bound to (the SAME one
