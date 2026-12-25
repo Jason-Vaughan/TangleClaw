@@ -50,6 +50,12 @@
 /* ── Light Theme ── */
 [data-theme="light"] {
   --warning: #7A4F00;  /* 7.1:1 on the white card, 5.4:1 on the elevated grey */
+  /* #4106: the accent and engine colours are 2.1:1 to 4.8:1 on this theme's
+     white card. These clear 4.5:1 on every surface, their own tints included. */
+  --root-accent: #0B4F9E;
+  --engine-codex: #0D55A5;
+  --engine-aider: #7B1FA2;
+  --engine-antigravity: #005F6B;
   --bg: #F5F5F5;
   --card-bg: #FFFFFF;
   --elevated-bg: #E0E0E0;
@@ -655,6 +661,7 @@ html[data-tc-keyboard] body {
   border-color: var(--accent, #6c63ff) !important;
   color: var(--accent, #6c63ff);
 }
+[data-theme="light"] .project-action-btn { color: var(--accent, #4B42D6); } /* #4106 */
 .project-action-btn:disabled {
   opacity: 0.5;
   cursor: progress;
@@ -1703,6 +1710,7 @@ html[data-theme="light"] .tc-session-watermark img {
   color: #64B5F6;
   font-weight: 500;
 }
+[data-theme="light"] .shared-doc-group { color: #0D55A5; } /* #4106 */
 .shared-doc-lock {
   color: var(--text-muted);
 }

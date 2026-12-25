@@ -66,6 +66,10 @@
 /* ── Light Theme ── */
 [data-theme="light"] {
   --warning: #7A4F00;  /* 7.1:1 on the white card, 5.4:1 on the elevated grey */
+  /* #4106: the accent and engine colours are 2.1:1 to 4.8:1 on this theme's
+     white card. These clear 4.5:1 on every surface, their own tints included. */
+  --root-accent: #0B4F9E;
+  --engine-codex: #0D55A5;
   --bg: #F5F5F5;
   --card-bg: #FFFFFF;
   --elevated-bg: #E0E0E0;
@@ -2200,6 +2204,11 @@ body.master-popout-mode #masterPanelFullscreenBtn {
   border-radius: var(--radius-btn);
   margin-bottom: 4px;
 }
+/* #4106: this panel is dark in every theme, so its text keeps the dark palette. */
+[data-theme="light"] .root-panel {
+  --root-accent: #4a9eff;
+  --text-muted: #848484;
+}
 .root-panel-line {
   display: flex;
   align-items: center;
@@ -2679,6 +2688,7 @@ body.master-popout-mode #masterPanelFullscreenBtn {
   background: var(--root-accent);
   color: #000;
 }
+[data-theme="light"] .btn-detach:active { color: #fff; } /* #4106: the accent is dark in this theme */
 .btn-kill-card {
   color: var(--danger);
   border-color: var(--danger-dark);
@@ -6579,6 +6589,19 @@ p.v6-history-secret {
 [data-theme="light"] .v6-chat-link {
   color: #0969da;
 }
+/* #4106: a link with no colour of its own gets the browser's link colour, and
+   `color-scheme: dark` makes that the pale one meant for dark pages. `:where()`
+   weighs nothing, so any rule that does colour a link still wins. */
+:where([data-theme="light"] a:any-link) { color: var(--root-accent); }
+/* #4106: fixed blues, purples and greys too pale for a light card. The hint
+   keeps its colour while the row is hovered: the row can be dark then. */
+[data-theme="light"] .badge-group { color: #0D55A5; }
+[data-theme="light"] .badge-meth { color: #7B1FA2; }
+[data-theme="light"] .audit-summary-table th,
+[data-theme="light"] .card-chev,
+[data-theme="light"] .next-chev,
+[data-theme="light"] .next-toggle:not(:hover) .next-hint { color: var(--text-muted); }
+[data-theme="light"] .next-block strong { color: var(--text); }
 .v6-chat-link-preview {
   display: inline-flex;
   align-items: center;
