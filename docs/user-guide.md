@@ -1123,6 +1123,22 @@ It refuses, with nothing changed and exit 3, whenever there is still something t
 
 Use the full wrap for those. Files that were already uncommitted when the session launched are left exactly as they were. The whole contract is in [session-finalize.md](session-finalize.md).
 
+### While an Update Is Being Applied
+
+TangleClaw goes on working while **Update now** fetches and checks out the new
+release; the dashboard, your sessions and their messages answer as usual. Only
+what would get in the way of the update waits for it: a restart, a second
+update, a pull, a change to the global rules, and, if TangleClaw's own source
+checkout is one of your projects, a launch, a wrap or a settings change in that
+project. Such a request waits up to two minutes and is then refused with
+"An update of TangleClaw is being applied". An update in turn waits for a wrap
+that is running in TangleClaw's own checkout.
+
+Before anything is moved, the update saves a checked copy of the database in
+`~/.tangleclaw/backups/`, readable by you only. It is as large as the database
+itself, and like the database it can still hold rows that were deleted. What
+the server records after the copy was made is in the database, not in the copy.
+
 ### Update Blocked by Local Changes
 
 **Update now** never moves a checkout that has uncommitted changes someone may

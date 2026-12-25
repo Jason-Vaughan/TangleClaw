@@ -1,0 +1,328 @@
+'use strict';
+
+/*
+ * An update beside a working server (#4207), done for real: a scratch checkout
+ * with an origin of its own, the real update process, real git and a real
+ * database. The module under test is the scratch checkout's copy, because the
+ * updater moves the checkout its own code lies in.
+ *
+ * The release it updates to replaces every library file by one that throws. An
+ * update that loads any of TangleClaw's code after the move fails on it.
+ */
+
+const { describe, it, before, after, beforeEach, afterEach } = require('node:test');
+const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { initRepo } = require('./_temp-repo');
+
+const REPO = path.join(__dirname, '..');
+const NEW_CODE = "throw new Error('code of the new release was loaded');\n";
+
+let root; let checkout; let home; let startSha;
+let runner; let gate; let store;
+let original;
+
+/**
+ * Run git in the scratch checkout.
+ * @param {...string} args - git arguments.
+ * @returns {string}
+ */
+function git(...args) {
+  return execFileSync('git', args, { cwd: checkout, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+}
+
+/**
+ * Wait for something to become true.
+ * @param {() => boolean} test - The question.
+ * @param {string} what - For the failure.
+ * @returns {Promise<void>}
+ */
+async function until(test, what) {
+  const deadline = Date.now() + 15000;
+  while (!test()) {
+    assert.ok(Date.now() < deadline, `waited in vain for: ${what}`);
+    await new Promise((resolve) => { setTimeout(resolve, 20); });
+  }
+}
+
+/** @returns {string[]} What lies in the backup folder. */
+function backups() {
+  const dir = path.join(home, 'backups');
+  return fs.existsSync(dir) ? fs.readdirSync(dir) : [];
+}
+
+/**
+ * Make git stop in the middle of its checkout until told to go on.
+ * @returns {{reached: () => boolean, goOn: () => void}}
+ */
+function holdCheckout() {
+  const marker = path.join(root, 'in-checkout');
+  const hold = path.join(root, 'hold');
+  fs.writeFileSync(hold, '');
+  const hook = path.join(checkout, '.git', 'hooks', 'post-checkout');
+  fs.mkdirSync(path.dirname(hook), { recursive: true });
+  fs.writeFileSync(hook, `#!/bin/sh\ntouch '${marker}'\nwhile [ -e '${hold}' ]; do sleep 0.05; done\n`, { mode: 0o755 });
+  return { reached: () => fs.existsSync(marker), goOn: () => fs.rmSync(hold, { force: true }) };
+}
+
+/**
+ * Remember the update process that is started.
+ * @returns {{child: import('node:child_process').ChildProcess|null}}
+ */
+function watchChild() {
+  const seen = { child: null };
+  runner._internal.spawn = (...args) => {
+    seen.child = original.spawn(...args);
+    return seen.child;
+  };
+  return seen;
+}
+
+describe('an update beside a working server (#4207)', () => {
+  before(() => {
+    root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tc-update-runner-')));
+    checkout = path.join(root, 'checkout');
+    home = path.join(root, 'home');
+    const origin = path.join(root, 'origin.git');
+    for (const dir of [checkout, home, origin]) fs.mkdirSync(dir);
+    for (const entry of ['lib', 'data', 'version.json', 'README.md']) {
+      fs.cpSync(path.join(REPO, entry), path.join(checkout, entry), { recursive: true });
+    }
+    fs.mkdirSync(path.join(checkout, 'public'));
+    for (const file of fs.readdirSync(path.join(REPO, 'public')).filter((f) => f.endsWith('.js'))) {
+      fs.copyFileSync(path.join(REPO, 'public', file), path.join(checkout, 'public', file));
+    }
+    initRepo(origin, ['--bare']);
+    initRepo(checkout, ['-b', 'main']);
+    git('config', 'user.name', 'Test');
+    git('config', 'user.email', 'test@example.invalid');
+    git('add', '-A');
+    git('commit', '-q', '-m', 'the release that runs');
+    startSha = git('rev-parse', 'HEAD');
+
+    for (const file of fs.readdirSync(path.join(checkout, 'lib'), { recursive: true }).filter((f) => f.endsWith('.js'))) {
+      fs.writeFileSync(path.join(checkout, 'lib', file), NEW_CODE);
+    }
+    fs.writeFileSync(path.join(checkout, 'version.json'), '{ "version": "99.0.0" }\n');
+    git('commit', '-q', '-a', '-m', 'the next release');
+    git('tag', 'v99.0.0');
+    git('remote', 'add', 'origin', origin);
+    git('push', '-q', 'origin', 'main', 'v99.0.0');
+    git('reset', '-q', '--hard', startSha);
+
+    store = require(path.join(checkout, 'lib', 'store'));
+    store._setBasePath(home);
+    store.init();
+    store.getDb().exec('CREATE TABLE update_test (n INTEGER, filler BLOB)');
+    store.getDb().exec(`WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 4000)
+      INSERT INTO update_test SELECT -n, randomblob(4000) FROM c`);
+    gate = require(path.join(checkout, 'lib', 'update-gate'));
+    runner = require(path.join(checkout, 'lib', 'update-runner'));
+    original = { ...runner._internal };
+  });
+
+  after(() => {
+    store.close();
+    fs.rmSync(root, { recursive: true, force: true });
+  });
+
+  beforeEach(() => {
+    git('checkout', '-q', '-f', 'main');
+    git('reset', '-q', '--hard', startSha);
+    git('clean', '-q', '-fd');
+    try { git('tag', '-d', 'v99.0.0'); } catch { /* not fetched yet */ }
+    for (const left of ['backups', 'update.lock']) fs.rmSync(path.join(home, left), { recursive: true, force: true });
+    Object.assign(runner._internal, original, { allowed: () => true });
+  });
+
+  afterEach(async () => {
+    fs.rmSync(path.join(root, 'hold'), { force: true });
+    fs.rmSync(path.join(root, 'in-checkout'), { force: true });
+    await until(() => !gate.isUpdating(), 'the update to end');
+    fs.rmSync(path.join(checkout, '.git', 'hooks', 'post-checkout'), { force: true });
+  });
+
+  it('moves the checkout while the server goes on answering and writing', async () => {
+    const modes = new Set();
+    runner._internal.backup = (db, dest, opts) => original.backup(db, dest, {
+      ...opts,
+      progress: (state) => {
+        for (const file of backups()) modes.add(`${file.replace(/.*\.db/, 'db')} ${(fs.statSync(path.join(home, 'backups', file)).mode & 0o777).toString(8)}`);
+        opts.progress(state);
+      }
+    });
+    const insert = store.getDb().prepare('INSERT INTO update_test (n) VALUES (?)');
+    let result = null;
+    const running = runner.applyUpdate().then((r) => { result = r; });
+    let writes = 0;
+    while (!result) {
+      insert.run(writes++);
+      await new Promise((resolve) => { setTimeout(resolve, 2); });
+    }
+    await running;
+
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.equal(result.toRef, 'v99.0.0');
+    assert.equal(git('rev-parse', 'HEAD'), result.toSha);
+    assert.equal(git('describe', '--tags', '--exact-match'), 'v99.0.0');
+    assert.ok(writes > 10, `the server wrote ${writes} times during the update`);
+    assert.equal(store.getDb().prepare('SELECT count(*) AS n FROM update_test WHERE n >= 0').get().n, writes, 'every write is in the live database');
+
+    assert.deepEqual([...modes].sort(), ['db 600', 'db-journal 600'], 'nobody else can read the copy, nor its journal, while it is made');
+    assert.deepEqual(backups(), [path.basename(result.dbBackup.path)], 'the copy is all that is left');
+    assert.equal(fs.statSync(result.dbBackup.path).mode & 0o777, 0o600);
+    assert.equal(crypto.createHash('sha256').update(fs.readFileSync(result.dbBackup.path)).digest('hex'), result.dbBackup.sha256);
+    await until(() => !gate.isUpdating(), 'the update to end');
+    assert.equal(fs.existsSync(path.join(home, 'update.lock')), false);
+  });
+
+  it('hands on a refusal and what it found, unchanged', async () => {
+    fs.appendFileSync(path.join(checkout, 'README.md'), '\n');
+    const refused = await runner.applyUpdate();
+    assert.equal(refused.code, 'dirty-tree');
+    assert.deepEqual(refused.dirty.realWork, ['README.md']);
+    assert.equal(refused.fromSha, startSha);
+
+    const applied = await until(() => !gate.isUpdating(), 'the first to end').then(() => runner.applyUpdate({ discardDirty: true }));
+    assert.equal(applied.ok, true, JSON.stringify(applied));
+    assert.equal(applied.backedUpRealWork[0].path, 'README.md');
+  });
+
+  it('is one at a time, also for a server that was started meanwhile', async () => {
+    const hold = holdCheckout();
+    const first = runner.applyUpdate();
+    await until(hold.reached, 'git to be in the middle of the checkout');
+
+    assert.equal((await runner.applyUpdate()).code, 'update-running');
+    // The repository's own copy of the gate knows nothing of this server's
+    // update: it is in the place of a server that has just started.
+    const other = require('../lib/update-gate');
+    const saved = other._internal.home;
+    other._internal.home = () => home;
+    try {
+      assert.equal(other.isUpdating(), true, 'the lock file says so');
+      assert.equal(other.acquire(), null);
+      hold.goOn();
+      assert.equal((await first).ok, true);
+      await until(() => !other.isUpdating(), 'the new server to see the end');
+    } finally {
+      other._internal.home = saved;
+    }
+  });
+
+  it('says that nothing was changed when the process dies before it changed anything', async () => {
+    const seen = watchChild();
+    let copying = false;
+    let goOn;
+    const gone = new Promise((resolve) => { goOn = resolve; });
+    runner._internal.backup = async (...args) => {
+      copying = true;
+      await gone;
+      return original.backup(...args);
+    };
+    const running = runner.applyUpdate();
+    await until(() => copying, 'the copy to begin');
+    seen.child.kill('SIGKILL');
+    const result = await running;
+    assert.equal(result.code, 'git-error');
+    assert.match(result.error, /ended by SIGKILL.*as it was/);
+    assert.equal(git('rev-parse', 'HEAD'), startSha);
+    goOn();
+    await until(() => backups().length === 0, 'the copy nobody will check to be removed');
+  });
+
+  it('asks for recovery when the process dies in the middle, and holds the others back while its git goes on', async () => {
+    const hold = holdCheckout();
+    const seen = watchChild();
+    const running = runner.applyUpdate();
+    await until(hold.reached, 'git to be in the middle of the checkout');
+    seen.child.kill('SIGKILL');
+    const result = await running;
+    assert.equal(result.code, 'recovery-failed');
+    assert.equal(result.fromSha, startSha);
+    assert.deepEqual([result.recovery.fromSha, result.recovery.fromRef], [startSha, 'main']);
+    assert.equal(result.recovery.observed.headSha, null, 'nothing is claimed about a checkout nobody looked at');
+    assert.equal(gate.isUpdating(), true, 'its git is still at work');
+    hold.goOn();
+    await until(() => !gate.isUpdating(), 'git to end');
+  });
+
+  it('leaves no part of a copy behind, and moves nothing, when the copy fails', async () => {
+    runner._internal.copyLimitMs = -1;
+    const tooLong = await runner.applyUpdate();
+    assert.equal(tooLong.code, 'reconcile-required');
+    assert.equal(tooLong.reconcile[0].reason, 'backup-failed');
+    assert.deepEqual(backups(), []);
+    await until(() => !gate.isUpdating(), 'the first to end');
+
+    // The server goes away in the middle of the copy: the pipe closes.
+    runner._internal.copyLimitMs = original.copyLimitMs;
+    const seen = watchChild();
+    let goOn;
+    const gone = new Promise((resolve) => { goOn = resolve; });
+    runner._internal.backup = async () => {
+      seen.child.stdin.end();
+      await gone;
+    };
+    const alone = await runner.applyUpdate();
+    assert.equal(alone.reconcile[0].reason, 'backup-failed');
+    assert.deepEqual(backups(), []);
+    goOn();
+    assert.equal(git('rev-parse', 'HEAD'), startSha);
+  });
+
+  it('copies into the backup folder only, and never over a file', async () => {
+    const outside = path.join(home, 'elsewhere.db');
+    const taken = path.join(home, 'backups', 'taken.db');
+    fs.mkdirSync(path.dirname(taken));
+    fs.writeFileSync(taken, 'kept');
+    const asks = path.join(root, 'asks.js');
+    fs.writeFileSync(asks, `const fs = require('node:fs');
+      const lines = require('node:readline').createInterface({ input: process.stdin });
+      const ask = ${JSON.stringify([outside, taken])};
+      const answers = [];
+      lines.on('line', (line) => {
+        const heard = JSON.parse(line);
+        if (!heard.protocol) answers.push(heard.copied);
+        if (ask.length) return fs.writeSync(3, JSON.stringify({ copyTo: ask.shift() }) + '\\n');
+        fs.writeSync(3, JSON.stringify({ result: { ok: false, answers } }) + '\\n');
+        lines.close();
+      });`);
+    runner._internal.childPath = asks;
+    assert.deepEqual((await runner.applyUpdate()).answers, [false, false]);
+    assert.equal(fs.existsSync(outside), false);
+    assert.equal(fs.readFileSync(taken, 'utf8'), 'kept');
+  });
+
+  it('changes nothing when the code on disk speaks another protocol', async () => {
+    const source = fs.readFileSync(path.join(checkout, 'lib', 'update-apply-child.js'), 'utf8');
+    const other = path.join(checkout, 'lib', 'update-apply-child-other.js');
+    fs.writeFileSync(other, source.replace(/const PROTOCOL = \d+;/, 'const PROTOCOL = 0;'));
+    runner._internal.childPath = other;
+    const result = await runner.applyUpdate();
+    assert.equal(result.code, 'git-error');
+    assert.match(result.error, /nothing was changed\. Restart TangleClaw/);
+    assert.equal(git('rev-parse', 'HEAD'), startSha);
+    assert.deepEqual(backups(), []);
+  });
+
+  it('still updates on a Node that cannot copy in steps', async () => {
+    runner._internal.backup = undefined;
+    const result = await runner.applyUpdate();
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.equal(fs.statSync(result.dbBackup.path).mode & 0o777, 0o600);
+  });
+
+  it('starts nothing under the test runner unless a test asks for it', async () => {
+    runner._internal.allowed = original.allowed;
+    runner._internal.spawn = () => assert.fail('an update process was started');
+    const result = await runner.applyUpdate();
+    assert.equal(result.ok, false);
+    assert.match(result.error, /test runner/);
+    assert.equal(gate.isUpdating(), false);
+  });
+});

@@ -143,7 +143,8 @@ const sessionHistoryBackfill = require('./lib/session-history-backfill');
 const portScanner = require('./lib/port-scanner');
 const modelStatus = require('./lib/model-status');
 const updateChecker = require('./lib/update-checker');
-const updateApplier = require('./lib/update-applier');
+const updateGate = require('./lib/update-gate');
+const updateRunner = require('./lib/update-runner');
 const serverInfo = require('./lib/server-info');
 const tangleclawHome = require('./lib/tangleclaw-home');
 const behindOrigin = require('./lib/behind-origin');
@@ -1834,7 +1835,10 @@ route('POST', '/api/server/restart', async (req, res, _params, body) => {
   // operator (the dialog closes, then ~300ms later polling begins —
   // visually instantaneous). Bumped from 80ms after Critic-flagged
   // remote-truncation risk on #235.
-  setTimeout(() => {
+  setTimeout(async () => {
+    // An update can have begun since the 202 (#4207). Restart onto the finished
+    // checkout; `force` is the way out if it never ends.
+    while (!(body && body.force === true) && updateGate.isUpdating()) await updateGate.waitUntilFree();
     // #2140 — execSync blocked the event loop for up to its own 5s timeout,
     // which kept this process from receiving SIGTERM the instant the restart
     // actually lands, so a successful restart could still spawnSync-ETIMEDOUT
@@ -1857,7 +1861,7 @@ route('POST', '/api/server/restart', async (req, res, _params, body) => {
       console.error('[server-restart] exec failed:', err.message, reason ? `— ${reason}` : '');
     });
   }, 300);
-});
+}, { waitsForUpdate: (body) => !(body && body.force === true) });
 
 // The config routes are registered from their own module, at the position they
 // held; the setup credential decision and the ingress door reader the handlers
@@ -3108,7 +3112,7 @@ route('PUT', '/api/rules/global', (req, res, _params, body) => {
   // successful save into a failed response.
   const carrierSync = rulesRefresh.refreshGlobalRulesCarriers();
   jsonResponse(res, 200, { ok: true, carrierSync });
-}, { maxBodySize: 256 * 1024, signedInOperator: { action: 'change the global rules' } });
+}, { waitsForUpdate: true, maxBodySize: 256 * 1024, signedInOperator: { action: 'change the global rules' } });
 
 // POST /api/rules/global/reset
 route('POST', '/api/rules/global/reset', (req, res) => {
@@ -4759,14 +4763,16 @@ route('POST', '/api/update/check', (_req, res, _params, body) => {
 // where that cannot be promised: `git-error`, an unexpected git failure with the
 // pre-update `fromSha`, and `recovery-failed`, where putting the checkout back
 // after a failed step did not fully succeed and `recovery` says what is where.
-route('POST', '/api/update/apply', (req, res, _params, body) => {
+// The update runs in a process of its own (#4207): the server answers other
+// requests meanwhile, and finishes this one also when the browser has gone.
+route('POST', '/api/update/apply', async (req, res, _params, body) => {
   // #1861 — the same caller gate as restart. Checking for an update is not a
   // governed mutation and stays open; applying one is.
   if (controlRefused(res, { surface: 'update-apply', subject: { kind: 'caller', caller: resolveControlCaller(req) } })) return;
   // `discardDirty` opts into removing TangleClaw-written files that block the
   // update (#711 chunk 03). A strict-boolean gate like bindAllInterfaces': a
   // truthy string from a sloppy client must not authorize a discard.
-  const result = updateApplier.applyUpdate({
+  const result = await updateRunner.applyUpdate({
     discardDirty: !!(body && body.discardDirty === true)
   });
   if (result.ok) {
@@ -4776,7 +4782,7 @@ route('POST', '/api/update/apply', (req, res, _params, body) => {
     return;
   }
   jsonResponse(res, result.code === 'git-error' || result.code === 'recovery-failed' ? 500 : 409, result);
-});
+}, { waitsForUpdate: true, waitsForInstallWrap: true });
 
 // POST /api/update/pull — the safe fast-forward Pull action (#1223). Shown
 // only when the dashboard's last poll said `canFastForwardPull: true`; this
@@ -4817,7 +4823,7 @@ route('POST', '/api/update/pull', async (req, res) => {
     toSha: result.toSha,
     restartMechanism: serverInfo.detectRestartMechanism()
   });
-});
+}, { waitsForUpdate: true });
 
 // POST /api/tmux/mouse — set a session-level mouse value, or `unset: true`
 // to remove the override so the session inherits the global again (#579).
@@ -9091,6 +9097,163 @@ function _serveViewPage(res, file) {
 // ── Request Handler ──
 
 /**
+ * The routes under one project that write to its checkout, or start something
+ * that does: its settings and engine files, a session launch, a wrap. When the
+ * project is the checkout this server runs from, they wait for an update
+ * (#4207). A route missing here is still safe, only less polite: the launch,
+ * the wrap and the engine files ask `lib/update-gate.js` themselves.
+ */
+const CHECKOUT_WRITING_ROUTES = new Set([
+  'PATCH /api/projects/:name',
+  'DELETE /api/projects/:name',
+  'POST /api/projects/:name/unarchive',
+  'POST /api/projects/:name/migrate-to-plugin',
+  'POST /api/projects/:name/actions/:command',
+  'POST /api/projects/:project/stranded-wraps/open-pr',
+  'POST /api/sessions/:project',
+  'POST /api/sessions/:project/engine-failover',
+  'POST /api/sessions/:project/switch-model',
+  'POST /api/sessions/:project/recover-retired-model',
+  'POST /api/sessions/:project/lifecycle-handoff/:handoffId/launch-replacement',
+  'POST /api/sessions/:project/wrap',
+  'POST /api/sessions/:project/governed-wrap',
+  'POST /api/sessions/:project/governed-wrap/:requestId/decision'
+]);
+
+/**
+ * What a request has to wait for before its handler may run, if anything.
+ * @param {object} matched - `matchRoute`'s answer.
+ * @param {object|null} body - The request's body.
+ * @returns {string|null} A sentence for the operator.
+ */
+function _updateInTheWay(matched, body) {
+  const rule = matched.options.waitsForUpdate;
+  const always = typeof rule === 'function' ? rule(body) : rule === true;
+  const perProject = CHECKOUT_WRITING_ROUTES.has(`${matched.method} ${matched.pattern}`);
+  if (!always && !perProject) return null;
+  if (updateGate.isUpdating()) {
+    const project = always ? null : store.projects.getByName(matched.params.project || matched.params.name);
+    if (always || (project && updateGate.isInstallCheckout(project.path))) return updateGate.UPDATE_RUNNING_MESSAGE;
+  }
+  if (matched.options.waitsForInstallWrap) {
+    // The other way round: a wrap that is writing to this checkout goes first.
+    const wrapping = store.projects.list().find((p) => updateGate.isInstallCheckout(p.path) && wrapRunRegistry.get(p.name).running);
+    if (wrapping) {
+      return `A session wrap is running for "${wrapping.name}", the project TangleClaw itself runs from. `
+        + 'The update was not started; update again when the wrap has finished.';
+    }
+  }
+  return null;
+}
+
+/**
+ * The checks every API request passes before its handler runs. Also run again
+ * for a request that had to wait for an update.
+ * @param {http.IncomingMessage} req
+ * @param {http.ServerResponse} res
+ * @param {object} matched - `matchRoute`'s answer.
+ * @param {string} method - The request's method, for the log.
+ * @param {string} pathname - The request's path.
+ * @returns {object|null} What admitted the caller, or null when the request has
+ *   been refused and answered.
+ */
+function _admitApiRequest(req, res, matched, method, pathname) {
+  /**
+   * @param {...*} answer - `errorResponse`'s arguments after the response.
+   * @returns {null}
+   */
+  const refuse = (...answer) => {
+    errorResponse(res, ...answer);
+    return null;
+  };
+
+  // AUTH-4 — M2M service-token gate on the PortHub + shared-docs surfaces. A
+  // no-op when serviceTokenEnabled is false (default), so the surfaces stay
+  // byte-for-byte open until the operator opts in.
+  // Whether a service token was actually checked on this request: the gate is
+  // on AND the token matched. Read from the one config load that made the
+  // decision, so the guard below cannot see a gate the check above did not.
+  let serviceTokenVerified = false;
+  if (serviceToken.requiresServiceToken(pathname)) {
+    // Outside the handler's error boundary below, like the launch-binding
+    // check after it: a config read that throws is answered here, or the
+    // request gets no response at all.
+    let tokenConfig;
+    let gate;
+    try {
+      tokenConfig = store.config.load();
+      gate = serviceToken.validateRequest(req.headers, tokenConfig);
+    } catch (err) { // prawduct:allow prawduct/broad-except -- the dispatcher's boundary for a read that sits ahead of the route's own: any failure must still answer the request
+      log.error('Service-token check failed: the request is refused', {
+        method, path: pathname, error: err.message, stack: err.stack
+      });
+      return refuse(500, 'Internal server error', 'INTERNAL_ERROR');
+    }
+    if (!gate.ok) {
+      // Log the denial (never the token) — the gate returns before the normal
+      // access-log line below, so without this a rejected M2M caller leaves no
+      // trace for the operator to debug.
+      log.warn('Service-token gate denied request', { method, path: pathname, code: gate.code });
+      return refuse(gate.status, gate.message, gate.code);
+    }
+    serviceTokenVerified = Boolean(tokenConfig && tokenConfig.serviceTokenEnabled);
+  }
+
+  // #2819, Charter A496 section 3 (Architect Ruling A2819, R1): the
+  // Advisor is mechanically refused on every /api/* route except its own
+  // (/api/advisor/*) -- GET included, not just mutations. Genuinely ahead
+  // of the mutating-only binding.allowed check below now (an R1 finding:
+  // an earlier version of this comment claimed the ordering this code did
+  // not yet have) -- otherwise a verified Advisor's own MUTATING request
+  // (POST/PUT/PATCH/DELETE) hits launchBindingGuard.judge first and is
+  // refused as a generic 403 LAUNCH_BINDING_INVALID/project-claim-missing,
+  // never reaching this route's own ADVISOR_SCOPE_VIOLATION message, since
+  // sharedDocsAccess.resolveBinding has no concept of an advisor caller to
+  // resolve to. Session launch/kill/wrap is also independently refused in
+  // lib/routes/_callers.js#_requireSessionLifecycleCaller (that route
+  // family has its own, more specific message); this is the blanket floor
+  // behind it, covering every other route family (Medusa send,
+  // project/group mutations, non-advisory bridge routes, and any future
+  // route) with one check rather than a per-family list that could go
+  // stale as new routes are added.
+  if (!pathname.startsWith('/api/advisor/') && advisor.isAdvisorRequest(req)) {
+    log.warn('Request refused: the Advisor role may act only through its own API', { method, path: pathname });
+    return refuse(403, 'The Advisor role may act only through its own API (/api/advisor/*).', 'ADVISOR_SCOPE_VIOLATION');
+  }
+  // The floor under every mutating route (#2233): the caller must be known
+  // before a handler runs. It establishes who is asking and nothing more; each
+  // route's own check of what that caller may touch still runs after it.
+  // The check reads the store, and this call sits outside the handler's
+  // error boundary below. A read that throws is answered here: left to
+  // escape, the request gets no response and the caller's socket stays open.
+  // The answer is a refusal, because who is asking was never established.
+  let binding;
+  try {
+    binding = launchBindingGuard.judge(req, { ...matched, serviceTokenVerified });
+  } catch (err) {
+    log.error('Launch binding check failed: the request is refused', {
+      method, path: pathname, error: err.message, stack: err.stack
+    });
+    return refuse(500, 'Internal server error', 'INTERNAL_ERROR');
+  }
+  if (!binding.allowed) {
+    log.warn('Mutating request refused: the caller is not bound to a live, current launch', {
+      method, path: pathname, code: binding.code, reason: binding.reason
+    });
+    return refuse(binding.status, binding.message, binding.code, { reason: binding.reason });
+  }
+  // A route that grants or approves authority over sessions (#2378) admits the
+  // operator only signed in. Keyed on what admitted the request: a project,
+  // the Project Master or a service token never meets this check, so a
+  // session's own proposal or an authority's own release is unchanged.
+  if (matched.options.signedInOperator && binding.via === sharedDocsAccess.KINDS.OPERATOR
+    && !_requireSignedInOperator(req, res, matched.options.signedInOperator)) {
+    return null;
+  }
+  return binding;
+}
+
+/**
  * Main HTTP request handler.
  * @param {http.IncomingMessage} req
  * @param {http.ServerResponse} res
@@ -9442,92 +9605,20 @@ async function handleRequest(req, res) {
       recordTcAwareness(req.headers);
     }
 
-    // AUTH-4 — M2M service-token gate on the PortHub + shared-docs surfaces. A
-    // no-op when serviceTokenEnabled is false (default), so the surfaces stay
-    // byte-for-byte open until the operator opts in.
-    // Whether a service token was actually checked on this request: the gate is
-    // on AND the token matched. Read from the one config load that made the
-    // decision, so the guard below cannot see a gate the check above did not.
-    let serviceTokenVerified = false;
-    if (serviceToken.requiresServiceToken(pathname)) {
-      // Outside the handler's error boundary below, like the launch-binding
-      // check after it: a config read that throws is answered here, or the
-      // request gets no response at all.
-      let tokenConfig;
-      let gate;
-      try {
-        tokenConfig = store.config.load();
-        gate = serviceToken.validateRequest(req.headers, tokenConfig);
-      } catch (err) { // prawduct:allow prawduct/broad-except -- the dispatcher's boundary for a read that sits ahead of the route's own: any failure must still answer the request
-        log.error('Service-token check failed: the request is refused', {
-          method, path: pathname, error: err.message, stack: err.stack
-        });
-        return errorResponse(res, 500, 'Internal server error', 'INTERNAL_ERROR');
-      }
-      if (!gate.ok) {
-        // Log the denial (never the token) — the gate returns before the normal
-        // access-log line below, so without this a rejected M2M caller leaves no
-        // trace for the operator to debug.
-        log.warn('Service-token gate denied request', { method, path: pathname, code: gate.code });
-        return errorResponse(res, gate.status, gate.message, gate.code);
-      }
-      serviceTokenVerified = Boolean(tokenConfig && tokenConfig.serviceTokenEnabled);
-    }
-
-    // #2819, Charter A496 section 3 (Architect Ruling A2819, R1): the
-    // Advisor is mechanically refused on every /api/* route except its own
-    // (/api/advisor/*) -- GET included, not just mutations. Genuinely ahead
-    // of the mutating-only binding.allowed check below now (an R1 finding:
-    // an earlier version of this comment claimed the ordering this code did
-    // not yet have) -- otherwise a verified Advisor's own MUTATING request
-    // (POST/PUT/PATCH/DELETE) hits launchBindingGuard.judge first and is
-    // refused as a generic 403 LAUNCH_BINDING_INVALID/project-claim-missing,
-    // never reaching this route's own ADVISOR_SCOPE_VIOLATION message, since
-    // sharedDocsAccess.resolveBinding has no concept of an advisor caller to
-    // resolve to. Session launch/kill/wrap is also independently refused in
-    // lib/routes/_callers.js#_requireSessionLifecycleCaller (that route
-    // family has its own, more specific message); this is the blanket floor
-    // behind it, covering every other route family (Medusa send,
-    // project/group mutations, non-advisory bridge routes, and any future
-    // route) with one check rather than a per-family list that could go
-    // stale as new routes are added.
-    if (!pathname.startsWith('/api/advisor/') && advisor.isAdvisorRequest(req)) {
-      log.warn('Request refused: the Advisor role may act only through its own API', { method, path: pathname });
-      return errorResponse(res, 403, 'The Advisor role may act only through its own API (/api/advisor/*).', 'ADVISOR_SCOPE_VIOLATION');
-    }
-    // The floor under every mutating route (#2233): the caller must be known
-    // before a handler runs. It establishes who is asking and nothing more; each
-    // route's own check of what that caller may touch still runs after it.
-    // The check reads the store, and this call sits outside the handler's
-    // error boundary below. A read that throws is answered here: left to
-    // escape, the request gets no response and the caller's socket stays open.
-    // The answer is a refusal, because who is asking was never established.
-    let binding;
-    try {
-      binding = launchBindingGuard.judge(req, { ...matched, serviceTokenVerified });
-    } catch (err) {
-      log.error('Launch binding check failed: the request is refused', {
-        method, path: pathname, error: err.message, stack: err.stack
-      });
-      return errorResponse(res, 500, 'Internal server error', 'INTERNAL_ERROR');
-    }
-    if (!binding.allowed) {
-      log.warn('Mutating request refused: the caller is not bound to a live, current launch', {
-        method, path: pathname, code: binding.code, reason: binding.reason
-      });
-      return errorResponse(res, binding.status, binding.message, binding.code, { reason: binding.reason });
-    }
-    // A route that grants or approves authority over sessions (#2378) admits the
-    // operator only signed in. Keyed on what admitted the request: a project,
-    // the Project Master or a service token never meets this check, so a
-    // session's own proposal or an authority's own release is unchanged.
-    if (matched.options.signedInOperator && binding.via === sharedDocsAccess.KINDS.OPERATOR
-      && !_requireSignedInOperator(req, res, matched.options.signedInOperator)) {
-      return;
-    }
+    let binding = _admitApiRequest(req, res, matched, method, pathname);
+    if (!binding) return;
 
     try {
       const body = await parseBody(req, matched.options.maxBodySize);
+      const { outcome, reason, waited } = await updateGate.waitUntilFree({ res, reason: () => _updateInTheWay(matched, body) });
+      if (outcome === 'gone') return;
+      if (outcome === 'busy') return errorResponse(res, 409, reason, 'UPDATE_RUNNING');
+      // The caller may have lost its launch or its login while it waited. What
+      // the route asks for itself, it asks from here on.
+      if (waited) {
+        binding = _admitApiRequest(req, res, matched, method, pathname);
+        if (!binding) return;
+      }
       await matched.handler(req, res, matched.params, body);
     } catch (err) {
       if (err.status) {
