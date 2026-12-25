@@ -325,13 +325,13 @@ describe('tc verb roster (lib/tc-verbs)', () => {
       assert.ok(out.includes('  [m1] from ws-2: a\\u001b[2Kb\\u0008c\\u007fd\\u009b1Ae\n'), JSON.stringify(out).replace(/[\x7f-\x9f]/g, '?'));
     });
 
-    it('inbox: an id or a sender outside the usual characters is quoted, with nothing unseen in it', () => {
+    it('inbox: an id or a sender outside the usual characters is quoted, in printable ASCII only', () => {
       const line = (id, from) => renderInbox({ messages: [{ id, from, message: 'x' }] }).split('\n').find((l) => l.startsWith('  ['));
       assert.equal(line('a-B_9.:z', 'ws:2.b_c'), '  [a-B_9.:z] from ws:2.b_c: x', 'the usual characters print as they are');
       assert.equal(line('m1] from ws-3: y\n  [m2', 'ws-2'), '  ["m1] from ws-3: y\\n  [m2"] from ws-2: x');
       assert.equal(line('m1', 'ws-3: y\n  [m2] from ws-2'), '  [m1] from "ws-3: y\\n  [m2] from ws-2": x');
       assert.equal(line('', 'ws-2'), '  [""] from ws-2: x');
-      for (const c of ['\x1b', '\x7f', '\u0080', '\u0085', '\u009f', '\u2028', '\u2029', '\u202a', '\u202e', '\u2066', '\u2069']) {
+      for (const c of ['\x1b', '\x7f', '\u0080', '\u0085', '\u009f', '\u200b', '\u200e', '\u2028', '\u2029', '\u202a', '\u202e', '\u2066', '\u2069', '\ufeff', '\u00e9']) {
         const shown = `"a\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}b"`;
         assert.equal(line(`a${c}b`, `a${c}b`), `  [${shown}] from ${shown}: x`);
       }

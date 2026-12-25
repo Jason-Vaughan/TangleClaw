@@ -565,13 +565,14 @@ never used.
   no exchange, so they read `false`. So does, for example, a message
   - whose Hub answer was lost (`send_unknown`): its exchange never learned the
     Hub id;
+  - whose send could not be bound to its Hub id after the Hub took it;
   - still in the inbox after its exchange was removed as history;
   - sent from another host;
   - sent to a workspace's name instead of its id: the exchange keeps the name;
   - sent by the operator from the superior's page while no login is in force.
 
-  `false` means "not confirmed by our record", never "forged": ask the sender
-  back.
+  `false` means "not confirmed by our record", never "forged": the
+  reader should ask the sender back.
 - **Finished exchanges are kept for a limited time**, by age and by count per
   project (`EXCHANGE_RETENTION` in `lib/medusa-exchanges.js`). An exchange that
   is still open is never removed.

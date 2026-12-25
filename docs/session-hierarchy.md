@@ -129,12 +129,12 @@ before acting on it.
 **`false` means "not confirmed by our record". It does not mean "forged".** A superior's own
 broadcast and its loop rounds have no send on record, so they read `false`, and so do the cases
 listed in `docs/medusa-delivery.md` ("Limits"). A session that receives "prepare to wrap" or
-"prepare to clear" with `false` neither obeys nor ignores it: it asks its superior back with
-`tc message send`, and acts on the confirmed answer. `tc message read` prints
+"prepare to clear" with `false` should neither obey nor ignore it, but ask its superior back with
+`tc message send` and act on the confirmed answer. `tc message read` prints
 `(your superior, confirmed)` after the sender when the flag is `true` and nothing when it is
-`false`, so a "prepare to wrap" or "prepare to clear" without those words is asked back. The flag
-is worked out on every read, so a message read in the instant before its send is recorded turns
-`true` at the next read. The message itself is shown either way, and holds, stops, wakes and
+`false`, so a "prepare to wrap" or "prepare to clear" without those words should be asked back.
+The flag is worked out on every read, so a message read in the instant before its send is recorded
+turns `true` at the next read. The message itself is shown either way, and holds, stops, wakes and
 unread counts never use the flag.
 
 ## Verified, not wired (no code needed)
