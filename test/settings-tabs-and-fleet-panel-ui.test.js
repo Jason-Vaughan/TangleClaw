@@ -520,15 +520,15 @@ describe('#3463 Fleet Settings panel', () => {
     assert.match(html, /id="fleetStaleChain">No longer on the roster, so skipped by succession: Lane &lt;C&gt;\./);
   });
 
-  it('the two unsupported addenda are read-only disclosures, never controls', () => {
+  it('role groups are still a read-only disclosure, and the separate chat delegate no longer is (#3556)', () => {
     const { fns } = loadPanel();
     const html = fns.renderFleetSettingsPanel(fns.buildFleetSettingsModel('g1', 'Core', read(), MEMBERS, null));
     const start = html.indexOf('id="fleetUnavailable"');
     const section = html.slice(start, html.indexOf('</section>', start));
-    assert.match(section, /Separate Chat Delegate chain/);
+    assert.doesNotMatch(section, /Chat Delegate/);
     assert.match(section, /Role groups/);
     assert.doesNotMatch(section, /<(input|select|button|textarea)\b/);
-    assert.doesNotMatch(html, /fleetSplitDelegate|role-group/i);
+    assert.doesNotMatch(html, /role-group/i);
     assert.match(html, /By default, the active Decider is also your Fleet Chat Delegate and failover follows this chain\./);
   });
 
@@ -663,10 +663,148 @@ describe('#3463 Fleet Settings panel', () => {
   });
 });
 
+describe('#3556 separate Chat Delegate', () => {
+  /** The saved settings of a fleet whose chat has a chain of its own. */
+  const SPLIT = { separateChatDelegate: true, primaryChatDelegateId: 13, backupChatDelegateIds: [12] };
+  /**
+   * The panel's HTML for one settings read.
+   * @param {object} settings
+   * @param {object} [chatDelegate]
+   * @returns {string}
+   */
+  function panelFor(settings, chatDelegate) {
+    const { fns } = loadPanel();
+    return fns.renderFleetSettingsPanel(fns.buildFleetSettingsModel('g1', 'Core', { ...read({ settings }), chatDelegate }, MEMBERS, null));
+  }
+
+  it('is off by default: the ruled helper text, an unticked switch, and the second chain hidden', () => {
+    const html = panelFor({}, { projectId: 11, source: 'decider', reason: null, stale: [] });
+    assert.match(html, /<h4 id="fleetChainHeading">Decider &amp; Chat Delegate Succession Chain<\/h4>/);
+    assert.match(html, /id="fleetChainHint">By default, the active Decider is also your Fleet Chat Delegate and failover follows this chain\./);
+    const box = html.match(/<input type="checkbox" id="fleetSeparateChatDelegate"[^>]*>/)[0];
+    assert.doesNotMatch(box, /checked|disabled/);
+    assert.match(html, /<span>Separate Chat Delegate from Decider<\/span>/);
+    assert.match(html, /<div class="fleet-chat-chain" id="fleetChatChain"[^>]* hidden>/);
+    assert.match(html, /Chat Delegate now: Lane A \(the active Decider\)\./);
+  });
+
+  it('switched on: shows the saved chain in its slots, names who left the roster, and says who it is now', () => {
+    const html = panelFor(SPLIT, { projectId: 12, source: 'chat-delegate', reason: 'primary-offline', stale: [13] });
+    assert.match(html, /<h4 id="fleetChainHeading">Decider Succession Chain<\/h4>/);
+    assert.match(html, /id="fleetSeparateChatDelegate"[^>]* checked>/);
+    assert.match(html, /<div class="fleet-chat-chain" id="fleetChatChain"[^>]*"fleetChatChainHeading">/);
+    assert.match(html, /for="fleetPrimaryChatDelegate">Primary Chat Delegate<[^]*?<option value="13" selected>/);
+    assert.match(html, /id="fleetChatBackup1">[^]*?<option value="12" selected>/);
+    assert.match(html, /id="fleetChatBackup2"><option value="" selected>/);
+    assert.match(html, /id="fleetStaleChatChain">No longer on the roster, so skipped: Lane &lt;C&gt;\./);
+    assert.match(html, /Chat Delegate now: Lane B \(the Primary Chat Delegate is offline\)\./);
+    assert.match(html, /Fleet chats do not use this yet/, 'a setting nothing reads yet says so');
+  });
+
+  it('says why whenever it is not simply the primary, and says nothing when the read did not', () => {
+    const now = (o) => panelFor(SPLIT, { stale: [], ...o });
+    assert.match(now({ projectId: 13, source: 'chat-delegate', reason: null }), /Chat Delegate now: Lane &lt;C&gt;\. Fleet/);
+    assert.match(now({ projectId: 11, source: 'decider', reason: 'no-chat-delegate-on-roster' }), /Lane A \(the active Decider, because no one in the Chat Delegate chain is on the roster\)/);
+    assert.match(now({ projectId: 13, source: 'chat-delegate', reason: 'no-live-chat-delegate' }), /\(no one in the Chat Delegate chain is online\)/);
+    assert.match(now({ projectId: 12, source: 'chat-delegate', reason: 'primary-rotating' }), /being rotated/);
+    assert.match(now({ projectId: null, source: 'decider', reason: null }), /no Chat Delegate now, because no one holds the baton/);
+    assert.doesNotMatch(panelFor(SPLIT, undefined), /fleetChatDelegateNow/);
+  });
+
+  /**
+   * Stand-in controls for both chains.
+   * @param {object} o
+   * @returns {object}
+   */
+  function els(o) {
+    const v = { primary: '11', b1: '12', b2: '', policy: 'manual', split: true, chat: '', chat1: '', chat2: '', ...o };
+    return {
+      fleetPrimaryDecider: el({ value: v.primary }), fleetBackup1: el({ value: v.b1 }), fleetBackup2: el({ value: v.b2 }),
+      fleetFailoverPolicy: el({ value: v.policy }), fleetSeparateChatDelegate: el({ checked: v.split }),
+      fleetPrimaryChatDelegate: el({ value: v.chat }), fleetChatBackup1: el({ value: v.chat1 }), fleetChatBackup2: el({ value: v.chat2 }),
+      fleetChatChain: el({ hidden: true }), fleetChainHeading: el(), fleetChainHint: el(), fleetRuleInput: el({ value: 'New rule' })
+    };
+  }
+
+  it('saves the second chain while it is on, and only the switch while it is off', () => {
+    const on = loadPanel({ elements: els({ chat: '13', chat2: '11' }) }).fns.readFleetChainForm();
+    assert.deepEqual(on, { primaryDeciderId: 11, backupDeciderIds: [12], failoverPolicy: 'manual',
+      separateChatDelegate: true, primaryChatDelegateId: 13, backupChatDelegateIds: [11] });
+    const off = loadPanel({ elements: els({ split: false, chat: '13' }) }).fns.readFleetChainForm();
+    assert.deepEqual(off, { primaryDeciderId: 11, backupDeciderIds: [12], failoverPolicy: 'manual', separateChatDelegate: false });
+  });
+
+  it('the switch shows and hides the chain and renames the section, without a repaint', () => {
+    const e = els({});
+    const p = loadPanel({ elements: { ...e, fleetSettingsBody: el({ innerHTML: 'as drawn' }) } });
+    p.fns.setState(p.fns.buildFleetSettingsModel('g1', 'Core', read(), MEMBERS, null));
+    const flip = { disabled: false, getAttribute: (n) => (n === 'data-action' ? 'fleet-split-chat-delegate' : null) };
+    p.fns.handleFleetSettingsEvent({ target: { closest: () => flip } });
+    assert.deepEqual([e.fleetChatChain.hidden, e.fleetChainHeading.textContent], [false, 'Decider Succession Chain']);
+    e.fleetSeparateChatDelegate.checked = false;
+    p.fns.handleFleetSettingsEvent({ target: { closest: () => flip } });
+    assert.deepEqual([e.fleetChatChain.hidden, e.fleetChainHeading.textContent], [true, 'Decider & Chat Delegate Succession Chain']);
+    assert.match(e.fleetChainHint.textContent, /^By default/);
+    assert.equal(p.elements.fleetSettingsBody.innerHTML, 'as drawn');
+    assert.equal(p.calls.length, 0);
+  });
+
+  /**
+   * A panel body whose repaint resets every control to a saved state, as a real one does.
+   * @param {object} controls
+   * @returns {object}
+   */
+  function resettingBody(controls) {
+    const body = el();
+    Object.defineProperty(body, 'innerHTML', {
+      get: () => '',
+      set() {
+        for (const [id, c] of Object.entries(controls)) if (/Decider$|Backup|Policy$|Delegate$/.test(id)) Object.assign(c, { value: 'saved', checked: false });
+      }
+    });
+    return body;
+  }
+
+  for (const [what, act] of [
+    ['a refused save', (p) => p.fns.saveFleetSettings()],
+    ['adding a rule', (p) => p.fns.handleFleetSettingsEvent({ target: { closest: () => ({ getAttribute: () => 'fleet-add-rule' }) } })],
+    ['a bulk apply that is told to pick a seat', (p) => p.fns.applyFleetBulkConfig()]
+  ]) {
+    it(`${what} keeps every unsaved pick in its own slot`, async () => {
+      const e = els({ primary: '12', b1: '', b2: '13', chat: '13', chat1: '', chat2: '11' });
+      const p = loadPanel({ elements: { ...e, fleetSettingsBody: resettingBody(e) }, answer: () => null, lastError: 'refused' });
+      p.fns.setState(p.fns.buildFleetSettingsModel('g1', 'Core', read(), MEMBERS, null));
+      await act(p);
+      assert.deepEqual([e.fleetPrimaryDecider, e.fleetBackup1, e.fleetBackup2, e.fleetFailoverPolicy, e.fleetPrimaryChatDelegate, e.fleetChatBackup1, e.fleetChatBackup2]
+        .map((c) => c.value), ['12', '', '13', 'manual', '13', '', '11']);
+      assert.equal(e.fleetSeparateChatDelegate.checked, true);
+      assert.equal(e.fleetChatChain.hidden, false);
+    });
+  }
+
+  it('a successful save shows what was saved, not what was picked', async () => {
+    const e = els({ primary: '12' });
+    const p = loadPanel({ elements: { ...e, fleetSettingsBody: resettingBody(e) }, answer: () => ({ ok: true, settings: read().settings }) });
+    p.fns.setState(p.fns.buildFleetSettingsModel('g1', 'Core', read(), MEMBERS, null));
+    await p.fns.saveFleetSettings();
+    assert.equal(p.fns.getState().status, 'Saved.');
+    assert.equal(e.fleetPrimaryDecider.value, 'saved');
+  });
+
+  it('Edit Session names a seat\'s place in the chat chain, only while it is separate', () => {
+    const { fns } = loadPanel();
+    const say = (id, over) => fns.describeSeatSuccessionRole(id, read({ settings: { ...SPLIT, ...over } }));
+    assert.match(say(13), /Primary Chat Delegate/);
+    assert.match(say(12), /Chat Delegate Backup #1/);
+    assert.doesNotMatch(say(11), /Chat Delegate/);
+    assert.doesNotMatch(say(13, { separateChatDelegate: false }), /Chat Delegate/);
+  });
+});
+
 describe('#3463 styles', () => {
   it('styles the tabs\' new content and folds the panel\'s phone layout into the 600px breakpoint', () => {
     const css = fs.readFileSync(CSS_PATH, 'utf8');
-    for (const sel of ['.fleet-authority-row', '.inherited-rules-layer', '.modal-content.fleet-settings-modal', '.fleet-roster-table', '.fleet-chain-grid']) {
+    for (const sel of ['.fleet-authority-row', '.inherited-rules-layer', '.modal-content.fleet-settings-modal', '.fleet-roster-table', '.fleet-chain-grid', '.fleet-split-toggle', '.fleet-chat-chain[hidden]']) {
       assert.ok(css.includes(sel), `${sel} is styled`);
     }
     const block = css.slice(css.indexOf('/* ── Fleet Settings panel (#3463) ── */'));

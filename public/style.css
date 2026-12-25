@@ -8466,6 +8466,23 @@ p.v6-history-secret {
   gap: 8px 12px;
   margin-top: 8px;
 }
+/* #3556: the Chat Delegate's own chain, under the switch that reveals it */
+.fleet-split-toggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  font-size: 0.9em;
+  cursor: pointer;
+}
+.fleet-split-toggle input { flex: none; width: 18px; height: 18px; margin: 0; }
+.fleet-chat-chain {
+  margin: 8px 0;
+  padding: 4px 0 4px 12px;
+  border-left: 3px solid var(--border, #333);
+}
+.fleet-chat-chain[hidden] { display: none; }
+.fleet-chat-chain h5 { margin: 0 0 6px; font-size: 0.9em; }
 .fleet-roster-scroll { overflow-x: auto; margin-top: 6px; }
 .fleet-roster-table {
   width: 100%;
