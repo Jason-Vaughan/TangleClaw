@@ -389,3 +389,216 @@ describe('PRR R3 HOLD regressions (PR #3028): length cap and doubly escaped quot
     assert.deepEqual(findSecrets(GENERIC_SUBMIT_ERROR), []);
   });
 });
+
+/** An invented value of `length` letters and digits, put together here so that no file holds anything shaped like a real credential. */
+const made = (length) => 'Ab3dEf6hIj'.repeat(Math.ceil(length / 10)).slice(0, length);
+
+/**
+ * Assert that `text` loses `value` for good: scrubbed, stable when scrubbed
+ * again, reported by the verifier before and not after, alone and inside a
+ * bundle and its issue preview.
+ * @param {string} text
+ * @param {string} value
+ */
+function assertRedacted(text, value) {
+  assert.ok(text.includes(value), 'the case holds its value');
+  assert.ok(findSecrets(text).length > 0, `the verifier reports ${text}`);
+  const out = scrub(text);
+  assert.ok(!out.includes(value), `left in: ${out}`);
+  assert.equal(scrub(out), out, `stable: ${out}`);
+  assert.deepEqual(findSecrets(out), [], out);
+  const bundle = buildBundle({ logLines: [text] }, { includeLogs: true, now: NOW });
+  const { body } = previewIssue(bundle, 'org/repo');
+  assert.ok(!body.includes(value), body);
+  assert.equal(scrub(body), body, 'the preview is stable');
+}
+
+describe('credential key names', () => {
+  const JOINED = ['GITHUB_TOKEN', 'DB_PASSWORD', 'serviceToken', 'authToken', 'x-api-key', 'PGPASSWORD', 'authtoken', 'STRIPE_SECRET_KEY',
+    'passphrase', 'SSH_PASSPHRASE', 'privateKey', 'AWS_SECRET_ACCESS_KEY', 'credentials', 'credential', 'Proxy-Authorization',
+    'DB_PASSWORD_PROD', 'password_hash', 'passwordHash', 'secret_id', 'SECRET_KEY_BASE', 'passphrase-old'];
+  const VALUE = 'two words';
+
+  /** `text` as it reads after being written into `depth` levels of JSON strings. */
+  const nested = (text, depth) => (depth ? nested(JSON.stringify(text), depth - 1) : text);
+
+  for (const key of JOINED) {
+    it(`${key} counts in every form a value is written in`, () => {
+      for (const form of [`${key}=${VALUE}`, `${key}: ${VALUE}`, `${key}="${VALUE}"`, `${key}='${VALUE}' then`, `${key}="${VALUE}`,
+        `{"${key}":"${VALUE}"}`, `{"a":{"${key}" : "${VALUE}"},"b":1}`]) assertRedacted(form, VALUE);
+      for (const depth of [1, 2, 3, 4]) assertRedacted(nested(`{"${key}":"${VALUE}"}`, depth), VALUE);
+    });
+  }
+
+  it('JSON nested in JSON stays readable JSON, and what stands beside the value stays', () => {
+    const text = JSON.stringify({ outer: JSON.stringify({ first: 'kept', dbPassword: VALUE }), after: 'kept too' });
+    const parsed = JSON.parse(scrub(text));
+    assert.deepEqual(JSON.parse(`${parsed.outer}}`), { first: 'kept', dbPassword: '[REDACTED]' });
+    assert.equal(parsed.after, 'kept too');
+  });
+
+  it('a value that starts with a known shape goes whole, whatever quote follows the shape', () => {
+    const shape = `${'gh' + 'p'}_${made(20)}`;
+    for (const text of [`{\\"secret\\":\\"${shape}'rest of it\\"}"`, `secret='${shape}"rest of it'`, `secret=${shape} rest of it`, `secret="${shape}'rest of it`, `secret="${shape}\\" rest of it`, `secret=\\\\\\"${shape} rest of it\\\\\\"`]) {
+      assertRedacted(text, 'rest of it');
+    }
+  });
+
+  it('a URL in front of a key does not hide the key or part of its value', () => {
+    for (const url of ['https://host.example', 'https://host.example:8080', 'https://me:pw@host.example', 'https://me@host.example']) {
+      for (const text of [`{"url":"${url}","password":"front@rear"}`, `url=${url},password=front@rear`]) {
+        const out = scrub(text);
+        assert.ok(!out.includes('front') && !out.includes('rear') && out.includes('host.example'), out);
+        assertRedacted(text, 'rear');
+      }
+    }
+  });
+
+  it('an escaped value does not end at the quote that opens the next value', () => {
+    assertRedacted('run password=\\"abc\\" token="two words" end', 'two words');
+    assertRedacted("password=\\'abc\\' my_secret : \"two words\"", 'two words');
+  });
+
+  it('a value on the line after its key goes too, also when an earlier value takes the key', () => {
+    for (const text of ['token:\n  two words', 'secret=abc api_key:\r\ntwo words', 'password="a token=\n"two words"', 'token:\n"two words"', 'token:\npassword:\n  secret:\n    two words']) {
+      const out = scrub(text);
+      assert.ok(!out.includes('two words'), out);
+      assert.equal(scrub(out), out);
+      assert.deepEqual(findSecrets(out), [], out);
+    }
+    assert.equal(scrub('the token:\n\n'), 'the token:\n\n');
+  });
+
+  it('an open quote in one log line does not pair with a quote in the next', () => {
+    const lines = ["password='open", "it's fine", "password='open again"];
+    const bundle = buildBundle({ logLines: lines }, { includeLogs: true, now: NOW });
+    assert.deepEqual(bundle.logLines, ["password='[REDACTED]", "it's fine", "password='[REDACTED]"]);
+    const { body } = previewIssue(bundle, 'org/repo');
+    assert.equal(scrub(body), body);
+  });
+
+  it('ordinary words and figures stay', () => {
+    for (const plain of ['tokens: 200', 'max_tokens=4096', '{"inputTokens":17,"tokens":200}', 'token_count: 12', 'tokenizer: fast', 'secretary: Ann',
+      'secretariat = open', 'passwordless: true', 'monkey: 1', 'keyboard=us', 'the token was refused', 'PWD=/srv/app', 'cookies: 3']) {
+      assert.equal(scrub(plain), plain);
+      assert.deepEqual(findSecrets(plain), [], plain);
+    }
+  });
+
+  it('a query string loses its keys and signatures, not its other fields', () => {
+    const value = made(20);
+    for (const key of ['key', 'sig', 'X-Amz-Signature', 'X-Amz-Credential', 'api_key', 'refresh_token']) assertRedacted(`GET /f?page=2&${key}=${value}`, value);
+    assert.equal(scrub(`GET /f?sig=${value}&page=2`), 'GET /f?sig=[REDACTED]&page=2');
+    assert.equal(scrub('GET /f?hotkey=a&page=2'), 'GET /f?hotkey=a&page=2');
+  });
+
+  it('Cookie and Set-Cookie headers lose their whole value', () => {
+    for (const header of ['Cookie', 'cookie', 'Set-Cookie']) assert.equal(scrub(`${header}: a=${made(12)}; theme=dark`), `${header}: [REDACTED]`);
+    assertRedacted(JSON.stringify({ headers: { 'set-cookie': `sid=${made(16)}; Path=/` } }), made(16));
+  });
+});
+
+describe('credential shapes', () => {
+  const SHAPES = {
+    'TangleClaw service token': `${'tcsk'}_${made(43)}`,
+    'Tailscale key': `${'tskey'}-auth-${made(12)}-${made(24)}`,
+    'Stripe live key': `${'sk'}_${'live'}_${made(24)}`,
+    'Stripe restricted key': `${'rk'}_${'live'}_${made(24)}`,
+    'Slack app token': `${'xapp'}-1-${made(10)}-${made(20)}`,
+    'Slack refresh token': `${'xoxe'}-1-${made(30)}`,
+    'Google API key': `${'AI' + 'za'}${made(35)}`,
+    'Google client secret': `${'GOC' + 'SPX'}-${made(28)}`,
+    'Google access token': `${'ya' + '29'}.${made(40)}`,
+    'npm token': `${'npm'}_${made(36)}`,
+    'GitLab token': `${'gl' + 'pat'}-${made(20)}`,
+    'Hugging Face token': `${'hf'}_${made(34)}`,
+    'AWS temporary key': `${'AS' + 'IA'}${made(16).toUpperCase()}`,
+    'Telegram bot token': `123456789:${made(35)}`,
+    'Discord bot token': `${'M' + made(23)}.${made(6)}.${made(38)}`
+  };
+
+  for (const [name, value] of Object.entries(SHAPES)) {
+    it(`${name}, alone, joined to a word in front, and at the end of a sentence`, () => {
+      for (const text of [value, `x_${value}`, `got ${value}.`, `("${value}")`, `/bot${value}/getMe`.replace(/^\/bot(?!\d)/, '/bot/')]) assertRedacted(text, value);
+    });
+  }
+
+  it('a key name joined to a token in front of it still counts', () => {
+    for (const prefix of ['xo' + 'xb', 'ts' + 'key', 'xa' + 'pp']) assertRedacted(`${prefix}-${made(20)}-my-api_key="two words"`, 'two words');
+    const out = scrub(`${'xo' + 'xb'}-${made(12)}-${made(24)}_x`);
+    assert.equal(out, '[REDACTED]_x');
+  });
+
+  it('what merely looks similar stays', () => {
+    for (const plain of ['npm_config_registry=https://registry.example.com/', 'hf_home', 'task-force-management', 'risk_live_view', 'job 12345678:12',
+      'at 2026-12-25T21:14:00.000Z', '0123456789abcdef0123456789abcdef01234567']) assert.equal(scrub(plain), plain);
+  });
+
+  it('a URL loses everything before its @, and keeps a path that holds one', () => {
+    const value = made(20);
+    for (const url of [`https://${value}@git.example.com/x`, `postgres://app:${value}@db/main`, `redis://:${value}@cache`, `https://me:a@${value}@git.example.com/x`,
+      `https://me:${value}"@one.example@two.example/x`]) {
+      assertRedacted(url, value);
+    }
+    assert.equal(scrub('see https://unpkg.com/@scope/pkg'), 'see https://unpkg.com/@scope/pkg');
+  });
+
+  it('Slack and Discord webhook addresses lose the part that lets one post', () => {
+    const value = made(24);
+    assertRedacted(`https://hooks.slack.com/services/T0/B0/${value}`, value);
+    assertRedacted(`https://discord.com/api/webhooks/1234/${value}`, value);
+    assertRedacted(`{"url":"https://discordapp.com/api/v10/webhooks/1234/${value}"}`, value);
+    assert.equal(scrub('https://discord.com/channels/1/2'), 'https://discord.com/channels/1/2');
+  });
+
+  it('a JWT is redacted wherever it stands, and what it is joined to stays', () => {
+    const jwt = ['eyJ' + made(20), 'eyJ' + made(30), made(43)].join('.');
+    for (const text of [jwt, `session-${jwt}`, `my_${jwt}`, `a.${jwt}`]) assertRedacted(text, made(20));
+    assert.equal(scrub(`session-${jwt}`), 'session-[REDACTED]');
+    assertRedacted(`${jwt}.${made(24)}Zz.${made(26)}`, `${made(24)}Zz`);
+    assertRedacted(`${jwt}.access_key="two words"`, 'two words');
+    assertRedacted(`${jwt}.${made(20)}-Bearer  ${made(9)}Zz`, `${made(9)}Zz`);
+  });
+
+  it('one pass is enough for the caller, also where a redaction uncovers the next one', () => {
+    const value = made(20);
+    const out = scrub(`https://a:b@one.example@${'gh' + 'p'}_${value}/x:y@two.example C:\\Users\\me ${'gh' + 'p'}_${value}`);
+    assert.equal(scrub(out), out);
+    assert.ok(!out.includes(value) && !out.includes('me '), out);
+  });
+
+  it('every address in one run of characters is redacted', () => {
+    const out = scrub('one@example.com.x@example.org,two@example.net');
+    assert.ok(!/one|two|@/.test(out), out);
+  });
+});
+
+describe('scrubbing takes time in proportion to the text', () => {
+  /** The largest file the external advisor hands to {@link scrub}. */
+  const SIZE = 256 * 1024;
+  /** Far above what a proportional pass needs, far below what a repeated one takes. */
+  const MAX_CPU_MS = 2000;
+  const PIECES = {
+    'one long word': 'a', 'dotted words': 'a.', 'dashed words': 'a-', 'spaces': ' ', 'backslashes': '\\', 'digits': '1', 'numbers': '123.',
+    'JWT headers': 'eyJ-', 'long JWT headers': 'eyJaaaaaaaa-', 'JWT segments': 'eyJaaaaaaaa.', 'addresses cut short': 'a@a.', 'address runs': 'a@b.cd.',
+    'joined key names': 'secret_', 'dashed key names': 'password-', 'key names': 'token ', 'keys without a value': 'token:', 'open escaped quotes': 'token=\\"',
+    'deep escaped quotes': 'token\\\\\\":\\\\\\"', 'open quotes': 'token="\'', 'other open quotes': 'secret=\'\\"', 'escaped escapes': 'token=\\"\\\\', 'redacted values': 'token=[REDACTED] ',
+    'URL starts': 'http://a', 'URL users': '://a:', 'query marks': '?', 'query fields': '&a.key', 'block starts': '-----BEGIN ', 'block names': '-----BEGIN PRIVATE KEY',
+    'block ends': '-----BEGIN PRIVATE KEY----------END A', 'bearer words': 'Bearer ', 'short prefixes': 'tskey-', 'bot names': 'M-', 'bot numbers': '123456:', 'hosts': 'a.ts.net.', 'near hosts': 'a.ts.nets.',
+    'homes': '/Users/', 'escaped values before keys': 'token=\\"a"token:', 'escaped keys': 'token=\\"token:"', 'segments': 'eyJaaaaaaaa.aaaaaaaa.', 'URL pairs': '://a:b@c"', 'URL names': '://a@', 'keys at line ends': 'token:\n', 'lines of keys': 'a token: b token:\n', 'keys before empty lines': 'token:\n\n\n\n', 'joined tokens': 'tskey-_a', 'tokens before names': 'xoxb-aaaaaaaaaa_', 'phones': '415-555-', 'webhooks': 'hooks.slack.com/'
+  };
+
+  for (const [name, piece] of Object.entries(PIECES)) {
+    it(`${name}, ${SIZE} characters`, () => {
+      const body = piece.repeat(Math.ceil(SIZE / piece.length)).slice(0, SIZE);
+      for (const text of [body, `token=\\"${body}`, `eyJ${body}`]) {
+        const before = process.cpuUsage();
+        const out = scrub(text);
+        const spent = process.cpuUsage(before);
+        const ms = (spent.user + spent.system) / 1000;
+        assert.ok(ms < MAX_CPU_MS, `${Math.round(ms)} ms of CPU time`);
+        assert.equal(scrub(out), out, 'stable');
+      }
+    });
+  }
+});

@@ -49,6 +49,7 @@ function fakeElement(value) {
     dataset: {},
     classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
     listeners,
+    focus() {},
     addEventListener(name, fn) { listeners[name] = fn; }
   };
 }
@@ -311,7 +312,8 @@ describe('#83 — form handlers render the server reason, not a guess', () => {
       const { document, el } = fakeDocument({});
       const ctx = lift(SRC.landing, ['async function confirmWrap('], {
         api, apiMutate, document,
-        wrapTarget: 'proj', wrapInFlight: false, wrapStrandedItems: null,
+        wrapTarget: 'proj', wrapInFlight: false, wrapStrandedItems: null, wrapHooks: null, NO_ANSWER: {}, holdConfirmFocus() {},
+        showStopRefusal: new Function('document', `${liftDeclaration(SRC.ui, 'function showStopRefusal(')}\nreturn showStopRefusal;`)(document),
         syncWrapConfirmButton() {}, showWrapStranded() {},
         closeWrapModal() {}, loadProjects: async () => {}
       });

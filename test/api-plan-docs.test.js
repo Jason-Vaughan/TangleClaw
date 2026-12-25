@@ -203,8 +203,7 @@ describe('#542 — served plan docs over HTTP', () => {
         `/plans/${project.id}/%2e%2e%2Fsecret.md`,
         `/plans/${project.id}/archive%2Fshipped.md`,
         `/plans/${project.id}/train.md%00`,
-        `/plans/${project.id}/train.txt`,
-        `/plans/${project.id}/%E0%A4%A`
+        `/plans/${project.id}/train.txt`
       ]) {
         const r = await get(server, p);
         assert.equal(r.status, 400, p);
@@ -212,6 +211,13 @@ describe('#542 — served plan docs over HTTP', () => {
         assert.match(r.body, /Invalid plan name/, p);
         assert.doesNotMatch(r.body, /SECRET-MARKER/, p);
       }
+    });
+
+    it('refuses a name that does not decode with a 400, before any read', async () => {
+      const r = await get(server, `/plans/${project.id}/%E0%A4%A`);
+      assert.equal(r.status, 400);
+      assert.equal(r.headers['content-type'], 'text/plain; charset=utf-8');
+      assert.equal(r.body, 'This address cannot be read.');
     });
 
     it('refuses a symlink that leaves the plans directory (404, nothing leaked)', async () => {
