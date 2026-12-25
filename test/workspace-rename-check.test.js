@@ -425,7 +425,9 @@ describe('names that differ only by punctuation share one Claude folder (#4058)'
 
     const result = wrc.migrateEngineStateOnRename(underscore, other, { claudeHome, codexHome });
     const targetDir = sharedDir(other);
-    assert.deepEqual(result, { migrated: [{ engine: 'claude', from: sharedDir(underscore), to: targetDir, status: 'migrated', files: 1 }], warnings: [] });
+    assert.deepEqual(result.migrated, [{ engine: 'claude', from: sharedDir(underscore), to: targetDir, status: 'migrated', files: 1 }]);
+    assert.equal(result.warnings.length, 1);
+    assert.match(result.warnings[0], /^1 Claude Code transcript\(s\) stayed in .*sess-no-cwd\.jsonl/, 'the file that names no project is reported, not left behind silently');
     assert.equal(fs.existsSync(path.join(targetDir, 'sess-underscore.jsonl')), true);
     assert.equal(fs.existsSync(path.join(targetDir, 'sess-underscore', 'tool-result.txt')), true, 'the companion directory travelled with its transcript');
     assert.equal(fs.existsSync(path.join(sharedDir(dash), 'sess-dash.jsonl')), true, 'my-app keeps its transcript');
@@ -501,7 +503,7 @@ describe('names that differ only by punctuation share one Claude folder (#4058)'
     assert.deepEqual(fs.readdirSync(sharedDir(other)), ['sess-new.jsonl']);
     assert.deepEqual(fs.readdirSync(sharedDir(dash)).sort(), ['sess-old.jsonl', 'sess-spaced.jsonl']);
     assert.equal(second.warnings.length, 1);
-    assert.match(second.warnings[0], /^1 Claude Code transcript\(s\) stayed in .*recorded under a name that no longer exists/);
+    assert.match(second.warnings[0], /^1 Claude Code transcript\(s\) stayed in .*do not say which of the two they belong to/);
     assert.ok(second.warnings[0].endsWith(`&& mv ${shellWord(path.join(sharedDir(dash), 'sess-old.jsonl'))} ${shellWord(sharedDir(other))}/`));
   });
 
@@ -514,6 +516,22 @@ describe('names that differ only by punctuation share one Claude folder (#4058)'
     const second = rename(dash, path.join(tmp, 'other'));
     assert.deepEqual([second.migrated, second.warnings.length], [[], 1]);
     assert.match(second.warnings[0], /stayed in/);
+  });
+
+  it('a file from a name spelled differently is named in the warning too, once a second project shares the folder', () => {
+    const [old] = projectsNamed('old');
+    const underscore = path.join(tmp, 'my_app');
+    const other = path.join(tmp, 'other');
+    writeClaudeTranscript(old, 'sess-old');
+    assert.equal(rename(old, underscore).migrated[0].status, 'migrated');
+    const [dash] = projectsNamed('my-app');
+    writeClaudeTranscript(dash, 'sess-dash');
+    writeClaudeTranscript(underscore, 'sess-new');
+
+    const { warnings } = rename(underscore, other);
+    assert.deepEqual(fs.readdirSync(sharedDir(other)), ['sess-new.jsonl']);
+    assert.equal(warnings.length, 1);
+    assert.ok(warnings[0].endsWith(`&& mv ${shellWord(path.join(sharedDir(dash), 'sess-old.jsonl'))} ${shellWord(sharedDir(other))}/`));
   });
 
   it('a companion folder that could not be moved is named in the warning, and so is its command', (t) => {
