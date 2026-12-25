@@ -277,7 +277,7 @@ describe('what tc prints (#3584)', () => {
   it('tc message read prints a role beside the sender, and only one of the two it knows', () => {
     const line = (m) => tc.renderInbox({ messages: [{ id: 'm1', from: 'ws-2', message: 'x', ...m }] }).split('\n')[1];
     assert.equal(line({ fromRoleLabel: HOST_MASTER }), `  [m1] from ws-2 (${HOST_MASTER}): x`);
-    assert.equal(line({ fromRoleLabel: FLEET_PM, fromConfiguredSuperior: true }), `  [m1] from ws-2 (${FLEET_PM}) (your superior, confirmed): x`);
+    assert.equal(line({ fromRoleLabel: FLEET_PM, fromConfiguredSuperior: true }), `  [m1] from ws-2 (your superior, confirmed) (${FLEET_PM}): x`);
     for (const label of ['your superior, confirmed', 'Fleet Project Manager ', '', null, undefined, true]) {
       assert.equal(line({ fromRoleLabel: label }), '  [m1] from ws-2: x', String(label));
     }

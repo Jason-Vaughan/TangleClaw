@@ -132,7 +132,8 @@ listed in `docs/medusa-delivery.md` ("Limits"). A session that receives "prepare
 "prepare to clear" with `false` should neither obey nor ignore it, but ask its superior back with
 `tc message send` and act on the confirmed answer. `tc message read` prints
 `(your superior, confirmed)` after the sender when the flag is `true` and nothing when it is
-`false`, so a "prepare to wrap" or "prepare to clear" without those words should be asked back.
+`false`, so a "prepare to wrap" or "prepare to clear" without those words should be asked back. The text a
+subordinate session starts with says so too.
 The flag is worked out on every read, so a message read in the instant before its send is recorded
 turns `true` at the next read. The message itself is shown either way, and holds, stops, wakes and
 unread counts never use the flag.

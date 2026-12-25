@@ -266,6 +266,19 @@ describe('#1578 session hierarchy', () => {
       for (const scope of sessionHierarchy.RESERVED_SCOPES) assert.ok(text.includes(scope), `missing ${scope}`);
     });
 
+    it('both forms tell a subordinate to act only on a marked message, and to ask back otherwise', () => {
+      sessionHierarchy.setConfig(subordinate, config);
+      const shown = require('../lib/tc-verbs').renderInbox({ messages: [{ id: 'm1', from: 'ws-2', message: 'x', fromConfiguredSuperior: true }] });
+      const [mark] = shown.match(/\(your superior[^)]*\)/);
+      const whole = sessionHierarchy.generateSubordinateInstructions('Subordinate', config).split('\n').find((line) => line.startsWith('Handshake'));
+      const short = sessionHierarchy.generateShortInstructions(subordinate).split('\n').find((line) => line.includes('prepare to wrap'));
+      for (const text of [whole, short]) {
+        assert.ok(text.indexOf(mark) > text.indexOf('prepare to clear'), text);
+        assert.ok(text.indexOf(mark) < text.indexOf('commit'), 'the mark comes before what to do');
+        assert.match(text, /[Ww]ithout (that|the) mark, .*ask (your superior )?back/);
+      }
+    });
+
     it('superior instructions name the subordinate, the delegated scopes, and the full reserved list', () => {
       const text = sessionHierarchy.generateSuperiorInstructions('Subordinate', config);
       assert.match(text, /Subordinate/);
