@@ -34,9 +34,11 @@
  *   product paths, exchange and session ids, home-relative, temp and other
  *   one-machine paths, private-network host names and IPv6 addresses,
  *   Discord and Slack addresses, every web address, `user@host` and `host:port`
- *   whose host is not a documented example, a value beside a credential's name,
- *   keys known by their form, and HTML comments. The values of the JSON files are checked as they are
- *   and again as the bytes written, where a line break reads `\n`. Any hit
+ *   whose host is not a documented example, a value written beside a
+ *   credential's name with `:` or `=`, in the next table cell or after an
+ *   option such as `--token`, keys known by their form, and HTML comments. The
+ *   values of the JSON files are checked as they are and again as the bytes
+ *   written, where a line break reads `\n`. Any hit
  *   outside the documented allowlist ({@link PUBLIC_EXAMPLE_HOSTS},
  *   {@link PUBLIC_TANGLECLAW_PATHS}, {@link PUBLIC_HOME_PATHS},
  *   {@link isAllowlistedIp}) aborts the export (exit 3) naming the file, the
@@ -51,9 +53,16 @@
  *   The command line refuses to run without that file unless
  *   `--no-private-names` says it was left out on purpose.
  *
- * Not covered, so read the pages before publishing: people's names, a private
- * name missing from the list, a host name in prose with no scheme, user or port
- * (`acme-corp.dev`), and a key with neither a known form nor a name beside it.
+ * The check knows the forms it lists and no others, so a person reads the
+ * pages before they are published. Not covered:
+ * - people's names, and a private name missing from the list;
+ * - a host name in prose with no scheme, user or port (`acme-corp.dev`);
+ * - a secret in prose without `:` or `=` ("the password is ..."), after an
+ *   arrow, or in an option whose name does not say so (`curl -u admin:...`);
+ * - in a table, a secret that is one plain word, that shares its cell with
+ *   other words, or that is not in the cell after the name;
+ * - a key with neither a known form nor a credential's name beside it, `PASS`
+ *   and `KEY` alone or joined without `_` included.
  *
  * One parser, one slug source (Arc condition 4): sections and anchors come
  * from `lib/help-index.js#buildHelpSnapshot` over `lib/v6/f1-knowledge-base.js`,
@@ -121,6 +130,13 @@ const PUBLIC_HOME_PATHS = Object.freeze(['~/Projects', '~/Documents', '~/Desktop
 /** Names of the product and its parts, which a project on the install may share. */
 const PUBLIC_PROJECT_NAMES = Object.freeze(['tangleclaw', 'porthub']);
 
+/** Words that make a name the name of a credential. */
+const CREDENTIAL_WORD = 'token|password|passwd|passphrase|secret|api[_-]?key|access[_-]?key|private[_-]?key|auth[_-]?key|credential';
+/** Such a name: one of the words with anything joined to it, or an ending such as `_KEY`. */
+const CREDENTIAL_NAME = `(?<![\\w-])(?:[\\w-]*(?:${CREDENTIAL_WORD})[\\w-]*|\\w+_(?:pass|pwd|pw|key))`;
+/** What stands beside it: a placeholder with anything glued to it, a quoted text, or one word. */
+const CREDENTIAL_VALUE = `(?:<[^<>\\n]*>[^\\s"'\`\\\\]*|\\\\?["'\`][^"'\`\\n]*|[^\\s"'\`\\\\]+)`;
+
 /**
  * The detectors this script adds to `f3.findSecrets`: instance identifiers a
  * fleet leaves in prose, places on one machine or network, and `.tangleclaw/`
@@ -150,11 +166,22 @@ const EXPORT_DETECTORS = Object.freeze([
     }
   },
   // A name that holds a word for a credential, whatever is joined to it
-  // (`DB_PASSWORD`, `"serviceToken"`), with a value beside it.
+  // (`DB_PASSWORD`, `"serviceToken"`, `**token**`), with a value beside it.
   {
     name: 'credential-value',
-    pattern: /(?<![\w-])[\w-]*(?:token|password|passwd|passphrase|secret|api[_-]?key|access[_-]?key|private[_-]?key|credential)[\w-]*\\?["'`]?\s*[:=]\s*(?:<[^<>\n]*>[^\s"'`\\]*|\\?["'`][^"'`\n]*|[^\s"'`\\]+)/gi,
+    pattern: new RegExp(`${CREDENTIAL_NAME}[\\\\"'\`*]*\\s*[:=][\\s*]*${CREDENTIAL_VALUE}`, 'gi'),
     allow: isNamedNotShown
+  },
+  // The same in a table row, and after an option (`--token abc`).
+  {
+    name: 'credential-cell',
+    pattern: new RegExp(`${CREDENTIAL_NAME}[\\\\"'\`*]*[ \\t]*\\|[^|\\n]*(?=\\|)`, 'gi'),
+    allow: (m) => isCellWithoutSecret(m.slice(m.indexOf('|') + 1))
+  },
+  {
+    name: 'credential-option',
+    pattern: new RegExp(`--(?:[\\w-]*-)?(?:pass|pwd|key|${CREDENTIAL_WORD})[ \\t]+${CREDENTIAL_VALUE}`, 'gi'),
+    allow: (m) => /^\S+\s+(?:-|\||\\)/.test(m) || isPlaceholderValue(m.replace(/^\S+\s+/, ''))
   },
   // Keys known by their form, wherever they stand.
   { name: 'service-key', pattern: /\b(?:(?:tcsk_|tc_master_|bht_|mbk_|tskey-[a-z]+-|[srp]k_(?:live|test)_|whsec_|gl(?:pat|oas|soat|dt|rt|cbt|ptt|ft|imt|agent)-|xapp-|xox[a-z]-|GOCSPX-)[\w-]{8,}|(?:npm_|hf_|AIza)[\w-]{20,})/g, allow: () => false },
@@ -173,7 +200,7 @@ const EXPORT_DETECTORS = Object.freeze([
   // documented examples pass.
   {
     name: 'web-address',
-    pattern: /(?:\bhttps?:[\\/]*|\b[a-z][\w+.-]*:\/\/+|(?<![\w:\\/.])\/\/(?=[\w-]+\.[a-z]))(?![\\/\s"'`)]|$)[^\s\\/?#"'`<>()|]*/gi,
+    pattern: /(?:\bhttps?:[\\/]*|\b[a-z][\w+.-]*:\/\/+|(?<![\w:\\/.])\/\/(?=[\w-]+\.[a-z]))(?![\\/\s"'`)]|$)(?:<[^<>\n]*>)?[^\s\\/?#"'`<>()|]*/gi,
     allow: isPublicWebAddress
   },
   // The address is the credential: whoever has it can post. A documented
@@ -249,7 +276,8 @@ function isPublicExampleHost(host) {
  */
 function isPublicWebAddress(address) {
   const authority = address.replace(/^(?:[a-z][\w+.-]*:)?[\\/]*/i, '');
-  if (/^\[::1\](?::\d+)?[.,;:!*_]*$/.test(authority)) return true;
+  // `<host>` stands for a host only when it is all of it: `<name>.acme-corp.dev` still names one.
+  if (/^(?:\[::1\]|<[a-z][a-z _-]*>)(?::\d+)?[.,;:!*_]*$/i.test(authority)) return true;
   // Marks after the address belong to the sentence around it.
   return isPublicHost(authority.replace(/[.,;:!*_~\]]+$/, '').replace(/:\d+$/, ''));
 }
@@ -265,20 +293,41 @@ function isPublicHost(host) {
 }
 
 /**
- * Whether a `credential-value` match names a credential without showing one:
- * a placeholder in angle brackets, a reference to a variable, or a value that
- * says yes, no or nothing. A bare `password` or `secret` is left to
+ * Whether a value beside a credential's name shows none: a placeholder in angle
+ * brackets, a reference to a variable, or a word that says yes, no or nothing.
+ * @param {string} raw - The value, with any quotes or marks around it
+ * @returns {boolean}
+ */
+function isPlaceholderValue(raw) {
+  const value = raw.trim().replace(/^[\\"'`*]+/, '').replace(/[\\"'`*,;.)\]}]+$/, '');
+  return /^(?:<[a-z][a-z _-]*>|\$\{?[A-Z_][A-Z0-9_]*|\$|true|false|null|)$/i.test(value);
+}
+
+/**
+ * Whether the table cell after a credential's name shows no credential: prose,
+ * one plain word (`Optional`), a placeholder, or no letters and digits at all.
+ * @param {string} raw - The cell's text
+ * @returns {boolean}
+ */
+function isCellWithoutSecret(raw) {
+  const cell = raw.replace(/[\\"'`*]/g, '').trim();
+  return isPlaceholderValue(raw) || /\s/.test(cell) || /^[A-Za-z]?[a-z]*$/.test(cell) || !/[\p{L}\p{N}]/u.test(cell);
+}
+
+/**
+ * Whether a `credential-value` match names a credential without showing one.
+ * A bare `password: ` or `secret = ` with no marks around the name is left to
  * `findSecrets`, which knows the bundle's own forms of it; `secrets: the names`
  * and `tokens: 4096` are prose and a count.
  * @param {string} match - A name, `:` or `=`, and a value
  * @returns {boolean}
  */
 function isNamedNotShown(match) {
-  const [, name, sep, raw] = /^([\w-]+)(\\?["'`]?\s*[:=]\s*)([\s\S]*)$/.exec(match);
-  if (/^(?:token|password|passwd|secret|api[_-]?key|access[_-]?key|client[_-]?secret)$/i.test(name)) return true;
+  const [, name, sep, raw] = /^([\w-]+)([\\"'`*]*\s*[:=][\s*]*)([\s\S]*)$/.exec(match);
+  if (/^\s*[:=]\s*$/.test(sep) && /^(?:token|password|passwd|secret|api[_-]?key|access[_-]?key|client[_-]?secret)$/i.test(name)) return true;
+  if (isPlaceholderValue(raw)) return true;
   const value = raw.replace(/^\\?["'`]/, '').replace(/[\\,;.)\]}]+$/, '');
-  if (/^(?:<[a-z][a-z _-]*>|\$\{?[A-Z_][A-Z0-9_]*|\$|true|false|null|)$/i.test(value)) return true;
-  if (/^(?:secret|token|password|credential)s$/i.test(name)) return /:\s+$/.test(sep) && /^[a-z]{1,15}$/.test(value);
+  if (/^(?:secret|token|password|credential)s$/i.test(name)) return /:[\s*]*\s[\s*]*$/.test(sep) && /^[a-z]{1,15}$/.test(value);
   return /tokens$/i.test(name) && /^[\d.,]+[km]?$/i.test(value);
 }
 
@@ -327,7 +376,7 @@ function privateNamePatterns(names) {
   if (!Array.isArray(names)) throw new ExportRefused('USAGE', 'the private names must be a JSON array of strings');
   const patterns = [];
   for (const name of names) {
-    const words = typeof name === 'string' ? name.replace(/([\p{Ll}\p{N}])(\p{Lu})/gu, '$1 $2').split(/[\s._-]+/).filter(Boolean) : [];
+    const words = typeof name === 'string' ? name.normalize('NFC').replace(/([\p{Ll}\p{N}])(\p{Lu})/gu, '$1 $2').split(/[\s._-]+/).filter(Boolean) : [];
     if (!words.some((w) => /[\p{L}\p{N}]/u.test(w))) throw new ExportRefused('USAGE', `not a project name: ${JSON.stringify(name)}`);
     if (PUBLIC_PROJECT_NAMES.includes(words.join('').toLowerCase())) continue;
     const joined = words.map((w) => w.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')).join('[\\s._-]*');
@@ -368,8 +417,10 @@ function findLeaks(text, privateNames = []) {
       findings.push({ detector: d.name, sample: m[0].slice(0, 60) });
     }
   }
+  // An accent can be written as one character or as two; both read the same.
+  const composed = s.normalize('NFC');
   for (const pattern of privateNames) {
-    for (const m of s.matchAll(pattern)) findings.push({ detector: 'private-name', sample: m[0].slice(0, 60) });
+    for (const m of composed.matchAll(pattern)) findings.push({ detector: 'private-name', sample: m[0].slice(0, 60) });
   }
   // IPv6 loopback is allowed; any other IPv6 literal in prose is a leak.
   for (const m of s.matchAll(/\b(?:[0-9a-f]{1,4}:){2,7}[0-9a-f]{1,4}\b/gi)) {
@@ -411,7 +462,8 @@ function validateVideoUrl(url) {
     return url;
   }
   if (url.startsWith('//')) throw new ExportRefused('BAD_VIDEO_URL', `videoUrl must not be protocol-relative: ${url}`);
-  if (url.split(/[\\/]/).includes('..')) throw new ExportRefused('BAD_VIDEO_URL', `videoUrl must not climb with "..": ${url}`);
+  // A browser reads `%2e%2e/` as `../`.
+  if (url.replace(/%2e/gi, '.').replace(/%2f|%5c/gi, '/').split(/[\\/]/).includes('..')) throw new ExportRefused('BAD_VIDEO_URL', `videoUrl must not climb with "..": ${url}`);
   return url;
 }
 

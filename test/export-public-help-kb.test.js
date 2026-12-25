@@ -151,16 +151,25 @@ describe('allowlists and validators', () => {
       },
       'web-address': {
         leak: ['https://tangle.acme-corp.dev/login', 'https://www.notion.so/acme/Plan-0a1b', '[the sheet](https://docs.google.com/document/d/1AbC/edit)', 'https://claude.ai/artifact/abc', 'HTTP://ACME-CORP.DEV', 'wss://acme-corp.dev/socket', '[x](//acme-corp.dev/x)', 'https:\\\\acme-corp.dev',
-          'https://example.com.acme-corp.dev/', 'https://example.com@acme-corp.dev/', 'https://notexample.com', 'http://127.0.0.1.acme-corp.dev', 'http://192.168.1.7:3102', 'https://<name>.acme-corp.dev', 'http://[fd00::a:1]:3102/', 'https:acme-corp.dev/x'],
-        pass: ['http://localhost:3102', 'open https://docs.example.com:8443/a?b=c#d.', '`https://example.org`', '**https://example.net**', '(http://127.0.0.1:3102)', 'http://192.0.2.10/x', 'http://[::1]:3102/', 'starts with `https://`', 'use https: or http:', 'and/or', '// a comment', 'a//b']
+          'https://example.com.acme-corp.dev/', 'https://example.com@acme-corp.dev/', 'https://notexample.com', 'http://127.0.0.1.acme-corp.dev', 'http://192.168.1.7:3102', 'https://<name>.acme-corp.dev', 'http://[fd00::a:1]:3102/', 'https:acme-corp.dev/x', 'http://<host>.acme-corp.dev:3102/', 'http://<host>@acme-corp.dev/', 'http://<10.1.2.3>/'],
+        pass: ['http://<host>:3102/', 'https://<your host>/', 'open `https://<your-host>`.', 'http://<host>:<port>/x', 'http://localhost:3102', 'open https://docs.example.com:8443/a?b=c#d.', '`https://example.org`', '**https://example.net**', '(http://127.0.0.1:3102)', 'http://192.0.2.10/x', 'http://[::1]:3102/', 'starts with `https://`', 'use https: or http:', 'and/or', '// a comment', 'a//b']
       },
       'tangleclaw-path': {
         leak: ['.tangleclaw/plans/acme-merger-2026.md', '.tangleclaw/memories/alex-salary.md', '.tangleclaw/priming/acme.md', '.tangleclaw/plans/../tangleclaw.db', '.tangleclaw/plans/..', '.tangleclaw/../x', '.tangleclaw/plans/été.md', '.tangleclaw/project.json/x', '.TANGLECLAW/plans/acme.md'],
         pass: ['`.tangleclaw/`', '.tangleclaw/plans', '.tangleclaw/plans/, .tangleclaw/priming/ and .tangleclaw/memories/.', '.tangleclaw/project.json:', '`.tangleclaw/plans/<name>.md`']
       },
       'credential-value': {
-        leak: ['export GITHUB_TOKEN=q8Zr71LmXw2', 'DB_PASSWORD=invented1invented1', 'AWS_SECRET_ACCESS_KEY=abc/def+ghi', '"serviceToken": "0a1b2c3d"', "deletePassword: 'invented one'", 'x-api-key-2: abc', 'API_TOKENS=abc,def', 'secrets: Xy12', 'DB_PASSWORD=<your password>invented', 'DB_PASSWORD=12345678', '{\\"loginToken\\": \\"abc\\"}'],
-        pass: ['GITHUB_TOKEN=<your token>', '`DB_PASSWORD=<password>`', '"serviceToken": "<token>"', 'GITHUB_TOKEN=$TOKEN', 'GITHUB_TOKEN="${TOKEN}"', 'serviceTokenEnabled: true', '"deletePassword": null', 'secrets: the names only', 'maxTokens: 4,096', 'the service token', 'a password hash']
+        leak: ['export GITHUB_TOKEN=q8Zr71LmXw2', 'DB_PASSWORD=invented1invented1', 'AWS_SECRET_ACCESS_KEY=abc/def+ghi', '"serviceToken": "0a1b2c3d"', "deletePassword: 'invented one'", 'x-api-key-2: abc', 'API_TOKENS=abc,def', 'secrets: Xy12', 'DB_PASSWORD=<your password>invented', 'DB_PASSWORD=12345678', '{\\"loginToken\\": \\"abc\\"}',
+          '`token`: q8Zr71LmXw2', '`password`: invented', '"password" = invented', '**token**: q8Zr71LmXw2', '**GITHUB_TOKEN**: q8Zr71LmXw2', '**Token:** q8Zr71LmXw2', '**`DB_PASSWORD`**: `invented`', 'DB_PASS=invented', 'SIGNING_KEY=invented', 'TS_AUTHKEY=invented', 'ADMIN_PWD: invented'],
+        pass: ['`token`: <your token>', '**GITHUB_TOKEN**: `<your token>`', '**Token:** <your token>', '**Secrets:** the names only', 'SIGNING_KEY=$KEY', 'TS_AUTHKEY=<your key>', 'key: value', 'a keyboard: small', 'GITHUB_TOKEN=<your token>', '`DB_PASSWORD=<password>`', '"serviceToken": "<token>"', 'GITHUB_TOKEN=$TOKEN', 'GITHUB_TOKEN="${TOKEN}"', 'serviceTokenEnabled: true', '"deletePassword": null', 'secrets: the names only', 'maxTokens: 4,096', 'the service token', 'a password hash']
+      },
+      'credential-cell': {
+        leak: ['| GITHUB_TOKEN | q8Zr71LmXw2 |', '| `token` | `q8Zr71LmXw2` |', '| **DB_PASS** | hunter2 |', '|password|12345678|'],
+        pass: ['| Token | Meaning |', '| `GITHUB_TOKEN` | The token for GitHub |', '| `token` | `<your token>` |', '| DB_PASS | $DB_PASS |', '| Password | — |', '| token |']
+      },
+      'credential-option': {
+        leak: ['tc login --token q8Zr71LmXw2', '--db-password invented', "--api-key 'q8Zr'", '--pass invented', '--signing-key invented', '--token <your token>q8Zr'],
+        pass: ['tc login --token <your token>', '--db-password "$DB_PASSWORD"', '--token --verbose', 'the `--token` option', '--keyboard small', '--monkey x']
       },
       'service-key': {
         leak: ['tcsk_Ab12Cd34Ef56', 'tc_master_Ab12Cd34', 'bht_Ab12Cd34', 'mbk_Ab12Cd34', 'tskey-auth-kAb12Cd34', `sk_${'live'}_Ab12Cd34Ef56`, 'glpat-Ab12Cd34Ef56', `npm_${'Ab12'.repeat(9)}`, `hf_${'Ab12'.repeat(8)}`, `AIza${'Ab12'.repeat(9)}`, `xapp-1-${'Ab12'.repeat(3)}`],
@@ -193,6 +202,9 @@ describe('allowlists and validators', () => {
     const found = (text) => exporter.findLeaks(text, patterns).map((l) => l.detector);
     for (const text of ['Acme Portal', 'the acme-portal repo', 'ACME_PORTAL=1', '"acme  portal"', 'AcmePortal', 'acmeportal', 'acme.portal', 'on x.y+z now', 'café']) assert.deepEqual(found(text), ['private-name'], text);
     for (const text of ['acmeportals', 'Acme Portals', 'an acme', 'xzy+z', 'TangleClaw', 'PortHub', 'cafés']) assert.deepEqual(found(text), [], text);
+    for (const [name, text] of [['Caf\u00e9', 'cafe\u0301'], ['Cafe\u0301', 'caf\u00e9']]) {
+      assert.equal(exporter.findLeaks(text, exporter.privateNamePatterns([name])).length, 1, 'an accent written the other way is the same name');
+    }
     assert.deepEqual(exporter.findLeaks('Acme Portal'), [], 'names are only known when they are given');
     assert.equal(exporter.findLeaks('the acme portal', exporter.privateNamePatterns(['AcmePortal'])).length, 1, 'a name given as one word is found as two');
     for (const bad of [['ok', ''], ['--'], [7], 'Acme', { a: 1 }]) assert.throws(() => exporter.privateNamePatterns(bad), (e) => e.code === 'USAGE', JSON.stringify(bad));
@@ -220,7 +232,7 @@ describe('allowlists and validators', () => {
     assert.equal(exporter.validateVideoUrl('https://videos.example.com/intro.mp4'), 'https://videos.example.com/intro.mp4');
     assert.equal(exporter.validateVideoUrl('videos/intro.mp4'), 'videos/intro.mp4');
     assert.equal(exporter.validateVideoUrl('/docs/videos/intro.mp4'), '/docs/videos/intro.mp4');
-    for (const bad of ['javascript:alert(1)', 'JAVASCRIPT:alert(1)', 'data:text/html;base64,AAAA', 'http://videos.example.com/x.mp4', '//evil.example/x.mp4', '../x.mp4', 'videos/../../x.mp4', 'https://', 'https:example.com/a', 'https:/example.com/a', 'https://localhost:3102/v', 'https://127.0.0.1/v', 'https://[::1]/v', 'https://2130706433/v', 'https://me@videos.example.com/v', 'file:///etc/passwd', ' https://ok.example.com', 'a b.mp4', '', 42]) {
+    for (const bad of ['javascript:alert(1)', 'JAVASCRIPT:alert(1)', 'data:text/html;base64,AAAA', 'http://videos.example.com/x.mp4', '//evil.example/x.mp4', '../x.mp4', 'videos/../../x.mp4', '%2e%2e/x.mp4', 'videos/.%2E/x.mp4', 'videos/%2e%2e%2fx.mp4', 'https://', 'https:example.com/a', 'https:/example.com/a', 'https://localhost:3102/v', 'https://127.0.0.1/v', 'https://[::1]/v', 'https://2130706433/v', 'https://me@videos.example.com/v', 'file:///etc/passwd', ' https://ok.example.com', 'a b.mp4', '', 42]) {
       assert.throws(() => exporter.validateVideoUrl(bad), (e) => e instanceof exporter.ExportRefused && e.code === 'BAD_VIDEO_URL', String(bad));
     }
   });
