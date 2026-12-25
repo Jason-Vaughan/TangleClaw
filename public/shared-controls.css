@@ -350,6 +350,9 @@
   color: #fbbf24;
   border-color: #b45309;
 }
+[data-theme="light"] .banner-btn.btn-wrap--slow:not(:active) {
+  color: var(--warning, #ffb300); /* #4101 */
+}
 .banner-btn.btn-kill {
   color: var(--danger);
   border-color: var(--danger-dark);

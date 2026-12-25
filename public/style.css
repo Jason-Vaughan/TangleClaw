@@ -5493,6 +5493,62 @@ p.v6-history-secret {
      ~5.97:1 against that same composited background. */
   color: #b42318;
 }
+/* #4101: fixed yellows, oranges and reds chosen for a dark background, on the
+   Light theme's pale one. Orange keeps a colour of its own, so that "held" and
+   "needs attention" do not read as the yellow states beside them. Not here:
+   `.root-notice-*`, whose panel is dark in every theme. */
+[data-theme="light"] .v6-member-ai-status.is-degraded,
+[data-theme="light"] .v6-chat-pill.is-idle {
+  border-color: var(--warning);
+  color: var(--warning);
+}
+[data-theme="light"] .v6-history-secret,
+[data-theme="light"] .v6-chat-rename-warning,
+[data-theme="light"] .v6-shell-member-link.is-starting,
+[data-theme="light"] .v6-shell-member-link.is-wrapping,
+[data-theme="light"] .v6-status-pill--starting,
+[data-theme="light"] .v6-medusa-hub-status.is-hubRestartNeeded strong,
+[data-theme="light"] .v6-medusa-hub-status.is-updateAvailable strong,
+[data-theme="light"] .v6-chat-offline-hero.is-starting .v6-chat-offline-hero-title,
+[data-theme="light"] .v6-chat-send-status.is-warning,
+[data-theme="light"] .v6-chat-context-pill.is-warning,
+[data-theme="light"] .v6-connection-saturation-banner,
+[data-theme="light"] .count-unknown,
+[data-theme="light"] .detail-unknown,
+[data-theme="light"] .detail-row-warn .detail-label,
+[data-theme="light"] .git-unknown,
+[data-theme="light"] .status-dot-glyph {
+  color: var(--warning);
+}
+[data-theme="light"] .v6-chat-pill.is-held {
+  border-color: #9A3412;
+  color: #9A3412;  /* 7.3:1 on the white card, 4.7:1 on an orange tint over the elevated grey */
+}
+[data-theme="light"] .v6-shell-member-link.is-attention,
+[data-theme="light"] .session-rule-badge--proposed,
+[data-theme="light"] .badge-engine.engine-pill-partial_outage {
+  color: #9A3412;
+}
+[data-theme="light"] .v6-member-ai-status.is-outage,
+[data-theme="light"] .v6-chat-chip.is-error,
+[data-theme="light"] .master-attachment-chip.is-error {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+[data-theme="light"] .oc-test-fail,
+[data-theme="light"] .v6-wizard-fleetspec-errors,
+[data-theme="light"] .v6-detail-error,
+[data-theme="light"] .v6-status-pill--failed,
+[data-theme="light"] .v6-chat-release-result.is-error,
+[data-theme="light"] .v6-chat-send-status.is-error,
+[data-theme="light"] .v6-chat-context-pill.is-critical,
+[data-theme="light"] .v6-usage-pill.is-red .v6-usage-value,
+[data-theme="light"] .v6-usage-status.is-error,
+[data-theme="light"] .v6-workspace-empty.is-error,
+[data-theme="light"] .v6-workspace-item.is-error,
+[data-theme="light"] .v6-train-status.is-error {
+  color: var(--danger);
+}
 .v6-chat-live-turns:empty {
   display: none;
 }

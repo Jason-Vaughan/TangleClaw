@@ -190,6 +190,75 @@ describe('the TangleClaw Dark Brand Palette (#3133) is readable on its own canva
 });
 
 /*
+ * #4101: status colours written as fixed values (`#d4a72c`, `#f85149`, ...) were
+ * chosen for a dark background, and no theme token can correct them: they are
+ * 1.7:1 to 3.8:1 on the Light theme's white card. Each needs a Light rule for
+ * the same element, unless it stands on a background that is dark in every theme.
+ */
+describe('fixed warm text colours have a readable Light replacement (#4101)', () => {
+  const RULES = ['style.css', 'session.css', 'shared-controls.css', 'beacon.css'].flatMap((sheet) => {
+    const src = fs.readFileSync(path.join(PUB, sheet), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    return [...src.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+      .map((m) => ({ selectors: m[1].split(',').map((s) => s.trim()), body: m[2] }));
+  });
+  const LIGHT = '[data-theme="light"] ';
+  const light = { ...themeTokens(fs.readFileSync(path.join(PUB, 'style.css'), 'utf8'), LIGHT.trim()) };
+  // Text on a panel that is dark in every theme, with that panel's background.
+  const ON_DARK = {
+    '.root-notice-glyph': '#060d14',
+    '.root-notice-text': '#060d14',
+    '.action-findings-panel__fallback-body': '#1c1f24'
+  };
+  const rgb = (hex) => hex.slice(1, 7).match(/../g).map((pair) => parseInt(pair, 16));
+  const property = (body, name) => (body.match(new RegExp(`(?:^|[;\\s])${name}:\\s*([^;]+)`)) || [])[1];
+  /** The rule's fixed text colour, when it is a red, orange or yellow too pale for the white card. */
+  const paleWarm = (body) => {
+    const hex = (/^#[0-9a-f]{6}$/i.exec((property(body, 'color') || '').trim()) || [])[0];
+    if (!hex || contrast(hex, '#FFFFFF') >= FLOOR || /^#[0-9a-f]{6}$/i.test((property(body, 'background') || '').trim())) return null;
+    const [red, green, blue] = rgb(hex);
+    return red > blue * 1.25 && red >= green ? hex : null;
+  };
+  /** A rule's own see-through background laid over an opaque surface, or the surface itself. */
+  const ground = (body, surface) => {
+    const bg = (property(body, 'background') || '').trim();
+    const fn = bg.match(/^rgba\((\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\)$/);
+    const hex8 = /^#[0-9a-f]{8}$/i.test(bg);
+    if (!fn && !hex8) return surface;
+    const tint = fn ? fn.slice(1, 4).map(Number) : rgb(bg);
+    const alpha = fn ? Number(fn[4]) : parseInt(bg.slice(7), 16) / 255;
+    return '#' + rgb(surface).map((v, i) => Math.round(tint[i] * alpha + v * (1 - alpha)).toString(16).padStart(2, '0')).join('');
+  };
+  const pale = RULES.filter((r) => paleWarm(r.body))
+    .flatMap((r) => r.selectors.map((selector) => ({ selector, body: r.body, hex: paleWarm(r.body) })));
+
+  it('replaces every one of them, at 4.5:1 or more on its own background', () => {
+    assert.ok(pale.length >= 35, `the scan finds them (found ${pale.length})`);
+    for (const { selector, body } of pale.filter((r) => !ON_DARK[r.selector])) {
+      const replacement = RULES.find((r) => property(r.body, 'color')
+        && r.selectors.some((s) => s === LIGHT + selector || s === `${LIGHT}${selector}:not(:active)`));
+      assert.ok(replacement, `${selector} has no Light rule for its text`);
+      const value = property(replacement.body, 'color').trim();
+      const colour = value.startsWith('var(') ? light[value.match(/--[\w-]+/)[0]] : value;
+      for (const surface of ['--card-bg', '--bg']) {
+        const ratio = contrast(colour, ground(property(replacement.body, 'background') ? replacement.body : body, light[surface]));
+        assert.ok(ratio >= FLOOR, `${selector} (${value}) over ${surface}: ${ratio.toFixed(2)}:1`);
+      }
+    }
+  });
+
+  it('keeps the bright colour only on a panel that is dark in every theme', () => {
+    for (const [selector, dark] of Object.entries(ON_DARK)) {
+      const rule = pale.find((r) => r.selector === selector);
+      assert.ok(rule, `${selector} still has its fixed colour`);
+      assert.ok(contrast(rule.hex, dark) >= FLOOR, selector);
+    }
+    for (const [panel, dark] of [['.root-panel', '#060d14'], ['.action-findings-panel', '#1c1f24']]) {
+      assert.ok(RULES.some((r) => r.selectors.includes(panel) && (property(r.body, 'background') || '').includes(dark)), `${panel} is ${dark}`);
+    }
+  });
+});
+
+/*
  * #3167: full-width chat wrapping and the busy-indicator CSS. Both new
  * colors used here (`--tc-venom-green`) are already brand text tokens
  * checked against their own canvas by the describe block above, so no new
