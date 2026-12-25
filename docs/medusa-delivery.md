@@ -287,7 +287,7 @@ hold for them, and two more:
 
 - **Text that was asked for goes in, in the order it was asked for.** It waits
   for its turn in the pane, and starts over when a key takes the pane before its
-  paste. A key from the command bar waits the same way. A nudge does not wait:
+  paste, still ahead of what was asked for after it. A key from the command bar waits the same way. A nudge does not wait:
   its monitor looks at the pane again later.
 - **What the sender decided is asked again** together with the rest. A session
   that has begun to read gets no kickoff, one that has attested or reported gets
