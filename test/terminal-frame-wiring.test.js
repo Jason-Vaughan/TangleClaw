@@ -284,6 +284,19 @@ describe('tcWireTerminalFrame (shared readiness pipeline)', () => {
     assert.equal(win.timeouts.length, 0, 'no retry needed when term is ready');
   });
 
+  it('tells the page after every load, once the terminal is there (#3858)', () => {
+    const frame = makeFrame(null, makeDoc());
+    let ready = 0;
+    tcWireTerminalFrame(win, frame, () => 'dark', () => { ready++; });
+    frame.listeners.load[0]();
+    assert.equal(ready, 0, 'no terminal yet');
+    frame.contentWindow.term = makeTerm();
+    win.timeouts.shift().cb();
+    assert.equal(ready, 1);
+    frame.listeners.load[0]();
+    assert.equal(ready, 2, 'a reattach loads a fresh terminal');
+  });
+
   it('wires the #2458 Windows Ctrl+V/dictation fix on a Windows client, once the term is ready', () => {
     win.navigator = { platform: 'Win32', userAgent: 'Windows NT 10.0' };
     const term = makeTerm();

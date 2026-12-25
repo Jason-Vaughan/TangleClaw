@@ -25,6 +25,7 @@ const prMerge = require('../lib/wrap-steps/pr-merge');
 const strandedCheck = require('../lib/stranded-check');
 const strandedWraps = require('../lib/stranded-wraps');
 const { initRepo } = require('./_temp-repo');
+const github = require('./_github-pulls');
 const { cleanLaunchScope } = require('./_wrap-scope-fixture');
 
 const OPERATOR = { principal: 'operator', operatorProof: 'verified-session' };
@@ -328,7 +329,7 @@ describe('control-gate (#1861)', () => {
         calls.push([file, ...args]);
         if (file === 'git' && args[0] === 'remote') return { exitCode: 0, stdout: `${item.remote}\n`, stderr: '' };
         if (file === 'git' && args[0] === 'ls-remote') return { exitCode: 0, stdout: `abc123\trefs/heads/${item.branch}\n`, stderr: '' };
-        if (file === 'gh' && args[1] === 'list') return { exitCode: 0, stdout: '[]', stderr: '' };
+        if (file === 'gh' && args[0] === 'api') return github.answer(args, [], { asked: 'example/sandbox' });
         return { exitCode: 0, stdout: '', stderr: '' };
       };
       try {

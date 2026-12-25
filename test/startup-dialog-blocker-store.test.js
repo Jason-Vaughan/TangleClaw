@@ -18,6 +18,9 @@ const launchKickoff = require('../lib/launch-kickoff');
 const launchBootstrap = require('../lib/launch-bootstrap');
 const sessionLeftovers = require('../lib/session-leftovers');
 const fixtures = require('./_startup-dialog-fixtures');
+
+// The product types without holding the thread; the stand-ins below are the blocking functions.
+require('./helpers/background-tmux').throughStandIns();
 const { CLAUDE, TRUST_DIALOG, at, served, COMPOSER, WAKE, REAL_SEAMS } = fixtures;
 
 describe('startup dialogs — the session keeps its blocker: store & API (#2128)', () => {

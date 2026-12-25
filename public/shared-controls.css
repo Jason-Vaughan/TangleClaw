@@ -66,7 +66,7 @@
 .medusa-control.is-error .medusa-mark img { filter: drop-shadow(0 0 3px var(--amber)); }
 .medusa-warn {
   display: none;
-  color: var(--amber);
+  color: var(--warning, #ffb300);
   font-weight: 800;
   font-size: 13px;
   line-height: 1;
@@ -101,19 +101,16 @@
 .medusa-badge:focus-visible { outline: 2px solid var(--root-accent); outline-offset: 1px; }
 /* ── Inbox read panel + peers popover (reuse .group-popover chrome) ──
    .group-popover sets display:none by default (shown via .open); these are
-   toggled by the [hidden] attribute instead, so restore display and let
-   [hidden] win by specificity. */
-.medusa-panel, .medusa-peers { display: block; }
-.medusa-panel[hidden], .medusa-peers[hidden] { display: none; }
-.medusa-panel {
-  right: 0;
-  left: auto;
+   toggled by the [hidden] attribute instead. Its rule comes later in this file,
+   so whatever a panel sets for itself needs more than one class to win: with
+   one, the panels opened without ever being seen (#4118). */
+.medusa-panel:not([hidden]), .medusa-peers:not([hidden]) { display: block; }
+.group-popover.medusa-panel {
   min-width: 220px;
   max-width: 320px;
   max-height: 50vh;
   overflow-y: auto;
 }
-.medusa-peers { right: 0; left: auto; }
 /* ── Loop launch (outbound) — the ➤ button (MED-2K9P v2 T3; class name kept
    from the compose era it replaced — same banner slot, same visual). The setup
    form itself rides the shared modal + form-* primitives. ── */
@@ -200,7 +197,7 @@
   gap: 0 12px;
 }
 
-.medusa-loops-panel { min-width: 260px; max-width: 360px; }
+.group-popover.medusa-loops-panel { min-width: 260px; max-width: 360px; }
 .medusa-loop-row {
   padding: 8px 0;
   border-bottom: 1px solid rgba(255,255,255,0.06);
@@ -328,11 +325,11 @@
   outline-offset: 2px;
 }
 .banner-btn.active {
-  border-color: var(--primary);
-  color: var(--primary);
+  border-color: var(--primary-text, #8BC34A);
+  color: var(--primary-text, #8BC34A);
 }
 .banner-btn.btn-wrap {
-  color: var(--primary);
+  color: var(--primary-text, #8BC34A);
   border-color: var(--primary-dark);
 }
 .banner-btn.btn-wrap:active {
@@ -350,6 +347,9 @@
   color: #fbbf24;
   border-color: #b45309;
 }
+[data-theme="light"] .banner-btn.btn-wrap--slow:not(:active) {
+  color: var(--warning, #ffb300); /* #4101 */
+}
 .banner-btn.btn-kill {
   color: var(--danger);
   border-color: var(--danger-dark);
@@ -359,7 +359,7 @@
   color: #fff;
 }
 .banner-btn.btn-launch {
-  color: var(--primary);
+  color: var(--primary-text, #8BC34A);
   border-color: var(--primary-dark);
 }
 .banner-btn.btn-launch:active {
@@ -423,7 +423,7 @@
 .master-bar-model.engine-pill-degraded,
 .master-bar-model.engine-pill-partial_outage {
   border-color: var(--amber, #FFA726);
-  color: var(--amber, #FFA726);
+  color: var(--warning, #ffb300);
 }
 .master-bar-model.engine-pill-major_outage,
 .master-bar-model.engine-pill-unknown {
@@ -479,7 +479,7 @@
 }
 .master-access-seg.is-on {
   background: rgba(139, 195, 74, 0.14);
-  color: var(--primary, #8BC34A);
+  color: var(--primary-text, #8BC34A);
   font-weight: 700;
 }
 .master-access-toggle.is-write { border-color: var(--danger-dark, #C62828); }
@@ -512,8 +512,11 @@
   font-size: 10.5px;
   font-weight: 700;
   letter-spacing: 0.06em;
-  color: var(--amber, #FFA726);
+  color: var(--warning, #ffb300);
 }
+/* #4014: `display` above outranks the browser's own rule for `[hidden]`, which
+   left an empty bordered field beside "Write" at every other level. */
+.master-access-other[hidden] { display: none; }
 
 /* The level is set but not yet RUNNING. On an instructional master the level
    travels in the regenerated identity, so a flip does not bind until the next
@@ -554,7 +557,7 @@
    looking identical on this bar, which they did before #755. */
 .master-bar-enforcement.is-instructional {
   border-color: var(--amber, #FFA726);
-  color: var(--amber, #FFA726);
+  color: var(--warning, #ffb300);
 }
 
 /* A standing condition, on its own wrapped line for the same reason
@@ -634,7 +637,7 @@
   color: var(--text-muted);
 }
 .group-popover-member.current {
-  color: var(--primary);
+  color: var(--primary-text, #8BC34A);
   font-weight: 600;
 }
 .medusa-heads {
@@ -959,7 +962,7 @@
 }
 .advisor-settings-saved {
   font-size: 12px;
-  color: var(--primary);
+  color: var(--primary-text, #8BC34A);
 }
 /* #2874 — separates engine/model/autoStart from the Discord advisory fields
    below it within the one strip, without a second collapsible section. */
@@ -970,3 +973,28 @@
   margin: 2px 0;
 }
 .advisor-icon { vertical-align: middle; }
+
+/* View-only sessions (#3836): the line the server writes at the top of a page. */
+.view-only-banner {
+  padding: 6px 12px;
+  background: #ffb300;
+  color: #111;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: center;
+}
+.view-access-list {
+  margin: 8px 0;
+  padding: 0;
+  list-style: none;
+}
+.view-access-item {
+  padding: 8px 0;
+  border-top: 1px solid var(--border, #333);
+  overflow-wrap: anywhere;
+}
+.view-access-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}

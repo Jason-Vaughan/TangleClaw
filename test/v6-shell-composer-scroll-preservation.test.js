@@ -208,3 +208,96 @@ describe('composer scrollTop survives a background repoll re-render (#3451)', ()
     assert.equal(after.scrollTop, 0);
   });
 });
+
+describe('the rows a phone scrolls sideways keep their place across a redraw (#4023)', () => {
+  const WINDOWS = { windows: {} };
+  const ROWS = { v6WorkspaceModeBar: 608, v6ShellFooter: 911 };
+
+  it('the workspace tabs and the footer strip (#4160)', async () => {
+    const m = mountChat();
+    await m.settle();
+    m.shell.setUsage({ windows: WINDOWS, sessions: { sessions: [] } });
+    const before = Object.keys(ROWS).map((id) => m.doc.getElementById(id));
+    before.forEach((row) => { row.scrollLeft = ROWS[row.id]; });
+    m.shell.setTelemetry({ k: 6 });
+    const after = Object.keys(ROWS).map((id) => m.doc.getElementById(id));
+    after.forEach((row, i) => assert.notEqual(row, before[i], 'the redraw made a new row'));
+    assert.deepEqual(Object.fromEntries(after.map((row) => [row.id, row.scrollLeft])), ROWS);
+  });
+
+  it('#4160: the footer strip, when only the usage meter is redrawn or its breakdown opens', async () => {
+    const m = mountChat();
+    await m.settle();
+    m.shell.setUsage({ windows: WINDOWS, sessions: { sessions: [] } });
+    withIdParsingInnerHTML(m.doc.getElementById('v6EngineUsageSlot'), m.doc);
+    m.shell.setUsage({ windows: WINDOWS, sessions: { sessions: [] } });
+    const strip = m.doc.getElementById('v6ShellFooter');
+    const before = m.doc.getElementById('v6EngineUsageMeter');
+    strip.scrollLeft = 399;
+    before.dispatch('click');
+    const after = m.doc.getElementById('v6EngineUsageMeter');
+    assert.notEqual(after, before, 'opening the breakdown made a new meter');
+    assert.equal(m.doc.getElementById('v6ShellFooter'), strip);
+    assert.equal(strip.scrollLeft, 399);
+  });
+
+  it('#4160: opening, closing and refreshing the breakdown focus the meter without sliding the strip', async () => {
+    const m = mountChat();
+    await m.settle();
+    m.shell.setUsage({ windows: WINDOWS, sessions: { sessions: [] } });
+    withIdParsingInnerHTML(m.doc.getElementById('v6EngineUsageSlot'), m.doc);
+    const calls = [];
+    let keydown = null;
+    const make = m.doc.getElementById.bind(m.doc);
+    m.doc.getElementById = (id) => {
+      const el = make(id);
+      if (el && id === 'v6EngineUsageMeter' && !el.focusSeen) {
+        const focus = el.focus.bind(el);
+        el.focusSeen = true;
+        el.focus = (options) => { calls.push(options); focus(); };
+      }
+      if (el && id === 'v6EngineUsagePopover') {
+        const listen = el.addEventListener.bind(el);
+        el.addEventListener = (type, fn) => { if (type === 'keydown') keydown = fn; listen(type, fn); };
+      }
+      return el;
+    };
+    m.shell.setUsage({ windows: WINDOWS, sessions: { sessions: [] } });
+    m.doc.getElementById('v6EngineUsageMeter').dispatch('click');
+    const opened = calls.length;
+    m.shell.setUsage({ windows: WINDOWS, sessions: { sessions: [] } });
+    const refreshed = calls.length;
+    keydown({ key: 'Escape' });
+    assert.ok(opened >= 1 && refreshed > opened && calls.length > refreshed, 'each of the three focused the meter');
+    calls.forEach((options) => assert.equal(options && options.preventScroll, true));
+  });
+});
+
+describe('the open usage breakdown stays where it was scrolled (#4184)', () => {
+  const USAGE = { windows: { windows: {} }, sessions: { sessions: [] } };
+
+  /** A chat with the usage breakdown open. @returns {Promise<object>} {@link mountChat}'s result, with `popover()`. */
+  async function withBreakdown() {
+    const m = mountChat();
+    await m.settle();
+    m.shell.setUsage(USAGE);
+    withIdParsingInnerHTML(m.doc.getElementById('v6EngineUsageSlot'), m.doc);
+    m.shell.setUsage(USAGE);
+    m.doc.getElementById('v6EngineUsageMeter').dispatch('click');
+    return { ...m, popover: () => m.doc.getElementById('v6EngineUsagePopover') };
+  }
+
+  for (const [why, redraw] of [
+    ['new usage readings', (m) => m.shell.setUsageProbe({ usage: {}, interval: '30m' })],
+    ['a redraw of the whole page', (m) => m.shell.setTelemetry({ k: 9 })]
+  ]) {
+    it(`through ${why}`, async () => {
+      const m = await withBreakdown();
+      const before = m.popover();
+      before.scrollTop = 747;
+      redraw(m);
+      assert.notEqual(m.popover(), before, 'the breakdown was drawn again');
+      assert.equal(m.popover().scrollTop, 747);
+    });
+  }
+});

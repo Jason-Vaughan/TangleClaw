@@ -254,9 +254,24 @@ hook output at 10,000 characters and replaces anything longer with a short previ
 — which means a prime that exceeds it is not shortened, it is *replaced*, and the session never sees
 the directives it carried.
 
-TangleClaw assembles the prime against whatever an engine declares here: bulk sections yield first,
-each replaced by a pointer naming what was dropped, and anything still over budget is shipped whole
-with a notice rather than cut.
+TangleClaw assembles the prime against whatever an engine declares here. While it is over budget,
+sections give way in a fixed order (`PRIME_YIELD_ORDER` in `lib/sessions.js`), each only as far as is
+needed, and whatever still fits afterwards is put back:
+
+1. The Medusa consumer contract shrinks, then becomes a pointer.
+2. Reference material becomes a pointer naming what was dropped: the operating primer and the
+   chunk-boundary protocol, the last session's summary, active learnings, audit detail.
+3. On a launch with a `tc start` sequence, directives take a short form (`lib/prime-short-forms.js`).
+   It keeps the instruction and names the launch step that serves the section whole. A launch with no
+   sequence keeps them whole, because there is no step to point at.
+4. The TangleClaw Ecosystem section goes last. No launch step serves it, so the prime is the only place
+   a session is given it.
+
+The control state (a HOLD or STOP), the rules-delivery check and the index pointers never give way. Anything still over budget is shipped whole with a notice rather than cut.
+
+The server log's `Prime sections yielded to the size budget` line lists what became a pointer
+(`yielded`) and what took its short form (`condensed`). It is written at INFO while the Ecosystem
+section is delivered and at WARN when it is not.
 
 **The cap covers everything the hook prints, not the prime alone (#1888).** Claude's prime hook also
 prints the UI wrap advisory after the prime and, on a `clear` or `compact` fire, the re-entry
@@ -513,13 +528,14 @@ under its cursor is "No, exit". A line ending in Enter typed into that screen en
   declared dialog is there. An unknown screen must never cost a healthy launch its first turn.
 
 Every later text send TangleClaw makes into the pane is refused with the code while the dialog is
-up. The refusal is in `tmux.sendKeys`, where text sends converge, so it covers the command bar, a
-wake nudge, a coordinator's command, a wrap's content prompt and the Critic action. What it covers
-depends on what the send names. A send that names the session's engine, which a test requires of
-every caller in `lib/`, has the pane read against that engine's declared dialogs. A send that
-names none cannot be read that way and is refused only while a blocker is already recorded for
-the pane's session. A raw key (`tmux.sendRawKey`) is not checked there; the launch guards its own
-before each pre-key.
+up. The refusal is in `tmux.sendKeysAsync`, which sends without holding the server (#4129, #4139),
+and in `tmux.sendKeys`, which holds it and is left only for the recovery of a wake's lost Enter. Text
+sends converge on those two, so it covers the command bar, a wake nudge, a
+coordinator's command, a wrap's content prompt and the Critic action. What it covers depends on what
+the send names. A send that names the session's engine, which a test requires of every caller in
+`lib/`, has the pane read against that engine's declared dialogs. A send that names none cannot be
+read that way and is refused only while a blocker is already recorded for the pane's session. A raw
+key (`tmux.sendRawKey`) is not checked there; the launch guards its own before each pre-key.
 
 The rule is that a send goes ahead only on positive evidence, or when nothing stands against it.
 One function states it (`withholdFor` in `lib/startup-dialog.js`) and both the injection path and
@@ -550,6 +566,15 @@ the pane writer ask it. Four things withhold a send:
   alone: it keeps an operator's draft and then clears it, which is also how a stranded nudge is
   recovered. So a menu nobody declared that appears mid-session, with no blocker recorded, is
   still typed into by a later injection, as it was before this field existed (#2219).
+
+  Text **nobody typed** does not hold a launch's own send back (#4159): the terminal's own reply
+  (such as `[?1;2c`) and a switchboard line that lost its Enter, alone in the composer. These are
+  the two texts the idle gate excuses, and the same code says so
+  (`medusa-wake.restsOnStrayText`), so a menu, a person's draft, or either text with anything
+  beside it still holds the send back. So do a recorded blocker, a hidden or unread cursor and a
+  half-drawn dialog. It applies only to a send that clears the input line first (the prime, the
+  kickoff, the unready reminder, the operator's recovery wake). A pre-key clears nothing, and its
+  Enter would submit that text, so it stays withheld.
 
 A screen with no dialog text and no row led by the prompt glyph at all withholds nothing, for a
 launch too: an unrecognised screen must not cost a healthy launch its first turn.
@@ -910,6 +935,26 @@ half-loaded into the gate that decides whether to type into a live pane. Declari
 declaring nothing deliberately agree, so the settings control below can never offer a switch the
 monitor will refuse. The refusal happens at the read and not only in this repo's tests because an
 operator profile in `~/.tangleclaw/engines/` never passes through them.
+
+**How long the launch kickoff waits for a free pane (#4144).** It looks without a break for 90 seconds
+after the boot watch ends, and then for a moment every 30 seconds until the launch's unready window
+opens (`launchSequence.unreadyWindowMinutes`, 10 by default). From then on the pane is the unready
+monitor's. The long wait is there because a screen can go on changing for about two minutes after a
+launch, whether the boot watch ended after one second or ran out. The kickoff stops waiting when the
+session has begun to read, has ended, or has lost its sequence.
+
+Each kickoff that is sent or given up writes one `launch.kickoff` activity entry: `observed: 'sent'`, or
+`observed: 'pane-busy'` with the last `reason`, how often the pane was seen to change (`digestChanges`)
+and for how long it was watched (`watchedMs`). The server log adds which rows changed most, counted from
+the bottom, and whether their words changed or only digits and symbols, as in a clock or a spinner. It
+never quotes a row.
+
+**The kickoff and the unready nudge may go in before the model is known.** A session whose model nobody
+has observed yet takes no ordinary line, and it shows its model only once it has had a turn. So the kickoff
+is marked as the launch's own line. The nudge is sent as an ordinary line first and is marked only when that
+hold refuses it: an ordinary line clears away text nobody typed, such as a terminal's own reply, while a
+launch's line is refused wherever the input line is not empty. Both are still refused once a model was
+observed that the launch did not verify, and at a startup dialog.
 
 **A hand-added `wake` block takes effect at the next restart.** Most of a profile is re-read on
 every request, but the wake table is built once per process and memoised — it compiles a regex per

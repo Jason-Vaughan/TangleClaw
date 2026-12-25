@@ -67,6 +67,12 @@
  *     node scripts/qa-browser-helper.js close <targetId> [--port <n>]
  *     node scripts/qa-browser-helper.js cleanup
  *     node scripts/qa-browser-helper.js shutdown [--port <n>]
+ *     node scripts/qa-browser-helper.js request-view --reason <text>
+ *     node scripts/qa-browser-helper.js collect-view [--url <address>] [--port <n>]
+ *     node scripts/qa-browser-helper.js end-view
+ *
+ * The last three open the pages of an install that asks for a login, view-only
+ * and only once the operator approved it (#3836, `scripts/qa-view-access.js`).
  *
  * See `docs/qa-browser-tooling.md` for the full walkthrough.
  *
@@ -77,6 +83,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn, execFileSync } = require('node:child_process');
+const viewAccess = require('./qa-view-access');
 
 /** The exact viewport #3761's own comment names: a real 375×812 mobile device, 2x density. */
 const MOBILE_VIEWPORT = Object.freeze({
@@ -1762,6 +1769,34 @@ function parseArgv(argv) {
 }
 
 /**
+ * The browser a command works in: the one named, else the last one launched,
+ * else a new one.
+ * @param {Record<string, (string|boolean)>} flags
+ * @returns {Promise<number>} Its debugging port
+ */
+async function _portOrLaunch(flags) {
+  if (flags.port) return Number(flags.port);
+  const { instances } = readState();
+  if (instances.length > 0) return instances[instances.length - 1].port;
+  return (await launchChrome({})).port;
+}
+
+/**
+ * End the view-only session after the browser's own work is done. A server that
+ * cannot be reached must not make that work look failed, and the session ends
+ * by itself within the hour.
+ * @param {{write: Function}} err - Where to say so
+ * @returns {Promise<void>}
+ */
+async function _endViewQuietly(err) {
+  try {
+    if (await viewAccess.endView()) err.write('The view-only session was ended.\n');
+  } catch (e) {
+    err.write(`Could not end the view-only session: ${e.message}. It ends by itself within the hour.\n`);
+  }
+}
+
+/**
  * Run the CLI. Returns an exit code rather than calling `process.exit`
  * directly, so a test can call this without ending the test process.
  * @param {string[]} argv - `process.argv.slice(2)`
@@ -1782,12 +1817,7 @@ async function main(argv, streams = {}) {
       case 'open': {
         const url = positional[0];
         if (!url) { err.write('usage: open <url> [--mobile] [--label <text>] [--port <n>]\n'); return 2; }
-        let port = flags.port ? Number(flags.port) : null;
-        if (!port) {
-          const state = readState();
-          port = state.instances.length > 0 ? state.instances[state.instances.length - 1].port : null;
-        }
-        if (!port) ({ port } = await launchChrome({}));
+        const port = await _portOrLaunch(flags);
         const result = await openTarget(port, url, { mobile: Boolean(flags.mobile), label: flags.label || null });
         out.write(`${JSON.stringify({ port, ...result })}\n`);
         return 0;
@@ -1813,6 +1843,7 @@ async function main(argv, streams = {}) {
       }
       case 'cleanup': {
         const result = await cleanupAllTargets();
+        await _endViewQuietly(err);
         out.write(`${JSON.stringify(result)}\n`);
         return (result.corrupt || result.ambiguous.length > 0) ? 1 : 0;
       }
@@ -1820,11 +1851,28 @@ async function main(argv, streams = {}) {
         const port = flags.port ? Number(flags.port) : null;
         if (!port) { err.write('usage: shutdown --port <n>\n'); return 2; }
         const result = await shutdownInstance(port);
+        await _endViewQuietly(err);
         out.write(`${JSON.stringify(result)}\n`);
         return result.shutdown ? 0 : 1;
       }
+      case 'request-view': {
+        if (typeof flags.reason !== 'string') { err.write('usage: request-view --reason <text>\n'); return 2; }
+        out.write(`${JSON.stringify(await viewAccess.requestView(flags.reason))}\n`);
+        err.write('The operator approves it in Settings, under "View-only access". Then run collect-view.\n');
+        return 0;
+      }
+      case 'collect-view': {
+        const port = await _portOrLaunch(flags);
+        const result = await viewAccess.collectView(port, typeof flags.url === 'string' ? flags.url : null, { connect: connectTarget });
+        out.write(`${JSON.stringify({ port, ...result })}\n`);
+        return 0;
+      }
+      case 'end-view': {
+        out.write(`${JSON.stringify({ ended: await viewAccess.endView() })}\n`);
+        return 0;
+      }
       default:
-        err.write('usage: qa-browser-helper.js <launch|open|screenshot|list|close|cleanup|shutdown> [...]\n');
+        err.write('usage: qa-browser-helper.js <launch|open|screenshot|list|close|cleanup|shutdown|request-view|collect-view|end-view> [...]\n');
         return 2;
     }
   } catch (e) {

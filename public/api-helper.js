@@ -1384,6 +1384,11 @@
    * are left to the browser (the single-touch guard runs before
    * preventDefault, so pinch-zoom is unaffected).
    *
+   * A terminal wider than its frame (the Classic page on a phone, #3858) is
+   * also panned sideways. Each drag then does one or the other, decided by its
+   * first few pixels: a sideways drag that also sent wheel events would put
+   * tmux into its history.
+   *
    * Idempotent per iframe document (each reload is a fresh document).
    *
    * @param {Window} win - The PARENT window (feature-detects touch support).
@@ -1408,14 +1413,19 @@
     style.textContent = '.xterm, .xterm-screen, .xterm-viewport { touch-action: none; }';
     doc.head.appendChild(style);
 
+    let lastTouchX = 0;
     let lastTouchY = 0;
     let scrollAccum = 0;
+    let axis = null; // which way this drag goes, once a wide terminal has to know
+    const AXIS_SLOP = 8; // px a finger moves before that is decided
     const LINE_HEIGHT = 18; // approximate xterm line height in px
 
     target.addEventListener('touchstart', (e) => {
       if (e.touches.length !== 1) return;
+      lastTouchX = e.touches[0].clientX;
       lastTouchY = e.touches[0].clientY;
       scrollAccum = 0;
+      axis = null;
     }, { passive: true });
 
     // NON-passive: preventDefault() keeps the browser's native pan from
@@ -1425,7 +1435,20 @@
       if (e.touches.length !== 1) return;
       e.preventDefault();
       const touch = e.touches[0];
+      const deltaX = lastTouchX - touch.clientX; // positive = pan right
       const deltaY = lastTouchY - touch.clientY; // positive = scroll down
+      const page = doc.body; // ttyd's page scrolls its body, not the document
+      if (page && page.scrollWidth > page.clientWidth) {
+        if (!axis) {
+          if (Math.max(Math.abs(deltaX), Math.abs(deltaY)) < AXIS_SLOP) return;
+          axis = Math.abs(deltaX) > Math.abs(deltaY) ? 'x' : 'y';
+        }
+        if (axis === 'x') {
+          page.scrollLeft += deltaX;
+          lastTouchX = touch.clientX;
+          return;
+        }
+      }
       lastTouchY = touch.clientY;
 
       // Emit synthetic wheel events in line-sized batches. Constructed in
@@ -1449,6 +1472,32 @@
       }
     }, { passive: false });
     return true;
+  }
+
+  /**
+   * Let a sideways trackpad swipe, or the wheel with Shift held, move a terminal
+   * that is wider than its frame (#4119). tmux's mouse mode makes xterm cancel
+   * every wheel event, so the browser never moves the page by itself. This
+   * listens ahead of xterm, and leaves it every other wheel event.
+   *
+   * Idempotent per iframe document (each reload is a fresh document).
+   *
+   * @param {Document} doc - The terminal iframe's document (same-origin).
+   * @returns {void}
+   */
+  function tcWireTerminalWheelPan(doc) {
+    if (doc.tcWheelPanWired) return;
+    doc.tcWheelPanWired = true;
+    doc.addEventListener('wheel', (e) => {
+      const page = doc.body; // ttyd's page scrolls its body, not the document
+      const turned = e.shiftKey && !e.deltaX; // macOS turns Shift + wheel sideways itself
+      const across = turned ? e.deltaY : e.deltaX;
+      const along = turned ? 0 : e.deltaY;
+      if (Math.abs(across) <= Math.abs(along) || page.scrollWidth <= page.clientWidth) return;
+      e.preventDefault();
+      e.stopPropagation();
+      page.scrollLeft += across;
+    }, { capture: true, passive: false });
   }
 
   /**
@@ -2010,21 +2059,23 @@
    * @param {() => string} getTheme - Returns the operator theme key at wire
    *   time ('dark', 'light', 'high-contrast'); read lazily so config loaded
    *   after the call still wins.
+   * @param {() => void} [onReady] - Called after each load, once the terminal
+   *   exists and is wired (#3858).
    * @returns {boolean} true when the frame is wired (its listener registered now or earlier).
    */
-  function tcWireTerminalFrame(win, frame, getTheme) {
+  function tcWireTerminalFrame(win, frame, getTheme, onReady) {
     if (!win || !frame) return false;
     // #3729: every load of the frame — the first, and each later one a
     // reattach re-navigates it to — is a fresh window, so the whole stack
     // (theme, copy/paste, touch scroll, leave-alert guard) is applied anew
     // on each. One listener per frame however many times a surface re-wires
     // it; the most recent call's window and theme getter are the ones used.
-    frame._tcTerminalWiring = { win, getTheme };
+    frame._tcTerminalWiring = { win, getTheme, onReady };
     if (frame._tcTerminalWired) return true;
     frame._tcTerminalWired = true;
     frame.addEventListener('load', () => {
       const wiring = frame._tcTerminalWiring;
-      tcRunTerminalReadiness(wiring.win, frame, wiring.getTheme);
+      tcRunTerminalReadiness(wiring.win, frame, wiring.getTheme, wiring.onReady);
     });
     return true;
   }
@@ -2039,8 +2090,9 @@
    * @param {Window} win - The PARENT window (touch/platform detection + timers).
    * @param {HTMLIFrameElement} frame - The terminal iframe.
    * @param {() => string} getTheme - Returns the operator theme key, read now.
+   * @param {() => void} [onReady] - Called once the terminal is wired.
    */
-  function tcRunTerminalReadiness(win, frame, getTheme) {
+  function tcRunTerminalReadiness(win, frame, getTheme, onReady) {
     let attempts = 0;
     const tryApply = () => {
       let iframeWin;
@@ -2054,10 +2106,12 @@
           tcEnableLocalSelectionOverride(term, doc);
           if (doc) {
             tcWireTerminalTouchScroll(win, term, doc);
+            tcWireTerminalWheelPan(doc);
             tcWireTerminalDragCopy(win, term, doc);
             tcWireWindowsTerminalPaste(win, term, doc);
           }
           tcSuppressFrameLeaveAlert(iframeWin); // once more at the confirmed-ready point
+          if (onReady) onReady();
           return;
         }
       } catch (_) { /* not ready or cross-origin (webui) — retry below */ }
@@ -4064,6 +4118,7 @@
   global.tcResolvePickerEngine = tcResolvePickerEngine;
   global.tcEnableLocalSelectionOverride = tcEnableLocalSelectionOverride;
   global.tcWireTerminalTouchScroll = tcWireTerminalTouchScroll;
+  global.tcWireTerminalWheelPan = tcWireTerminalWheelPan;
   global.tcWireTerminalDragCopy = tcWireTerminalDragCopy;
   global.tcWireWindowsTerminalPaste = tcWireWindowsTerminalPaste;
   global.tcWireTerminalFrame = tcWireTerminalFrame;
@@ -4237,9 +4292,11 @@
    * session banner's static markup uses, so `shared-controls.css` styles both.
    * Hidden until a status answers, exactly as the banner's is.
    * @param {ReturnType<typeof tcMedusaIds>} ids - The host's id set.
+   * @param {string} [loops] - `tcMedusaLoopsControlMarkup`'s output. It goes
+   *   inside, as on the banner: the loops panel hangs from this control.
    * @returns {string} HTML.
    */
-  function tcMedusaControlMarkup(ids) {
+  function tcMedusaControlMarkup(ids, loops = '') {
     return `<span class="medusa-control is-off" id="${ids.control}" hidden>`
       + `<button class="medusa-heads" id="${ids.heads}" type="button" aria-pressed="false"`
       + ` aria-label="Medusa session comms: off. Click to enable.">`
@@ -4249,6 +4306,7 @@
       + '<img class="medusa-head medusa-head--out" src="/medusa-head-right.webp" alt="" width="24" height="29">'
       + '</span><span class="medusa-warn" aria-hidden="true">!</span></button>'
       + `<button class="medusa-badge" id="${ids.badge}" type="button" hidden aria-label="Open Medusa inbox">0</button>`
+      + loops
       + `<span class="medusa-peers group-popover" id="${ids.peers}" role="tooltip" hidden></span>`
       + `<div class="medusa-panel group-popover" id="${ids.panel}" role="dialog" aria-label="Medusa inbox" hidden></div>`
       + `<span class="sr-only" id="${ids.live}" aria-live="polite"></span>`
@@ -5265,18 +5323,20 @@
    */
 
   /**
-   * The Master bar's loop affordances (#1083) — `public/medusa-loops-ui.js`'s
-   * markup, guarded: that file loads right after this one on every real page,
-   * but a test that lifts `api-helper.js` alone (`test/_api-helper-globals.js`)
-   * never loads it, and this function must not throw there.
+   * The Master bar's Medusa control with its loop affordances (#1083) —
+   * `public/medusa-loops-ui.js`'s markup, guarded: that file loads right after
+   * this one on every real page, but a test that lifts `api-helper.js` alone
+   * (`test/_api-helper-globals.js`) never loads it, and this function must not
+   * throw there.
    * @param {ReturnType<typeof tcMedusaIds>} ids - The host's id set.
-   * @returns {string} HTML, or '' when the loops component is not loaded.
+   * @returns {string} HTML, without loops when that component is not loaded.
    */
-  function _masterMedusaLoopsMarkup(ids) {
+  function _masterMedusaMarkup(ids) {
     if (typeof global.tcMedusaLoopsControlMarkup !== 'function' || typeof global.tcMedusaLoopModalMarkup !== 'function') {
-      return '';
+      return tcMedusaControlMarkup(ids);
     }
-    return global.tcMedusaLoopsControlMarkup(ids, 'the Master') + global.tcMedusaLoopModalMarkup(ids, 'a Master loop');
+    return tcMedusaControlMarkup(ids, global.tcMedusaLoopsControlMarkup(ids, 'the Master'))
+      + global.tcMedusaLoopModalMarkup(ids, 'a Master loop');
   }
 
   function tcMasterControlBarMarkup(p) {
@@ -5303,7 +5363,7 @@
       <span class="master-dot" id="${p}Dot" aria-hidden="true"></span>
       <span class="master-status-text" id="${p}StatusText"></span>
       <span class="master-bar-model" id="${p}Model" hidden></span>
-      ${tcMedusaControlMarkup(tcMedusaIds(p))}${_masterMedusaLoopsMarkup(tcMedusaIds(p))}
+      ${_masterMedusaMarkup(tcMedusaIds(p))}
       <button class="btn btn-small hidden" id="${p}RetryBtn">Retry</button>
       <span class="master-bar-spacer"></span>
       <span class="master-bar-enforcement" id="${p}Enforce" hidden></span>
@@ -5853,7 +5913,7 @@
       subject: 'the Master',
       hooks: {
         onRender: (st) => { if (medusaLoops) medusaLoops.onControlRender(st); },
-        onOpenInbox: () => { if (medusaLoops) medusaLoops.closeModal(); }
+        onOpenInbox: () => { if (medusaLoops) { medusaLoops.closeModal(); medusaLoops.closePanel(); } }
       }
     });
 
@@ -5862,7 +5922,7 @@
     // read the SAME `loops`/`loopsError`/`outbound`/`messageLimitBytes` fields
     // `setMedusa`'s `applyStatus()` call already keeps current on every status
     // payload — no new fetch, no new field. Guarded the same way
-    // `_masterMedusaLoopsMarkup` is: a test that lifts this file alone never
+    // `_masterMedusaMarkup` is: a test that lifts this file alone never
     // loads the sibling.
     //
     // Toast: the Master bar has no toast surface of its own, only the standing
@@ -7367,6 +7427,39 @@
   }
 
   /**
+   * Fold `GET /api/projects`'s hoisted `engines` map back into each row's
+   * `engine` (#4075), so every reader of a row -- `tcSettingDisposition`, the
+   * generated-config row, `tcResolveEngineProfile`'s per-project fallback for
+   * a connection-backed OpenClaw engine the roster omits -- sees the same
+   * enriched engine it always did. The server sends each engine's client
+   * payload once (86% of every whole row before) and the row keeps only its
+   * identity, `available` and `pluginGoverned`; the row's own fields win over
+   * the map's, so `pluginGoverned`, a fact about the directory and not the
+   * engine, is never overwritten by a shared value.
+   *
+   * Idempotent and total: a body with no `engines` (an older server, a public
+   * caller's projection, a row whose engine is absent from the map) comes
+   * back as it was, and the body itself is returned so a call site can wrap
+   * its fetch in place.
+   *
+   * @param {object|null|undefined} body - The parsed `GET /api/projects` body.
+   * @returns {object|null|undefined} The same body, its rows hydrated.
+   */
+  function tcHydrateProjectEngines(body) {
+    if (!body || typeof body !== 'object' || !Array.isArray(body.projects)) return body;
+    const map = body.engines && typeof body.engines === 'object' ? body.engines : null;
+    if (!map) return body;
+    for (const row of body.projects) {
+      const engine = row && row.engine;
+      if (!engine || typeof engine !== 'object' || typeof engine.id !== 'string') continue;
+      const shared = Object.prototype.hasOwnProperty.call(map, engine.id) ? map[engine.id] : null;
+      if (!shared || typeof shared !== 'object') continue;
+      row.engine = { ...shared, ...engine };
+    }
+    return body;
+  }
+
+  /**
    * The shipped defaults the disposition compares a stored value against.
    *
    * Restated from `lib/project-config.js` (`DEFAULT_PROJECT_CONFIG`) for the
@@ -8027,6 +8120,7 @@
   global.tcStrandedItemsMarkup = tcStrandedItemsMarkup;
   global.tcHonoredLaunchModes = tcHonoredLaunchModes;
   global.tcResolveEngineProfile = tcResolveEngineProfile;
+  global.tcHydrateProjectEngines = tcHydrateProjectEngines;
   global.tcSettingDisposition = tcSettingDisposition;
   global.tcProvenancePatch = tcProvenancePatch;
   global.tcLaunchModeForEngine = tcLaunchModeForEngine;

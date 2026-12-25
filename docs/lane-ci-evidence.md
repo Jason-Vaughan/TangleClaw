@@ -1,10 +1,10 @@
 # What a green CI run does and does not say
 
 *Built for #2321. This page covers what CI leaves out, how the list of it is kept, the command that
-runs that list on your own machine, and the command that writes down what CI and that run together
-covered for one commit. No rule lets a CI run stand in for the full local suite: a lane still runs
-the suite as its rules say. Putting one in force is #2371, and the rule at the end of this page is
-its proposal.*
+runs that list on your own machine, the command that writes down what CI and that run together
+covered for one commit, and the command that turns CI's run into suite evidence. The lane rules
+require that last one on a pull request's head: [What is in force](#what-is-in-force) says which
+rule, and since when.*
 
 ## What CI runs
 
@@ -217,8 +217,10 @@ itself, and writes one file saying what each covered. If any fact does not hold 
 `REFUSED:` with that fact, then `no evidence was written`, and exits 1.
 
 **The file changes nothing a gate accepts.** `prawduct-hook test-status` does not read it, no lane
-rule names it, and the command never touches `.prawduct/.test-evidence.json`. Today it is a record
-a person can read.
+rule names it, and the command never touches `.prawduct/.test-evidence.json`. It is a record a
+person can read. What the lane rules ask for is the other command,
+[`scripts/suite-evidence.js`](#the-suite-command-scriptssuite-evidencejs), which reads the same
+facts itself and never reads this file.
 
 That is true of every Prawduct gate, not only `test-status`. In Prawduct 3.6.1 each reader of suite
 evidence (`test-status`, the PR reviewer's payload, release readiness, the Critic's `test-status`
@@ -308,7 +310,7 @@ Every field is one the run read. None has a default, and a reading that lacks on
   measured and ran. An entry not expected here is named as such, with the measurement.
 - **Anything about a later commit.** It is for one commit and one tree.
 
-## The suite command a gate could be pointed at: `scripts/suite-evidence.js`
+## The suite command: `scripts/suite-evidence.js`
 
 ```bash
 node scripts/suite-evidence.js --junit <path>                                   # today's suite, argument for argument
@@ -316,16 +318,17 @@ TANGLECLAW_SUITE_EVIDENCE=ci node scripts/suite-evidence.js --junit <path>      
 node scripts/suite-evidence.js --explain                                        # which mode would run, and why; runs nothing
 ```
 
-This is the command the gate could be pointed at, written so that pointing the gate at it changes
-nothing until the environment says otherwise. Step 3 of
-[What has to happen, in this order](#what-has-to-happen-in-this-order) says where it has been
-declared. CI never runs it: its jobs run the tests directly and upload their reports as artifacts,
-and `test/suite-evidence.test.js` pins both.
+A lane checkout declares this command as `test_command` in its own `.prawduct/project-state.yaml`,
+which Git ignores, and `test/record-test-run.test.js` fails in a checkout that declares any other.
+Declaring it changes nothing by itself, because the environment picks the mode. The lane rules
+require CI mode on a pull request's exact head ([What is in force](#what-is-in-force)). CI never
+runs it: its jobs run the tests directly and upload their reports as artifacts, and
+`test/suite-evidence.test.js` pins both.
 
 **Local mode**, the default with `TANGLECLAW_SUITE_EVIDENCE` unset, runs the whole suite here:
 `node --test`, with its junit report going to `<path>`, over `test/*.test.js`, argument for argument
 (`scripts/test-stage.js` owns that argument list; the two are pinned equal), and exits with the
-suite's code. A gate that ran this would record exactly what it records today.
+suite's code. A gate that runs this records that suite run, as if it had run `node --test` itself.
 
 **CI mode**, with `TANGLECLAW_SUITE_EVIDENCE=ci`, treats the green CI run on the exact head commit
 as the suite, and this command is what establishes it. It reads every one of the ten facts the
@@ -454,27 +457,51 @@ reads it the same way. Automatically resolving and supplying that commit (so no 
 it off `LANE_QUEUE` by hand, and a skipped manual run can't go unnoticed) is open follow-up
 work, not built here.
 
-## PROPOSED, NOT IN FORCE: it needs the Operator's approval and a Prawduct that accepts this evidence
+## What is in force
 
-Nothing in this section binds anyone. A lane rule is the Operator's to change; `.github/workflows/test.yml`
-and `.prawduct/project-state.yaml` are outside every lane row and are edited by nobody in a lane;
-and until the Operator lands the cutover below, `scripts/suite-evidence.js` is declared nowhere and
-refuses on every run. A lane runs the full local suite as its rules say today, and nobody records
-CI's result as suite evidence by hand.
+The lane rules require `scripts/suite-evidence.js` in CI mode on a pull request's exact head. The
+rule is clause 5 of the Team Common Core, under "Testament + CI-Backed Suite Gate". It asks for:
 
-This section was written when CI uploaded one artifact, `test-results`; read that name here as every
-artifact [CI mode now expects](#the-artifacts-it-expects).
+- the local ring: Stages 1, 2 and 3 of `scripts/test-stage.js`, the narrow tests for what changed,
+  and `testament run --tier 1`;
+- `TANGLECLAW_SUITE_EVIDENCE=ci node scripts/suite-evidence.js` on the exact head commit.
 
-What changed since this section was first written: Prawduct no longer has to change first. Its
+Together they stand in for the `/prawduct:critic` review and `prawduct-hook test-status`. The clause
+makes one exception. When a fix made after a review changes only comments or markdown, on a branch
+that has already passed the suite and CI, the narrow tests, the static repo-scan pre-check and
+`testament run --tier 1` are enough.
+
+The rule has read this way since 2026-11-26. Every lane project holds its own copy under its own
+number. On 2026-12-24 those were #270, #272, #274, #276 and #494 (lanes A to E), #280 (Observer),
+#288 and #339 (the two reviewers) and #533 (QA). `tc rules` prints the copy that binds the session
+reading it.
+
+**That text is what binds, not this page** (Architect ruling A6824-3968, 2026-12-24). The sprint's
+charter and the other gates a pull request meets can ask for more. Two things in the proposal below
+are not in the active rule:
+
+- **It does not name this page, or a digest of it.** An edit here changes nothing a lane must do.
+- **It does not carry the list of changes that still need the full local suite.** That list is kept
+  below word for word, as part of the proposal. Making it binding would take a rule change.
+
+## How it came into force: the proposal of October 2026, kept as a record
+
+This section is the plan as it was written for #2371, with a note added at each step as it landed.
+It is history: what binds a lane today is the rule named in [What is in force](#what-is-in-force).
+
+It was written when CI uploaded one artifact, `test-results`; read that name here as every artifact
+[CI mode now expects](#the-artifacts-it-expects).
+
+What changed since the plan was first written: Prawduct no longer has to change first. Its
 gate runs the declared `test_command` and reads the report that command writes at `{junit_xml}`,
 and `scripts/suite-evidence.js` is such a command. The draft report in `docs/prawduct-feedback.md`
 still asks Prawduct for a first-class `ci_evidence_command:`, which would let the gate run the
 evidence command without it being the suite command; that is worth asking for, and the Operator
 sends it, but nothing below waits on the answer.
 
-### What has to happen, in this order
+### What had to happen, in this order
 
-Every line of it is Operator-held. The exact texts are in the activation packet
+Every line of it was Operator-held. The exact texts are in the activation packet
 (`.tangleclaw/plans/2371-activation-packet.md`, local to the lane that wrote it and served at its
 plans URL; its digest is in the W4-03 pull request).
 
@@ -552,7 +579,7 @@ which is more than seven times the 30-second target on its own. No CI tier timin
 run does not isolate stages. Stage 2 is not built until W4-04, so the ring's under-30-second target
 remains to be measured with Stage 2 in it before any cutover.
 
-### The rule text proposed
+### The rule text proposed in October 2026 (the active rule does not carry its exceptions)
 
 > **CI as the suite, for one pilot chunk.** The chunk named in the lane queue as the CI-as-suite
 > pilot, at its plan approval, stands on the required CI check instead of the full local suite,

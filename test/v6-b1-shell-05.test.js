@@ -620,6 +620,7 @@ describe('telemetry chips say what they measure (#3063)', () => {
 
   // Restated by #3079: Active sessions, Health and Version are drawn in the footer status bar,
   // so the header and the footer together carry every chip.
+  // Restated by #3973: the footer starts with Health.
   const both = (b) => G.tcV6TelemetryHeaderMarkup(b) + G.tcV6WatermarkFooterMarkup(true, b);
 
   it('every chip has a tip with its value, its meaning and how sure the reading is', () => {
@@ -628,8 +629,8 @@ describe('telemetry chips say what they measure (#3063)', () => {
       'Quota window: no reading yet — engine usage-quota window (unavailable)',
       'Context: no reading yet — how full a session&#39;s context window is (unavailable)',
       'Medusa: no reading yet — Medusa messages waiting to be read (unavailable)',
-      'Active sessions: 23 — live sessions on this TangleClaw server (observed)',
       'Health: healthy — server health (estimated)',
+      'Active sessions: 23 — live sessions on this TangleClaw server (observed)',
       'Version: 6.2.5 — the TangleClaw version this server runs (observed)'
     ]);
   });

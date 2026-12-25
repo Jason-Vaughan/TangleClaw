@@ -372,6 +372,8 @@ describe('ensureMasterSession', () => {
     assert.equal(opts.env.TANGLECLAW_ROLE, 'master', 'the actor rides the role var');
     assert.equal(opts.env.TANGLECLAW_PROJECT_ID, undefined,
       'the Master has no project and must not claim one');
+    assert.equal(opts.env.TANGLECLAW_HOME, require('../lib/tangleclaw-home').baseDir(),
+      'the pane uses this install\'s base directory (#4010)');
     assert.match(opts.env.TANGLECLAW_API || '', /^https?:\/\/localhost:\d+$/,
       'the API origin ships like a project pane\'s');
     assert.match(opts.command, /^export PATH="[^"]+\/bin:\$PATH"; /,
@@ -3803,12 +3805,12 @@ describe('master API routes over HTTP', () => {
 
   describe('POST /api/master/command (#3696)', () => {
     // Stubbed for the same reason ensure/kill stub their own module function:
-    // reaching the real injectMasterCommand from a test would type into the
+    // reaching the real injectMasterCommandAsync from a test would type into the
     // operator's actual live Master session.
     it('returns 200 {ok: true} on success', async () => {
-      const original = master.injectMasterCommand;
+      const original = master.injectMasterCommandAsync;
       try {
-        master.injectMasterCommand = (command, options) => {
+        master.injectMasterCommandAsync = (command, options) => {
           assert.equal(command, 'status?');
           assert.equal(options.enter, true);
           return { ok: true, error: null };
@@ -3817,21 +3819,21 @@ describe('master API routes over HTTP', () => {
         assert.equal(res.status, 200);
         assert.deepEqual(res.data, { ok: true });
       } finally {
-        master.injectMasterCommand = original;
+        master.injectMasterCommandAsync = original;
       }
     });
 
     it('passes enter: false through unchanged', async () => {
-      const original = master.injectMasterCommand;
+      const original = master.injectMasterCommandAsync;
       try {
-        master.injectMasterCommand = (command, options) => {
+        master.injectMasterCommandAsync = (command, options) => {
           assert.equal(options.enter, false);
           return { ok: true, error: null };
         };
         const res = await request('POST', '/api/master/command', { command: 'partial', enter: false });
         assert.equal(res.status, 200);
       } finally {
-        master.injectMasterCommand = original;
+        master.injectMasterCommandAsync = original;
       }
     });
 
@@ -3845,7 +3847,7 @@ describe('master API routes over HTTP', () => {
       assert.equal(wrongType.data.code, 'BAD_REQUEST');
     });
 
-    // Every refusal code injectMasterCommand can return, mapped to the HTTP
+    // Every refusal code injectMasterCommandAsync can return, mapped to the HTTP
     // status a client actually branches on: BAD_REQUEST (the 4096-char cap)
     // and MASTER_NOT_RUNNING are client-fixable/informational (400/404);
     // MASTER_PANE_BUSY and MASTER_COMPOSER_OCCUPIED are retryable conflicts
@@ -3864,29 +3866,29 @@ describe('master API routes over HTTP', () => {
     };
 
     for (const [code, status] of Object.entries(CODE_TO_STATUS)) {
-      it(`maps injectMasterCommand's ${code} to HTTP ${status}`, async () => {
-        const original = master.injectMasterCommand;
+      it(`maps injectMasterCommandAsync's ${code} to HTTP ${status}`, async () => {
+        const original = master.injectMasterCommandAsync;
         try {
-          master.injectMasterCommand = () => ({ ok: false, code, error: `refused: ${code}` });
+          master.injectMasterCommandAsync = () => ({ ok: false, code, error: `refused: ${code}` });
           const res = await request('POST', '/api/master/command', { command: 'x' });
           assert.equal(res.status, status);
           assert.equal(res.data.code, code);
           assert.equal(res.data.error, `refused: ${code}`);
         } finally {
-          master.injectMasterCommand = original;
+          master.injectMasterCommandAsync = original;
         }
       });
     }
 
     it('falls back to 500 MASTER_COMMAND_FAILED for a refusal carrying no code at all', async () => {
-      const original = master.injectMasterCommand;
+      const original = master.injectMasterCommandAsync;
       try {
-        master.injectMasterCommand = () => ({ ok: false, error: 'something unmapped' });
+        master.injectMasterCommandAsync = () => ({ ok: false, error: 'something unmapped' });
         const res = await request('POST', '/api/master/command', { command: 'x' });
         assert.equal(res.status, 500);
         assert.equal(res.data.code, 'MASTER_COMMAND_FAILED');
       } finally {
-        master.injectMasterCommand = original;
+        master.injectMasterCommandAsync = original;
       }
     });
 
