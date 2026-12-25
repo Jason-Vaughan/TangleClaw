@@ -16,7 +16,7 @@ A session blocked on a decision raises it as a durable request. The dashboard sh
 
 ## Switchboard messages
 
-Sessions coordinate through the Medusa switchboard. A project's `replyGuidance` is one line that replaces the standard text on how to reply. `suppressNonActionableWakes` keeps an idle session asleep while every unread message is only a shared-document notice; an ordinary message still wakes it, also one that needs no reply. A message that needs a reply stays open until the initiator closes it.
+Sessions coordinate through the Medusa switchboard. A project's `replyGuidance` is one line that replaces the standard text on how to reply. `suppressNonActionableWakes` keeps an idle session asleep while every unread message is only a shared-document notice; an ordinary message still wakes it, also one that needs no reply, unless a sender on the same TangleClaw server sent it with `--no-wake`. A message that needs a reply stays open until the initiator closes it.
 
 ## Notification policy
 
