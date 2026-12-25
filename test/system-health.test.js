@@ -482,50 +482,50 @@ describe('lib/system-health (#345)', () => {
   });
 
   describe('detectStaleServer', () => {
-    it('is clear when the running SHA matches disk', () => {
+    it('is clear when the running SHA matches disk', async () => {
       systemHealth._setProbes({ serverInfo: () => syncedInfo() });
-      const c = systemHealth.detectStaleServer();
+      const c = await systemHealth.detectStaleServer();
       assert.equal(c.state, 'clear');
       assert.match(c.detail, /abcdef1/);
     });
 
-    it('fires on a SHA delta with the launchctl restart as remediation', () => {
+    it('fires on a SHA delta with the launchctl restart as remediation', async () => {
       systemHealth._setProbes({ serverInfo: () => syncedInfo({ isStale: true, currentDiskSha: '9999999abcdef', commitsAhead: 3 }) , restartImpact: EXECUTABLE });
-      const c = systemHealth.detectStaleServer();
+      const c = await systemHealth.detectStaleServer();
       assert.equal(c.state, 'fired');
       assert.match(c.detail, /abcdef1.*9999999.*3 commits ahead/);
       assert.equal(c.remediation, 'launchctl kickstart -k gui/$(id -u)/com.tangleclaw.server');
     });
 
-    it('leads with versions when a release is downloaded but not running', () => {
+    it('leads with versions when a release is downloaded but not running', async () => {
       systemHealth._setProbes({ serverInfo: () => syncedInfo({ isStale: true, diskVersion: '5.19.0' }) , restartImpact: EXECUTABLE });
-      const c = systemHealth.detectStaleServer();
+      const c = await systemHealth.detectStaleServer();
       assert.equal(c.state, 'fired');
       assert.match(c.detail, /running v5\.18\.0, v5\.19\.0 is on disk/);
     });
 
-    it('names a manual restart when no restart mechanism exists', () => {
+    it('names a manual restart when no restart mechanism exists', async () => {
       systemHealth._setProbes({ serverInfo: () => syncedInfo({ isStale: true, restartMechanism: null }) , restartImpact: EXECUTABLE });
-      const c = systemHealth.detectStaleServer();
+      const c = await systemHealth.detectStaleServer();
       assert.equal(c.state, 'fired');
       assert.match(c.remediation, /Restart the TangleClaw server process/);
     });
 
-    it('is clear for a records-only range, saying no restart is needed (#1678)', () => {
+    it('is clear for a records-only range, saying no restart is needed (#1678)', async () => {
       const seen = [];
       systemHealth._setProbes({
         serverInfo: () => syncedInfo({ isStale: true, currentDiskSha: '9999999abcdef', commitsAhead: 2 }),
         restartImpact: (info) => { seen.push([info.startupSha, info.currentDiskSha]); return { impact: 'records-only' }; }
       });
-      const c = systemHealth.detectStaleServer();
+      const c = await systemHealth.detectStaleServer();
       assert.equal(c.state, 'clear');
       assert.match(c.detail, /abcdef1.*9999999.*records-only commits, no restart needed/);
       assert.deepEqual(seen, [['abcdef1234567', '9999999abcdef']], 'classifies the running-to-disk range');
     });
 
-    it('fires for a mixed range', () => {
+    it('fires for a mixed range', async () => {
       systemHealth._setProbes({ serverInfo: () => syncedInfo({ isStale: true }), restartImpact: () => ({ impact: 'mixed' }) });
-      const c = systemHealth.detectStaleServer();
+      const c = await systemHealth.detectStaleServer();
       assert.equal(c.state, 'fired');
       assert.doesNotMatch(c.detail, /unknown|no restart/);
     });
@@ -536,36 +536,41 @@ describe('lib/system-health (#345)', () => {
       ['absent', () => null],
       ['throwing', () => { throw new Error('boom'); }]
     ]) {
-      it(`stays fired when the restart impact is ${label}: missing evidence never clears it`, () => {
+      it(`stays fired when the restart impact is ${label}: missing evidence never clears it`, async () => {
         systemHealth._setProbes({ serverInfo: () => syncedInfo({ isStale: true }), restartImpact: probe });
-        const c = systemHealth.detectStaleServer();
+        const c = await systemHealth.detectStaleServer();
         assert.equal(c.state, 'fired');
         assert.match(c.detail, /restart impact unknown/);
       });
     }
 
-    it('does not classify anything when the server is not stale', () => {
+    it('does not classify anything when the server is not stale', async () => {
       let calls = 0;
       systemHealth._setProbes({ serverInfo: () => syncedInfo(), restartImpact: () => { calls += 1; return { impact: 'records-only' }; } });
-      assert.equal(systemHealth.detectStaleServer().state, 'clear');
+      assert.equal((await systemHealth.detectStaleServer()).state, 'clear');
       assert.equal(calls, 0);
     });
 
-    it('is unknown with the server-info reason when isStale is null (#1118)', () => {
+    it('is unknown with the server-info reason when isStale is null (#1118)', async () => {
       // THE MUTATION THIS CATCHES: `if (!info.isStale) clear` — the bare-falsy
       // check that once rendered an undetectable server as healthy.
       systemHealth._setProbes({ serverInfo: () => syncedInfo({ isStale: null, staleUnknownReason: 'current git SHA read failed' }) });
-      const c = systemHealth.detectStaleServer();
+      const c = await systemHealth.detectStaleServer();
       assert.equal(c.state, 'unknown');
       assert.equal(c.detail, 'current git SHA read failed');
     });
 
-    it('is unknown when server-info itself throws', () => {
-      systemHealth._setProbes({ serverInfo: () => { throw new Error('no git'); } });
-      const c = systemHealth.detectStaleServer();
-      assert.equal(c.state, 'unknown');
-      assert.match(c.detail, /no git/);
-    });
+    for (const [when, serverInfo] of [
+      ['at once', () => { throw new Error('no git'); }],
+      ['later', async () => { throw new Error('no git'); }]
+    ]) {
+      it(`is unknown when server-info itself throws, ${when}`, async () => {
+        systemHealth._setProbes({ serverInfo });
+        const c = await systemHealth.detectStaleServer();
+        assert.equal(c.state, 'unknown');
+        assert.match(c.detail, /no git/);
+      });
+    }
   });
 
   describe('detectFullDiskAccess', () => {

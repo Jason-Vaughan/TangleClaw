@@ -1211,8 +1211,8 @@ route('GET', '/api/version', (_req, res) => {
 // GET /api/server-info — runtime-vs-disk diff (#199). Browser polls this
 // (or fetches on page load) to surface a banner when the running process
 // is older than the on-disk code. See `lib/server-info.js` docstring.
-route('GET', '/api/server-info', (_req, res) => {
-  const info = serverInfo.getServerInfo({ gateState: _req.tcGateState });
+route('GET', '/api/server-info', async (_req, res) => {
+  const info = serverInfo.getServerInfo({ gateState: _req.tcGateState, disk: await serverInfo.readDiskCommit() });
   const cfg = store.config.load();
   // "Logged in as <user>": the session's username, or null. The session is the
   // only source of identity (ADR 0016 OQ2) — an inbound `X-Auth-User` was
