@@ -18,10 +18,19 @@ const { createTmuxSandbox } = require('./helpers/tmux-sandbox');
 // stripping, so without this they would check a DIFFERENT server than the
 // one production code now creates sessions on whenever this suite runs
 // from inside any tmux pane — node:test gives each test FILE its own
-// process, so this is scoped to this file alone. Two local tests further
-// below manage `TMUX`/`TMUX_TMPDIR` themselves for an unrelated reason
-// (a private-socket probe) and already tolerate `TMUX` being unset.
+// process, so this is scoped to this file alone.
 delete process.env.TMUX;
+
+// #3560 — every real tmux call this file makes, through `lib/tmux.js` or
+// raw, lands on ONE private server for the whole file, never the host's:
+// `start()` points `TMUX_TMPDIR` at a fresh short directory, which is where
+// tmux resolves the default socket (and any `-L` socket) once `TMUX` is
+// unset, so the plain calls below need no socket argument. The blocks that
+// manage `TMUX`/`TMUX_TMPDIR` themselves (a no-server probe, and the #2268
+// identity block's own nested sandbox) save and restore this one's values.
+const fileSandbox = createTmuxSandbox();
+before(() => fileSandbox.start());
+after(() => fileSandbox.stop());
 
 describe('tmux — a timed-out command says so (#894)', () => {
   it('raises the timeout error instead of the raw exec failure', () => {
@@ -849,11 +858,6 @@ describe('tmux', () => {
 
   describe('createSession - the pane it created (#2186)', () => {
     const { execFileSync } = require('node:child_process');
-    // Private tmux server for this describe (#3254): these calls have no
-    // socket override, so they otherwise reach the host's shared server.
-    const sandbox = createTmuxSandbox();
-    before(() => sandbox.start());
-    after(() => sandbox.stop());
 
     it('hands back the id of the pane the session started with, from the creating invocation', () => {
       const name = uniqueSessionName('born-pane');
@@ -1363,15 +1367,18 @@ describe('tmux', () => {
     });
 
     describe('on a real tmux server, private to this block, whose global environment holds all four', () => {
-      const { execFileSync } = require('node:child_process');
+      const os = require('node:os');
       const verbs = require('../lib/tc-verbs');
-      const saved = { TMUX: process.env.TMUX, TMUX_TMPDIR: process.env.TMUX_TMPDIR };
       const STRAY = Object.fromEntries(IDENTITY.map((key) => [key, `stray-${key.toLowerCase()}`]));
+      // Its own server, nested inside the file's (#3560): the fault under
+      // test is a seeded GLOBAL environment, which must not reach the
+      // sessions every other block in this file starts. `start()` proves
+      // the server private before anything below writes to it; nothing here
+      // writes a global environment, or stops a server, anywhere else.
+      const sandbox = createTmuxSandbox();
+      // Where the witness panes write what they see.
       let root = null;
-      // The private server's socket and identity, set only once tmux has been
-      // seen answering from under `root`. Nothing below writes a global
-      // environment, or stops a server, anywhere else.
-      let privateSocket = null;
+      // The private server's identity, as `createSession` reports it.
       let privateServer = null;
 
       /**
@@ -1379,10 +1386,7 @@ describe('tmux', () => {
        * @param {string[]} args - tmux arguments
        * @returns {string} stdout
        */
-      function t(args) {
-        assert.ok(privateSocket, 'the private tmux server was not established; refusing to run tmux');
-        return execFileSync('tmux', ['-S', privateSocket, ...args], { encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'pipe'] });
-      }
+      const t = (args) => sandbox.run(args);
 
       /**
        * A pane command that writes the four identity variables as it sees them,
@@ -1418,24 +1422,10 @@ describe('tmux', () => {
       }
 
       before(() => {
-        root = fs.mkdtempSync('/tmp/tc-2268-');
-        delete process.env.TMUX;
-        process.env.TMUX_TMPDIR = root;
-        // Proven before anything relies on it: the server this process reaches
-        // is the one under `root`. `-f /dev/null`: this call starts the server,
-        // and the operator's own tmux config has no place in it.
-        const privateProbe = uniqueSessionName('identity-probe');
-        execFileSync('tmux', ['-f', '/dev/null', 'new-session', '-d', '-s', privateProbe, 'exec sleep 600'], { timeout: 10000 });
-        const [socket, server] = execFileSync('tmux', ['display-message', '-p', '-t', `=${privateProbe}:`, '#{socket_path} #{pid}.#{start_time}'],
-          { encoding: 'utf8', timeout: 10000 }).trim().split(' ');
-        if (!fs.realpathSync(socket).startsWith(fs.realpathSync(root) + path.sep)) {
-          // Not ours. Take back the one session just started there, by its
-          // exact name, and stop: nothing below may run against that server.
-          try { execFileSync('tmux', ['kill-session', '-t', `=${privateProbe}`], { timeout: 10000, stdio: 'ignore' }); } catch (_) { /* gone */ }
-          assert.fail(`the test server must be private to this block, but tmux answered from ${socket}`);
-        }
-        privateSocket = socket;
-        privateServer = server;
+        root = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-2268-'));
+        sandbox.start();
+        // `#{pid}.#{start_time}` name the server, whichever session answers.
+        privateServer = t(['display-message', '-p', '#{pid}.#{start_time}']).trim();
         // The fault under test, made on purpose and only here: a global
         // environment that holds every identity variable, as a tmux server
         // started from inside a launched pane does.
@@ -1444,19 +1434,14 @@ describe('tmux', () => {
 
       after(() => {
         // Only a server proven private is stopped, and by its socket path.
-        if (privateSocket) {
-          try { t(['kill-server']); } catch (_) { /* already gone */ }
-        }
-        if (saved.TMUX === undefined) delete process.env.TMUX; else process.env.TMUX = saved.TMUX;
-        if (saved.TMUX_TMPDIR === undefined) delete process.env.TMUX_TMPDIR; else process.env.TMUX_TMPDIR = saved.TMUX_TMPDIR;
+        sandbox.stop();
         if (root) fs.rmSync(root, { recursive: true, force: true });
       });
 
       it('the seeded values do reach a session that decides only its launch id: what the cases below are measured against', () => {
         const undecided = uniqueSessionName('identity-undecided');
         const w = witness('undecided');
-        assert.ok(privateSocket, 'the private tmux server was not established; refusing to start a session');
-        execFileSync('tmux', ['-S', privateSocket, 'new-session', '-d', '-s', undecided, '-e', 'TANGLECLAW_LAUNCH_ID=L-only', w.command], { timeout: 10000 });
+        t(['new-session', '-d', '-s', undecided, '-e', 'TANGLECLAW_LAUNCH_ID=L-only', w.command]);
         assert.deepEqual(w.seen(), { ...STRAY, TANGLECLAW_LAUNCH_ID: 'L-only' });
       });
 
@@ -1519,8 +1504,8 @@ describe('tmux', () => {
 
       it('wrote nothing to any tmux server but the one under its own directory', () => {
         assert.equal(process.env.TMUX, undefined);
-        assert.equal(process.env.TMUX_TMPDIR, root);
-        assert.ok(fs.realpathSync(privateSocket).startsWith(fs.realpathSync(root) + path.sep));
+        assert.ok(fs.realpathSync(sandbox.socketPath()).startsWith(fs.realpathSync(process.env.TMUX_TMPDIR) + path.sep));
+        assert.notEqual(sandbox.socketPath(), fileSandbox.socketPath(), 'and that server is not the one the rest of this file shares');
       });
     });
   });
@@ -2544,11 +2529,6 @@ describe('tmux', () => {
 describe('tmux — reading back a session\'s launch environment (#1626)', () => {
   const { execFileSync } = require('node:child_process');
   const name = uniqueSessionName('read-env-1626');
-  // Private tmux server for this describe (#3254): these calls have no
-  // socket override, so they otherwise reach the host's shared server.
-  const sandbox = createTmuxSandbox();
-  before(() => sandbox.start());
-  after(() => sandbox.stop());
 
   it('returns the value a session was created with, and nothing for an unset one', () => {
     // A REAL session, started with `-e` exactly as `createSession` does, because
@@ -2857,11 +2837,6 @@ exit 0
   });
 
   describe('against a real tmux session', () => {
-    // Private tmux server for this describe (#3254): these calls have no
-    // socket override, so they otherwise reach the host's shared server.
-    const sandbox = createTmuxSandbox();
-    before(() => sandbox.start());
-    after(() => sandbox.stop());
     const name = uniqueSessionName('visible-pane-2186');
     const start = () => execFileSync('tmux', ['new-session', '-d', '-s', name, '-x', '60', '-y', '12', 'printf "\\n\\n  hello\\n> "; sleep 60']);
     const kill = () => { try { execFileSync('tmux', ['kill-session', '-t', `=${name}`]); } catch { /* already gone */ } };
@@ -3003,17 +2978,14 @@ exit 0
 
 describe('solePaneId with expectedServer (#3506 R2.7)', () => {
   const { execFileSync } = require('node:child_process');
-  // Private default-socket server for this describe (#3254), same as every
-  // other real-tmux file in this suite.
-  const sandbox = createTmuxSandbox();
-  before(() => sandbox.start());
-  after(() => sandbox.stop());
 
   // Every test gets its OWN isolated TCC-authorized socket, never the real
   // production one (`test/tmux-tcc.test.js`'s own pattern, PRR-B Round 7,
   // #2625): this host can have a REAL `tangleclaw-tcc-authorized` server
   // live right now, hosting the real fleet, and a careless `kill-server`
-  // against it in `afterEach` would destroy production work. Every
+  // against it in `afterEach` would destroy production work. tmux resolves
+  // a `-L` socket under `TMUX_TMPDIR` too, so each of these lives beside
+  // the file sandbox's private default socket, not in the host's. Every
   // `lib/tmux.js` call that reaches the TCC-authorized server (including
   // `solePaneId`'s own `bySocket` helper) reads `module.exports.TCC_SOCKET`,
   // not a closure-local constant, so overriding this property here is
