@@ -491,8 +491,18 @@ The local fallback stays. A run that has waited as long as a pool run may take
 
 The lock only ever decides when a run starts, never whether it runs: a push's tests run and count in
 every case, also after a wait that was given up. A holder that has died holds nobody up. One that is
-alive and stuck holds the others up for that hour at most; end it, or push again with
-`TANGLECLAW_NO_LOCAL_TURN=1`.
+alive and stuck holds the others up for that hour at most, and a tier for two: if it gives the place
+away for the pool and then loses the pool run, it waits anew. End the stuck run, or push again with
+`TANGLECLAW_NO_LOCAL_TURN=1`; the run then says that it takes no turn.
+
+**A push over SSH needs a sign of life while it waits.** Git connects to GitHub before it runs the
+pre-push hook, and GitHub closed an idle SSH connection after about 6 minutes. The push then fails
+although its tests are green, and has to start again. Set this once per clone, not in
+`~/.ssh/config`, which is the user's own:
+
+```sh
+git config core.sshCommand "ssh -o ServerAliveInterval=30"
+```
 
 **Things a runner changes.** Every project, container or host, sees a narrowed environment on a
 runner (PATH, HOME, locale, temp directory, proxies, certificates and a few prefixes), so a test

@@ -68,6 +68,19 @@ function sharedFile() {
 }
 
 /**
+ * The lock file of a checkout, whatever the switch says.
+ *
+ * @param {string} root
+ * @param {{lockFile?: string}} [seam] - A test's own lock file
+ * @returns {string|null} Null in CI, and for a root that is not this checkout
+ */
+function placeFor(root, seam) {
+  if (process.env.CI === 'true' || process.env.GITHUB_ACTIONS === 'true') return null;
+  if (seam) return seam.lockFile || null;
+  return path.resolve(root) === ROOT ? sharedFile() : null;
+}
+
+/**
  * The lock file a run in `root` has to use, or null when it takes no turn: in
  * CI, where nobody shares the machine; when it is switched off; and for a
  * fixture repository, which runs inside a suite that may have the place itself.
@@ -77,9 +90,7 @@ function sharedFile() {
  * @returns {string|null}
  */
 function fileFor(root, seam) {
-  if (process.env.CI === 'true' || process.env.GITHUB_ACTIONS === 'true' || process.env[OFF_ENV] === '1') return null;
-  if (seam) return seam.lockFile || null;
-  return path.resolve(root) === ROOT ? sharedFile() : null;
+  return process.env[OFF_ENV] === '1' ? null : placeFor(root, seam);
 }
 
 /**
@@ -153,7 +164,7 @@ function processInfo(pid) {
  * a git hook, git itself. A push that was stopped leaves its hook behind, and
  * without this the hook would wait on and then test for nobody.
  *
- * @returns {function(): boolean} Whether one of them has ended
+ * @returns {{git: boolean, gone: function(): boolean}} Whether git started it, and whether one of them has ended
  */
 function watchStarter() {
   const parent = process.ppid;
@@ -164,7 +175,7 @@ function watchStarter() {
     if (info?.name === 'git') git = pid;
     pid = info ? info.parent : 0;
   }
-  return () => {
+  const gone = () => {
     if (process.ppid !== parent) return true;
     try {
       return git !== null && !process.kill(git, 0);
@@ -172,6 +183,7 @@ function watchStarter() {
       return true;
     }
   };
+  return { git: git !== null, gone };
 }
 
 /**
@@ -268,7 +280,7 @@ function take(file, { what, err, limitMs = LIMIT_MS, remindMs = REMIND_MS }) {
   const seconds = () => Math.round((Date.now() - t0) / 1000);
   let db = null;
   let waited = false;
-  let orphaned = null;
+  let starter = null;
   try {
     db = open(file);
     db.exec('PRAGMA busy_timeout = 0');
@@ -280,24 +292,26 @@ function take(file, { what, err, limitMs = LIMIT_MS, remindMs = REMIND_MS }) {
         const beside = parent.startsWith(BESIDE);
         if (!beside && !holds) err.write('local run: cannot read which run has the place; going on, because this one was started by a run that had it\n');
         if (beside ? besideAlive(parent) : !holds || holds === parent) {
+          if (beside) err.write(`local run: taking no turn, because process ${Number.parseInt(parent.slice(BESIDE.length), 10)}, which started this run, gave up waiting\n`);
           db.close();
           return { waited: false, held: false, orphan: false, release: () => false };
         }
         leftOver();
       }
       waited = true;
-      orphaned ||= watchStarter();
-      if (orphaned()) break;
+      starter ||= watchStarter();
+      if (starter.gone()) break;
       if (Date.now() - t0 >= limitMs) throw new Error(`waited ${seconds()} s for ${who || 'another run'}`);
       // Again when somebody else has it now, or when the one who has it has only now said so.
       if ((who && who !== named) || Date.now() - saidAt >= remindMs) {
         err.write(`local run: only one at a time on this machine; waiting for ${who || 'another run'} (${seconds()} s so far)${named === null ? '. If your command has a short time limit, stop it and push again later, or run it in the background; nothing is left behind' : ''}\n`);
+        if (named === null && starter.git) err.write('local run: over SSH, GitHub closes a quiet push after about 6 minutes; once per clone, run: git config core.sshCommand "ssh -o ServerAliveInterval=30"\n');
         named = who;
         saidAt = Date.now();
       }
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, POLL_MS);
     }
-    if (orphaned?.()) {
+    if (starter?.gone()) {
       db.close();
       return { waited, held: false, orphan: true, release: () => false };
     }
@@ -354,6 +368,17 @@ function label(what, root) {
 }
 
 /**
+ * Say that the switch keeps a run from taking the turn it would take otherwise.
+ *
+ * @param {string} root
+ * @param {{lockFile?: string}} [seam] - A test's own lock file
+ * @param {{write: function(string): any}} err
+ */
+function sayOff(root, seam, err) {
+  if (process.env[OFF_ENV] === '1' && placeFor(root, seam)) err.write(`local run: taking no turn, because ${OFF_ENV}=1\n`);
+}
+
+/**
  * Do a wide local run when it is its turn, and leave the place when it is over.
  * After a wait it runs only if the checkout is still what it was.
  *
@@ -370,7 +395,10 @@ function label(what, root) {
  */
 function inTurn(what, run, refused, { root = ROOT, err = process.stderr, seam, changed } = {}) {
   const file = fileFor(root, seam);
-  if (!file) return run();
+  if (!file) {
+    sayOff(root, seam, err);
+    return run();
+  }
   const why = changed || watchTree(root);
   const turn = take(file, { what: label(what, root), err, ...seam?.turn });
   try {
@@ -383,4 +411,4 @@ function inTurn(what, run, refused, { root = ROOT, err = process.stderr, seam, c
   }
 }
 
-module.exports = { HELD_ENV, OFF_ENV, LIMIT_MS, sharedFile, fileFor, take, treeState, watchTree, refusal, label, inTurn };
+module.exports = { HELD_ENV, OFF_ENV, LIMIT_MS, sharedFile, fileFor, take, treeState, watchTree, refusal, label, sayOff, inTurn };

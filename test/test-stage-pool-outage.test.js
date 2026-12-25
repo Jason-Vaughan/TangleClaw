@@ -202,10 +202,14 @@ describe('a run that stands in for the pool takes its turn (#3959)', () => {
   it('waits for nobody in CI, or when turns are switched off', () => {
     for (const [name, value, asks] of [['CI', 'true', []], ['GITHUB_ACTIONS', 'true', []], ['TANGLECLAW_NO_LOCAL_TURN', '1', ['probe']]]) {
       process.env[name] = value;
-      const { verdict, events } = place(asks.map(() => error('no_runner')), []);
+      const { verdict, events, err } = place(asks.map(() => error('no_runner')), []);
       assert.deepEqual([verdict, events], [null, asks], name);
+      assert.equal(err.includes('taking no turn'), asks.length > 0, `${name}: the switch is said, CI is not`);
+      if (asks.length) assert.doesNotMatch(place([OK, PASS], []).err, /taking no turn/, 'nothing to say when the pool took it');
       delete process.env[name];
     }
+    Object.assign(process.env, { CI: 'true', TANGLECLAW_NO_LOCAL_TURN: '1' });
+    assert.doesNotMatch(place([], []).err, /taking no turn/, 'nothing to say where no turn would be taken anyway');
   });
 
   it('takes its turn when it is told to run here, and never asks the pool, also after waiting (#4200)', () => {
@@ -312,6 +316,9 @@ describe('one local run at a time on a machine, with real processes (#3959)', ()
     };
     const text = (name) => { try { return fs.readFileSync(file(name), 'utf8'); } catch { return ''; } };
     await until(() => Object.keys(starters).every((name) => text(name).includes('only one at a time')), 'both to wait');
+    const ssh = /^local run: over SSH, GitHub closes a quiet push after about 6 minutes; once per clone, run: git config core\.sshCommand "ssh -o ServerAliveInterval=30"$/m;
+    await until(() => ssh.test(text('pushed')), 'the word about SSH');
+    assert.doesNotMatch(text('direct'), ssh, 'only a push is told');
     for (const child of Object.values(starters)) child.kill('SIGKILL');
     const said = /^local run: REFUSED: the command that started this run ended while it waited; start it again$/m;
     await until(() => Object.keys(starters).every((name) => said.test(text(name))), 'both to end');
@@ -443,7 +450,11 @@ echo '{"exit_code":0,"report":{"counts":{"passed":1}}}'
     assert.equal(await holder.exit, 1);
     await red(waiting, 'after waiting');
     await red(checkout({}, '2'), 'a free place');
-    await red(checkout({}, '2', { TANGLECLAW_NO_LOCAL_TURN: '1' }), 'switched off');
+    for (const name of ['2', 'all', '3']) {
+      const off = checkout({}, name, { TANGLECLAW_NO_LOCAL_TURN: '1' });
+      await red(off, 'switched off');
+      assert.equal(off.err().split('local run: taking no turn, because TANGLECLAW_NO_LOCAL_TURN=1\n').length, 2, `${name} says so once`);
+    }
     await red(checkout({}, '2', { [localTurn.HELD_ENV]: `1-abc ${file('own/lock')}` }), 'a leftover marker');
     fs.rmSync(file('gate'));
     const next = checkout({}, 'all');
@@ -518,7 +529,7 @@ echo '{"exit_code":0,"report":{"counts":{"passed":1}}}'
     await until(() => count('suites', 'start') === 3, 'the late run and the one it started');
     fs.writeFileSync(file('gate'), '');
     assert.deepEqual([await holder.exit, await late.exit], [0, 0]);
-    assert.deepEqual(JSON.parse(fs.readFileSync(file('nested'), 'utf8')), [0, '']);
+    assert.deepEqual(JSON.parse(fs.readFileSync(file('nested'), 'utf8')), [0, `local run: taking no turn, because process ${late.pid}, which started this run, gave up waiting\n`]);
   });
 
   it('a push is red when the checkout changed while it waited, by an edit, a new file or a commit (#4200)', async () => {

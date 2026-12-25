@@ -347,6 +347,7 @@ function placeTier(tier, io) {
   const file = localTurn.fileFor(io.root, seam);
   const changed = file && (io.changed || localTurn.watchTree(io.root));
   const verdict = offloadTier(tier, io);
+  if (verdict === null && !file) localTurn.sayOff(io.root, seam, io.err);
   if (verdict !== null || !file) return { verdict, release: () => {} };
   const nextTurn = () => localTurn.take(file, { what: localTurn.label(`the ${tier} suite`, io.root), err: io.err, limitMs: TESTAMENT_RUN_TIMEOUT_MS, ...seam?.turn });
   let turn = nextTurn();
