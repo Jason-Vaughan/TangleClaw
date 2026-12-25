@@ -18,6 +18,7 @@ const path = require('node:path');
 
 const store = require('../lib/store');
 const authGate = require('../lib/auth-gate');
+const logger = require('../lib/logger');
 const engineErrors = require('../lib/engine-errors');
 const engines = require('../lib/engines');
 const { setConsoleStream } = require('../lib/logger');
@@ -30,6 +31,7 @@ const { bindProject, signInOperator, sendAs, operatorHeaders, DEFAULT_OPERATOR }
 
 const HOUR = 60 * 60 * 1000;
 const MARK = 'MARKER-that-must-not-be-seen';
+const WRONG_PASSWORD = 'not-the-password-4711';
 
 /** A path for a pattern, with a name in place of each parameter. */
 const concrete = (pattern) => pattern.replace(/:[^/]+/g, 'some-name');
@@ -96,6 +98,25 @@ describe('view-only access over the wire (#3836)', () => {
   const approve = (id, body = {}, headers = operator) => sendAs(server, 'POST', `/api/view-access/${id}/approve`,
     { password: DEFAULT_OPERATOR.password, ...body }, headers);
   const collect = (secret, from = asAlpha) => sendAs(server, 'POST', '/api/view-access/collect', { secret }, from.headers);
+
+  /**
+   * Every line logged while something runs, at every level.
+   * @param {() => Promise<void>} run
+   * @returns {Promise<string[]>}
+   */
+  async function logged(run) {
+    const lines = [];
+    const level = logger.getLevel();
+    logger.setLevel('debug');
+    logger.setConsoleStream({ write: (line) => { lines.push(String(line)); return true; } });
+    try {
+      await run();
+    } finally {
+      logger.setConsoleStream(null);
+      logger.setLevel(level);
+    }
+    return lines;
+  }
 
   /**
    * A live view session, through the routes.
@@ -191,6 +212,36 @@ describe('view-only access over the wire (#3836)', () => {
         assert.ok([401, 403].includes(refused.status), String(refused.status));
       }
       assert.equal(store.viewAccess.listOpen()[0].state, 'waiting');
+    });
+
+    it('logs two warnings for an approval with a wrong password: the failed check, then the action and the request', async () => {
+      const { id } = await ask();
+      const lines = await logged(async () => {
+        const wrong = await approve(id, { password: WRONG_PASSWORD });
+        assert.deepEqual([wrong.status, wrong.data],
+          [403, { error: 'That password did not match. Nothing was approved.', code: 'REAUTH_FAILED' }]);
+      });
+      // Every password check writes the first; only the second says what it was for.
+      const { username } = DEFAULT_OPERATOR;
+      assert.deepEqual(lines.filter((line) => line.includes('[WARN]')).map((line) => line.replace(/^\[[^\]]+\] /, '')), [
+        `[WARN] [store] User verify failed username=${username} reason=bad password\n`,
+        `[WARN] [view-access] Refused to approve view-only access: the password did not match username=${username} requestId=${id}\n`
+      ]);
+
+      const approved = await logged(async () => assert.equal((await approve(id)).status, 200));
+      assert.deepEqual(approved.filter((line) => line.includes('[WARN]')), []);
+    });
+
+    it('keeps the password out of the log, and an id that is not a number out of this line', async () => {
+      const { id } = await ask();
+      const lines = await logged(async () => {
+        assert.equal((await approve(id, { password: WRONG_PASSWORD })).status, 403);
+        assert.equal((await approve(`${MARK}%0Asecond-line`, { password: WRONG_PASSWORD })).status, 403);
+      });
+      const own = lines.filter((line) => line.includes('Refused to approve'));
+      assert.deepEqual(own.map((line) => line.split(' requestId=')[1]), [`${id}\n`, 'null\n']);
+      assert.ok(own.every((line) => !line.includes(MARK)), own.join(''));
+      assert.deepEqual(lines.filter((line) => line.includes(WRONG_PASSWORD)), []);
     });
 
     it('lets only a project\'s current session ask and collect', async () => {
