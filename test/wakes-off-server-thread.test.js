@@ -492,7 +492,7 @@ describe('the monitor while a nudge is being typed (#4129)', () => {
     const sent = [];
     wake._internal.injectCommand = (project, command, options) => new Promise((resolve) => { sent.push({ command, options, resolve }); });
     wake._internal.verifySubmission = async () => ({ outcome: 'unknown', reason: 'test', paneRead: true });
-    const look = async () => { wake._internal.tick({ async: true }); await rest(20); };
+    const look = async () => { wake._internal.tick({ async: true }); await model.quiet(); };
     return {
       l, sent, recorded, look,
       finish: async (result) => { sent[sent.length - 1].resolve(result); await rest(5); },
@@ -574,7 +574,8 @@ describe('the line that says a decision was answered (#4129)', () => {
    * @returns {{sent: object[], ledger: string[], settled: object[], look: () => Promise<void>, finish: (result: object) => Promise<void>, verdict: () => string}}
    */
   function deciding() {
-    const l = lane(install());
+    const model = install();
+    const l = lane(model);
     mailFor([l]);
     const sent = [];
     const ledger = [];
@@ -594,7 +595,7 @@ describe('the line that says a decision was answered (#4129)', () => {
     });
     return {
       sent, ledger, settled,
-      look: async () => { wake._internal.tick({ async: true }); await rest(20); },
+      look: async () => { wake._internal.tick({ async: true }); await model.quiet(); },
       finish: async (result) => { sent[sent.length - 1].resolve(result); await rest(20); },
       verdict: () => wake.verdictFor(l.session.id).reason
     };

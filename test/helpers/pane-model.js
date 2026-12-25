@@ -78,6 +78,8 @@ class PaneModel {
     this.buffers = new Map();
     /** Every command that changes a pane, in the order it arrived. */
     this.typed = [];
+    /** How many background commands have not answered yet. */
+    this.underWay = 0;
     /** Called with each command before it takes effect, so a test can step in. */
     this.onCommand = null;
   }
@@ -103,11 +105,23 @@ class PaneModel {
     taken.model = this;
     taken.blocking.length = 0;
     tmux._async.execFile = (bin, args, options, done) => {
+      this.underWay += 1;
       setTimeout(() => {
+        this.underWay -= 1;
         const got = this.run(args);
         done(got.error || null, got.stdout || '', got.error ? got.error.stderr : '');
       }, this.commandMs);
     };
+  }
+
+  /**
+   * Wait until whoever asked for background commands has had every answer and
+   * asks for no more. However busy the machine is, unlike a fixed wait.
+   * @returns {Promise<void>}
+   */
+  async quiet() {
+    // What follows an answer runs before the next turn, so a command it leads to is counted by then.
+    do await new Promise((resolve) => { setImmediate(resolve); }); while (this.underWay > 0);
   }
 
   /**
