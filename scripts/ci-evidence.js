@@ -20,8 +20,9 @@
  * see. It is for before the merge: once a pull request is merged GitHub no
  * longer names it on its run, and the command refuses.
  *
- * The file changes nothing a gate accepts. No rule lets it stand in for the
- * full local suite: see docs/lane-ci-evidence.md.
+ * The file changes nothing a gate accepts, and no lane rule names it. What the
+ * rules ask for is scripts/suite-evidence.js in ci mode, which reads the same
+ * facts itself: see docs/lane-ci-evidence.md.
  *
  * It runs the complement, so it is a wide run: do not start it while a full
  * suite is running on the same host.
@@ -534,7 +535,7 @@ async function main(argv, io = {}) {
     + `  the \`${check.name}\` check (run ${check.runId}, workflow "${check.workflowName}", ${check.event} run ${check.workflowRunId}) concluded ${check.conclusion} on ${evidence.head}\n`
     + `  the base branch ${base.branch} is at ${base.tip}, which is inside HEAD\n`
     + `  the complement is green: ${complement.entriesRan} of ${complement.entriesTotal} ledger entries ran here\n`
-    + 'This file is evidence for one commit. Under A439-R5/v5.37.0 P1.1, scripts/suite-evidence.js (with TANGLECLAW_SUITE_EVIDENCE=ci) reads it as part of the merged report the gate records.\n');
+    + 'This file is a record of one commit, and no gate reads it. The lane rules ask for scripts/suite-evidence.js with TANGLECLAW_SUITE_EVIDENCE=ci, which reads the same facts itself.\n');
   return 0;
 }
 
