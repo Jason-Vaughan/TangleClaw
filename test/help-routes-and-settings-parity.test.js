@@ -124,7 +124,7 @@ describe('the read-only help routes (#3485 Part A)', () => {
       assert.deepEqual(a.data, b.data, 'alias and canonical route answer identically');
       assert.equal(a.data.schema, f1.SEARCH_SCHEMA);
       const pages = a.data.results.map((r) => r.pageId);
-      assert.ok(pages.includes('help-engines') && pages.includes('settings-registry-global') && pages.includes('user-guide') || pages.includes('engine-guide'), pages.join(', '));
+      for (const id of ['help-engines', 'settings-registry-global', 'user-guide', 'engine-guide']) assert.ok(pages.includes(id), `${id} missing from ${pages.join(', ')}`);
       assert.ok(a.data.results.some((r) => r.citation === 'settings-registry-global#default-engine-defaultengine'));
     });
 
