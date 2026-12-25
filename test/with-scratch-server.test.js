@@ -226,10 +226,20 @@ describe('withScratchServer: a real isolated server, start to finish', () => {
 });
 
 describe('withScratchServer: SIGINT/SIGTERM teardown leaves zero leaked tc-scratch-* directories (#3754)', () => {
-  /** The full path of every `tc-scratch-*` entry in the OS temp root and in `/tmp`, where the tmux folder goes when the temp root's path is too long (#4015). */
-  function scratchEntries() {
-    return new Set([os.tmpdir(), '/tmp'].flatMap((root) => fs.readdirSync(root)
-      .filter((n) => n.startsWith('tc-scratch-')).map((n) => path.join(fs.realpathSync(root), n))));
+  /**
+   * The full path of every `tc-scratch-*` directory one helper process has on
+   * disk now: those in its own `TMPDIR`, and the tmux folder it named, which is
+   * in `/tmp` when the temp root's path is too long (#4015). Never a listing of
+   * a shared root, so a scratch server another test is running at the same time
+   * is not counted (#4080).
+   * @param {string} dir - The helper's `TMPDIR`
+   * @param {string} helperOut - What the helper has printed, `tmux:<path>` included
+   * @returns {string[]}
+   */
+  function scratchEntries(dir, helperOut) {
+    const own = fs.readdirSync(dir).filter((n) => n.startsWith('tc-scratch-')).map((n) => path.join(dir, n));
+    const tmuxDir = /^tmux:(.+)$/m.exec(helperOut);
+    return [...new Set(tmuxDir ? [...own, tmuxDir[1]] : own)].filter((entry) => fs.existsSync(entry));
   }
 
   /**
@@ -237,8 +247,9 @@ describe('withScratchServer: SIGINT/SIGTERM teardown leaves zero leaked tc-scrat
    * parks forever (the same simulated-harness shape as the orphan
    * self-termination test below), send it `signal` once its scratch
    * server is up, and prove every `tc-scratch-*` directory THIS run
-   * created (not any other concurrent test's) is gone once the helper
-   * exits.
+   * created is gone once the helper exits. The helper's `TMPDIR` is its
+   * own `helperDir` and it names its tmux folder, so the count never sees
+   * another concurrent test's (#4080).
    * @param {'SIGINT'|'SIGTERM'} signal
    * @returns {Promise<void>}
    */
@@ -248,14 +259,17 @@ describe('withScratchServer: SIGINT/SIGTERM teardown leaves zero leaked tc-scrat
     const scratchModulePath = path.join(__dirname, '..', 'scripts', 'with-scratch-server.js');
     fs.writeFileSync(helperFile, [
       `const { withScratchServer } = require(${JSON.stringify(scratchModulePath)});`,
-      'withScratchServer(async () => {',
-      "  process.stdout.write('ready\\n');",
+      'withScratchServer(async ({ tmuxTmpdir }) => {',
+      "  process.stdout.write(`tmux:${tmuxTmpdir}\\nready\\n`);",
       '  await new Promise(() => {});', // only the signal below ends this
       '}).catch(() => {});'
     ].join('\n'));
 
-    const before = scratchEntries();
-    const helper = spawn(process.execPath, [helperFile], { stdio: ['ignore', 'pipe', 'pipe'] });
+    // TMPDIR scopes the helper's `os.tmpdir()` to helperDir, so its homeDir,
+    // projectsDir and osHomeDir are made there, and its tmuxTmpdir there or in
+    // `/tmp` (#4015). A scratch server another test runs at the same time is in
+    // a shared root, which the counts below never list (#4080).
+    const helper = spawn(process.execPath, [helperFile], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, TMPDIR: helperDir } });
     let helperOut = '';
     helper.stdout.on('data', (d) => { helperOut += d.toString(); });
 
@@ -270,11 +284,8 @@ describe('withScratchServer: SIGINT/SIGTERM teardown leaves zero leaked tc-scrat
         check();
       });
 
-      // The 4 tc-scratch-* dirs THIS run created (homeDir, projectsDir,
-      // osHomeDir, tmuxTmpdir) -- isolated from any OTHER test's own, by
-      // diffing against the pre-spawn snapshot, not by name.
-      const created = [...scratchEntries()].filter((n) => !before.has(n));
-      assert.ok(created.length >= 4, `expected at least 4 new tc-scratch-* dirs, saw ${created.length}: ${created.join(', ')}`);
+      const created = scratchEntries(helperDir, helperOut);
+      assert.ok(created.length >= 4, `expected at least 4 tc-scratch-* dirs of the helper's own, saw ${created.length}: ${created.join(', ')}`);
 
       helper.kill(signal);
 
@@ -288,13 +299,13 @@ describe('withScratchServer: SIGINT/SIGTERM teardown leaves zero leaked tc-scrat
         check();
       });
 
-      const stillPresent = created.filter((n) => scratchEntries().has(n));
+      const stillPresent = scratchEntries(helperDir, helperOut);
       assert.deepEqual(stillPresent, [], `every tc-scratch-* dir this run created must be gone after ${signal} teardown`);
     } finally {
       if (helper.exitCode === null && helper.signalCode === null) {
         try { helper.kill('SIGKILL'); } catch (_err) { /* already gone */ }
       }
-      fs.rmSync(helperDir, { recursive: true, force: true });
+      for (const entry of [...scratchEntries(helperDir, helperOut), helperDir]) fs.rmSync(entry, { recursive: true, force: true });
     }
   }
 
@@ -312,14 +323,15 @@ describe('withScratchServer: SIGINT/SIGTERM teardown leaves zero leaked tc-scrat
     const scratchModulePath = path.join(__dirname, '..', 'scripts', 'with-scratch-server.js');
     fs.writeFileSync(helperFile, [
       `const { withScratchServer } = require(${JSON.stringify(scratchModulePath)});`,
-      'withScratchServer(async () => {',
-      "  process.stdout.write('ready\\n');",
+      'withScratchServer(async ({ tmuxTmpdir }) => {',
+      "  process.stdout.write(`tmux:${tmuxTmpdir}\\nready\\n`);",
       '  await new Promise(() => {});', // only the signals below end this
       '}).catch(() => {});'
     ].join('\n'));
 
-    const before = scratchEntries();
-    const helper = spawn(process.execPath, [helperFile], { stdio: ['ignore', 'pipe', 'pipe'] });
+    // The helper's TMPDIR is its own helperDir, as in the single-signal
+    // tests above, so the counts below see only this run's dirs (#4080).
+    const helper = spawn(process.execPath, [helperFile], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, TMPDIR: helperDir } });
     let helperOut = '';
     helper.stdout.on('data', (d) => { helperOut += d.toString(); });
 
@@ -334,8 +346,8 @@ describe('withScratchServer: SIGINT/SIGTERM teardown leaves zero leaked tc-scrat
         check();
       });
 
-      const created = [...scratchEntries()].filter((n) => !before.has(n));
-      assert.ok(created.length >= 4, `expected at least 4 new tc-scratch-* dirs, saw ${created.length}: ${created.join(', ')}`);
+      const created = scratchEntries(helperDir, helperOut);
+      assert.ok(created.length >= 4, `expected at least 4 tc-scratch-* dirs of the helper's own, saw ${created.length}: ${created.join(', ')}`);
 
       // Fire a SECOND SIGINT a short, fixed delay after the first -- long
       // enough for the first signal to be delivered and its handler to
@@ -361,13 +373,13 @@ describe('withScratchServer: SIGINT/SIGTERM teardown leaves zero leaked tc-scrat
         check();
       });
 
-      const stillPresent = created.filter((n) => scratchEntries().has(n));
+      const stillPresent = scratchEntries(helperDir, helperOut);
       assert.deepEqual(stillPresent, [], 'every tc-scratch-* dir this run created must be gone even after a second SIGINT lands mid-teardown');
     } finally {
       if (helper.exitCode === null && helper.signalCode === null) {
         try { helper.kill('SIGKILL'); } catch (_err) { /* already gone */ }
       }
-      fs.rmSync(helperDir, { recursive: true, force: true });
+      for (const entry of [...scratchEntries(helperDir, helperOut), helperDir]) fs.rmSync(entry, { recursive: true, force: true });
     }
   });
 });
