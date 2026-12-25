@@ -67,6 +67,7 @@
     seats: [],
     coordinatorRoles: [],
     seatsError: null,
+    coordinatorsError: null,
     notice: null,
     error: null,
     pending: null,
@@ -251,7 +252,12 @@
       } else {
         state.seatsError = `Seat list unavailable: ${errorText(projects)}`;
       }
-      state.coordinatorRoles = coordinators.ok && coordinators.data && Array.isArray(coordinators.data.roles) ? coordinators.data.roles : [];
+      if (coordinators.ok && coordinators.data && Array.isArray(coordinators.data.roles)) {
+        state.coordinatorRoles = coordinators.data.roles;
+        state.coordinatorsError = null;
+      } else {
+        state.coordinatorsError = `Coordinator roles unavailable: ${errorText(coordinators)} — an Architect's seat may not be greyed, but the server still refuses it.`;
+      }
       state.error = null;
     } catch (err) {
       state.error = err && err.message ? err.message : String(err);
@@ -454,25 +460,62 @@
   }
 
   /**
-   * The policy-enable precondition (#3848): both PRR roles granted. Said
-   * before the Enable button, so an Operator never enables a gate whose
-   * receipt legs nobody can yet sign.
+   * What to call a reviewer grant's holder. A deleted project has no name
+   * left, only the id its grant still carries.
+   * @param {{projectId: number, projectName: (string|null)}} grant
+   * @returns {string} Plain text; the caller escapes it
+   */
+  function holderName(grant) {
+    return grant.projectName || `Project ${grant.projectId}`;
+  }
+
+  /**
+   * Why a granted reviewer role no longer counts and what to do about it
+   * (#3903). The server's `verified` says whether it counts, and `problem` says
+   * why not. A reason this page doesn't know is shown as the server sent it,
+   * never dropped: an open tab can be older than the server.
+   * @param {string} role - `prr-a` or `prr-b`
+   * @param {object|null} grant - The role's holder in the readiness answer
+   * @returns {string} Markup, or '' for an ungranted role and one that counts
+   */
+  function grantProblemHtml(role, grant) {
+    if (!grant || grant.verified !== false) return '';
+    const who = `<code>${esc(holderName(grant))}</code>`;
+    if (grant.problem === 'architect-role') return `${who} is also an Architect. End one of the two roles.`;
+    if (grant.problem === 'project-missing') return `${who} no longer exists. Revoke its role, then grant it to another seat.`;
+    if (grant.problem === 'project-archived') return `${who} is archived. Unarchive it, or revoke its role and grant it to another seat.`;
+    const reason = grant.problem && grant.problem !== 'role-mismatch' ? ` (${esc(grant.problem)})` : '';
+    return `${who} no longer counts as ${esc(role)}${reason}. Revoke the role and grant it again.`;
+  }
+
+  /**
+   * The policy-enable precondition (#3848): both PRR roles granted, to holders
+   * that still count. Said before the Enable button, so an Operator never
+   * enables a gate whose receipt legs nobody can yet sign. "Grant both" is
+   * said only while a role has no holder; a holder that stopped counting gets
+   * its own reason and fix instead (#3903).
    * @returns {string}
    */
   function readinessHtml() {
     const r = state.reviewerRoles.readiness || {};
-    const who = (g) => (g ? `<code>${esc(g.projectName || g.projectId)}</code>` : '<span class="rl-badge off">ungranted</span>');
+    const slot = (label, role, grant) => {
+      if (!grant) return `<span>${label} <span class="rl-badge off">ungranted</span></span>`;
+      const problem = grantProblemHtml(role, grant);
+      return `<span>${label}${problem ? `: ${problem}` : ` <code>${esc(holderName(grant))}</code>`}</span>`;
+    };
+    const todo = r.prrA && r.prrB ? 'fix this' : 'grant both PRR roles';
     return `
       <div class="rl-row rl-notice ${r.ready ? 'ok' : 'error'}" data-rl="readiness" role="status" style="margin:4px 0;">
-        <span>${r.ready ? 'Precondition met:' : 'Precondition NOT met — grant both PRR roles before enabling the policy:'}</span>
-        <span>PRR-A ${who(r.prrA)}</span>
-        <span>PRR-B ${who(r.prrB)}</span>
+        <span>${r.ready ? 'Precondition met:' : `Precondition NOT met — ${todo} before enabling the policy:`}</span>
+        ${slot('PRR-A', 'prr-a', r.prrA)}
+        ${slot('PRR-B', 'prr-b', r.prrB)}
       </div>`;
   }
 
   /**
    * The reviewer-role table (#3848): which seat holds PRR-A and PRR-B by the
-   * Operator's grant, and a 1-click revoke per holder. A seat's name never
+   * Operator's grant, and a 1-click revoke per holder. A holder that stopped
+   * counting is marked beside its Revoke button (#3903). A seat's name never
    * confers a role; only these grants and an Architect coordinator role do,
    * and never both on one seat.
    * @returns {string}
@@ -482,9 +525,9 @@
     const row = (role, g) => `
       <tr data-reviewer-role="${esc(role)}">
         <td><code>${esc(role)}</code></td>
-        <td>${g ? esc(g.projectName || g.projectId) : '<span class="rl-badge off">ungranted</span>'}</td>
+        <td>${g ? esc(holderName(g)) : '<span class="rl-badge off">ungranted</span>'}</td>
         <td>${g ? `${esc(g.createdByActor || g.createdBy)} at ${esc(g.createdAt)}${g.note ? ` — ${esc(g.note)}` : ''}` : '—'}</td>
-        <td>${g ? `<button type="button" class="btn" data-action="role-revoke" data-project-id="${esc(g.projectId)}" data-role="${esc(role)}"${state.pending ? ' disabled' : ''}>${state.pending === `role-revoke:${g.projectId}` ? 'Revoking…' : `Revoke ${esc(role)}`}</button>` : ''}</td>
+        <td>${g ? `<button type="button" class="btn" data-action="role-revoke" data-project-id="${esc(g.projectId)}" data-role="${esc(role)}"${state.pending ? ' disabled' : ''}>${state.pending === `role-revoke:${g.projectId}` ? 'Revoking…' : `Revoke ${esc(role)}`}</button>${grantProblemHtml(role, g) ? ' <span class="rl-badge off">no longer counts</span>' : ''}` : ''}</td>
       </tr>`;
     return `
         <div class="rl-table-wrap"><table aria-label="Release reviewer roles">
@@ -710,8 +753,9 @@
     fillSelect(ui.roleSeat, seatOptions('role', ui.roleKind.value || 'prr-a'), 'Choose a seat…');
     fillSelect(ui.mintApprover, seatOptions('approver'), 'Choose the approver seat…');
     const n = seatOptions('approver').length;
-    ui.rolesHint.textContent = state.seatsError || (n ? 'Seats come from the live project list, grouped by fleet; a seat the server would refuse is greyed with the reason.' : '');
-    ui.mintHint.textContent = state.seatsError || (n ? 'A PRR reviewer or an Architect cannot approve its own gate; those seats are greyed.' : '');
+    const unread = [state.seatsError, state.coordinatorsError].filter(Boolean).join(' ');
+    ui.rolesHint.textContent = unread || (n ? 'Seats come from the live project list, grouped by fleet; a seat the server would refuse is greyed with the reason.' : '');
+    ui.mintHint.textContent = unread || (n ? 'A PRR reviewer or an Architect cannot approve its own gate; those seats are greyed.' : '');
   }
 
   /**

@@ -12,12 +12,14 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const vm = require('node:vm');
 const { setLevel } = require('../lib/logger');
 
 setLevel('error');
 
 const store = require('../lib/store');
 const releaseLeases = require('../lib/release-leases');
+const { makeDocument } = require('./_mini-dom');
 
 const NOW = '2026-12-24T00:00:00.000Z';
 const realAppRoot = releaseLeases._internal.appRoot;
@@ -71,6 +73,151 @@ afterEach(() => {
   store.close();
   store._setBasePath(prevBase);
   fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+describe('the Release Leases panel says why a reviewer grant stopped counting (#3903)', () => {
+  // The real panel script, drawn over the server's own readiness answer, so a
+  // reason renamed on either side fails here.
+  const PANEL_SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'release-leases.js'), 'utf8');
+  const NOT_MET = 'Precondition NOT met — fix this before enabling the policy:';
+  const GRANT_BOTH = 'Precondition NOT met — grant both PRR roles before enabling the policy:';
+
+  /** Each reason the server gives: how a grant gets there, and what the panel says about it. */
+  const PROBLEMS = [
+    {
+      problem: 'architect-role',
+      cause: (holder) => setCoordinatorRole(holder.id, 'architect'),
+      shownAs: (holder) => holder.name,
+      says: (who) => `${who} is also an Architect. End one of the two roles.`
+    },
+    {
+      problem: 'project-missing',
+      cause: (holder) => store.projects.delete(holder.id),
+      shownAs: (holder) => `Project ${holder.id}`,
+      says: (who) => `${who} no longer exists. Revoke its role, then grant it to another seat.`
+    },
+    {
+      problem: 'project-archived',
+      cause: (holder) => store.projects.archive(holder.id),
+      shownAs: (holder) => holder.name,
+      says: (who) => `${who} is archived. Unarchive it, or revoke its role and grant it to another seat.`
+    },
+    {
+      problem: 'role-mismatch',
+      cause: (holder) => {
+        releaseLeases._internal.resolveReviewerRole = (id) => (id === holder.id ? null : releaseLeases.getActiveReviewerRole(id).role);
+      },
+      shownAs: (holder) => holder.name,
+      says: (who, role) => `${who} no longer counts as ${role}. Revoke the role and grant it again.`
+    }
+  ];
+
+  /**
+   * The words a piece of markup shows, as a browser would.
+   * @param {string} html
+   * @returns {string}
+   */
+  function words(html) {
+    const entities = { '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'", '&amp;': '&' };
+    return html.replace(/<[^>]*>/g, '').replace(/&(?:lt|gt|quot|#39|amp);/g, (e) => entities[e]).replace(/\s+/g, ' ').trim();
+  }
+
+  /**
+   * Refresh the panel against one readiness answer and read what it shows.
+   * @param {object} [readiness] - Defaults to the server's current answer
+   * @returns {Promise<{html: string, line: string, rows: Object<string, string>}>}
+   *   The precondition's and the table's markup, the precondition line, and each role's table row
+   */
+  async function drawPanel(readiness = releaseLeases.reviewerRolesReadiness()) {
+    const answers = {
+      '/api/release-leases/policy': { policy: {}, active: false, trustedBase: { version: '6.8.22' } },
+      '/api/release-leases': { leases: [] },
+      '/api/release-leases/reviewer-roles': { grants: [], readiness },
+      '/api/projects': { projects: [] },
+      '/api/coordinator-roles': { roles: [] }
+    };
+    const { doc } = makeDocument(['fleetRecoveryToggle', 'fleetRecoveryPanel']);
+    doc.head = doc.createElement('head');
+    const page = {
+      document: doc,
+      tcFetch: async (url) => ({ ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(answers[url])) })
+    };
+    page.window = page;
+    vm.runInNewContext(PANEL_SRC, page);
+    await page.tcReleaseLeasesPanel.refresh();
+    const { readiness: notice, rolesTable } = page.tcReleaseLeasesPanel._ui;
+    const html = notice.innerHTML + rolesTable.innerHTML;
+    const rows = Object.fromEntries(SLOTS.map(({ role }) => [role, words(html.match(new RegExp(`<tr data-reviewer-role="${role}">([\\s\\S]*?)</tr>`))[1])]));
+    return { html, line: words(html.match(/<div [^>]*data-rl="readiness"[^>]*>([\s\S]*?)<\/div>/)[1]), rows };
+  }
+
+  for (const { problem, cause, shownAs, says } of PROBLEMS) {
+    for (const { role, slot, other } of SLOTS) {
+      it(`${problem}: names the ${role} holder, the reason and the fix, and marks only its Revoke button`, async () => {
+        const holder = holders[slot];
+        cause(holder);
+        assert.equal(releaseLeases.reviewerRolesReadiness()[slot].problem, problem);
+        const { line, rows } = await drawPanel();
+        const shown = { prrA: 'PRR-A Reviewer-A', prrB: 'PRR-B Reviewer-B' };
+        shown[slot] = `${role.toUpperCase()}: ${says(shownAs(holder), role)}`;
+        assert.equal(line, `${NOT_MET} ${shown.prrA} ${shown.prrB}`);
+        const otherRole = SLOTS.find((s) => s.slot === other).role;
+        assert.ok(rows[role].startsWith(`${role} ${shownAs(holder)} operator at `), rows[role]);
+        assert.ok(rows[role].endsWith(`Revoke ${role} no longer counts`), rows[role]);
+        assert.ok(rows[otherRole].endsWith(`Revoke ${otherRole}`), rows[otherRole]);
+      });
+    }
+  }
+
+  it('asks to grant both roles only while one has no holder, and still explains a holder that stopped counting', async () => {
+    const ready = await drawPanel();
+    assert.equal(ready.line, 'Precondition met: PRR-A Reviewer-A PRR-B Reviewer-B');
+    assert.doesNotMatch(ready.html, /no longer counts/);
+
+    releaseLeases.revokeReviewerRole(holders.prrB.id);
+    assert.equal((await drawPanel()).line, `${GRANT_BOTH} PRR-A Reviewer-A PRR-B ungranted`);
+
+    setCoordinatorRole(holders.prrA.id, 'architect');
+    assert.equal((await drawPanel()).line, `${GRANT_BOTH} PRR-A: Reviewer-A is also an Architect. End one of the two roles. PRR-B ungranted`);
+
+    releaseLeases.revokeReviewerRole(holders.prrA.id);
+    const none = await drawPanel();
+    assert.equal(none.line, `${GRANT_BOTH} PRR-A ungranted PRR-B ungranted`);
+    assert.doesNotMatch(none.html, /no longer counts/);
+  });
+
+  it('shows a reason it does not know as the server sent it, and the general fix when there is none', async () => {
+    const readiness = releaseLeases.reviewerRolesReadiness();
+    Object.assign(readiness, { ready: false });
+    Object.assign(readiness.prrA, { verified: false, problem: 'constructor' });
+    Object.assign(readiness.prrB, { verified: false, problem: null });
+    const { line, rows } = await drawPanel(readiness);
+    assert.equal(line, `${NOT_MET} PRR-A: Reviewer-A no longer counts as prr-a (constructor). Revoke the role and grant it again. `
+      + 'PRR-B: Reviewer-B no longer counts as prr-b. Revoke the role and grant it again.');
+    for (const { role } of SLOTS) assert.ok(rows[role].endsWith(`Revoke ${role} no longer counts`), rows[role]);
+  });
+
+  it('accuses nobody when the server does not say whether a grant counts, as one before #3886 does not', async () => {
+    const readiness = releaseLeases.reviewerRolesReadiness();
+    for (const { slot } of SLOTS) { delete readiness[slot].verified; delete readiness[slot].problem; }
+    const { html, line } = await drawPanel(readiness);
+    assert.equal(line, 'Precondition met: PRR-A Reviewer-A PRR-B Reviewer-B');
+    assert.doesNotMatch(html, /no longer counts/);
+  });
+
+  it('never turns a project name or a reason into markup, whether or not the grant counts', async () => {
+    const name = '<img src=x onerror="alert(1)">';
+    const reasons = [...PROBLEMS.map(({ problem }) => problem), '<b>paused</b>'];
+    for (const grant of [{ verified: true, problem: null }, ...reasons.map((problem) => ({ verified: false, problem }))]) {
+      const readiness = releaseLeases.reviewerRolesReadiness();
+      Object.assign(readiness.prrA, { projectName: name }, grant);
+      const { html, line, rows } = await drawPanel(readiness);
+      assert.doesNotMatch(html, /<img|<b>/, String(grant.problem));
+      assert.ok(line.includes(` ${name} `), line);
+      assert.ok(rows['prr-a'].startsWith(`prr-a ${name} operator at `), rows['prr-a']);
+      assert.equal(line.includes('(<b>paused</b>)'), grant.problem === '<b>paused</b>', line);
+    }
+  });
 });
 
 describe('release-lease readiness checks that each PRR grant still counts (#3886)', () => {

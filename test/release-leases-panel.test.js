@@ -309,6 +309,23 @@ describe('Release Leases panel (#4036) — wording, dropdowns, feedback, refresh
     assert.match(optionsOf(ui.roleSeat)[0].label, /Seat list unavailable/);
   });
 
+  it('when the coordinator roles cannot be read it says so, keeps the last ones it read, and stops saying it once they are back', async () => {
+    const roles = { ok: true, status: 200, data: { roles: [{ projectId: 4, role: 'architect', status: 'active' }] } };
+    const { panel, ui } = loadPanel({ 'GET /api/coordinator-roles': roles });
+    const arc = () => optionsOf(ui.roleSeat).find((o) => o.label.startsWith('TC-Lane-Arc'));
+    await panel.refresh();
+    assert.equal(arc().disabled, true);
+    Object.assign(roles, { ok: false, status: 503, data: { error: 'Store is busy', code: 'BUSY' } });
+    await panel.refresh();
+    assert.equal(panel._state.error, null, 'the panel itself is not in error');
+    for (const hint of [ui.rolesHint, ui.mintHint]) assert.match(hint.textContent, /^Coordinator roles unavailable: BUSY: Store is busy — an Architect's seat may not be greyed/);
+    assert.equal(arc().disabled, true, 'a failed read does not make the Architect look eligible');
+    Object.assign(roles, { ok: true, status: 200, data: { roles: [] } });
+    await panel.refresh();
+    for (const hint of [ui.rolesHint, ui.mintHint]) assert.doesNotMatch(hint.textContent, /unavailable/);
+    assert.equal(arc().disabled, false);
+  });
+
   it('the revoke buttons in the tables show their own in-flight label and the Refresh button waits with them', async () => {
     const { panel, ui, server, state, click } = loadPanel({
       'GET /api/release-leases': { ok: true, status: 200, data: { leases: [{ leaseId: 'L7', state: 'active', approverProjectName: 'TC-Lane-PM', baseVersion: '6.8.22', allowedVersions: ['v6.8.23'], uses: 0, maxUses: 1, remainingUses: 1, expiresAt: '2099-01-01T00:00:00Z', exercises: [] }] } },
