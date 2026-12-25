@@ -13,7 +13,7 @@
  * already had its one nudge.
  */
 
-const { describe, it, before, beforeEach, after } = require('node:test');
+const { describe, it, before, beforeEach, after, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -27,6 +27,11 @@ const launchUnready = require('../lib/launch-unready');
 const launchSequence = require('../lib/launch-sequence');
 const projectConfig = require('../lib/project-config');
 const paneWriter = require('../lib/launch-pane-writer');
+const profileReconciler = require('../lib/profile-reconciler');
+const tmux = require('../lib/tmux');
+const { TRUST_DIALOG, COMPOSER, WAKE, at, cursorOf, served } = require('./_startup-dialog-fixtures');
+const medusaWake = require('../lib/medusa-wake');
+const wakeTransports = require('../lib/wake-transports');
 
 const MINUTE = 60_000;
 
@@ -370,6 +375,162 @@ describe('unready-launch monitor (Train 21, car 21.5)', () => {
     assert.equal(await verdictFor(sequence, 30 * MINUTE), 'already-nudged');
     row = store.launchSequences.getByLaunchId(sequence.launchId);
     assert.equal(row.lastUnreadyVerdict, 'already-nudged');
+  });
+
+  // The kickoff is refused or never typed, nothing has run a first turn, and so
+  // no record says which model the engine runs. Only a launch's own send may
+  // pass that hold, and this nudge is the last one a launch has.
+  describe('a launch whose model was not observed yet (#4144)', () => {
+    const OPUS = 'claude-opus-5-5';
+    const SEAMS = ['hasSession', 'capturePane', 'sendKeys', 'probeSessionAsync', 'readPaneAsync', 'sendKeysAsync'];
+    const realTmux = Object.fromEntries(SEAMS.map((fn) => [fn, tmux[fn]]));
+    const realRecheck = profileReconciler.recheckUnobservedModel;
+    let typed;
+    let asked;
+    let screen;
+    let recordShows;
+
+    beforeEach(() => {
+      typed = [];
+      asked = [];
+      screen = COMPOSER;
+      recordShows = null;
+      require('./helpers/background-tmux').throughStandIns();
+      tmux.hasSession = () => true;
+      tmux.capturePane = () => served(screen);
+      tmux.sendKeys = (name, text) => { typed.push({ name, text }); };
+      profileReconciler.recheckUnobservedModel = () => ({ ok: false, observed: recordShows });
+      // The real way in, with every check a line for a session meets there.
+      launchUnready._internal.inject = (name, line, options) => {
+        asked.push([options.sessionId, options.launchSend === true ? 'launch' : 'ordinary']);
+        return realSeams.inject(name, line, options);
+      };
+    });
+
+    afterEach(() => {
+      Object.assign(tmux, realTmux);
+      profileReconciler.recheckUnobservedModel = realRecheck;
+    });
+
+    /**
+     * How the nudge was sent to one session; a tick judges the other tests' sessions too.
+     * @param {{id: number}} session - The session
+     * @returns {string[]} 'ordinary' or 'launch' per attempt
+     */
+    const askedFor = (session) => asked.filter(([id]) => id === session.id).map(([, as]) => as);
+
+    /**
+     * A launch that asked for a model and whose verification ended without a yes.
+     * @param {string} name - Project name
+     * @param {{engine: string, model: string}|null} observed - What the verification saw the engine run
+     * @returns {{project: object, session: object, sequence: object}} From `bindSequence`
+     */
+    function held(name, observed) {
+      const launch = bindSequence(name);
+      store.activity.log({
+        projectId: launch.project.id, sessionId: launch.session.id, eventType: 'session.model-launch-verified',
+        detail: { model: OPUS, effort: null, engine: 'claude', ok: false, state: 'hold', observed }
+      });
+      assert.equal(sessions.injectCommand(launch.project.name, 'work', { sessionId: launch.session.id }).code, 'MODEL_ADMISSION_HELD',
+        'precondition: an ordinary line is held');
+      return launch;
+    }
+
+    it('gets the nudge, which is its first turn, and the passage is on record', async () => {
+      const { session, sequence } = held('unready-unobserved', null);
+      assert.equal(await verdictFor(sequence, 11 * MINUTE), 'nudged');
+      assert.deepEqual(typed.map((t) => t.name), [session.tmuxSession]);
+      assert.match(typed[0].text, /^\[TangleClaw\] Your launch context is not acknowledged/);
+      const passed = store.activity.query({ sessionId: session.id, eventType: 'session.model-admission-launch-first-turn' });
+      assert.equal(passed.length, 1);
+      assert.equal(sessions.injectCommand('unready-unobserved', 'work', { sessionId: session.id }).code, 'MODEL_ADMISSION_HELD',
+        'and other lines stay held until the model is seen');
+      assert.deepEqual(askedFor(session), ['ordinary', 'launch'], 'it is a launch send only because the ordinary one was held');
+      assert.equal(store.launchSequences.getByLaunchId(sequence.launchId).nudgeCount, 1);
+    });
+
+    it('gets no nudge when it began to read between the two asks', async () => {
+      const { session, sequence } = held('unready-moved-on', null);
+      const { inject } = launchUnready._internal;
+      launchUnready._internal.inject = async (name, line, options) => {
+        const answer = await inject(name, line, options);
+        if (options.sessionId === session.id && !options.launchSend) store.launchSequences.recordNudge(sequence.id);
+        return answer;
+      };
+      assert.equal(await verdictFor(sequence, 11 * MINUTE), 'pane-busy');
+      assert.deepEqual([typed, askedFor(session)], [[], ['ordinary', 'launch']]);
+    });
+
+    for (const [what, model] of [['another model', 'claude-sonnet-5'], ['the model it asked for, by a verification that still said no', OPUS]]) {
+      it(`gets no nudge once the launch was seen running ${what}`, async () => {
+        const { sequence } = held(`unready-observed-${model}`, { engine: 'claude', model });
+        assert.equal(await verdictFor(sequence, 11 * MINUTE), 'inject-failed');
+        assert.deepEqual(typed, []);
+        assert.equal(store.launchSequences.getByLaunchId(sequence.launchId).nudgeCount, 0);
+      });
+    }
+
+    it('gets no nudge when the engine\'s own record shows another model by now', async () => {
+      const { sequence } = held('unready-observed-late', null);
+      recordShows = { engine: 'claude', model: 'claude-sonnet-5' };
+      const realNow = Date.now;
+      Date.now = () => realNow() + MINUTE; // past the pause between two reads of that record
+      try {
+        assert.equal(await verdictFor(sequence, 11 * MINUTE), 'inject-failed');
+      } finally {
+        Date.now = realNow;
+      }
+      assert.deepEqual(typed, []);
+    });
+
+    it('gets no nudge while a startup dialog is up', async () => {
+      const { session, sequence } = held('unready-dialog', null);
+      screen = TRUST_DIALOG;
+      assert.equal(await verdictFor(sequence, 11 * MINUTE), 'inject-failed');
+      assert.deepEqual(typed, []);
+      assert.equal(store.launchSequences.getByLaunchId(sequence.launchId).nudgeCount, 0);
+      assert.deepEqual(askedFor(session), ['ordinary'], 'a refusal that is not the hold is not asked again');
+    });
+
+    // An ordinary send clears such text away, and the idle gate lets it through for that reason. A
+    // launch's own send is refused at any input line that is not empty, so it must not be the first try.
+    describe('a session without a hold whose input line holds text nobody typed', () => {
+      const HOLDS = {
+        'the terminal\'s own reply': '[?1;2c',
+        'a switchboard line that lost its Enter': wakeTransports.withNonce(
+          medusaWake._nudgeLineFor('/api/sessions/proj-a/medusa', 1, 'http://localhost:3102'), 'a1b2c3d4e5f6')
+      };
+
+      /**
+       * A Claude pane at rest whose input line holds this text, wrapped as Claude Code wraps it.
+       * @param {string} text - What the input line holds
+       * @returns {string[]} The rows, with the cursor stated for them
+       */
+      function holding(text) {
+        const rows = text.match(/.{1,60}/g).map((part, i) => `${i ? '  ' : '❯\u00a0'}${part}`);
+        const line = rows[rows.length - 1];
+        return at([...COMPOSER.slice(0, 5), ...rows, ...COMPOSER.slice(6)], { visible: true, x: line.length, y: 4 + rows.length, line });
+      }
+
+      for (const [what, text] of Object.entries(HOLDS)) {
+        it(`${what}: gets the nudge, once`, async () => {
+          const { project, session, sequence } = bindSequence(`unready-holds-${text.length}`);
+          screen = holding(text);
+          Object.assign(launchUnready._internal, {
+            wakeProfiles: () => ({ claude: WAKE }), assessIdle: realSeams.assessIdle,
+            capturePane: () => served(screen), cursorInfo: () => cursorOf(screen)
+          });
+          assert.match(sessions.injectCommand(project.name, 'work', { sessionId: session.id, launchSend: true }).error, /empty input line/,
+            'precondition: a launch send is refused here');
+          assert.equal(await verdictFor(sequence, 11 * MINUTE), 'pane-busy', 'one look is not yet rest');
+          assert.equal(await verdictFor(sequence, 11 * MINUTE), 'nudged');
+          assert.equal(await verdictFor(sequence, 12 * MINUTE), 'already-nudged');
+          assert.equal(typed.filter((t) => t.name === session.tmuxSession).length, 1);
+          assert.deepEqual(askedFor(session), ['ordinary']);
+          assert.equal(store.launchSequences.getByLaunchId(sequence.launchId).nudgeCount, 1);
+        });
+      }
+    });
   });
 
   describe('the verdict vocabulary', () => {

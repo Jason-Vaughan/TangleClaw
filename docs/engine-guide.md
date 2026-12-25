@@ -912,6 +912,26 @@ declaring nothing deliberately agree, so the settings control below can never of
 monitor will refuse. The refusal happens at the read and not only in this repo's tests because an
 operator profile in `~/.tangleclaw/engines/` never passes through them.
 
+**How long the launch kickoff waits for a free pane (#4144).** It looks without a break for 90 seconds
+after the boot watch ends, and then for a moment every 30 seconds until the launch's unready window
+opens (`launchSequence.unreadyWindowMinutes`, 10 by default). From then on the pane is the unready
+monitor's. The long wait is there because a screen can go on changing for about two minutes after a
+launch, whether the boot watch ended after one second or ran out. The kickoff stops waiting when the
+session has begun to read, has ended, or has lost its sequence.
+
+Each kickoff that is sent or given up writes one `launch.kickoff` activity entry: `observed: 'sent'`, or
+`observed: 'pane-busy'` with the last `reason`, how often the pane was seen to change (`digestChanges`)
+and for how long it was watched (`watchedMs`). The server log adds which rows changed most, counted from
+the bottom, and whether their words changed or only digits and symbols, as in a clock or a spinner. It
+never quotes a row.
+
+**The kickoff and the unready nudge may go in before the model is known.** A session whose model nobody
+has observed yet takes no ordinary line, and it shows its model only once it has had a turn. So the kickoff
+is marked as the launch's own line. The nudge is sent as an ordinary line first and is marked only when that
+hold refuses it: an ordinary line clears away text nobody typed, such as a terminal's own reply, while a
+launch's line is refused wherever the input line is not empty. Both are still refused once a model was
+observed that the launch did not verify, and at a startup dialog.
+
 **A hand-added `wake` block takes effect at the next restart.** Most of a profile is re-read on
 every request, but the wake table is built once per process and memoised — it compiles a regex per
 engine and is consulted on every monitor tick and every dashboard poll. So a profile you drop in
