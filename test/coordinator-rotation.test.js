@@ -598,6 +598,22 @@ describe('coordinator context rotation (#2032)', () => {
       assert.equal(r.replacementThreadId, NEXT);
     });
 
+    it('a rotation the operator abandons while its /clear is on the way does not clear the coordinator (#4139)', async () => {
+      await serve();
+      channel();
+      const id = (await prepare()).body.rotation.rotationId;
+      const asked = [];
+      await rotation.advance(id, { ...deps(), inject: async (_n, _command, { recheck }) => {
+        asked.push(recheck());
+        assert.equal(rotation.abandon({ caller: { kind: 'operator' }, body: { rotationId: id, reason: 'by hand' } }, deps()).status, 200);
+        asked.push(recheck());
+        return asked[1];
+      } });
+      assert.equal(asked[0], null, 'until then it is due');
+      assert.equal(asked[1].ok, false);
+      assert.equal(store.coordinatorRotations.get(id).state, 'abandoned', 'and the refusal does not reopen it');
+    });
+
     it('a new thread that appears before any admitted /clear is not waited on: it goes to the operator', async () => {
       await serve();
       channel();

@@ -24,6 +24,8 @@ const advisor = require('../lib/advisor');
 const { createServer } = require('../server');
 const { operatorHeaders } = require('./_shared-docs-callers');
 
+require('./_tmux-guard').installTmuxGuard();
+
 /**
  * One JSON request against a listening test server.
  * @param {import('node:http').Server} server
@@ -388,6 +390,7 @@ describe('Advisor (#2819)', () => {
       assert.equal(typeof env.TANGLECLAW_LAUNCH_ID, 'string');
       assert.ok(env.TANGLECLAW_LAUNCH_ID.length > 0);
       assert.equal(env.TANGLECLAW_PROJECT_ID, undefined);
+      assert.equal(env.TANGLECLAW_HOME, require('../lib/tangleclaw-home').baseDir(), 'the pane uses this install\'s base directory (#4010)');
     });
 
     it('is a no-op (not created) when the session is already live', async () => {
@@ -721,7 +724,9 @@ describe('Advisor (#2819)', () => {
       t.captures = [];
       t.sends = [];
       t.capturePane = (name, opts) => { t.captures.push({ name, opts }); return { lines: ['> hi', '⏺ hello'], alternateScreen: false }; };
-      t.sendKeys = (name, text, opts) => {
+      // The real one has no default, and answers nothing without a limit.
+      t.probeSessionAsync = async (name, timeout) => (timeout > 0 ? t.probeSession(name) : { live: false, answered: false, cause: 'read-timed-out' });
+      t.sendKeysAsync = async (name, text, opts) => {
         if (o.sendThrows) throw new Error('paste failed');
         t.sends.push({ name, text, opts });
       };
@@ -749,9 +754,9 @@ describe('Advisor (#2819)', () => {
       assert.equal(down.captures.length + unknown.captures.length, 0);
     });
 
-    it('send types the message into the Advisor pane with Enter, and nowhere else', () => {
+    it('send types the message into the Advisor pane with Enter, and nowhere else', async () => {
       const t = chatTmux({ alive: true });
-      const r = advisor.sendToAdvisor('what is pending?', { tmuxLib: t });
+      const r = await advisor.sendToAdvisor('what is pending?', { tmuxLib: t });
       assert.deepEqual(r, { ok: true, tmuxSession: advisor.ADVISOR_TMUX_SESSION });
       assert.equal(t.sends.length, 1);
       assert.equal(t.sends[0].name, advisor.ADVISOR_TMUX_SESSION);
@@ -759,18 +764,18 @@ describe('Advisor (#2819)', () => {
       assert.equal(t.sends[0].opts.enter, true);
     });
 
-    it('send refuses an empty, non-text or oversized message before touching the pane', () => {
+    it('send refuses an empty, non-text or oversized message before touching the pane', async () => {
       const t = chatTmux({ alive: true });
       for (const bad of ['', '   ', null, 42, 'x'.repeat(advisor.ADVISOR_CHAT_MESSAGE_MAX + 1)]) {
-        assert.equal(advisor.sendToAdvisor(bad, { tmuxLib: t }).code, 'BAD_REQUEST', JSON.stringify(bad).slice(0, 20));
+        assert.equal((await advisor.sendToAdvisor(bad, { tmuxLib: t })).code, 'BAD_REQUEST', JSON.stringify(bad).slice(0, 20));
       }
       assert.equal(t.sends.length, 0);
     });
 
-    it('send reports a stopped Advisor, unreadable tmux, and a failed paste by their own codes', () => {
-      assert.equal(advisor.sendToAdvisor('x', { tmuxLib: chatTmux({ alive: false }) }).code, 'ADVISOR_NOT_RUNNING');
-      assert.equal(advisor.sendToAdvisor('x', { tmuxLib: chatTmux({ answered: false }) }).code, 'ADVISOR_LIVENESS_UNKNOWN');
-      const failed = advisor.sendToAdvisor('x', { tmuxLib: chatTmux({ alive: true, sendThrows: true }) });
+    it('send reports a stopped Advisor, unreadable tmux, and a failed paste by their own codes', async () => {
+      assert.equal((await advisor.sendToAdvisor('x', { tmuxLib: chatTmux({ alive: false }) })).code, 'ADVISOR_NOT_RUNNING');
+      assert.equal((await advisor.sendToAdvisor('x', { tmuxLib: chatTmux({ answered: false }) })).code, 'ADVISOR_LIVENESS_UNKNOWN');
+      const failed = await advisor.sendToAdvisor('x', { tmuxLib: chatTmux({ alive: true, sendThrows: true }) });
       assert.equal(failed.code, 'ADVISOR_SEND_FAILED');
       assert.match(failed.error, /paste failed/);
     });

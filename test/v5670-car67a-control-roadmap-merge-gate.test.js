@@ -28,6 +28,7 @@ const store = require('../lib/store');
 const sessions = require('../lib/sessions');
 const mergeRoleGuard = require('../lib/merge-role-guard');
 const { VERB_ROSTER } = require('../lib/tc-verbs');
+const { baseDir } = require('../lib/tangleclaw-home');
 const { createServer } = require('../server');
 const { bindProject, sendAs, operatorOf, operatorHeaders } = require('./_shared-docs-callers');
 
@@ -140,6 +141,29 @@ describe('#2866: lib/merge-role-guard.js#createRoleGuardWrapperScripts + recordB
         return true;
       }
     );
+  });
+
+  it('logs a refusal under the base directory of the TangleClaw that wrote the wrappers, whatever the pane\'s environment says (#3967)', () => {
+    const own = baseDir();
+    const writer = path.join(tmpDir, 'tangleclaw');
+    process.env.TANGLECLAW_HOME = writer;
+    try {
+      mergeRoleGuard.createRoleGuardWrapperScripts(tmpDir);
+    } finally {
+      process.env.TANGLECLAW_HOME = own;
+    }
+    const elsewhere = path.join(tmpDir, 'pane-home');
+    fs.mkdirSync(elsewhere);
+    const env = { ...process.env, PATH: `${tmpDir}:${process.env.PATH}`, HOME: elsewhere, TANGLECLAW_HOME: elsewhere };
+    delete env.TMUX; // outside any tmux pane, so both are refused
+    const { spawnSync } = require('node:child_process');
+    const merges = [['gh', 'pr', 'merge', '3967', '--squash'], ['curl', '-X', 'PUT', 'https://api.github.com/repos/o/r/pulls/3967/merge']];
+    for (const [tool, ...args] of merges) {
+      assert.equal(spawnSync(process.execPath, [path.join(tmpDir, tool), ...args], { env, encoding: 'utf8' }).status, 1, `${tool} refused`);
+    }
+    const logged = fs.readFileSync(path.join(writer, 'logs', 'merge-role-guard-blocked.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line).commandText);
+    assert.deepEqual(logged, merges.map((command) => command.join(' ')));
+    assert.deepEqual(fs.readdirSync(elsewhere), [], 'nothing was logged where the pane\'s own environment points');
   });
 
   // A real-tmux-session variant (asserting a SPECIFIC "TC-Lane-X" session

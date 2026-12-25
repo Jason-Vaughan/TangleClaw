@@ -18,10 +18,19 @@ const { createTmuxSandbox } = require('./helpers/tmux-sandbox');
 // stripping, so without this they would check a DIFFERENT server than the
 // one production code now creates sessions on whenever this suite runs
 // from inside any tmux pane — node:test gives each test FILE its own
-// process, so this is scoped to this file alone. Two local tests further
-// below manage `TMUX`/`TMUX_TMPDIR` themselves for an unrelated reason
-// (a private-socket probe) and already tolerate `TMUX` being unset.
+// process, so this is scoped to this file alone.
 delete process.env.TMUX;
+
+// #3560 — every real tmux call this file makes, through `lib/tmux.js` or
+// raw, lands on ONE private server for the whole file, never the host's:
+// `start()` points `TMUX_TMPDIR` at a fresh short directory, which is where
+// tmux resolves the default socket (and any `-L` socket) once `TMUX` is
+// unset, so the plain calls below need no socket argument. The blocks that
+// manage `TMUX`/`TMUX_TMPDIR` themselves (a no-server probe, and the #2268
+// identity block's own nested sandbox) save and restore this one's values.
+const fileSandbox = createTmuxSandbox();
+before(() => fileSandbox.start());
+after(() => fileSandbox.stop());
 
 describe('tmux — a timed-out command says so (#894)', () => {
   it('raises the timeout error instead of the raw exec failure', () => {
@@ -638,6 +647,43 @@ describe('tmux', () => {
       }
     });
 
+    for (const [what, state, clients, expected] of [
+      ['a narrow window is widened', '60 latest', '60', 'resize-window'],
+      ['a pinned window follows its viewers again once all are wide enough (#4119)', '200 manual', '160\n120', 'set-option'],
+      ['a pinned window stays while one viewer is narrow', '200 manual', '160\n119', null],
+      ['a pinned window nobody looks at is let go', '200 manual', '', 'set-option'],
+      ['a window pinned at another width stays', '220 manual', '160', null],
+      ['a window that already follows its viewers is left alone', '200 latest', '160', null]
+    ]) {
+      it(`before the read: ${what}`, async () => {
+        const saved = tmux._async.execFile;
+        const changes = [];
+        const respond = (args) => {
+          if (args[0] === 'has-session') return '';
+          if (args.includes('#{window_width} #{window-size}')) return `${state}\n`;
+          if (args[0] === 'list-clients') return clients;
+          if (args[0] === 'resize-window' || args[0] === 'set-option') { changes.push(args); return ''; }
+          if (args.includes('#{alternate_on},#{pane_current_command}')) return '0,bash';
+          if (args[0] === 'capture-pane') return 'text';
+          throw new Error(`unexpected tmux args: ${JSON.stringify(args)}`);
+        };
+        tmux._async.execFile = (file, args, options, callback) => {
+          process.nextTick(() => {
+            try { callback(null, respond(args)); } catch (err) { callback(err); }
+          });
+        };
+        try {
+          assert.deepEqual((await tmux.capturePaneAsync('fake-session', { full: true, timeout: 5000 })).lines, ['text']);
+          assert.deepEqual(changes, {
+            'resize-window': [['resize-window', '-t', '=fake-session:', '-x', '200', '-y', '50']],
+            'set-option': [['set-option', '-w', '-u', '-t', '=fake-session:', 'window-size']]
+          }[expected] || []);
+        } finally {
+          tmux._async.execFile = saved;
+        }
+      });
+    }
+
     // Driven through `tmux._async.execFile` (the same seam
     // test/tmux-read-pane-async.test.js's readPaneAsync tests use), since
     // neither of these two shapes is reachable with a real session: a TCC
@@ -649,7 +695,7 @@ describe('tmux', () => {
       const saved = tmux._async.execFile;
       const respond = (args) => {
         if (args[0] === 'has-session') return '';
-        if (args.includes('#{window_width}')) return '200';
+        if (args.includes('#{window_width} #{window-size}')) return '200 latest';
         if (args.includes('#{alternate_on},#{pane_current_command}')) return '1,tmux'; // the proxy shape
         if (args[0] === '-L' && args.includes('#{alternate_on}')) return '0'; // the real session, not in alt screen
         if (args[0] === '-L' && args.includes('capture-pane')) return 'captured-on-tcc-socket';
@@ -674,7 +720,7 @@ describe('tmux', () => {
       let sawDismissKey = false;
       const respond = (args) => {
         if (args[0] === 'has-session') return '';
-        if (args.includes('#{window_width}')) return '200';
+        if (args.includes('#{window_width} #{window-size}')) return '200 latest';
         if (args.includes('#{alternate_on},#{pane_current_command}')) return '0,bash'; // not a proxy
         if (args[0] === 'send-keys') { sawDismissKey = args.includes('0'); return ''; }
         if (args[0] === 'capture-pane') {
@@ -711,7 +757,7 @@ describe('tmux', () => {
       const saved = tmux._async.execFile;
       const respond = (args) => {
         if (args[0] === 'has-session') return '';
-        if (args.includes('#{window_width}')) return '200';
+        if (args.includes('#{window_width} #{window-size}')) return '200 latest';
         if (args.includes('#{alternate_on},#{pane_current_command}')) return '0,bash';
         if (args[0] === 'capture-pane' && args.includes('-E')) {
           throw Object.assign(new Error('stdout maxBuffer length exceeded'),
@@ -739,7 +785,7 @@ describe('tmux', () => {
       const saved = tmux._async.execFile;
       const respond = (args) => {
         if (args[0] === 'has-session') return '';
-        if (args.includes('#{window_width}')) return '200';
+        if (args.includes('#{window_width} #{window-size}')) return '200 latest';
         if (args.includes('#{alternate_on},#{pane_current_command}')) return '0,bash';
         if (args[0] === 'capture-pane') {
           throw Object.assign(new Error('stdout maxBuffer length exceeded'),
@@ -772,7 +818,7 @@ describe('tmux', () => {
       const saved = tmux._async.execFile;
       const respond = (args) => {
         if (args[0] === 'has-session') return '';
-        if (args.includes('#{window_width}')) return '200';
+        if (args.includes('#{window_width} #{window-size}')) return '200 latest';
         if (args.includes('#{alternate_on},#{pane_current_command}')) return '0,bash';
         if (args[0] === 'capture-pane' && args.includes('-E')) {
           // The full capture overflows, triggering the tail-fallback retry.
@@ -849,11 +895,6 @@ describe('tmux', () => {
 
   describe('createSession - the pane it created (#2186)', () => {
     const { execFileSync } = require('node:child_process');
-    // Private tmux server for this describe (#3254): these calls have no
-    // socket override, so they otherwise reach the host's shared server.
-    const sandbox = createTmuxSandbox();
-    before(() => sandbox.start());
-    after(() => sandbox.stop());
 
     it('hands back the id of the pane the session started with, from the creating invocation', () => {
       const name = uniqueSessionName('born-pane');
@@ -978,7 +1019,7 @@ describe('tmux', () => {
   });
 
   describe('ensureMinWindowWidth (#3167)', () => {
-    const { execSync } = require('node:child_process');
+    const { execSync, execFileSync } = require('node:child_process');
     const dims = (name) => execSync(
       `tmux display-message -p -t ${name} '#{window_width}x#{window_height}'`,
       { encoding: 'utf8', timeout: 3000 }
@@ -1025,6 +1066,55 @@ describe('tmux', () => {
 
     it('is best-effort: never throws for a session that does not exist', () => {
       assert.doesNotThrow(() => tmux.ensureMinWindowWidth(uniqueSessionName('ensure-absent')));
+    });
+
+    /**
+     * Pin a session's window as this function does, attach a real viewer to it
+     * (a tmux client inside a second session), and let the function look again.
+     * @param {number|null} viewerCols - The viewer's width, or null for none.
+     * @param {string} pin - Size to pin the window at, as `<cols>x<rows>`.
+     * @returns {{before: string, after: string}} The window's `<cols>x<rows> <window-size>`
+     *   before it was pinned, and at the end.
+     */
+    function pinnedThenRead(viewerCols, pin = '200x50') {
+      const pinnedSession = uniqueSessionName('ensure-pinned');
+      const viewerSession = uniqueSessionName('ensure-viewer');
+      const ask = (format) => execSync(`tmux display-message -p -t ${pinnedSession} '${format}'`, { encoding: 'utf8', timeout: 3000 }).trim();
+      try {
+        tmux.createSession(pinnedSession, { command: 'exec bash' });
+        if (viewerCols) {
+          execFileSync('tmux', ['new-session', '-d', '-x', String(viewerCols), '-y', '40', '-s', viewerSession,
+            `env -u TMUX tmux attach -t '=${pinnedSession}:'`], { timeout: 3000 });
+          for (let i = 0; i < 100 && ask('#{window_width}') !== String(viewerCols); i++) execSync('sleep 0.05');
+          assert.equal(ask('#{window_width}'), String(viewerCols), 'premise: the viewer is attached and sizes the window');
+        }
+        const before = ask('#{window_width}x#{window_height} #{window-size}');
+        const [cols, rows] = pin.split('x');
+        execSync(`tmux resize-window -t ${pinnedSession} -x ${cols} -y ${rows}`);
+        assert.equal(ask('#{window_width} #{window-size}'), `${cols} manual`, 'premise: resizing also pins');
+        tmux.ensureMinWindowWidth(pinnedSession);
+        return { before, after: ask('#{window_width}x#{window_height} #{window-size}') };
+      } finally {
+        for (const name of [viewerSession, pinnedSession]) { try { tmux.killSession(name); } catch (_) {} }
+      }
+    }
+
+    it('lets the window follow a wide enough viewer again, so its lines wrap instead of being cut (#4119)', () => {
+      const { before, after } = pinnedThenRead(160);
+      assert.match(before, /^160x\d+ latest$/);
+      assert.equal(after, before);
+    });
+
+    it('keeps the width while a narrow viewer is attached', () => {
+      assert.equal(pinnedThenRead(60).after, '200x50 manual');
+    });
+
+    it('lets go of the window once nobody is left, without changing its size', () => {
+      assert.equal(pinnedThenRead(null).after, '200x50 latest');
+    });
+
+    it('leaves a window alone that was pinned at another width', () => {
+      assert.equal(pinnedThenRead(160, '220x50').after, '220x50 manual');
     });
   });
 
@@ -1363,15 +1453,18 @@ describe('tmux', () => {
     });
 
     describe('on a real tmux server, private to this block, whose global environment holds all four', () => {
-      const { execFileSync } = require('node:child_process');
+      const os = require('node:os');
       const verbs = require('../lib/tc-verbs');
-      const saved = { TMUX: process.env.TMUX, TMUX_TMPDIR: process.env.TMUX_TMPDIR };
       const STRAY = Object.fromEntries(IDENTITY.map((key) => [key, `stray-${key.toLowerCase()}`]));
+      // Its own server, nested inside the file's (#3560): the fault under
+      // test is a seeded GLOBAL environment, which must not reach the
+      // sessions every other block in this file starts. `start()` proves
+      // the server private before anything below writes to it; nothing here
+      // writes a global environment, or stops a server, anywhere else.
+      const sandbox = createTmuxSandbox();
+      // Where the witness panes write what they see.
       let root = null;
-      // The private server's socket and identity, set only once tmux has been
-      // seen answering from under `root`. Nothing below writes a global
-      // environment, or stops a server, anywhere else.
-      let privateSocket = null;
+      // The private server's identity, as `createSession` reports it.
       let privateServer = null;
 
       /**
@@ -1379,10 +1472,7 @@ describe('tmux', () => {
        * @param {string[]} args - tmux arguments
        * @returns {string} stdout
        */
-      function t(args) {
-        assert.ok(privateSocket, 'the private tmux server was not established; refusing to run tmux');
-        return execFileSync('tmux', ['-S', privateSocket, ...args], { encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'pipe'] });
-      }
+      const t = (args) => sandbox.run(args);
 
       /**
        * A pane command that writes the four identity variables as it sees them,
@@ -1418,24 +1508,10 @@ describe('tmux', () => {
       }
 
       before(() => {
-        root = fs.mkdtempSync('/tmp/tc-2268-');
-        delete process.env.TMUX;
-        process.env.TMUX_TMPDIR = root;
-        // Proven before anything relies on it: the server this process reaches
-        // is the one under `root`. `-f /dev/null`: this call starts the server,
-        // and the operator's own tmux config has no place in it.
-        const privateProbe = uniqueSessionName('identity-probe');
-        execFileSync('tmux', ['-f', '/dev/null', 'new-session', '-d', '-s', privateProbe, 'exec sleep 600'], { timeout: 10000 });
-        const [socket, server] = execFileSync('tmux', ['display-message', '-p', '-t', `=${privateProbe}:`, '#{socket_path} #{pid}.#{start_time}'],
-          { encoding: 'utf8', timeout: 10000 }).trim().split(' ');
-        if (!fs.realpathSync(socket).startsWith(fs.realpathSync(root) + path.sep)) {
-          // Not ours. Take back the one session just started there, by its
-          // exact name, and stop: nothing below may run against that server.
-          try { execFileSync('tmux', ['kill-session', '-t', `=${privateProbe}`], { timeout: 10000, stdio: 'ignore' }); } catch (_) { /* gone */ }
-          assert.fail(`the test server must be private to this block, but tmux answered from ${socket}`);
-        }
-        privateSocket = socket;
-        privateServer = server;
+        root = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-2268-'));
+        sandbox.start();
+        // `#{pid}.#{start_time}` name the server, whichever session answers.
+        privateServer = t(['display-message', '-p', '#{pid}.#{start_time}']).trim();
         // The fault under test, made on purpose and only here: a global
         // environment that holds every identity variable, as a tmux server
         // started from inside a launched pane does.
@@ -1444,19 +1520,14 @@ describe('tmux', () => {
 
       after(() => {
         // Only a server proven private is stopped, and by its socket path.
-        if (privateSocket) {
-          try { t(['kill-server']); } catch (_) { /* already gone */ }
-        }
-        if (saved.TMUX === undefined) delete process.env.TMUX; else process.env.TMUX = saved.TMUX;
-        if (saved.TMUX_TMPDIR === undefined) delete process.env.TMUX_TMPDIR; else process.env.TMUX_TMPDIR = saved.TMUX_TMPDIR;
+        sandbox.stop();
         if (root) fs.rmSync(root, { recursive: true, force: true });
       });
 
       it('the seeded values do reach a session that decides only its launch id: what the cases below are measured against', () => {
         const undecided = uniqueSessionName('identity-undecided');
         const w = witness('undecided');
-        assert.ok(privateSocket, 'the private tmux server was not established; refusing to start a session');
-        execFileSync('tmux', ['-S', privateSocket, 'new-session', '-d', '-s', undecided, '-e', 'TANGLECLAW_LAUNCH_ID=L-only', w.command], { timeout: 10000 });
+        t(['new-session', '-d', '-s', undecided, '-e', 'TANGLECLAW_LAUNCH_ID=L-only', w.command]);
         assert.deepEqual(w.seen(), { ...STRAY, TANGLECLAW_LAUNCH_ID: 'L-only' });
       });
 
@@ -1519,8 +1590,8 @@ describe('tmux', () => {
 
       it('wrote nothing to any tmux server but the one under its own directory', () => {
         assert.equal(process.env.TMUX, undefined);
-        assert.equal(process.env.TMUX_TMPDIR, root);
-        assert.ok(fs.realpathSync(privateSocket).startsWith(fs.realpathSync(root) + path.sep));
+        assert.ok(fs.realpathSync(sandbox.socketPath()).startsWith(fs.realpathSync(process.env.TMUX_TMPDIR) + path.sep));
+        assert.notEqual(sandbox.socketPath(), fileSandbox.socketPath(), 'and that server is not the one the rest of this file shares');
       });
     });
   });
@@ -1876,6 +1947,51 @@ describe('tmux', () => {
         const tail = lines.slice(-10).join('\n');
         assert.match(lastLine(lines), STAGED, `the command must still sit unsubmitted on the prompt line, got:\n${tail}`);
         assert.ok(!lines.includes('not-executed-marker'), `the command must not have run, got:\n${tail}`);
+      } finally {
+        try { tmux.killSession(testSession); } catch (_) {}
+      }
+    });
+
+    it('sendKeysAsync does the same in a real pane: out of copy-mode, over a draft, unchanged, submitted once (#4129)', async () => {
+      const { execFileSync } = require('node:child_process');
+      try {
+        tmux.createSession(testSession, { command: BARE_BASH });
+        awaitBashPrompt(testSession);
+        const pane = `=${testSession}:`;
+        execFileSync('tmux', ['send-keys', '-t', pane, '-l', 'echo OPERATOR-DRAFT']);
+        waitForPane(testSession, (lines) => lastLine(lines).endsWith('echo OPERATOR-DRAFT'), 'the draft');
+        execFileSync('tmux', ['copy-mode', '-t', pane]);
+        await tmux.sendKeysAsync(testSession, `echo 'a$b\`c\\d' "it's typed"`);
+        const lines = awaitOutput(testSession, "a$b`c\\d it's typed");
+        assert.equal(lines.some((l) => l.trim() === 'OPERATOR-DRAFT'), false, 'the draft was not run');
+        assert.equal(lines.filter((l) => l.trim() === "a$b`c\\d it's typed").length, 1);
+        await tmux.sendKeysAsync(testSession, 'echo NOT-YET', { enter: false });
+        assert.match(lastLine(waitForPane(testSession, (now) => lastLine(now).endsWith('echo NOT-YET'), 'the text without its Enter')), /echo NOT-YET$/);
+        const buffers = execFileSync('tmux', ['list-buffers', '-F', '#{buffer_sample}'], { encoding: 'utf8' });
+        assert.doesNotMatch(buffers, /it's typed|NOT-YET/, 'no paste buffer is left behind');
+      } finally {
+        try { tmux.killSession(testSession); } catch (_) {}
+      }
+    });
+
+    it('capAtDepth takes out of a deep reading what a shallow one answers (#4168)', async () => {
+      try {
+        tmux.createSession(testSession, { command: BARE_BASH });
+        awaitBashPrompt(testSession);
+        // Trimming takes away the blank rows a reading begins with, and some of these begin among them.
+        tmux.sendKeys(testSession, 'for n in 30 70; do for i in $(seq 1 $((90 - n))); do echo; done; for i in $(seq 1 $n); do echo "row $i"; done; done; echo last-row');
+        awaitOutput(testSession, 'last-row');
+        const same = async (what) => {
+          const deep = await tmux.readPaneAsync(testSession, { lines: 80 });
+          assert.ok(deep.above > 15, `${what}: there is something to cut, got ${deep.above}`);
+          for (const lines of [1, 15, 30, 60, 80]) {
+            assert.deepEqual(tmux.capAtDepth(deep, lines), (await tmux.readPaneAsync(testSession, { lines })).cap, `${what}, ${lines} rows`);
+          }
+        };
+        await same('a full screen');
+        tmux.sendKeys(testSession, "printf '\\033[H\\033[2J'; echo cleared");
+        awaitOutput(testSession, 'cleared');
+        await same('a screen that ends in blank rows');
       } finally {
         try { tmux.killSession(testSession); } catch (_) {}
       }
@@ -2357,7 +2473,10 @@ describe('tmux', () => {
       // TCC session's environment table before rebuilding the default proxy,
       // preserving only launch-identity variables. The source session is
       // exact-matched through `_target(name)` like every other read here.
-      assert.equal(targets.length, 43, `expected 43 -t sites in lib/tmux.js, found ${targets.length}`);
+      // 45 since #4119 added two to `ensureMinWindowWidth`: a `list-clients`
+      // reading how wide the viewers are, and a `set-option` that lets the
+      // window follow them again. Both go through `_target(sessionName)`.
+      assert.equal(targets.length, 45, `expected 45 -t sites in lib/tmux.js, found ${targets.length}`);
       for (const expr of targets) {
         assert.match(
           expr,
@@ -2544,11 +2663,6 @@ describe('tmux', () => {
 describe('tmux — reading back a session\'s launch environment (#1626)', () => {
   const { execFileSync } = require('node:child_process');
   const name = uniqueSessionName('read-env-1626');
-  // Private tmux server for this describe (#3254): these calls have no
-  // socket override, so they otherwise reach the host's shared server.
-  const sandbox = createTmuxSandbox();
-  before(() => sandbox.start());
-  after(() => sandbox.stop());
 
   it('returns the value a session was created with, and nothing for an unset one', () => {
     // A REAL session, started with `-e` exactly as `createSession` does, because
@@ -2857,11 +2971,6 @@ exit 0
   });
 
   describe('against a real tmux session', () => {
-    // Private tmux server for this describe (#3254): these calls have no
-    // socket override, so they otherwise reach the host's shared server.
-    const sandbox = createTmuxSandbox();
-    before(() => sandbox.start());
-    after(() => sandbox.stop());
     const name = uniqueSessionName('visible-pane-2186');
     const start = () => execFileSync('tmux', ['new-session', '-d', '-s', name, '-x', '60', '-y', '12', 'printf "\\n\\n  hello\\n> "; sleep 60']);
     const kill = () => { try { execFileSync('tmux', ['kill-session', '-t', `=${name}`]); } catch { /* already gone */ } };
@@ -3003,17 +3112,14 @@ exit 0
 
 describe('solePaneId with expectedServer (#3506 R2.7)', () => {
   const { execFileSync } = require('node:child_process');
-  // Private default-socket server for this describe (#3254), same as every
-  // other real-tmux file in this suite.
-  const sandbox = createTmuxSandbox();
-  before(() => sandbox.start());
-  after(() => sandbox.stop());
 
   // Every test gets its OWN isolated TCC-authorized socket, never the real
   // production one (`test/tmux-tcc.test.js`'s own pattern, PRR-B Round 7,
   // #2625): this host can have a REAL `tangleclaw-tcc-authorized` server
   // live right now, hosting the real fleet, and a careless `kill-server`
-  // against it in `afterEach` would destroy production work. Every
+  // against it in `afterEach` would destroy production work. tmux resolves
+  // a `-L` socket under `TMUX_TMPDIR` too, so each of these lives beside
+  // the file sandbox's private default socket, not in the host's. Every
   // `lib/tmux.js` call that reaches the TCC-authorized server (including
   // `solePaneId`'s own `bySocket` helper) reads `module.exports.TCC_SOCKET`,
   // not a closure-local constant, so overriding this property here is

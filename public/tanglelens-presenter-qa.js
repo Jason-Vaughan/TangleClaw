@@ -23,6 +23,8 @@
     bumper: 'Full-Screen Ask-a-Question Bumper'
   });
   const STORAGE_KEY = 'tanglelens-qa-session';
+  /** The parts of a card that can hold the focus. */
+  const CARD_CONTROLS = Object.freeze(['data-qa-editor', 'data-qa-note', 'data-qa-save', 'data-qa-approve', 'data-qa-dismiss']);
 
   /**
    * A QR mode the stage contract names, or hidden.
@@ -400,6 +402,14 @@
     const noteText = {};
     let pinDraft = null;
     let forgetLocalId = '';
+    // The audience code in the stored note, as this window last read or wrote it.
+    let notedCode = '';
+    // The open session this window has not taken over, as the queue named it.
+    let elsewhere = null;
+    let shownCards = new Map();
+    const shownLists = {};
+    // Stage updates of this window that are still on their way.
+    let publishing = 0;
     let timer = null;
     if (storage && typeof storage.getItem === 'function') {
       try {
@@ -407,8 +417,9 @@
         if (saved && typeof saved === 'object') {
           const savedReport = typeof saved.reportId === 'string' ? saved.reportId : '';
           const switched = Boolean(urlReportId) && savedReport !== urlReportId;
+          notedCode = typeof saved.code === 'string' ? saved.code : '';
           session = {
-            code: switched ? '' : (typeof saved.code === 'string' ? saved.code : ''),
+            code: switched ? '' : notedCode,
             status: switched ? 'closed' : (saved.status === 'open' ? 'open' : 'closed'),
             reportId: urlReportId || savedReport,
             qrMode: normalizeQrMode(saved.qrMode)
@@ -483,6 +494,7 @@
           reportId: session.reportId,
           qrMode: session.qrMode
         }));
+        notedCode = session.code;
         return true;
       } catch (err) { // prawduct:allow prawduct/broad-except -- a full or blocked store must not throw out of the action
         setStatus('This browser refused to store the audience session.');
@@ -497,6 +509,7 @@
       if (!storage || typeof storage.removeItem !== 'function') return remember();
       try {
         storage.removeItem(STORAGE_KEY);
+        notedCode = '';
         return true;
       } catch (err) { // prawduct:allow prawduct/broad-except -- a blocked store must not throw out of a refresh
         setStatus('This browser refused to store the audience session.');
@@ -540,10 +553,51 @@
     }
 
     /**
+     * The stage as it is now, or null when it cannot be read.
+     * @returns {Promise<object|null>}
+     */
+    async function stageNow() {
+      try {
+        return await readStage();
+      } catch (err) { // prawduct:allow prawduct/broad-except -- an unreadable stage is no news about it, and a publish reports it
+        return null;
+      }
+    }
+
+    /**
+     * Take the QR mode and the approved card another window put on the stage.
+     * `publish` still clears a dismissed card that comes back this way.
+     * @param {object|null} stage
+     * @returns {boolean} Whether the stage shows this window's session.
+     */
+    function followStage(stage) {
+      const onStage = sessionProjection(stage && stage.qaSession);
+      if (!onStage || onStage.code !== session.code) return false;
+      session.qrMode = onStage.qrMode;
+      spotlight = approvedOnStage(stage);
+      return true;
+    }
+
+    /**
+     * Publish, and keep a poll from bringing back the stage as it was before.
      * @param {object} [known] A stage snapshot already read for this publish.
      * @returns {Promise<boolean>} Whether the relay accepted the projection.
      */
     async function publish(known) {
+      publishing += 1;
+      try {
+        return await publishNow(known);
+      } finally {
+        publishing -= 1;
+        bumpQueue();
+      }
+    }
+
+    /**
+     * @param {object} [known] A stage snapshot already read for this publish.
+     * @returns {Promise<boolean>} Whether the relay accepted the projection.
+     */
+    async function publishNow(known) {
       let current = known && typeof known === 'object' && !Array.isArray(known) ? known : null;
       if (!current) {
         try {
@@ -570,13 +624,23 @@
     }
 
     /**
+     * The session line for an open session this window has not taken over.
+     * It names the report only when this window was opened for another one.
+     * @returns {string}
+     */
+    function elsewhereLine() {
+      const other = urlReportId && elsewhere.reportId !== urlReportId ? ` for report ${elsewhere.reportId}` : '';
+      return `Audience code ${elsewhere.code} is open at /qa/${elsewhere.code}${other}.`;
+    }
+
+    /**
      * @returns {void}
      */
     function paintSession() {
       const open = session.status === 'open' && session.code;
       sessionLine.textContent = open
         ? `Audience code ${session.code} is open at /qa/${session.code}.`
-        : (session.code ? `Audience code ${session.code} is closed.` : 'No audience session is open.');
+        : (elsewhere ? elsewhereLine() : (session.code ? `Audience code ${session.code} is closed.` : 'No audience session is open.'));
       toggle.textContent = open ? 'Close audience questions' : 'Open audience questions';
       Array.prototype.forEach.call(qr.querySelectorAll('[data-qa-qr-mode]'), (button) => {
         button.setAttribute('aria-pressed', button.getAttribute('data-qa-qr-mode') === session.qrMode ? 'true' : 'false');
@@ -695,26 +759,162 @@
     }
 
     /**
+     * Everything a card shows of its question. Two equal faces are one card.
+     * @param {object} item
+     * @returns {string}
+     */
+    function cardFace(item) {
+      return JSON.stringify([
+        shownGroup(item), item.participantName, item.question, item.draftAnswerMarkdown, item.epistemicStatus,
+        chartHighlightFrom(item.suggestedChartAction),
+        (Array.isArray(item.citations) ? item.citations : []).map(publicCitation)
+      ]);
+    }
+
+    /**
+     * Where the presenter is working in a card, or null.
+     * @returns {{active: HTMLElement, id: string, part: string, start: *, end: *, direction: *, scroll: *}|null}
+     */
+    function heldFocus() {
+      const active = doc.activeElement;
+      const article = active && typeof active.closest === 'function' ? active.closest('[data-qa-id]') : null;
+      const part = article ? CARD_CONTROLS.find((name) => active.getAttribute(name) != null) : '';
+      if (!part) return null;
+      return {
+        active,
+        id: article.getAttribute('data-qa-id'),
+        part,
+        start: active.selectionStart,
+        end: active.selectionEnd,
+        direction: active.selectionDirection,
+        scroll: active.scrollTop
+      };
+    }
+
+    /**
+     * Put the focus and the cursor back when a repaint took them away. A card
+     * that no longer has that control leaves the focus where the browser put it.
+     * @param {object|null} held From `heldFocus`, before the repaint.
+     * @returns {void}
+     */
+    function returnFocus(held) {
+      if (!held || doc.activeElement === held.active) return;
+      const shown = shownCards.get(held.id);
+      const target = shown ? shown.node.querySelector(`[${held.part}]`) : null;
+      if (!target) return;
+      target.focus({ preventScroll: true });
+      if (typeof held.start !== 'number') return;
+      target.setSelectionRange(held.start, held.end, held.direction);
+      target.scrollTop = held.scroll;
+    }
+
+    /**
+     * Give a rebuilt card the text box sizes the presenter dragged.
+     * @param {HTMLElement} from
+     * @param {HTMLElement} to
+     * @returns {void}
+     */
+    function keepBoxSizes(from, to) {
+      ['[data-qa-editor]', '[data-qa-note]'].forEach((box) => {
+        const old = from.querySelector(box);
+        const fresh = to.querySelector(box);
+        if (!old || !fresh || !old.style || !fresh.style) return;
+        fresh.style.width = old.style.width;
+        fresh.style.height = old.style.height;
+      });
+    }
+
+    /**
+     * Show these cards in one group, touching none before the first difference.
+     * @param {string} name
+     * @param {HTMLElement[]} cards
+     * @returns {void}
+     */
+    function fillGroup(name, cards) {
+      const before = shownLists[name] || [];
+      let same = 0;
+      while (same < before.length && before[same] === cards[same]) same += 1;
+      before.slice(same).forEach((node) => groups[name].removeChild(node));
+      cards.slice(same).forEach((node) => groups[name].appendChild(node));
+      shownLists[name] = cards;
+    }
+
+    /**
+     * A card whose question has not changed stays the same element, so the
+     * 3-second poll does not take the cursor out of an answer (#4049).
      * @returns {void}
      */
     function paintQueue() {
+      const held = heldFocus();
       captureLocalText();
       if (pinDraft) {
         draftText[pinDraft.id] = pinDraft.value;
+        shownCards.set(pinDraft.id, Object.assign({}, shownCards.get(pinDraft.id), { face: '' }));
         pinDraft = null;
       }
       if (forgetLocalId) {
         dropLocalText(forgetLocalId);
         forgetLocalId = '';
       }
-      GROUP_ORDER.forEach((name) => {
-        const list = groups[name];
-        while (list.firstChild) list.removeChild(list.firstChild);
-      });
+      const next = new Map();
+      const lists = {};
+      GROUP_ORDER.forEach((name) => { lists[name] = []; });
       questions.forEach((item) => {
-        groups[shownGroup(item)].appendChild(card(item));
+        const id = String(item.id);
+        const face = cardFace(item);
+        const old = shownCards.get(id);
+        const node = old && old.face === face ? old.node : card(item);
+        if (old && old.node && old.node !== node) keepBoxSizes(old.node, node);
+        next.set(id, { face, node });
+        lists[shownGroup(item)].push(node);
       });
+      shownCards = next;
+      GROUP_ORDER.forEach((name) => fillGroup(name, lists[name]));
+      returnFocus(held);
       paintSession();
+    }
+
+    /**
+     * Take the session the queue names as this window's own (#3999).
+     * A window opened for another report only says that it is open. So does one
+     * that cannot see the session on the stage yet: its next publish would
+     * replace the QR mode and the card there with ones it does not know.
+     * @param {{code: string, status: string, reportId: string}|undefined} live Absent from an older server.
+     * @param {number} generation The poll that brought it.
+     * @returns {Promise<boolean>} False when a newer poll or action overtook this one.
+     */
+    async function followSession(live, generation) {
+      if (!live || typeof live.code !== 'string' || !live.code) return true;
+      if (live.status !== 'open') {
+        elsewhere = null;
+        if (session.status === 'closed') return true;
+        session.status = 'closed';
+        remember();
+        return true;
+      }
+      const own = live.code === session.code;
+      const stage = own || !urlReportId || live.reportId === urlReportId ? await stageNow() : null;
+      if (generation !== queueGeneration) return false;
+      if (own) {
+        elsewhere = null;
+        const before = session.status + session.qrMode;
+        session.status = 'open';
+        if (!publishing) followStage(stage);
+        if (session.status + session.qrMode !== before) remember();
+        return true;
+      }
+      const mine = session;
+      session = { code: live.code, status: 'open', reportId: live.reportId, qrMode: mine.qrMode };
+      if (!followStage(stage)) {
+        elsewhere = live;
+        session = Object.assign(mine, { code: '', status: 'closed' });
+        return true;
+      }
+      elsewhere = null;
+      recoverOpen = false;
+      if (!report.value) report.value = live.reportId;
+      remember();
+      return true;
     }
 
     /**
@@ -725,11 +925,15 @@
       const generation = bumpQueue();
       const queued = await ask('GET', '/api/v6/tanglelens/qa/queue');
       if (generation !== queueGeneration) return;
-      if (!queued || queued.status === 404) {
+      // The code says it, not the status: a server not yet restarted after an
+      // update still answers 404 here.
+      if (!queued || (queued.body && queued.body.code === 'NO_SESSION')) {
         questions = [];
+        elsewhere = null;
         session.code = '';
         session.status = 'closed';
-        forgetStored();
+        // A note without a code is the QR mode picked for the next session.
+        if (notedCode) forgetStored();
         paintQueue();
         return;
       }
@@ -737,6 +941,7 @@
         setStatus('The question queue did not answer.');
         return;
       }
+      if (!await followSession(queued.body.session, generation)) return;
       questions = queued.body.questions.filter((item) => item && typeof item === 'object' && typeof item.id === 'string');
       paintQueue();
     }
@@ -813,6 +1018,9 @@
           return;
         }
         recoverOpen = false;
+        elsewhere = null;
+        // A poll sent before the close would answer that it is still open.
+        bumpQueue();
         session.status = 'closed';
         session.code = '';
         remember();
@@ -837,6 +1045,8 @@
           setStatus('The session did not close.');
           return;
         }
+        // A poll sent before the close would answer that it is still open.
+        bumpQueue();
         session.status = 'closed';
         session.code = closed.body && closed.body.code ? closed.body.code : session.code;
         remember();
@@ -865,6 +1075,8 @@
       }
       recoverOpen = false;
       session = { code: opened.body.code, status: 'open', reportId, qrMode: session.qrMode };
+      // A poll sent before this session existed would answer that there is none.
+      bumpQueue();
       const stored = remember();
       const ok = await publish();
       if (ok && stored) setStatus(`Audience code ${session.code} is on the stage as ${QR_LABELS[session.qrMode]}.`);
@@ -876,15 +1088,20 @@
      * @returns {Promise<void>}
      */
     async function setQrMode(mode) {
-      session.qrMode = normalizeQrMode(mode);
+      const picked = normalizeQrMode(mode);
+      session.qrMode = picked;
       const stored = remember();
       paintSession();
       if (!session.code) {
         if (stored) setStatus('QR mode is saved. Open a session before the stage can show it.');
         return;
       }
-      const ok = await publish();
-      if (ok && stored) setStatus(`Stage QR is ${QR_LABELS[session.qrMode]}.`);
+      const stage = await stageNow();
+      followStage(stage);
+      session.qrMode = picked;
+      const ok = await publish(stage);
+      paintSession();
+      if (ok && stored) setStatus(`Stage QR is ${QR_LABELS[picked]}.`);
     }
 
     /**
@@ -955,12 +1172,14 @@
         setStatus('The approved card was not a public spotlight. Nothing was published.');
         return;
       }
+      const stage = await stageNow();
       // A poll started during this save holds a newer token. Drop it before applying.
       bumpQueue();
       questions = questions.map((row) => (row.id === id ? question : row));
+      if (followStage(stage)) remember();
       const previous = spotlight;
       spotlight = next;
-      const ok = await publish();
+      const ok = await publish(stage);
       if (!ok) spotlight = previous;
       if (ok) forgetLocalId = id;
       paintQueue();

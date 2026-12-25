@@ -926,7 +926,6 @@ describe('wrap-step features-toc (#207 Chunk 3)', () => {
       initRepo(projectPath);
       git('config user.email test@example.com');
       git('config user.name Test');
-      git('config commit.gpgsign false');
 
       // Baseline commit — this is where the previous wrap left off.
       fs.writeFileSync(path.join(projectPath, 'FEATURES.md'), '# Feature Index\n\n## UI\n');

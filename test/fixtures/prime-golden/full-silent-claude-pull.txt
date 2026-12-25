@@ -42,40 +42,35 @@ Operator-authored rules govern this session. They are binding, and they arrive o
 1. TangleClaw global rules — `data/global-rules.md`, carried in the managed block of `CLAUDE.md`. Digest `3e1bb2c904a2` — the same value `CLAUDE.md` is stamped with; a mismatch means that file is stale.
 2. TangleClaw project rules — startup rules for this project, as the rules block lists them, delivered through the rules hook.
 
-_(Ecosystem primer omitted for budget. TC API <API_ORIGIN>; numeric project id is 1; run `tc capabilities` for the live capability roster before assuming anything is missing.)_
+## TangleClaw Ecosystem
+Operating basics for any session: standing context, not a task list.
+- **TangleClaw manages this session.** Its HTTP API is <API_ORIGIN>. This project's **numeric project id is 1** — project-scoped APIs like `/api/session-rules` key on that id, NOT the name (only the `/api/sessions/:project` family uses names).
+- **Run `tc capabilities` BEFORE concluding a capability is missing — never improvise one.** `tc` is normally on PATH in a launched pane (verbs: `whoami`, `capabilities`, `sessions`, `message`, `control`, `start`, `workload`, `rotation`, `finalize`, `freshness`, `branch`, `ports`, `docs`, `rules`, `learnings`) and reports absence honestly; a capability assumed not checked is how sessions fabricate outcomes. If `tc` is missing, check `TANGLECLAW_API`; a renamed install can break PATH. Use the API with verified launch identity. If context is missing or inconsistent, report it and stop identity-dependent actions — absence of both is unavailable context, not proof of being unmanaged. A failed localhost `tc`/`curl` is **not proof of outage** — sandboxes block loopback; get a host-context check first.
+- **Never hand the operator a `localhost` link** — they are almost never on this machine; use `http(s)://operator.example.test:<port>` for operator links. `localhost` is only for your own API calls from this host.
+- **Project Rules govern your sessions** and live in TangleClaw (Settings → Project Rules), not in this repo. Read: `GET /api/session-rules?projectId=1`. Propose (`startup` injects at launch, `wrap` into wrap prompts): `POST /api/session-rules {"content","projectId":1,"kind"}` with your `x-tangleclaw-project-id` and `x-tangleclaw-launch-id` headers. It stays `proposed` and injects nothing until the operator approves; tell them it is waiting.
+- **Self-improvement loop:** at session wrap, record genuinely recurring project facts or self-corrections as dated `## YYYY-MM-DD — <title>` entries in `.tangleclaw/memories/learnings.md`. One seen on two different days joins future primes and is proposed to the operator as a rule.
+- **Medusa switchboard:** session-to-session messaging. A `## Medusa Switchboard` section in this prime means you participate — it carries your workspace id and endpoints (use those; never register your own listener). No such section: not opted in; the operator can enable it in settings.
+- **`*-PM` = a fleet's Project Manager**, scoped to one fleet or repo (not `Admin-PM`).
+  **`project-master-*` = the Project Master**, also `Admin-Master` or `Admin-PM`: the host-wide admin above all fleets, never shortened to `PM`.
+- **Ports go through PortHub.** Never pick a listen port ad hoc — request or look up one via the TangleClaw API (<API_ORIGIN>) so projects cannot collide.
 
 ## Medusa Switchboard — session messaging
-This project opted into Medusa session-to-session messaging. You are a Medusa participant: other agent sessions can message you, and you can message them.
-- **Your workspace id:** `golden-full-cafe0123` — you send and receive under this identity. TangleClaw registers it for you at launch.
-- **Role:** when a message arrives in your inbox, read it, act on it, and reply to the sender over the same channel. Keep responding until the initiator closes the exchange — the initiator ends the conversation, never you.
-- **This section is context, not a task:** do NOT act on it at session start — no inbox checks, roster fetches, or switchboard exploration unprompted. Participate only when a message actually arrives (TangleClaw nudges you when one does) or when the operator asks. **One exception:** a startup message your project's rules require — send exactly that after `tc start ready`, looking up only its named recipient; nothing else.
-- **How to interact:** TangleClaw already runs your WebSocket listener — do NOT register your own WS connection for this workspace id (two consumers on one id fight over the queue). Use the TangleClaw API at <API_ORIGIN>: inbox `GET /api/sessions/golden-full/medusa/messages`, mark read `POST /api/sessions/golden-full/medusa/read` (after replying; a write needs your launch headers, which `tc message ack <id>` sends), send or reply `tc message send [--in-reply-to <id>] <to> <text>`, peers `GET /api/sessions/golden-full/medusa/roster`. The full consumer contract is appended at the end of this prime.
-- **If you are a coordinator (Architect, ProjectManager) bound to a rotation epoch (#2032):** the routes above are answered only when the call also carries `x-tangleclaw-engine-thread`; only `tc message ...` sends that header, so a raw call to them is refused once you have rotated.
+You are a Medusa participant. **Your workspace id:** `golden-full-cafe0123`. TangleClaw runs your listener; never register your own.
+- **Context, not a task:** no inbox checks at session start, only when a message arrives or the operator asks. One exception: a startup message your project's rules require, sent right after `tc start ready`.
+- **When one arrives:** `tc message read`, act on it, reply with `tc message send [--in-reply-to <id>] <to> <text>`, then `tc message ack <id>`. Keep answering until the initiator closes the exchange. _(Whole in the identity step.)_
 
 ## Active Learnings
-_(2 active learnings omitted here to fit the prime size budget — they remain available through the project's learnings surface.)_
+- tmux targets need an exact-match prefix.
+- The store opens SQLite at require time.
 
 # TangleClaw operating primer -- worker
-_(Omitted here to fit the prime size budget — your role is **worker**; behave accordingly per TangleClaw's standing fleet conventions.)_
+Your role is **worker**. _(Whole in the governance step.)_
 
 ## Chunk-Boundary Protocol v1.0.0 (#1889)
-_(Omitted here to fit the prime size budget — see this project's generated carrier file, or `lib/chunk-boundary.js#roleProjectionLines`, for the full text.)_
+_(Whole in the governance step.)_
 
 ## Resume — the proposal that closes your initialization
-This prime is hidden context; the operator does not see it, so what the last session recorded reaches them only if you say it. Emit a short, visible resume proposal — after the launch sequence where this launch has one, otherwise as your first visible reply. You MUST NOT start the work it proposes until the operator confirms.
-
-Source: the continuity index, UNBOUND — no published handoff vouches for it, and a later failed or cancelled wrap may have rewritten it. Verify it; it is not a handoff.
-
-Last session recorded:
-- Where we are: Chunk 01 is half built.
-- Next action: finish the renderer · open the plan
-- Written at: branch feat/golden @abc1234 2026-09-17
-
-Before you propose it:
-1. Freshness check FIRST — verify the Next action is still live before offering it. Cheap checks: is any referenced issue still open (`gh issue view <N>`)? Has the branch merged? Does the named artifact still exist? Compare HEAD to the written-at sha above. Anything merged or released after it was staged is not in it.
-2. Intent Reconciliation (Continuity Check) — Restate what you plan to do as your first action, and explicitly diff it against the literal 'Next action' stated above. If your interpretation has drifted from the handoff, highlight the gap clearly.
-3. Lead the proposal with "We left off at <X>. Next: <Y>." (incorporating your diff). Name the source in that sentence when it is not a current publication. Where this is also your first visible reply, the required `*TangleClaw'd into existence.*` banner comes first; where you have already emitted it, do not repeat it. If the freshness check shows the next action is stale (issue closed, branch merged, artifact gone), say so honestly: "…but I checked and <reason>, so this looks stale — re-orient, or continue anyway?"
-4. Wait for the operator's go. Do not auto-execute the next action.
+The last session recorded where it left off. Source: the continuity index, UNBOUND: no handoff vouches for it. The task step has the record whole and the checks to run first. After the launch sequence, emit a short, visible resume proposal from it. You MUST NOT start the work it proposes until the operator confirms.
 
 ## Feature Index
 A feature→file map is maintained at `FEATURES.md` (project root): 1 curated entry. Read it FIRST when locating where a feature lives — before grep or filesystem search.
@@ -86,8 +81,4 @@ A structural "where things live" map is maintained at `PROJECT-MAP.md` (project 
 ## Wrapping this session
 When the user wants to wrap up, tell them to use the Wrap button in the session view: the full wrap reviews and commits the session's work. If the work is already complete, committed and pushed, and nothing is left to answer, the session can retire itself with `tc finalize --reason "<why>"` after `tc workload set complete --clearance safe-to-clear`. Nothing you print opens the wrap drawer.
 
-### Medusa consumer contract (from `<BASE>/golden-contract.md`)
-Omitted to fit the prime size budget — read the full doc at <BASE>/golden-contract.md. The TangleClaw API endpoints above cover inbox/send without it.
-
-
-_(This prime exceeds the 10000-character budget of the channel carrying it. Nothing was cut, but the consumer may truncate it — if this text ends mid-sentence, that is why. The complete text is on disk at <BASE>/projects/golden-full/.tangleclaw/session-prime.md.)_
+_(Medusa consumer contract: `<BASE>/golden-contract.md`)_

@@ -23,6 +23,9 @@ const tmux = require('../lib/tmux');
 const launchBootstrap = require('../lib/launch-bootstrap');
 const launchKickoff = require('../lib/launch-kickoff');
 
+// The product types without holding the thread; the stand-ins below are the blocking functions.
+require('./helpers/background-tmux').throughStandIns();
+
 describe('the launch path reaches the bootstrap (#1825 B3)', () => {
   let tmpDir;
   let sessions;

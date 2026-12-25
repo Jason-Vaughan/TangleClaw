@@ -25,6 +25,7 @@ const bridgeReach = require('../lib/bridge-reach');
 const { operatorHeaders } = require('./_shared-docs-callers');
 const { install } = require('./_bridge-hub');
 const { execFile } = require('node:child_process');
+const { baseDir } = require('../lib/tangleclaw-home');
 
 const TC_BIN = path.join(__dirname, '..', 'bin', 'tc');
 /** A tracked file's text. */
@@ -207,7 +208,7 @@ function asOperator(method, apiPath, request = {}) {
  */
 function tc(args, over = {}) {
   const env = {
-    PATH: process.env.PATH, HOME: process.env.HOME, TANGLECLAW_API: origin, TANGLECLAW_ROLE: 'master',
+    PATH: process.env.PATH, HOME: process.env.HOME, TANGLECLAW_HOME: baseDir(), TANGLECLAW_API: origin, TANGLECLAW_ROLE: 'master',
     [handoff.CREDENTIAL_ENV]: masterCredential, ...over
   };
   return new Promise((resolve) => {

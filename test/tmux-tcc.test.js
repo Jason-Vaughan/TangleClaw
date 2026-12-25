@@ -130,6 +130,14 @@ after(() => {
 // isolated per-test socket with no other test code needing to change.
 beforeEach(() => {
   tmux.TCC_SOCKET = uniqueSessionName('tcc_sock');
+  // On a slow host the authorized server's probe can time out, and the code
+  // under test then bootstraps. Without a stand-in that is the real step,
+  // which opens a Terminal.app window and leaves a tmux server in the user's
+  // own tmux folder (#3962). A test that expects a bootstrap sets its own
+  // stand-in over this one.
+  tmux.bootstrapTccAuthorizedServer = () => {
+    throw new Error('no bootstrap was expected here: the authorized server is absent, or its probe timed out on a slow host');
+  };
 });
 
 afterEach(() => {
@@ -292,6 +300,34 @@ function waitForHasSession(name, wantPresent = true, timeoutMs = 10000) {
 }
 
 /**
+ * A pane command that signals the channel `name` as soon as it runs, then
+ * stays (#3962). `new-session` answers once tmux has forked the pane's
+ * process, and that process moves to the pane's folder by itself, later.
+ * Until then `#{pane_current_path}` names the folder the SERVER was started
+ * in, or nothing, so a test that read it at once got the checkout's path on a
+ * busy CI host. tmux runs this command only after the move. It ends in one
+ * plain process because, on macOS, the folder also reads as nothing while the
+ * short commands of a starting shell come and go.
+ * @param {string} name - tmux session name, used as the channel too
+ * @returns {string}
+ */
+function signalWhenRunning(name) {
+  return `tmux wait-for -S '${name}'; exec sleep 600`;
+}
+
+/**
+ * Block until the pane created with {@link signalWhenRunning} runs its
+ * command, and is therefore in its folder. A signal sent before this call is
+ * kept by tmux, so the order does not matter.
+ * @param {string} name - tmux session name
+ * @param {string[]} [server] - Flags for the server that holds the pane; the default server when omitted
+ * @returns {void}
+ */
+function waitUntilRunning(name, server = []) {
+  execFileSync('tmux', [...server, 'wait-for', name], { stdio: 'ignore', timeout: 10000 });
+}
+
+/**
  * Point `tmux._tccSeams.homedir` at a scratch directory and create `rel`
  * (e.g. `Documents/proj`) inside it, real on disk — never inside the actual
  * operator home.
@@ -423,6 +459,18 @@ describe('probeReadableDiagnostic (#3663 Phase 1: mid-session TCC/FDA EPERM dete
   });
 });
 
+describe('the tmux servers this file starts (#4015)', () => {
+  it('keep their socket files in the private folder that stop() removes, not in the user\'s own tmux folder', () => {
+    startAuthorizedAnchor();
+    const socketOf = (server) => execFileSync('tmux', [...server, 'display-message', '-p', '#{socket_path}'], { encoding: 'utf8' }).trim();
+    const own = fs.realpathSync(path.dirname(sandbox.socketPath()));
+    assert.match(own, /\/tc-tmux-sbx-[^/]+\/tmux-\d+$/);
+    for (const server of [[], ['-L', tmux.TCC_SOCKET]]) {
+      assert.equal(fs.realpathSync(path.dirname(socketOf(server))), own, `server ${server.join(' ') || 'default'}`);
+    }
+  });
+});
+
 describe('sessionSocketFlags (#2929)', () => {
   it('returns no flags for a session that lives only on the default server', () => {
     const name = uniqueSessionName('sockflags_default');
@@ -460,7 +508,7 @@ describe('sessionSocketFlags (#2929)', () => {
 describe('_tccBootstrapCommand (#3148)', () => {
   it('uses new-session -A so a pre-existing tc-tcc-anchor session never fails with "duplicate session"', () => {
     let captured = null;
-    tmux.bootstrapTccAuthorizedServer({ execFn: (command) => { captured = command; return ''; } });
+    realBootstrap({ execFn: (command) => { captured = command; return ''; } });
     assert.match(captured, /new-session -A -d -s/);
   });
 });
@@ -1148,8 +1196,9 @@ describe('TCC attach-proxy follow-up fixes (#2929, issue comment #6699775329)', 
       createdDefault.push(name);
       startAuthorizedAnchor();
       withSelectivelySlowTmux('"run-shell err=\\$(LC_ALL=C /bin/ls -- "*', () => {
-        assert.equal(tmux.createSessionWithTccBootstrap(name, { cwd }), true);
+        assert.equal(tmux.createSessionWithTccBootstrap(name, { cwd, command: signalWhenRunning(name) }), true);
       });
+      waitUntilRunning(name, ['-L', tmux.TCC_SOCKET]);
       // Realpath: macOS routinely symlinks tmpdir-rooted paths (e.g. `/tmp`
       // -> `/private/tmp`), and tmux reports the resolved path.
       assert.equal(tmux.paneCurrentPath(name), fs.realpathSync(cwd));
@@ -1163,14 +1212,16 @@ describe('TCC attach-proxy follow-up fixes (#2929, issue comment #6699775329)', 
     // server internally — see the `sessionSocketFlags` describe block above
     // for why this entry point is used instead of `tmux.createSession(`
     // directly.
-    tmux.createSessionWithTccBootstrap(name, { cwd: os.tmpdir() });
+    tmux.createSessionWithTccBootstrap(name, { cwd: os.tmpdir(), command: signalWhenRunning(name) });
+    waitUntilRunning(name);
     assert.equal(tmux.paneCurrentPath(name), fs.realpathSync(os.tmpdir()));
   });
 
   it('paneCurrentPath finds a session that lives ONLY on TCC_SOCKET, with no default-server proxy at all (R2 Round 3, PRR-A R-Gate HOLD)', () => {
     const name = uniqueSessionName('tcc_pane_path_tcc_only');
     startAuthorizedAnchor();
-    execFileSync('tmux', ['-L', tmux.TCC_SOCKET, ['new', 'session'].join('-'), '-d', '-s', name, '-c', '/tmp'], { stdio: 'ignore' });
+    execFileSync('tmux', ['-L', tmux.TCC_SOCKET, ['new', 'session'].join('-'), '-d', '-s', name, '-c', '/tmp', signalWhenRunning(name)], { stdio: 'ignore' });
+    waitUntilRunning(name, ['-L', tmux.TCC_SOCKET]);
     // A prior version of this fix checked `hasSession` (default server
     // only) BEFORE ever trying TCC_SOCKET, so a session that exists only
     // there — no attach proxy at all — returned null immediately.
@@ -1207,16 +1258,15 @@ describe('_tccSafeWrapperDir / _stageTccSafeWrapperModules (#3108 secondary bug)
     assert.equal(tmux._tccSafeWrapperDir(envPath), wrapperDir);
   });
 
-  it('_tccSafeWrapperDir falls back to ~/.tangleclaw/merge-role-guard-wrapper when PATH has no such entry', () => {
-    createdFakeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-tcc-fakehome-'));
-    tmux._tccSeams.homedir = () => createdFakeHome;
+  it('_tccSafeWrapperDir falls back to merge-role-guard-wrapper under the base directory when PATH has no such entry (#4010)', () => {
+    const base = require('../lib/tangleclaw-home').baseDir();
     assert.equal(
       tmux._tccSafeWrapperDir('/usr/local/bin:/usr/bin'),
-      path.join(createdFakeHome, '.tangleclaw', 'merge-role-guard-wrapper')
+      path.join(base, 'merge-role-guard-wrapper')
     );
     assert.equal(
       tmux._tccSafeWrapperDir(null),
-      path.join(createdFakeHome, '.tangleclaw', 'merge-role-guard-wrapper'),
+      path.join(base, 'merge-role-guard-wrapper'),
       'a missing/non-string PATH falls back the same way as one with no match'
     );
   });
@@ -1294,20 +1344,25 @@ describe('_tccSafeWrapperDir / _stageTccSafeWrapperModules (#3108 secondary bug)
     }
   });
 
-  it('_stageTccSafeWrapperModules is a true no-op — never even reads the homedir — when no env object is given at all (PRR-A R1 BLOCKING 2)', () => {
+  it('_stageTccSafeWrapperModules is a true no-op — never even reads the base directory — when no env object is given at all (PRR-A R1 BLOCKING 2)', () => {
     // Now that createSessionWithTccBootstrap calls this unconditionally, a
     // bare test call with no options.env (the shape dozens of existing
     // tests use) must never reach for the host's real
-    // ~/.tangleclaw/merge-role-guard-wrapper. Proven by making homedir()
-    // throw: if this function read it at all, the call below would throw.
-    const realHomedir = tmux._tccSeams.homedir;
-    tmux._tccSeams.homedir = () => { throw new Error('must not read homedir() when no env object was given'); };
+    // ~/.tangleclaw/merge-role-guard-wrapper. Proven by counting the reads of
+    // the base directory: a seam that threw would prove nothing, because this
+    // function logs an error instead of passing it on.
+    const realBaseDir = tmux._tccSeams.baseDir;
+    let reads = 0;
+    tmux._tccSeams.baseDir = () => { reads += 1; return path.join(os.tmpdir(), uniqueSessionName('tc-tcc-no-base')); };
     try {
       assert.doesNotThrow(() => tmux._stageTccSafeWrapperModules(undefined));
       assert.doesNotThrow(() => tmux._stageTccSafeWrapperModules(null));
       assert.doesNotThrow(() => tmux._stageTccSafeWrapperModules('not an object'));
+      assert.equal(reads, 0, 'nothing was looked up without an env object');
+      tmux._stageTccSafeWrapperModules({});
+      assert.equal(reads, 1, 'and the count does see a lookup: an env without PATH uses the base directory');
     } finally {
-      tmux._tccSeams.homedir = realHomedir;
+      tmux._tccSeams.baseDir = realBaseDir;
     }
   });
 

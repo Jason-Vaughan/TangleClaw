@@ -251,6 +251,26 @@ describe('#2352 session page: pending-permissions chip + panel', () => {
     assert.match(SESSION_SRC, /decidePermissionRequestFromUi\(row\.dataset\.requestId, btn\.dataset\.decision, row\.dataset\.scope\)/);
   });
 
+  it('opening the inbox closes this panel and both loop surfaces, so nothing lies under it (#4118)', () => {
+    const closed = [];
+    const sandbox = {
+      window: { tcCreateMedusaControl: (deps) => deps, tcMedusaIds: () => ({}) },
+      document: {}, api: null, apiMutate: null, esc: null, projectName: 'demo', sessionState: {}, encodeURIComponent,
+      medusaLoops: { closeModal: () => closed.push('loop form'), closePanel: () => closed.push('loops') },
+      closePermissionRequestsPanel: () => closed.push('permissions')
+    };
+    vm.createContext(sandbox);
+    const control = vm.runInContext(`${liftDeclaration(SESSION_SRC, 'const medusaControl = window.tcCreateMedusaControl(')}); medusaControl`, sandbox);
+    control.hooks.onOpenInbox();
+    assert.deepEqual(closed, ['loop form', 'loops', 'permissions']);
+  });
+
+  it('its ✕ looks like the other panels\' ✕ (#4118)', () => {
+    const { el, sandbox } = load({ permissionRequests: [REQUEST_A] });
+    sandbox.togglePermissionRequestsPanel();
+    assert.match(el.permissionRequestsPanel.innerHTML, /<div class="group-popover-title medusa-panel-head"><span>Pending permission requests<\/span><button type="button" class="medusa-panel-close permission-requests-close"/);
+  });
+
   it('Escape closes the panel via the dedicated close function', () => {
     const keydown = liftDeclaration(SESSION_SRC, "document.addEventListener('keydown', (e) => {");
     assert.match(keydown, /permissionRequestsPanelEsc && !permissionRequestsPanelEsc\.hidden\) closePermissionRequestsPanel\(\)/);

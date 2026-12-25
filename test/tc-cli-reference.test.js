@@ -8,8 +8,10 @@
  * the page is not touched, so this reads the verbs from the help of the head
  * under test and asks the page for a table row for each one.
  *
- * `tc --help` answers before it reads any environment, so it runs here with an
- * empty one: no API, no launch identity, no pane, and nothing to stub.
+ * `tc --help` answers before it reads any environment, so it runs here with no
+ * API, no launch identity, no pane, and nothing to stub. The one variable it
+ * gets is where starting `tc` may refresh its staged copy: with none, that is
+ * the live install of whoever runs the suite (#3967).
  */
 
 const { describe, it } = require('node:test');
@@ -18,6 +20,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { VERB_ROSTER } = require('../lib/tc-verbs');
+const { baseDir } = require('../lib/tangleclaw-home');
 const { IMPLEMENTATION_SUBVERBS } = require('../lib/operating-primer');
 
 const ROOT = path.join(__dirname, '..');
@@ -31,7 +34,7 @@ const PAGE = fs.readFileSync(path.join(ROOT, 'docs', 'tc-cli-reference.md'), 'ut
  * @returns {string[]}
  */
 function helpVerbs() {
-  const r = spawnSync(process.execPath, [TC_BIN, '--help'], { env: {}, encoding: 'utf8' });
+  const r = spawnSync(process.execPath, [TC_BIN, '--help'], { env: { TANGLECLAW_HOME: baseDir() }, encoding: 'utf8' });
   assert.equal(r.status, 0, `tc --help exited ${r.status}: ${r.stderr}`);
   const verbs = [];
   for (const line of r.stdout.split('\n')) {

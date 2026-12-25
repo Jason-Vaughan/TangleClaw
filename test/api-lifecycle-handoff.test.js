@@ -27,6 +27,8 @@ const { VERB_ROSTER } = require('../lib/tc-verbs');
 const { createServer } = require('../server');
 const { operatorHeaders, bindProject } = require('./_shared-docs-callers');
 
+require('./_tmux-guard').installTmuxGuard();
+
 function request(server, method, urlPath, body, callerHeaders = {}) {
   return new Promise((resolve, reject) => {
     const addr = server.address();

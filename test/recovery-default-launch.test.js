@@ -32,6 +32,8 @@ const lockfile = require('../lib/handoff-lockfile');
 const tmux = require('../lib/tmux');
 const enginesModule = require('../lib/engines');
 
+require('./_tmux-guard').installTmuxGuard();
+
 const ARMED = authGate.GATE_STATES.ARMED;
 const NOT_ARMED = Object.values(authGate.GATE_STATES).filter((state) => state !== ARMED);
 

@@ -113,6 +113,30 @@ describe('v6 Stage 3-4 E2E: fleet, wave and report, against the live server (#30
     return store.getDb().prepare('INSERT INTO projects (name, path, archived) VALUES (?, ?, 0)').run(name, path.join(tempDir, name)).lastInsertRowid;
   }
 
+  /**
+   * Know when a page is at rest. It asks for some things without waiting for
+   * them itself, usage for one, and draws itself anew when they come. The test
+   * DOM keeps ids, not inner markup, so a drawing between a click and its check
+   * takes the text away that a browser would still show (#4123).
+   * @returns {{follow: function(Promise): Promise, settle: function(): Promise<void>}}
+   *   `follow` takes everything the page waits for; `settle` resolves when all
+   *   of it has come and nothing new was asked for
+   */
+  function pageAtRest() {
+    const open = new Set();
+    const follow = (promise) => {
+      open.add(promise);
+      return promise.finally(() => open.delete(promise));
+    };
+    const settle = async () => {
+      for (let quiet = 0; quiet < 20; quiet = open.size > 0 ? 0 : quiet + 1) {
+        await Promise.all(open);
+        await new Promise((r) => setImmediate(r));
+      }
+    };
+    return { follow, settle };
+  }
+
   describe('C2/C1: fleet templates and fleets', () => {
     it('the shell plans a fleet template through the live API and renders the plan', async () => {
       const G = loadV6Shell();
@@ -203,7 +227,9 @@ describe('v6 Stage 3-4 E2E: fleet, wave and report, against the live server (#30
       const root = doc.createElement('div');
       withIdParsingInnerHTML(root, doc);
       doc.body.appendChild(root);
-      const api = async (url, init) => {
+      const { follow, settle } = pageAtRest();
+      const api = (url, init) => follow(ask(url, init));
+      const ask = async (url, init) => {
         const method = (init && init.method) || 'GET';
         const res = await send(method, url, init && init.body ? { body: JSON.parse(init.body) } : {});
         if (res.statusCode >= 200 && res.statusCode < 300) { api.lastError = null; return json(res); }
@@ -213,14 +239,12 @@ describe('v6 Stage 3-4 E2E: fleet, wave and report, against the live server (#30
         api.lastErrorCode = body.code || null;
         return null;
       };
-      const pending = [];
       let shell = null;
       const live = G.tcV6CreateLiveController({ getShell: () => shell, api, apiMutate: async () => null, operatorHeaders: async () => ({}),
         storage: null, setInterval: () => 0, clearInterval: () => {} });
       const win = { location: { hash: `#/resources/${projectId}/conversation` }, addEventListener() {}, removeEventListener() {} };
-      shell = G.tcCreateV6Shell(doc, { root, window: win, storage: null, onRender: (r) => pending.push(live.handleRoute(r)) });
-      pending.push(live.handleRoute(shell.getRoute()));
-      const settle = async () => { while (pending.length) await pending.shift(); for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); };
+      shell = G.tcCreateV6Shell(doc, { root, window: win, storage: null, onRender: (r) => follow(live.handleRoute(r)) });
+      follow(live.handleRoute(shell.getRoute()));
       await settle();
       withIdParsingInnerHTML(doc.getElementById('v6WorkspacePanel'), doc);
       doc.getElementById('v6WorkspaceMode-charter').dispatch('click');
@@ -236,13 +260,13 @@ describe('v6 Stage 3-4 E2E: fleet, wave and report, against the live server (#30
       const outcome = () => doc.getElementById('v6TrainOutcome').innerHTML
         || ((/<div id="v6TrainOutcome">([\s\S]*?<\/div>)\s*<\/section>/.exec(panel()) || [])[1] || '');
       doc.getElementById('v6TrainComputeWaves').dispatch('click');
-      for (let i = 0; i < 100 && /Working…/.test(outcome()); i++) await new Promise((r) => setImmediate(r));
+      await settle();
       assert.match(outcome(), /is-ok" role="status">2 waves\.<\/p><div id="v6TrainResult" class="v6-train-result"><ol class="v6-train-waves"><li><code>schema<\/code><\/li><li><code>api<\/code><\/li><\/ol>/);
       doc.getElementById('v6TrainValidate').dispatch('click');
-      for (let i = 0; i < 100 && /Working…/.test(outcome()); i++) await new Promise((r) => setImmediate(r));
+      await settle();
       assert.match(outcome(), /is-ok" role="status">Disjoint\./);
       doc.getElementById('v6TrainStartRun').dispatch('click');
-      for (let i = 0; i < 100 && /Working…/.test(outcome()); i++) await new Promise((r) => setImmediate(r));
+      await settle();
       const started = /Started wave run <code>([^<]+)<\/code> with 2 waves\./.exec(outcome());
       assert.ok(started, outcome());
       const run = json(await get(`/api/v6/projects/${projectId}/wave-runs/${encodeURIComponent(started[1])}`));
@@ -250,7 +274,7 @@ describe('v6 Stage 3-4 E2E: fleet, wave and report, against the live server (#30
       assert.deepEqual(run.waves, [['schema'], ['api']]);
       // The new run is the current sprint: Sprint & Cars draws its cars, gates inferred from their stage.
       doc.getElementById('v6WorkspaceMode-sprint').dispatch('click');
-      for (let i = 0; i < 100 && !/sprint-gate-matrix/.test(panel()); i++) await new Promise((r) => setImmediate(r));
+      await settle();
       assert.match(panel(), /<tr class="sprint-gate-wave"><th scope="rowgroup" colspan="10">Wave 1<\/th><\/tr><tr class="sprint-gate-row" data-car-id="schema">/);
       assert.match(panel(), /<span class="sprint-gate-pill is-pass is-inferred" role="img" title="Gate 0 \(charter &amp; disjointness\): passed \(from stage\)"/);
       assert.doesNotMatch(panel(), /sprint-gate-head"><code>/, 'no head SHA is invented');
@@ -282,7 +306,9 @@ describe('v6 Stage 3-4 E2E: fleet, wave and report, against the live server (#30
       const root = doc.createElement('div');
       withIdParsingInnerHTML(root, doc);
       doc.body.appendChild(root);
-      const api = async (url, init) => {
+      const { follow, settle } = pageAtRest();
+      const api = (url, init) => follow(ask(url, init));
+      const ask = async (url, init) => {
         const res = await send((init && init.method) || 'GET', url, init && init.body ? { body: JSON.parse(init.body) } : {});
         if (res.statusCode >= 200 && res.statusCode < 300) { api.lastError = null; return json(res); }
         let body = {};
@@ -291,14 +317,12 @@ describe('v6 Stage 3-4 E2E: fleet, wave and report, against the live server (#30
         api.lastErrorCode = body.code || null;
         return null;
       };
-      const pending = [];
       let shell = null;
       const live = G.tcV6CreateLiveController({ getShell: () => shell, api, apiMutate: async () => null, operatorHeaders: async () => ({}),
         storage: null, setInterval: () => 0, clearInterval: () => {} });
       const win = { location: { hash: `#/resources/${projectId}/conversation` }, addEventListener() {}, removeEventListener() {} };
-      shell = G.tcCreateV6Shell(doc, { root, window: win, storage: null, onRender: (r) => pending.push(live.handleRoute(r)) });
-      pending.push(live.handleRoute(shell.getRoute()));
-      const settle = async () => { while (pending.length) await pending.shift(); for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r)); };
+      shell = G.tcCreateV6Shell(doc, { root, window: win, storage: null, onRender: (r) => follow(live.handleRoute(r)) });
+      follow(live.handleRoute(shell.getRoute()));
       await settle();
       withIdParsingInnerHTML(doc.getElementById('v6WorkspacePanel'), doc);
       doc.getElementById('v6WorkspaceMode-charter').dispatch('click');
@@ -315,11 +339,11 @@ describe('v6 Stage 3-4 E2E: fleet, wave and report, against the live server (#30
       const outcome = () => doc.getElementById('v6TrainOutcome').innerHTML
         || ((/<div id="v6TrainOutcome">([\s\S]*?<\/div>)\s*<\/section>/.exec(panel()) || [])[1] || '');
       doc.getElementById(`v6CharterActivate-${draft.versionId}`).dispatch('click');
-      for (let i = 0; i < 100 && /Activating…/.test(outcome()); i++) await new Promise((r) => setImmediate(r));
+      await settle();
       assert.match(outcome(), /is-error" role="status">Not activated: [^<]*APPROVALS_INCOMPLETE/, 'an unapproved version is refused, and says why');
       for (const role of ['sponsor', 'pm']) charters.recordApproval(db, { projectId, versionId: draft.versionId, approverRole: role, approverActor: 'op' });
       doc.getElementById(`v6CharterActivate-${draft.versionId}`).dispatch('click');
-      for (let i = 0; i < 100 && /Activating…/.test(outcome()); i++) await new Promise((r) => setImmediate(r));
+      await settle();
       assert.match(outcome(), /is-ok" role="status">Version 2 is active\./, 'named by its number, not its database id');
       assert.equal(json(await get(`/api/v6/projects/${projectId}/charter/startup-summary`)).versionNumber, 2);
       await settle();

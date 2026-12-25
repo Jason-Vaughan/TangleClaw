@@ -22,6 +22,9 @@ setLevel('error');
 const store = require('../lib/store');
 const stranded = require('../lib/stranded-wraps');
 
+// The product types without holding the thread; the stand-ins below are the blocking functions.
+require('./helpers/background-tmux').throughStandIns();
+
 const REMOTE = 'https://github.com/example/sandbox.git';
 const OTHER_REMOTE = 'https://github.com/example/fork.git';
 const SHA_A = 'a'.repeat(40);

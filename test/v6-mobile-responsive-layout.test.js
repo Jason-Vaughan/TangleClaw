@@ -177,25 +177,26 @@ describe('v6 Fleet View + Classic terminal mobile layout (#3452)', () => {
     assert.notEqual(decls.padding, '0', 'zero horizontal padding on a text (not icon) button is what caused the overlap');
   });
 
-  it('req 2: the footer status bar and usage meter are one scrollable row each, never multi-row wrap; the decorative watermark hides', () => {
-    P('.v6-shell-watermark.has-status', { 'flex-wrap': 'nowrap' });
-    P('.v6-shell-status-bar', { 'flex-wrap': 'nowrap', 'overflow-x': 'auto' });
-    P('.v6-usage-meter', { 'flex-wrap': 'nowrap', 'overflow-x': 'auto' });
+  it('req 2 (#4160): the footer is one row and the only thing in it that scrolls, never multi-row wrap; the decorative watermark hides', () => {
+    P('.v6-shell-watermark.has-status', { 'flex-wrap': 'nowrap', 'overflow-x': 'auto', 'overflow-y': 'hidden' });
+    for (const selector of ['.v6-shell-status-bar', '.v6-usage-slot', '.v6-usage-meter']) {
+      const { decls } = ruleIn(phone, PHONE_QUERY, selector);
+      assert.equal(decls['overflow-x'], undefined, `${selector} must not scroll by itself`);
+      assert.equal(decls.overflow, undefined, `${selector} must not scroll by itself`);
+    }
+    P('.v6-shell-status-bar', { 'flex-wrap': 'nowrap' });
+    P('.v6-usage-meter', { 'flex-wrap': 'nowrap' });
     assert.equal(ruleIn(phone, PHONE_QUERY, '.v6-shell-watermark-mark').decls.display, 'none');
   });
 
-  it('PRR-A browser Round 1 item 2 REGRESSION: the usage meter\'s own wrapper must be allowed to shrink below its content, and its pills must not wrap/shrink in its place', () => {
-    // A flex item with no min-width of its own defaults to min-width: auto
-    // -- refusing to shrink below its CONTENT's natural width (451px
-    // measured) regardless of the footer's real allocation (260px
-    // measured). Without this, .v6-usage-meter's own max-width/overflow-x
-    // (asserted in req 2 above) never gets tested against anything
-    // smaller than the content itself.
-    P('.v6-usage-slot', { 'min-width': '0' });
-    P('.v6-usage-meter', { 'min-width': '0' });
+  it('#4160: nothing in the footer strip shrinks, so every reading is reached by scrolling the strip', () => {
+    // A part that shrinks below its content hides the rest of it: it no
+    // longer has a scroller of its own to bring it back.
+    P('.v6-shell-status-bar', { 'flex-shrink': '0' });
+    P('.v6-usage-slot', { 'flex-shrink': '0' });
     // Each pill must neither wrap its own text nor shrink below it -- either
-    // would hide the overflow inside the pill instead of in the meter's
-    // own horizontal scroll.
+    // would hide the overflow inside the pill instead of in the footer's
+    // horizontal scroll.
     P('.v6-usage-pill', { 'white-space': 'nowrap', 'flex-shrink': '0' });
   });
 
@@ -212,6 +213,44 @@ describe('v6 Fleet View + Classic terminal mobile layout (#3452)', () => {
     // above does not reach it; its longer "up 3d 4h" text is the one most
     // likely to break onto a second line.
     P('.v6-shell-status-bar .dash-stat-up', { 'white-space': 'nowrap' });
+  });
+
+  it('#4160: on a phone the usage breakdown is placed from the screen, so the scrolling footer cannot clip it', () => {
+    const decls = P('.v6-usage-popover', { position: 'fixed', left: '8px', right: '8px', 'min-width': '0', 'max-width': 'none' });
+    // Above the 32px strip, and never taller than what is left of the page,
+    // which is what 100% measures (also while the keyboard is up).
+    const above = /^calc\((\d+)px \+ env\(safe-area-inset-bottom, 0px\)\)$/.exec(decls.bottom);
+    assert.ok(above && Number(above[1]) >= 40, `the breakdown must sit clear of the strip, got bottom: ${decls.bottom}`);
+    const kept = /^calc\(100% - (\d+)px - /.exec(decls['max-height']);
+    assert.ok(kept && Number(kept[1]) >= Number(above[1]), `its top must stay on the page, got max-height: ${decls['max-height']}`);
+    // A scroller clips a fixed child only when something between the two
+    // makes itself the child's frame.
+    for (const selector of ['.v6-shell-watermark.has-status', '.v6-usage-slot']) {
+      const phoneRule = ruleIn(phone, PHONE_QUERY, selector).decls;
+      for (const prop of ['transform', 'filter', 'backdrop-filter', 'perspective', 'contain', 'will-change']) {
+        assert.equal(phoneRule[prop], undefined, `${selector} must not set ${prop}`);
+      }
+    }
+  });
+
+  it('#4160, #4173: at every width the breakdown\'s "Set % left" inputs take a line of their own instead of running off its side', () => {
+    const B = (selector) => {
+      const at = baseRuleOffset(STYLE, selector);
+      assert.notEqual(at, null, `${selector} needs a rule outside every media query`);
+      return STYLE.slice(at, STYLE.indexOf('}', at));
+    };
+    assert.match(B('.v6-usage-table'), /display: grid;\s*grid-template-columns: repeat\(6, auto\);/);
+    assert.match(B('.v6-usage-table td:last-child'), /grid-column: 1 \/ -1;/);
+    assert.match(B('.v6-usage-table tr'), /display: contents;/);
+    // And an engine's reset times wrap, so real readings cannot widen it.
+    assert.match(B('.v6-usage-table .v6-usage-probe-reset'), /white-space: normal;/);
+    // The wider boxes are for wider windows only: a phone keeps its own size.
+    assert.match(B('.v6-usage-input'), /width: 7\.5em;/);
+    P('.v6-usage-input', { width: '6.5em' });
+  });
+
+  it('#4160: on a phone a quota\'s reset time has a line of its own, which wraps', () => {
+    P('.v6-usage-window-row .v6-usage-reset', { 'grid-column': '1 / -1', 'white-space': 'normal' });
   });
 
   it('req 3: the Overview heading shrinks from the browser default so it does not crowd the pinned footer', () => {
@@ -396,5 +435,92 @@ describe('decision cards read as cards with real buttons (#3815)', () => {
     rule('.v6-waiting-on-decision-choice:hover:not(:disabled)');
     assert.match(rule('.v6-waiting-on-decision-choice:focus-visible'), /outline: 2px solid/);
     assert.match(rule('.v6-waiting-on-decision-choice:disabled'), /cursor: progress/);
+  });
+});
+
+describe('the Global Settings gear stays on screen in a mouse-driven window below 900px (#3923)', () => {
+  const MEDIUM_QUERY = '@media (max-width: 900px)';
+  const medium = mediaBlocks(STYLE, MEDIUM_QUERY);
+
+  it('the pill row may shrink below its content, so its own flex-wrap can engage, and it sits after the base rule it overrides', () => {
+    // Measured at 768px: twelve pills are 778px wide, so a row that cannot
+    // shrink keeps that width on its own line and runs the gear off screen.
+    expectOverride(STYLE, medium, MEDIUM_QUERY, '.dash-actions', { flex: '0 1 auto', 'min-width': '0', 'flex-wrap': 'wrap' });
+  });
+
+  it('the desktop base rule still refuses to shrink, and the phone-portrait block still gives the row the whole line', () => {
+    const base = STYLE.slice(baseRuleOffset(STYLE, '.dash-actions'));
+    assert.match(base.slice(0, base.indexOf('}')), /flex-shrink: 0;/);
+    const phone = ruleIn(mediaBlocks(STYLE, CLASSIC_PHONE_QUERY), CLASSIC_PHONE_QUERY, '.dash-actions');
+    assert.equal(phone.decls.flex, '1 1 100%');
+    assert.ok(phone.blockStart > medium.find((b) => / \.dash-actions\s*\{/.test(b.body)).start,
+      'the ≤600px rule must follow the ≤900px rule to win at equal specificity');
+  });
+});
+
+describe('the port-lease import banner keeps all three row buttons on a 320px screen (#3924)', () => {
+  const blocks = mediaBlocks(STYLE, CLASSIC_PHONE_QUERY);
+
+  it('each row wraps instead of pushing its last button past the edge, in a block that follows the base rules it overrides', () => {
+    expectOverride(STYLE, blocks, CLASSIC_PHONE_QUERY, '.import-banner-item', { 'flex-wrap': 'wrap' });
+    expectOverride(STYLE, blocks, CLASSIC_PHONE_QUERY, '.import-banner-item .btn', { 'margin-left': '0', order: '2' });
+  });
+
+  it('the three buttons start a fresh line together, at the right end: a full-line item sorted before them, and only the first keeps the auto margin', () => {
+    // Measured on the first cut: with a short ports line, Import stayed beside the
+    // text while Not a project and Ignore wrapped alone to the left.
+    const breaker = ruleIn(blocks, CLASSIC_PHONE_QUERY, '.import-banner-item::after').decls;
+    assert.equal(breaker.flex, '1 1 100%');
+    assert.equal(breaker.order, '1');
+    assert.equal(breaker.content, "''");
+    assert.equal(ruleIn(blocks, CLASSIC_PHONE_QUERY, '.import-banner-item .btn:first-of-type').decls['margin-left'], 'auto');
+  });
+
+  it('a wider screen is unchanged: the base rules still keep the row on one line with non-shrinking buttons', () => {
+    const base = STYLE.slice(baseRuleOffset(STYLE, '.import-banner-item .btn'));
+    assert.match(base.slice(0, base.indexOf('}')), /margin-left: auto;[\s\S]*flex-shrink: 0;/);
+    const row = STYLE.slice(baseRuleOffset(STYLE, '.import-banner-item'));
+    assert.doesNotMatch(row.slice(0, row.indexOf('}')), /flex-wrap/);
+  });
+});
+
+describe('on a phone the page heading and the pane-level status lines share the Settings gutter (#3925)', () => {
+  const SELECTORS = ['.v6-shell-header', '.v6-overview', '.v6-plan',
+    '#v6ShellDetail > .v6-detail-loading', '#v6ShellDetail > .v6-detail-error', '#v6ShellDetail > .v6-detail-empty'];
+  const phoneBlocks = mediaBlocks(STYLE, PHONE_QUERY);
+
+  /**
+   * The rules in `css` whose selector list names `selector` exactly.
+   * @param {string} css
+   * @param {string} selector
+   * @returns {Array<{start: number, decls: string}>}
+   */
+  const exactRules = (css, selector) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .filter((m) => m[1].split(',').map((x) => x.trim()).includes(selector))
+    .map((m) => ({ start: m.index, decls: m[2] }));
+
+  it('one phone rule gives each of them the 12px gutter, taken out of the width the pane gives them', () => {
+    for (const selector of SELECTORS) {
+      const rules = phoneBlocks.flatMap((b) => exactRules(b.body, selector));
+      assert.equal(rules.length, 1, `${selector} must have one rule inside ${PHONE_QUERY}`);
+      for (const want of [/padding: 0 12px;/, /box-sizing: border-box;/, /min-width: 0;/, /max-width: 100%;/, /overflow-wrap: anywhere;/]) {
+        assert.match(rules[0].decls, want, selector);
+      }
+    }
+  });
+
+  it('the phone rule follows the header\'s base rule, so it wins at equal specificity', () => {
+    const block = phoneBlocks.find((b) => exactRules(b.body, '.v6-shell-header').length);
+    assert.ok(block && block.start > baseRuleOffset(STYLE, '.v6-shell-header'));
+  });
+
+  it('no padding rule outside the phone block reaches them, so a wider screen keeps its layout', () => {
+    const padded = (css, selector) => exactRules(css, selector).filter((r) => /(?<![\w-])padding[\w-]*:/.test(r.decls)).length;
+    const phone = phoneBlocks.map((b) => b.body).join('\n');
+    for (const selector of SELECTORS) assert.equal(padded(STYLE, selector), padded(phone, selector), selector);
+  });
+
+  it('the chat is left to lay itself out: nothing here names its root', () => {
+    for (const b of phoneBlocks) assert.equal(exactRules(b.body, '.v6-conversation').length, 0);
   });
 });

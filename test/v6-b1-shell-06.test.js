@@ -873,6 +873,47 @@ describe('the Waiting on you queue (#3079)', () => {
     assert.deepEqual(out.questions, ['Shall I push?', 'Also, should I open the PR now?']);
   });
 
+  // #4027: the CLIs draw a blank row between a finished reply and the
+  // composer. It used to move the last paragraph's start past the last line,
+  // so in a real pane the list was empty. Each engine's own composer is drawn
+  // here, since what is under the reply is what lost the question.
+  it('still lists the closing question when blank rows follow the reply, on every engine (#4027)', () => {
+    const asked = 'Shall I publish it now?';
+    const rule = '─'.repeat(40);
+    const panes = {
+      claude: { reply: ['> go', '', '⏺ All green.', '', `  ${asked}`], under: ['', '✻ Cooked for 12s', '', rule, '❯ ', rule] },
+      codex: { reply: ['', '› go', '', '• All green.', '', `  ${asked}`], under: ['', '', '› Ask Codex to do anything'] },
+      antigravity: { reply: ['> go', '', '  All green.', '', `  ${asked}`], under: ['', rule, '> ', rule, '? for shortcuts'] },
+      grok: { reply: ['❯ go', '', '  All green.', '', `  ${asked}`], under: ['', '╭────────╮', '│ ❯      │', '╰────────╯'] },
+      aider: { reply: ['> go', '', 'All green.', '', asked], under: ['', '> '] }
+    };
+    for (const [engine, { reply, under }] of Object.entries(panes)) {
+      const questions = (lines) => plain(G.tcV6ExtractLiveTurns(lines, engine, ['go'])).questions;
+      assert.deepEqual(questions([...reply, '', '', '']), [asked], `${engine}: blank rows alone`);
+      assert.deepEqual(questions([...reply, ...under]), [asked], `${engine}: its composer under them`);
+    }
+  });
+
+  it('a blank row after the reply brings back no earlier paragraph, and an answer still clears the list (#4027)', () => {
+    assert.deepEqual(run(['> go', '⏺ Does this seem right? Let me explain.', '', '  I will proceed.', '']).questions, []);
+    assert.deepEqual(run(['⏺ Ready?', '', '> yes go', '']).questions, []);
+  });
+
+  it('a closing paragraph with several questions is listed whole, blank rows on both sides (#4027)', () => {
+    const out = run(['> plan it', '⏺ Two things first:', '', '  1. Should I branch from main?', '  2. Do you want a PR now?', '']);
+    assert.deepEqual(out.questions, ['Should I branch from main?', 'Do you want a PR now?']);
+  });
+
+  it('a question with a blank row before the next wake keeps waiting (#4027, #3082)', () => {
+    const wake = '> [TangleClaw Switchboard] You have 1 unread Medusa message(s): tc message read.';
+    assert.deepEqual(run(['> fix it', '⏺ Shall I push?', '', wake, '', '⏺ Acked.', '']).questions, ['Shall I push?']);
+  });
+
+  it('a row glued back onto a cut URL across a blank row stays in that paragraph (#4027)', () => {
+    const out = run(['> go', '⏺ See https://example.com/a/', '', '  files, shall I merge it?']);
+    assert.deepEqual(out.questions, ['See https://example.com/a/files, shall I merge it?']);
+  });
+
   it('never reads a markdown-blockquoted line as the assistant asking a question (#3131)', () => {
     const asked = run(['> Should I deploy to prod?', '⏺ > Should I deploy to prod?', '  Yes, go ahead.']);
     assert.deepEqual(asked.questions, []);

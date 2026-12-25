@@ -68,13 +68,24 @@ function channelHub() {
 }
 
 /**
+ * Give the mini DOM the `createElementNS` it lacks. The element keeps its
+ * namespace, because a browser draws an `svg` only when it has the right one.
+ * @param {object} doc
+ * @returns {object} The same document
+ */
+function withNamespaces(doc) {
+  doc.createElementNS = (namespaceURI, tag) => Object.assign(doc.createElement(tag), { namespaceURI: namespaceURI });
+  return doc;
+}
+
+/**
  * @param {object} G
  * @param {'presenter'|'audience'} mode
  * @param {object} [extra]
  * @returns {{doc: object, stage: object}}
  */
 function mount(G, mode, extra) {
-  const { doc } = makeDocument();
+  const doc = withNamespaces(makeDocument().doc);
   const options = Object.assign({
     mode: mode,
     pageUrl: 'https://example.test/app',
@@ -307,6 +318,39 @@ describe('TangleLens stage Q&A overlay (#3433)', () => {
     audience.stage.destroy();
   });
 
+  it('draws every part of the QR code as SVG, in both windows and both sizes (#3933)', () => {
+    const hub = channelHub();
+    const presenter = mount(G, 'presenter', { channelFactory: hub.factory });
+    const audience = mount(G, 'audience', { channelFactory: hub.factory });
+    hub.factory().postMessage({
+      epoch: 0,
+      revision: 1,
+      lamport: 1,
+      writerId: 'zzz',
+      qaSession: { code: 'MEETUP', qrMode: 'hidden', open: true }
+    });
+    ['corner', 'bumper'].forEach((size) => {
+      presenter.stage.root.querySelector('.tanglelens-qr-' + size).dispatch('click');
+      [presenter, audience].forEach((view) => {
+        const svg = view.stage.root.querySelector('.is-' + size).querySelector('.tanglelens-qr-svg');
+        assert.deepEqual([svg].concat(svg.childNodes).map((node) => [node.tagName.toLowerCase(), node.namespaceURI]), [
+          ['svg', 'http://www.w3.org/2000/svg'],
+          ['rect', 'http://www.w3.org/2000/svg'],
+          ['path', 'http://www.w3.org/2000/svg']
+        ]);
+      });
+    });
+    presenter.stage.destroy();
+    audience.stage.destroy();
+  });
+
+  it('fits the large QR code into the presenter preview, so it cannot cover the link (#3933)', () => {
+    // Read from the stylesheet: this DOM has no layout. A changed rule needs a new browser run.
+    const [, rule] = /\.tanglelens-deck \.tanglelens-stage-slot \.tanglelens-qr\.is-bumper \.tanglelens-qr-svg \{([^}]*)\}/.exec(CSS) || [];
+    assert.ok(rule, 'the presenter rule is missing');
+    assert.deepEqual(rule.trim().split(/;\s*/).filter(Boolean), ['max-width: 100%', 'max-height: 100%']);
+  });
+
   it('projects the three QR modes and an approved card without private fields', () => {
     const hub = channelHub();
     const pageUrl = 'https://example.test/app';
@@ -451,6 +495,7 @@ describe('TangleLens stage Q&A overlay (#3433)', () => {
         return pending;
       }
     });
+    await stage.ready;
     stage.root.querySelector('.tanglelens-preset').dispatch('click');
     stage.root.querySelector('.tanglelens-qr-hidden').dispatch('click');
     stage.root.querySelector('.tanglelens-next').dispatch('click');
@@ -478,6 +523,75 @@ describe('TangleLens stage Q&A overlay (#3433)', () => {
     assert.equal(stage.getState().revision, 4);
     assert.equal(text(stage.root, '.tanglelens-qa-question'), 'Newer question');
     assert.equal(stage.root.text.includes('Older question'), false);
+    stage.destroy();
+  });
+});
+
+describe('TangleLens presenter shows which metric is picked (#3893)', () => {
+  const G = loadStage();
+  /** @returns {object[]} The chart's rows, top to bottom, buttons or not. */
+  const rowsOf = (root) => root.querySelector('.tanglelens-chart').childNodes.filter((row) => row.getAttribute('data-key') !== null);
+  /** @returns {Array<string|null>} Each row's `aria-pressed`. */
+  const pressed = (root) => rowsOf(root).map((row) => row.getAttribute('aria-pressed'));
+  const click = (root, sel, index) => root.querySelectorAll(sel)[index || 0].dispatch('click');
+
+  for (const [kind, scene, sel] of [['bar', 0, '.tanglelens-bar'], ['node', 1, '.tanglelens-node']]) {
+    it(`marks one ${kind} at a time, at once, and keeps the focus on it`, () => {
+      const { doc, stage } = mount(G, 'presenter');
+      const root = stage.root;
+      for (let i = 0; i < scene; i += 1) click(root, '.tanglelens-next');
+      const rows = root.querySelectorAll(sel);
+      const off = rows.map(() => 'false');
+      const only = (index) => off.map((value, i) => (i === index ? 'true' : value));
+      assert.ok(rows.length > 1);
+      assert.deepEqual(pressed(root), off, 'nothing is picked at first');
+      rows[1].focus();
+      rows[1].dispatch('click');
+      assert.deepEqual(pressed(root), only(1));
+      assert.ok(root.querySelectorAll(sel)[1] === rows[1] && doc.activeElement === rows[1], 'the row is not drawn again');
+      assert.equal(root.querySelector('.is-spotlight'), null, 'a pick alone lights nothing');
+      rows[0].dispatch('click');
+      assert.deepEqual(pressed(root), only(0));
+      rows[0].dispatch('click');
+      assert.deepEqual(pressed(root), only(0), 'picking it again keeps it');
+      click(root, '.tanglelens-spotlight');
+      assert.deepEqual(pressed(root), only(0), 'the mark is still there once the row is lit');
+      click(root, '.tanglelens-reset');
+      assert.deepEqual(pressed(root), off);
+      stage.destroy();
+    });
+  }
+
+  it('never marks a row in the audience window', () => {
+    const hub = channelHub();
+    const presenter = mount(G, 'presenter', { channelFactory: hub.factory }).stage;
+    const audience = mount(G, 'audience', { channelFactory: hub.factory }).stage;
+    click(presenter.root, '.tanglelens-bar', 1);
+    click(presenter.root, '.tanglelens-spotlight');
+    assert.ok(audience.root.querySelector('.is-spotlight'), 'the audience follows');
+    assert.ok(rowsOf(audience.root).length > 1);
+    assert.ok(pressed(audience.root).every((value) => value === null));
+    assert.equal(JSON.stringify(presenter.getState().spotlight).includes('pressed'), false);
+    presenter.destroy();
+    audience.destroy();
+  });
+
+  it('does not take a pick along to another scene that has a metric of the same name', () => {
+    const { stage } = mount(G, 'presenter');
+    const root = stage.root;
+    click(root, '.tanglelens-preset');
+    const deck = G.tcTangleLensMeetupPreset();
+    const itemsOf = (scene) => scene.chart.nodes || scene.chart.series;
+    const having = deck.map((scene, i) => i).filter((i) => itemsOf(deck[i]).some((item) => item.key === 'review'));
+    assert.equal(having.length, 2, 'the deck has the name twice');
+    const [from, to] = having;
+    click(root, '.tanglelens-thumb', from);
+    rowsOf(root).find((row) => row.getAttribute('data-key') === 'review').dispatch('click');
+    assert.ok(pressed(root).includes('true'));
+    click(root, '.tanglelens-thumb', to);
+    assert.equal(pressed(root).includes('true'), false, 'nothing is picked on the new chart');
+    click(root, '.tanglelens-spotlight');
+    assert.equal(root.querySelector('.is-spotlight').getAttribute('data-key'), String(itemsOf(deck[to])[0].key), 'so Spotlight lights the first metric');
     stage.destroy();
   });
 });
@@ -531,6 +645,7 @@ describe('TangleLens relay polling keeps the presenter pick (#3863)', () => {
     // Compare nodes as booleans: a failed assert.equal would print the whole linked tree.
     assert.ok(p.rows().every((row, i) => row === before[i]), 'the same row nodes are still mounted');
     assert.ok(p.doc.activeElement === last, 'focus stays on the picked row');
+    assert.equal(last.getAttribute('aria-pressed'), 'true');
     assert.equal(p.stage.getState().revision, 3);
     assert.equal(p.spotlit(), last.getAttribute('data-key'));
     p.stage.destroy();
@@ -543,6 +658,7 @@ describe('TangleLens relay polling keeps the presenter pick (#3863)', () => {
     p.relay.state = p.relay.at(0, 4);
     await p.poll();
     assert.ok(p.rows()[p.rows().length - 1] !== last, 'a new clock redraws the chart');
+    assert.equal(p.rows()[p.rows().length - 1].getAttribute('aria-pressed'), 'true', 'and the mark with it');
     assert.equal(p.spotlit(), last.getAttribute('data-key'));
     p.stage.destroy();
   });
@@ -563,6 +679,7 @@ describe('TangleLens relay polling keeps the presenter pick (#3863)', () => {
       p.relay.state = p.relay.at(0, 5, { scenes: scenes });
       await p.poll();
       assert.equal(p.rows()[nodes.length - 1].getAttribute('data-key'), String(key), why);
+      assert.ok(p.rows().every((row) => row.getAttribute('aria-pressed') === 'false'), why + ': no row is marked');
       assert.equal(p.spotlit(), String(nodes[0].key), why + ': Spotlight falls back to the first metric');
       p.stage.destroy();
     }

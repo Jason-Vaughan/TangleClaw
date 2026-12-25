@@ -10,9 +10,10 @@
  * reading into the healthy branch", which is how the watcher's own 0-on-error
  * reading would render if it were reused as-is.
  *
- * The other property is that NOTHING here waits on a spawn: the ttyd reading is
+ * The other property is that NOTHING here holds the event loop: the ttyd reading is
  * cached and refreshed off the request path, so a measurement that never
- * completes cannot hold the route.
+ * completes cannot hold the route, and other requests are served while `tmux` is
+ * being asked (#3987).
  */
 
 const { describe, it, beforeEach, afterEach, before, after } = require('node:test');
@@ -21,7 +22,8 @@ const http = require('node:http');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
+const childProcess = require('node:child_process');
+const { execFileSync } = childProcess;
 const { setLevel } = require('../lib/logger');
 const lift = require('./helpers/lift');
 
@@ -42,6 +44,9 @@ function STATFS(usedPct, blocks = 1000) {
 
 const DARWIN = {
   platform: () => 'darwin', homedir: () => '/Users/op',
+  // #3974: the real probe runs up to three blocking `tmux` calls against this
+  // machine's own tmux server. A test about that server overrides this.
+  tccSocketHealth: () => ({ socket: 'tangleclaw-tcc-authorized', running: false, anchorAlive: false, readable: null }),
   // #3318: deterministic "nothing to see here" defaults so every test in
   // this file that spreads DARWIN gets a fixed, clear disk-space reading
   // (10% used, well under the 85% default threshold) rather than this test
@@ -78,6 +83,27 @@ function healthyLeak(overrides) {
     lastReceipt: null,
     ...overrides
   };
+}
+
+/**
+ * How long a test waits before it calls something hung. It only turns a hang
+ * into a failure and is never a claim about speed (#3974): a busy host may need
+ * many times longer than an idle one for the same work.
+ */
+const HANG_MS = 30000;
+
+/**
+ * Wait until something has happened, however long this host takes for it.
+ * @param {() => boolean} happened - Checked every 20 ms.
+ * @param {string} missing - What never happened; the failure when it does not.
+ * @returns {Promise<void>}
+ */
+async function waitUntil(happened, missing) {
+  const giveUpAt = Date.now() + HANG_MS;
+  while (!happened()) {
+    assert.ok(Date.now() < giveUpAt, `${missing} (gave up after ${HANG_MS} ms)`);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
 }
 
 /** A restart-impact probe that classifies the range as code the server loads. */
@@ -481,50 +507,50 @@ describe('lib/system-health (#345)', () => {
   });
 
   describe('detectStaleServer', () => {
-    it('is clear when the running SHA matches disk', () => {
+    it('is clear when the running SHA matches disk', async () => {
       systemHealth._setProbes({ serverInfo: () => syncedInfo() });
-      const c = systemHealth.detectStaleServer();
+      const c = await systemHealth.detectStaleServer();
       assert.equal(c.state, 'clear');
       assert.match(c.detail, /abcdef1/);
     });
 
-    it('fires on a SHA delta with the launchctl restart as remediation', () => {
+    it('fires on a SHA delta with the launchctl restart as remediation', async () => {
       systemHealth._setProbes({ serverInfo: () => syncedInfo({ isStale: true, currentDiskSha: '9999999abcdef', commitsAhead: 3 }) , restartImpact: EXECUTABLE });
-      const c = systemHealth.detectStaleServer();
+      const c = await systemHealth.detectStaleServer();
       assert.equal(c.state, 'fired');
       assert.match(c.detail, /abcdef1.*9999999.*3 commits ahead/);
       assert.equal(c.remediation, 'launchctl kickstart -k gui/$(id -u)/com.tangleclaw.server');
     });
 
-    it('leads with versions when a release is downloaded but not running', () => {
+    it('leads with versions when a release is downloaded but not running', async () => {
       systemHealth._setProbes({ serverInfo: () => syncedInfo({ isStale: true, diskVersion: '5.19.0' }) , restartImpact: EXECUTABLE });
-      const c = systemHealth.detectStaleServer();
+      const c = await systemHealth.detectStaleServer();
       assert.equal(c.state, 'fired');
       assert.match(c.detail, /running v5\.18\.0, v5\.19\.0 is on disk/);
     });
 
-    it('names a manual restart when no restart mechanism exists', () => {
+    it('names a manual restart when no restart mechanism exists', async () => {
       systemHealth._setProbes({ serverInfo: () => syncedInfo({ isStale: true, restartMechanism: null }) , restartImpact: EXECUTABLE });
-      const c = systemHealth.detectStaleServer();
+      const c = await systemHealth.detectStaleServer();
       assert.equal(c.state, 'fired');
       assert.match(c.remediation, /Restart the TangleClaw server process/);
     });
 
-    it('is clear for a records-only range, saying no restart is needed (#1678)', () => {
+    it('is clear for a records-only range, saying no restart is needed (#1678)', async () => {
       const seen = [];
       systemHealth._setProbes({
         serverInfo: () => syncedInfo({ isStale: true, currentDiskSha: '9999999abcdef', commitsAhead: 2 }),
         restartImpact: (info) => { seen.push([info.startupSha, info.currentDiskSha]); return { impact: 'records-only' }; }
       });
-      const c = systemHealth.detectStaleServer();
+      const c = await systemHealth.detectStaleServer();
       assert.equal(c.state, 'clear');
       assert.match(c.detail, /abcdef1.*9999999.*records-only commits, no restart needed/);
       assert.deepEqual(seen, [['abcdef1234567', '9999999abcdef']], 'classifies the running-to-disk range');
     });
 
-    it('fires for a mixed range', () => {
+    it('fires for a mixed range', async () => {
       systemHealth._setProbes({ serverInfo: () => syncedInfo({ isStale: true }), restartImpact: () => ({ impact: 'mixed' }) });
-      const c = systemHealth.detectStaleServer();
+      const c = await systemHealth.detectStaleServer();
       assert.equal(c.state, 'fired');
       assert.doesNotMatch(c.detail, /unknown|no restart/);
     });
@@ -535,36 +561,41 @@ describe('lib/system-health (#345)', () => {
       ['absent', () => null],
       ['throwing', () => { throw new Error('boom'); }]
     ]) {
-      it(`stays fired when the restart impact is ${label}: missing evidence never clears it`, () => {
+      it(`stays fired when the restart impact is ${label}: missing evidence never clears it`, async () => {
         systemHealth._setProbes({ serverInfo: () => syncedInfo({ isStale: true }), restartImpact: probe });
-        const c = systemHealth.detectStaleServer();
+        const c = await systemHealth.detectStaleServer();
         assert.equal(c.state, 'fired');
         assert.match(c.detail, /restart impact unknown/);
       });
     }
 
-    it('does not classify anything when the server is not stale', () => {
+    it('does not classify anything when the server is not stale', async () => {
       let calls = 0;
       systemHealth._setProbes({ serverInfo: () => syncedInfo(), restartImpact: () => { calls += 1; return { impact: 'records-only' }; } });
-      assert.equal(systemHealth.detectStaleServer().state, 'clear');
+      assert.equal((await systemHealth.detectStaleServer()).state, 'clear');
       assert.equal(calls, 0);
     });
 
-    it('is unknown with the server-info reason when isStale is null (#1118)', () => {
+    it('is unknown with the server-info reason when isStale is null (#1118)', async () => {
       // THE MUTATION THIS CATCHES: `if (!info.isStale) clear` — the bare-falsy
       // check that once rendered an undetectable server as healthy.
       systemHealth._setProbes({ serverInfo: () => syncedInfo({ isStale: null, staleUnknownReason: 'current git SHA read failed' }) });
-      const c = systemHealth.detectStaleServer();
+      const c = await systemHealth.detectStaleServer();
       assert.equal(c.state, 'unknown');
       assert.equal(c.detail, 'current git SHA read failed');
     });
 
-    it('is unknown when server-info itself throws', () => {
-      systemHealth._setProbes({ serverInfo: () => { throw new Error('no git'); } });
-      const c = systemHealth.detectStaleServer();
-      assert.equal(c.state, 'unknown');
-      assert.match(c.detail, /no git/);
-    });
+    for (const [when, serverInfo] of [
+      ['at once', () => { throw new Error('no git'); }],
+      ['later', async () => { throw new Error('no git'); }]
+    ]) {
+      it(`is unknown when server-info itself throws, ${when}`, async () => {
+        systemHealth._setProbes({ serverInfo });
+        const c = await systemHealth.detectStaleServer();
+        assert.equal(c.state, 'unknown');
+        assert.match(c.detail, /no git/);
+      });
+    }
   });
 
   describe('detectFullDiskAccess', () => {
@@ -725,17 +756,23 @@ describe('lib/system-health (#345)', () => {
       // overrides `tccSocketHealth` directly (as production code itself
       // never could — the override IS the test), so none of them can
       // prove the REAL, non-overridden probe actually measures readable in
-      // production rather than leaving it permanently null. A source
-      // check, not a probe override, is how the ACTUAL wiring is verified
-      // — the same style `server.js`'s own exec/execSync source-probe test
-      // at the end of this file already uses for the same reason.
-      it('the real (non-overridden) tccSocketHealth probe passes a cwd, so GET /api/system/health actually measures readable in production (source check)', () => {
-        const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'system-health.js'), 'utf8');
-        const line = src.split('\n').find((l) => l.includes('tccSocketHealth:') && l.includes('probeTccServerHealth('));
-        assert.ok(line, 'the default tccSocketHealth probe must call tmux.probeTccServerHealth');
-        assert.doesNotMatch(line, /probeTccServerHealth\(\)/, 'must not call it with no cwd — that is exactly the bug BLOCKING 2 found');
-        assert.match(line, /probeTccServerHealth\(\{\s*cwd:/, 'must pass a cwd so readable is actually measured');
-        assert.match(line, /os\.homedir\(\)/, 'the cwd must be rooted at the real home directory, not a placeholder');
+      // production rather than leaving it permanently null. This one leaves
+      // the probe alone and answers in the place of `tmux`.
+      it('the real (non-overridden) tccSocketHealth probe measures whether the real ~/Documents is readable', async () => {
+        const tmux = require('../lib/tmux');
+        const { execFile } = tmux._async;
+        const asked = [];
+        tmux._async.execFile = (_bin, args, _options, done) => { asked.push(args); setImmediate(done, null, '', ''); };
+        try {
+          const { tccSocketHealth: _overridden, ...probes } = CLEAR_PROBES;
+          systemHealth._setProbes(probes);
+          const c = await systemHealth.detectFullDiskAccess();
+          assert.deepEqual(asked.map((args) => args[2]), ['list-sessions', 'has-session', 'run-shell'], 'through the call that does not block (#3987)');
+          assert.deepEqual(c.reading.tccSocket, { name: tmux.TCC_SOCKET, running: true, anchorAlive: true, readable: true });
+          assert.ok(asked[2].at(-1).includes(`'${path.join(os.homedir(), 'Documents')}'`), 'rooted at the real home directory, not a placeholder');
+        } finally {
+          tmux._async.execFile = execFile;
+        }
       });
     });
   });
@@ -957,17 +994,20 @@ describe('the Medusa Bridge condition (#1130)', () => {
     });
 
     /**
-     * GET a path from the test server.
+     * GET a path from the test server. The time limit is only a hang detector:
+     * a route that never answers fails its test instead of stalling the run.
      * @param {string} urlPath - Request path.
      * @returns {Promise<{status: number, data: object}>}
      */
     function get(urlPath) {
       return new Promise((resolve, reject) => {
-        http.get({ hostname: '127.0.0.1', port, path: urlPath }, (res) => {
+        const req = http.get({ hostname: '127.0.0.1', port, path: urlPath, timeout: HANG_MS }, (res) => {
           const chunks = [];
           res.on('data', (c) => chunks.push(c));
           res.on('end', () => resolve({ status: res.statusCode, data: JSON.parse(Buffer.concat(chunks).toString('utf8')) }));
-        }).on('error', reject);
+        });
+        req.on('timeout', () => req.destroy(new Error(`GET ${urlPath} never answered (gave up after ${HANG_MS} ms)`)));
+        req.on('error', reject);
       });
     }
 
@@ -987,13 +1027,25 @@ describe('the Medusa Bridge condition (#1130)', () => {
       assert.equal(data.conditions[2].hint, systemHealth.FDA_HINT);
     });
 
-    it('answers promptly while the ttyd measurement never completes', async () => {
-      // THE MUTATION THIS CATCHES: any `await` of the measurement on the route.
-      systemHealth._setProbes({ ...DARWIN, measureLeak: () => new Promise(() => {}), serverInfo: () => syncedInfo(), probeDir: async () => ({ entries: 0 }) });
-      const started = Date.now();
+    it('answers promptly while the ttyd measurement never completes', async (t) => {
+      // THE MUTATION THIS CATCHES: any `await` of the measurement on the route,
+      // with or without a deadline of its own.
+      //
+      // The measurement never ends and no timer fires, so a route that waited,
+      // for the reading or for a while, could never answer: answering at all is
+      // the proof. No elapsed time is checked, because a busy host is slow for
+      // reasons that are not the route's (#3974).
+      t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+      let measuring = false;
+      systemHealth._setProbes({
+        ...DARWIN,
+        measureLeak: () => { measuring = true; return new Promise(() => {}); },
+        serverInfo: () => syncedInfo(),
+        probeDir: async () => ({ entries: 0 })
+      });
       const { status, data } = await get('/api/system/health');
       assert.equal(status, 200);
-      assert.ok(Date.now() - started < 1000, 'the response did not wait on the probe');
+      assert.equal(measuring, true, 'the measurement was started, so answering is not vacuous');
       assert.equal(data.conditions[0].state, 'unknown');
     });
 
@@ -1002,6 +1054,69 @@ describe('the Medusa Bridge condition (#1130)', () => {
       const { data } = await get('/api/system/health');
       assert.ok(Array.isArray(data.conditions), 'the health route answers with conditions, not CPU stats');
       assert.equal(data.cpu, undefined);
+    });
+
+    describe('while tmux has not answered yet (#3987)', () => {
+      const tmux = require('../lib/tmux');
+      const QUESTIONS = ['list-sessions', 'has-session', 'run-shell'];
+
+      /**
+       * Ask for the health report, and make another request during each question to `tmux`.
+       *
+       * `tmux` is a stand-in here, but a real program: for each question it
+       * notes its process id and then waits to be released. So this measures no
+       * time, which a busy host would spoil. The other request was either
+       * answered while that program was still running, or it was not.
+       * @param {object} probes - Probes to use instead of the real ones.
+       * @param {number} patience - Seconds until the stand-in gives up and fails.
+       * @returns {Promise<string[]>} The questions during which the other request was answered.
+       */
+      async function servedDuring(probes, patience) {
+        const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tangleclaw-slow-tmux-'));
+        fs.writeFileSync(path.join(dir, 'tmux'), `#!/bin/sh
+echo $$ > "${dir}/new" && mv "${dir}/new" "${dir}/$3.pid"
+giveUpAt=$(($(date +%s) + ${patience}))
+until [ -e "${dir}/$3.go" ] || [ "$(date +%s)" -ge $giveUpAt ]; do sleep 0.05; done
+[ -e "${dir}/$3.go" ]
+`, { mode: 0o755 });
+        const realPath = process.env.PATH;
+        const { execFile } = tmux._async;
+        process.env.PATH = `${dir}:${realPath}`;
+        // The stand-in decides when it ends, not the check's own time limits.
+        tmux._async.execFile = (bin, args, options, done) => execFile(bin, args, { ...options, timeout: 0 }, done);
+        try {
+          const { tccSocketHealth: _overridden, ...rest } = DARWIN;
+          systemHealth._setProbes({ ...rest, measureLeak: async () => healthyLeak(), serverInfo: () => syncedInfo(), probeDir: async () => ({ entries: 0 }), ...probes });
+          const served = [];
+          let reported = false;
+          const report = get('/api/system/health').finally(() => { reported = true; });
+          for (const question of QUESTIONS) {
+            const pidFile = path.join(dir, `${question}.pid`);
+            while (!reported && !fs.existsSync(pidFile)) await new Promise((resolve) => setTimeout(resolve, 10));
+            if (reported) break;
+            assert.equal((await get('/api/version')).status, 200);
+            try {
+              process.kill(Number(fs.readFileSync(pidFile, 'utf8')), 0);
+              served.push(question);
+            } catch { /* that program had already ended */ }
+            fs.writeFileSync(path.join(dir, `${question}.go`), '');
+          }
+          assert.equal((await report).status, 200);
+          return served;
+        } finally {
+          process.env.PATH = realPath;
+          tmux._async.execFile = execFile;
+          fs.rmSync(dir, { recursive: true, force: true });
+        }
+      }
+
+      it('serves other requests during every question — the mutation this catches is execSync back on this path', async () => {
+        assert.deepEqual(await servedDuring({}, 30), QUESTIONS);
+      });
+
+      it('control: with the blocking check in its place, no other request is served', async () => {
+        assert.deepEqual(await servedDuring({ tccSocketHealth: () => tmux.probeTccServerHealth({ cwd: '/' }) }, 1), []);
+      });
     });
   });
 });
@@ -1110,6 +1225,16 @@ describe('GET /api/health — public assets (#1368)', () => {
         fs.rmSync(brokenDir, { recursive: true, force: true });
       }
     });
+
+    it('answers 503 and degraded while the database is closed (#3958)', async () => {
+      store.close();
+      try {
+        const { status, data } = await getHealth();
+        assert.deepEqual([status, data.status, data.services.database], [503, 'degraded', 'unavailable']);
+      } finally {
+        store.init();
+      }
+    });
   });
 
   describe('the degraded verdict and the boot warning reach the operator (source probes)', () => {
@@ -1162,7 +1287,9 @@ describe('POST /api/server/restart — non-blocking exec (#2140)', () => {
 
   function request(method, urlPath) {
     return new Promise((resolve, reject) => {
-      const req = http.request({ hostname: '127.0.0.1', port, path: urlPath, method, headers: operatorHeaders(server) }, (res) => {
+      // Its own connection: after a long stall the server closes an idle one,
+      // and the test would report a reset instead of the stall.
+      const req = http.request({ hostname: '127.0.0.1', port, path: urlPath, method, agent: false, headers: operatorHeaders(server) }, (res) => {
         const chunks = [];
         res.on('data', (c) => chunks.push(c));
         res.on('end', () => resolve({ status: res.statusCode, data: JSON.parse(Buffer.concat(chunks).toString('utf8')) }));
@@ -1181,23 +1308,27 @@ describe('POST /api/server/restart — non-blocking exec (#2140)', () => {
     // process (the test runner) was started by launchd (#1555) — never true
     // here — so it must be stubbed alongside detectRestartMechanism.
     serverInfo.confirmRestartMechanism = () => ({ ok: true, reason: null });
-    // Long enough that a blocking execSync would still be holding the event
-    // loop when the concurrent GET below is sent.
-    serverInfo.buildRestartCommand = () => 'sleep 2';
+    // The command runs until this test tells it to finish, after the answer is
+    // in. An execSync holds the loop that would tell it, so the command gives up
+    // by itself first and is over before anything is answered. It ignores
+    // SIGTERM, so that a slow host does not run into the route's own 5s kill.
+    const [started, finish, ended] = ['started', 'finish', 'ended'].map((step) => path.join(tempDir, `restart-${step}`));
+    serverInfo.buildRestartCommand = () => `trap '' TERM; touch "${started}"; giveUpAt=$(($(date +%s) + ${HANG_MS / 1000})); `
+      + `until [ -e "${finish}" ] || [ $(date +%s) -ge $giveUpAt ]; do sleep 0.05; done; touch "${ended}"`;
     try {
       const { status } = await request('POST', '/api/server/restart');
       assert.equal(status, 202);
-      await new Promise((resolve) => setTimeout(resolve, 350)); // past the route's 300ms delay; the exec is now running
-      const started = Date.now();
+      await waitUntil(() => fs.existsSync(started), 'the restart command never started');
       const version = await request('GET', '/api/version');
       assert.equal(version.status, 200);
-      assert.ok(Date.now() - started < 500, 'a concurrent request must not wait on the pending restart exec');
+      assert.equal(fs.existsSync(ended), false, 'a concurrent request must not wait on the pending restart exec');
     } finally {
       serverInfo.detectRestartMechanism = origDetect;
       serverInfo.confirmRestartMechanism = origConfirm;
       serverInfo.buildRestartCommand = origBuild;
-      await new Promise((resolve) => setTimeout(resolve, 1700)); // drain the sleep before after() tears the server down
+      fs.writeFileSync(finish, '');
     }
+    await waitUntil(() => fs.existsSync(ended), 'the restart command never ended'); // before after() removes its files
   });
 
   it('does not log an exec-failed line when the child dies to the process\'s own SIGTERM (the expected successful-restart path)', async () => {
@@ -1205,6 +1336,7 @@ describe('POST /api/server/restart — non-blocking exec (#2140)', () => {
     const origConfirm = serverInfo.confirmRestartMechanism;
     const origBuild = serverInfo.buildRestartCommand;
     const origError = console.error;
+    const origExec = childProcess.exec;
     const logged = [];
     serverInfo.detectRestartMechanism = () => 'launchctl';
     serverInfo.confirmRestartMechanism = () => ({ ok: true, reason: null });
@@ -1212,15 +1344,23 @@ describe('POST /api/server/restart — non-blocking exec (#2140)', () => {
     // SIGTERM to the child exec spawned, without the child ever reporting a
     // non-zero exit for any OTHER reason.
     serverInfo.buildRestartCommand = () => 'kill -TERM $$; sleep 1';
+    // Look only after the route's own callback has run. A fixed wait would look
+    // too early on a slow host and find nothing logged, whatever the route does.
+    let decided = false;
+    childProcess.exec = (command, options, callback) => origExec(command, options, (...result) => {
+      callback(...result);
+      decided = true;
+    });
     console.error = (...args) => { logged.push(args.join(' ')); };
     try {
       const { status } = await request('POST', '/api/server/restart');
       assert.equal(status, 202);
-      await new Promise((resolve) => setTimeout(resolve, 400));
+      await waitUntil(() => decided, 'the restart command never came back to the route');
       assert.ok(!logged.some((l) => l.includes('[server-restart] exec failed')),
         `a SIGTERM-killed child must not be logged as a failure, got: ${JSON.stringify(logged)}`);
     } finally {
       console.error = origError;
+      childProcess.exec = origExec;
       serverInfo.detectRestartMechanism = origDetect;
       serverInfo.confirmRestartMechanism = origConfirm;
       serverInfo.buildRestartCommand = origBuild;
@@ -1246,10 +1386,10 @@ describe('POST /api/server/restart — non-blocking exec (#2140)', () => {
     try {
       const { status } = await request('POST', '/api/server/restart');
       assert.equal(status, 202);
-      // Past the route's 300ms delay plus the exec's own 5000ms timeout.
-      await new Promise((resolve) => setTimeout(resolve, 5600));
-      const line = logged.find((l) => l.includes('[server-restart] exec failed'));
-      assert.ok(line, `a node-enforced timeout kill must still be logged, got: ${JSON.stringify(logged)}`);
+      // Node kills it after the route's 300ms delay and the exec's own 5000ms
+      // timeout, and the line follows whenever this host gets to it.
+      await waitUntil(() => logged.some((l) => l.includes('[server-restart] exec failed')),
+        'a node-enforced timeout kill must still be logged');
     } finally {
       console.error = origError;
       serverInfo.detectRestartMechanism = origDetect;

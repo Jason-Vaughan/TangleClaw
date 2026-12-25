@@ -16,7 +16,8 @@
  *   node scripts/build-ttyd.js [--work DIR] [--cache DIR] [--out DIR] [--offline] [--check-inputs]
  *
  *   --work          build directory (default: a fresh directory under /tmp)
- *   --cache         download cache, reused across builds (default: ~/.tangleclaw/cache/ttyd-build)
+ *   --cache         download cache, reused across builds and shared by every install
+ *                   (default: ~/.tangleclaw/cache/ttyd-build, also under TANGLECLAW_HOME)
  *   --out           staging directory for the packaged runtime (default: <work>/stage)
  *   --offline       use only the cache; fail if an input is missing from it
  *   --check-inputs  validate inputs.json and the tracked patches, then exit
@@ -258,6 +259,10 @@ function build(o) {
   if (problems.length) throw new Error(`inputs.json is invalid:\n  ${problems.join('\n  ')}`);
 
   const work = o.work || fs.mkdtempSync(path.join('/tmp', 'tc-ttyd-build-'));
+  // Every install shares this cache, so it does not follow TANGLECLAW_HOME
+  // (#4010): it holds only downloads named by their pinned digest, which
+  // fetchVerified checks again on every use, so one install cannot hand another
+  // a wrong file, and a scratch install need not download them again.
   const cache = o.cache || path.join(os.homedir(), '.tangleclaw', 'cache', 'ttyd-build');
   const out = o.out || path.join(work, 'stage');
   const prefix = path.join(work, 'prefix');

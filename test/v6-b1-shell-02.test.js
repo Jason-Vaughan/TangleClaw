@@ -779,6 +779,20 @@ describe('tcV6CreateLiveController (#3022 deliverables b–e)', () => {
       assert.match(recordedHtml, /<span class="v6-chat-unfurl-title">A Post<\/span>/, 'the fetched preview replaced the Preview button');
       assert.doesNotMatch(recordedHtml, /👁 Preview/);
     });
+
+    it('#4041: a link that gives no preview says so, now that the route answers it with 200', async () => {
+      const url = 'https://blog.example/gone';
+      const { win, doc, live, settle } = mountWizard({
+        '/api/v6/projects/11/sessions/501/conversation/events': { events: [{ seq: 1, role: 'user', content: `See ${url}` }] },
+        [`/api/v6/unfurl?url=${encodeURIComponent(url)}`]: { ok: false, preview: null, reason: 'TIMEOUT' }
+      });
+      win.location.hash = '#/resources/11/conversation';
+      await settle();
+      await live.requestUnfurl(url);
+      const recordedHtml = doc.getElementById('v6ChatRecorded').innerHTML + doc.getElementById('v6ChatRecordedTail').innerHTML;
+      assert.match(recordedHtml, /<span class="v6-chat-unfurl-error">Preview unavailable\.<\/span>/);
+      assert.match(recordedHtml, /href="https:\/\/blog\.example\/gone"/, 'the link itself stays');
+    });
   describe('the Fleet Spec Wizard tab (#3115)', () => {
     const bundled = {
       specs: { 'software-factory-10-role': { metadata: { id: 'software-factory-10-role', name: 'Autonomous Software Factory', description: 'A 10-seat fleet.' } } },

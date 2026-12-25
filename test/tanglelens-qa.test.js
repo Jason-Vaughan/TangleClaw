@@ -233,8 +233,9 @@ describe('tanglelens audience Q&A (#3431)', () => {
     const demo = stranger.hit('GET', '/api/v6/tanglelens/qa/queue', {
       headers: { 'x-tangleclaw-live-demo': 'live-demo-token-3431' }
     });
-    assert.equal(demo.status, 404);
+    assert.equal(demo.status, 200);
     assert.equal(demo.body.code, 'NO_SESSION');
+    assert.deepEqual(demo.body.questions, []);
   });
 
   it('mints a six-character code for a real report and refuses a second open session', () => {
@@ -322,6 +323,7 @@ describe('tanglelens audience Q&A (#3431)', () => {
     const queued = door.hit('GET', '/api/v6/tanglelens/qa/queue', { headers: {} });
     assert.equal(queued.status, 200);
     assert.equal(queued.body.questions.length, 1);
+    assert.deepEqual(queued.body.session, { code: 'NPQRST', status: 'open', reportId: 'v6.7.5' }, 'the code after the rotate');
     const dto = queued.body.questions[0];
     assertDto(dto, true);
     assert.equal(dto.participantName, 'Ada');
@@ -349,6 +351,7 @@ describe('tanglelens audience Q&A (#3431)', () => {
     assert.equal(late.body.code, 'SESSION_CLOSED');
     const still = door.hit('GET', '/api/v6/tanglelens/qa/queue', { headers: {} });
     assert.equal(still.body.questions.length, 1);
+    assert.deepEqual(still.body.session, { code: 'NPQRST', status: 'closed', reportId: 'v6.7.5' });
     const rotateClosed = door.hit('POST', '/api/v6/tanglelens/qa/session', { headers: {} }, {}, { action: 'rotate' });
     assert.equal(rotateClosed.status, 409);
     assert.equal(rotateClosed.body.code, 'NO_SESSION');
@@ -377,7 +380,8 @@ describe('tanglelens audience Q&A (#3431)', () => {
     });
     assert.equal(name.status, 400);
     assert.equal(name.body.code, 'NAME_INVALID');
-    assert.equal(door.hit('GET', '/api/v6/tanglelens/qa/queue', { headers: {} }).body.questions.length, 0);
+    // An empty queue does not say NO_SESSION: a session is open here.
+    assert.deepEqual(door.hit('GET', '/api/v6/tanglelens/qa/queue', { headers: {} }).body, { questions: [], session: { code, status: 'open', reportId: 'v6.7.5' } });
 
     const started = door.calls.length;
     const trap = door.hit('POST', '/api/v6/tanglelens/qa/:code/submit', phone('203.0.113.7'), { code }, {
@@ -1127,6 +1131,48 @@ describe('stage relay clock across a server restart (#3905)', () => {
       }
     };
   }
+
+  it('carries the caller\'s clock back as origin on its copy and on the served snapshot, never inherited (#3899, W8-1-R2)', () => {
+    const up = serve();
+    const scenes = [{ id: 'only', title: 'T', headline: 'T', answer: 'T' }];
+    const copy = up.post({ epoch: 0, revision: 3, lamport: 3, writerId: 'presenter-a', sceneIndex: 0, scenes });
+    assert.deepEqual(copy.state.origin, { epoch: 0, revision: 3, writerId: 'presenter-a' });
+    assert.equal(copy.state.writerId, 'tanglelens-relay', 'the relay\'s own stamp is untouched');
+    assert.equal(copy.state.revision, copy.revision);
+    assert.deepEqual(up.read().state.origin, { epoch: 0, revision: 3, writerId: 'presenter-a' });
+    assert.equal(Object.hasOwn(up.post({ sceneIndex: 0, scenes }).state, 'origin'), false, 'no writer id, no origin');
+    assert.equal(Object.hasOwn(up.read().state, 'origin'), false, 'and nothing inherited from the copy before');
+  });
+
+  it('a presenter running the shipped page script against this relay never shows an earlier scene after a later one when its posts are answered late (#3899)', async () => {
+    const server = { up: serve() };
+    const held = [];
+    const presenter = openWindow(server, {
+      mode: 'presenter',
+      writerId: 'presenter-a',
+      relayFetch: async (_url, init) => {
+        if (init.method !== 'POST') return { ok: true, json: async () => structuredClone(server.up.read()) };
+        // The relay takes the change at once; its answer reaches the window only when released.
+        const body = server.up.post(JSON.parse(init.body).state);
+        return new Promise((resolve) => held.push(() => resolve({ ok: true, json: async () => structuredClone(body) })));
+      }
+    });
+    await presenter.stage.ready;
+    const settle = () => new Promise((resolve) => setImmediate(resolve));
+    const next = async () => { presenter.stage.root.querySelector('.tanglelens-next').dispatch('click'); await settle(); };
+    await next();
+    await next();
+    assert.equal(held.length, 2);
+    assert.equal(presenter.stage.getState().sceneIndex, 2);
+    held[0]();
+    await settle();
+    assert.equal(presenter.stage.getState().sceneIndex, 2, 'the relay\'s late copy of the first change is not adopted over the second');
+    held[1]();
+    await settle();
+    assert.equal(presenter.stage.getState().sceneIndex, 2);
+    assert.equal(server.up.read().state.origin.writerId, 'presenter-a');
+    assert.equal(server.up.read().state.sceneIndex, 2, 'the relay holds the second change');
+  });
 
   it('puts the first publish above everything the old server sent, still in epoch 0', () => {
     const old = serve({ stageNow: () => STARTED });

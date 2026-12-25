@@ -616,6 +616,7 @@ describe('#755 the access toggle is live, and paints only from server state', ()
    * @param {object[]} [opts.statuses] - Successive `/api/master/status` replies;
    *   the last is reused once exhausted. `null` models a failed read.
    * @param {*} [opts.patch] - What the PATCH resolves to; `null` models failure.
+   * @param {*} [opts.answer] - What a POST through `api` resolves to (#3978).
    * @param {boolean} [opts.confirm] - What the confirmation returns.
    * @returns {object} The bar, its document and the recorded calls.
    */
@@ -626,7 +627,12 @@ describe('#755 the access toggle is live, and paints only from server state', ()
     const calls = [];
     const statuses = opts.statuses || [{ settings: settings() }];
     let i = 0;
-    const api = async (path) => {
+    const api = async (path, options) => {
+      if (path === '/api/auth/me') return { openInstallToken: 'page-token' };
+      if (options && options.method === 'POST') {
+        calls.push(['POST', path, options]);
+        return opts.answer;
+      }
       calls.push(['GET', path]);
       const next = statuses[Math.min(i, statuses.length - 1)];
       i++;
@@ -712,6 +718,10 @@ describe('#755 the access toggle is live, and paints only from server state', ()
 
     bar.setAccess(settings({ accessLevel: 'write' }));
     assert.equal(el('AccessOther').hidden, true, 'and it goes away again');
+    // #4014: `hidden` alone did not hide it: the rule that lays the readout out sets
+    // `display`, which outranks the browser's own rule for the attribute.
+    const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'shared-controls.css'), 'utf8');
+    assert.match(css, /\.master-access-other\[hidden\] \{ display: none; \}/, 'an empty field is not drawn beside Write');
   });
 
   it('a status it could not read leaves the control inert rather than guessing', () => {
@@ -1339,6 +1349,129 @@ describe('#755 the access toggle is live, and paints only from server state', ()
     await flush();
     assert.equal(second.calls.filter((c) => c[0] === 'PATCH').length, 1,
       'exactly one change reaches the server');
+  });
+
+  describe('"Replace token", beside the toggle (#3978)', () => {
+    const REPLACED = '2026-12-24T12:00:00.000Z';
+    const RESTART = { apiTokenStale: true, apiTokenReplacedAt: REPLACED };
+    const answer = (restartNeeded) => ({ replaced: true, replacedAt: REPLACED, restartNeeded });
+    /** A status that says there is a token to replace. */
+    const withToken = (over) => settings({
+      accessLevel: 'write', apiTokenReplaceable: true, apiTokenReplacedAt: null, apiTokenStale: false, ...over
+    });
+    const posts = (calls) => calls.filter((c) => c[0] === 'POST');
+    /** A bar that shows the button, with one press on it carried through. */
+    const pressed = async (opts) => {
+      const mounted = mountedBar(opts);
+      mounted.bar.setAccess(withToken());
+      mounted.el('TokenBtn').dispatch('click');
+      await flush();
+      return mounted;
+    };
+
+    it('ships as a real button right after the toggle, hidden until there is a token', () => {
+      const markup = G.tcMasterControlBarMarkup('masterPanel', {});
+      const [tag, text] = /<button[^>]*id="masterPanelTokenBtn"[^>]*>([^<]*)</.exec(markup);
+      assert.equal(text, 'Replace token');
+      assert.match(tag, /class="[^"]*\bhidden\b/);
+      const order = ['AccessWrite', 'TokenBtn', 'PasteBtn'].map((id) => markup.indexOf(`id="masterPanel${id}"`));
+      assert.deepEqual(order, [...order].sort((a, b) => a - b));
+    });
+
+    it('is shown while the server says there is a token to replace, and inert while the status cannot be read', () => {
+      const { bar, el } = mountedBar();
+      const state = () => [el('TokenBtn').classList.contains('hidden') ? 'hidden' : 'shown', el('TokenBtn').disabled];
+      bar.setAccess(settings());
+      assert.equal(state()[0], 'hidden', 'a server that says nothing about a token');
+      bar.setAccess(withToken());
+      assert.deepEqual(state(), ['shown', false]);
+      bar.setAccess(null);
+      assert.deepEqual(state(), ['shown', true]);
+    });
+
+    it('asks first, sends the operator\'s proof, and then says that the Master has to be restarted', async () => {
+      const { el, calls, prompts } = await pressed({ answer: answer(true), statuses: [{ settings: withToken(RESTART) }] });
+      assert.equal(prompts.length, 1);
+      assert.match(prompts[0], /old token stops working at once/);
+      assert.match(prompts[0], /until you restart it/);
+      const [[, path, options], ...more] = posts(calls);
+      assert.deepEqual([path, more.length], ['/api/master/api-token/rotate', 0]);
+      assert.equal(options.headers['X-TC-Open-Token'], 'page-token');
+      assert.equal(el('TokenNote').hidden, false);
+      assert.match(el('TokenNote').textContent, /^Restart needed/);
+      assert.match(el('TokenNote').textContent, /Dec/, 'and names when the token was replaced');
+      assert.equal(el('Error').hidden, true);
+    });
+
+    it('goes on saying so on a bar where nothing was pressed, beside another warning, until the restart', () => {
+      const { bar, el } = mountedBar();
+      bar.setAccess(withToken({ ...RESTART, guardDegraded: true, guardDegradedReason: 'nothing is bounding this master' }));
+      assert.match(el('Warn').textContent, /nothing is bounding/);
+      assert.match(el('TokenNote').textContent, /^Restart needed/);
+      bar.setAccess(null);
+      assert.equal(el('TokenNote').hidden, false, 'a status that could not be read says nothing about the token');
+      bar.setAccess(withToken({ apiTokenReplacedAt: REPLACED }));
+      assert.equal(el('TokenNote').hidden, true);
+    });
+
+    it('does not reassure when nobody can tell whether the running Master has the new token', () => {
+      const { bar, el } = mountedBar();
+      bar.setAccess(withToken({ apiTokenStale: null, apiTokenReplacedAt: REPLACED }));
+      assert.equal(el('TokenNote').hidden, false);
+      assert.match(el('TokenNote').textContent, /not known whether the running Master has the new one/);
+    });
+
+    it('with no Master running it says that the press worked, until the next press', async () => {
+      const { el } = await pressed({ answer: answer(false), statuses: [{ settings: withToken({ apiTokenReplacedAt: REPLACED }) }] });
+      assert.equal(el('TokenNote').textContent, 'Token replaced. The old one no longer works.');
+      el('AccessWrite').dispatch('click');
+      await flush();
+      assert.equal(el('TokenNote').hidden, true);
+    });
+
+    it('says it from the answer when the status cannot be read back', async () => {
+      const { el } = await pressed({ answer: answer(true), statuses: [null] });
+      assert.match(el('TokenNote').textContent, /^Restart needed/);
+    });
+
+    it('shows a refusal, and reads the status all the same: the answer may only have been lost', async () => {
+      const { el } = await pressed({ answer: null, statuses: [{ settings: withToken(RESTART) }] });
+      assert.equal(el('Error').textContent, 'the server said no');
+      assert.match(el('TokenNote').textContent, /^Restart needed/);
+    });
+
+    it('replaces nothing when the operator declines, or when the page cannot ask', async () => {
+      const declined = await pressed({ confirm: false });
+      assert.deepEqual(posts(declined.calls), []);
+      const unasked = await pressed({ noConfirm: true });
+      assert.deepEqual(posts(unasked.calls), []);
+      assert.match(unasked.el('Error').textContent, /not replaced/);
+    });
+
+    it('takes one press at a time', async () => {
+      const { bar, el, calls } = mountedBar({ answer: answer(false), statuses: [{ settings: withToken() }] });
+      bar.setAccess(withToken());
+      el('TokenBtn').dispatch('click');
+      assert.equal(el('TokenBtn').disabled, true);
+      el('TokenBtn').dispatch('click');
+      await flush();
+      assert.equal(posts(calls).length, 1);
+      assert.equal(el('TokenBtn').disabled, false);
+    });
+
+    it('is no smaller a target than the segments beside it', () => {
+      const css = read('shared-controls.css').replace(/\/\*[\s\S]*?\*\//g, '');
+      const [, rule] = /\.banner-btn\.master-token-btn \{([^}]*)\}/.exec(css);
+      assert.ok(Number(/min-height:\s*(\d+)px/.exec(rule)[1]) >= 44);
+    });
+
+    it('writes its notice in the warning colour that stays readable in every theme', () => {
+      // test/theme-contrast.test.js holds `--warning` to 4.5:1 in each theme. `--amber` has one value for all.
+      assert.match(G.tcMasterControlBarMarkup('masterPanel', {}), /<span class="master-bar-warn" id="masterPanelTokenNote"/);
+      const css = read('shared-controls.css').replace(/\/\*[\s\S]*?\*\//g, '');
+      const [, rule] = /\.master-bar-warn \{([^}]*)\}/.exec(css);
+      assert.match(rule, /[^-]color:\s*var\(--warning\b/);
+    });
   });
 });
 

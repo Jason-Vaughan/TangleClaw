@@ -27,6 +27,8 @@ const profileReconciler = require('../lib/profile-reconciler');
 const continuity = require('../lib/continuity');
 const engineModels = require('../lib/engine-models');
 
+require('./_tmux-guard').installTmuxGuard();
+
 // #3440 PRR-A/PRR-B R-Gate BLOCKING 1/3 follow-up: `checkSelectionAsync`'s
 // `agy-models-cli` reader caches a read for AGY_MODELS_CACHE_TTL_MS keyed
 // only on the command/args, never on the injected `runAgyModels` stub or
@@ -812,7 +814,7 @@ describe('lib/model-switch — switchSessionModel', () => {
     const result = await modelSwitch.switchSessionModel(project.name, { engine: 'claude', model: 'claude-sonnet-5', effort: 'high' }, {
       ...target(),
       checkBoundary: () => ({ atBoundary: true, blockers: [], details: {} }),
-      tmux: { sendKeys: (sessionArg, cmd) => sentKeys.push({ session: sessionArg, cmd }) }
+      tmux: { sendKeysAsync: async (sessionArg, cmd) => sentKeys.push({ session: sessionArg, cmd }) }
     });
     assert.equal(result.ok, false);
     assert.equal(result.status, 400);
@@ -859,7 +861,7 @@ describe('lib/model-switch — switchSessionModel', () => {
       checkBoundary: () => ({ atBoundary: true, blockers: [], details: {} }),
       claudeHome,
       tmux: {
-        sendKeys: (sessionArg, cmd) => {
+        sendKeysAsync: async (sessionArg, cmd) => {
           sentKeys.push({ session: sessionArg, cmd });
           // A real Claude Code session appends a new transcript record once
           // `/model <id>` actually lands — simulated here by appending one
@@ -907,9 +909,9 @@ describe('lib/model-switch — switchSessionModel', () => {
       // the whole test finishes in well under a second.
       postControlPollAttempts: 10, postControlPollMs: 10,
       tmux: {
-        sendKeys: (sessionArg, cmd) => {
+        sendKeysAsync: async (sessionArg, cmd) => {
           sentKeys.push({ session: sessionArg, cmd });
-          // The real asynchronous delivery shape: `tmux.sendKeys` returns
+          // The real asynchronous delivery shape: `tmux.sendKeysAsync` settles
           // IMMEDIATELY, before Claude Code has written anything — the
           // system/local_command record lands moments later, scheduled
           // here via a real setTimeout rather than synchronously before
@@ -967,7 +969,7 @@ describe('lib/model-switch — switchSessionModel', () => {
       checkBoundary: () => ({ atBoundary: true, blockers: [], details: {} }),
       claudeHome,
       tmux: {
-        sendKeys: (sessionArg, cmd) => {
+        sendKeysAsync: async (sessionArg, cmd) => {
           sentKeys.push({ session: sessionArg, cmd });
           // The post-clear record `requireClear`'s recency scoping needs:
           // without this, the only matching-model record on file predates
@@ -1021,7 +1023,7 @@ describe('lib/model-switch — switchSessionModel', () => {
       // wall-clock delay — this test proves the GENUINE-failure path, not
       // how long the poll itself takes.
       sleep: () => Promise.resolve(),
-      tmux: { sendKeys: (sessionArg, cmd) => sentKeys.push({ session: sessionArg, cmd }) }
+      tmux: { sendKeysAsync: async (sessionArg, cmd) => sentKeys.push({ session: sessionArg, cmd }) }
     });
 
     assert.equal(result.ok, false);
@@ -1051,7 +1053,7 @@ describe('lib/model-switch — switchSessionModel', () => {
       now: () => startedAtMs + 5000,
       sleep: () => Promise.resolve(),
       tmux: {
-        sendKeys: (sessionArg, cmd) => {
+        sendKeysAsync: async (sessionArg, cmd) => {
           sentKeys.push({ session: sessionArg, cmd });
           // The engine REJECTS the switch — the exact real two-row
           // exchange a live Claude Code v2.1.283 probe wrote on this host

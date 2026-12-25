@@ -1,19 +1,18 @@
 'use strict';
 
 /**
- * `scripts/suite-evidence.js`: the suite command a gate could be pointed at
- * (#2371, proposed; #2498 W4-03).
+ * `scripts/suite-evidence.js`: the suite command the lanes declare (#2371;
+ * #2498 W4-03). Which command a checkout declares is pinned in
+ * `test/record-test-run.test.js`, not here.
  *
  * Pinned here: the mode comes from the environment and nothing else; local
- * mode hands node the declared `test_command` argument for argument; the
- * declaration itself still names `node --test …`, so a cutover cannot ride in
- * unnoticed; ci mode refuses, by name and writing nothing, on each of the ten
+ * mode hands node the raw suite command, `node --test …`, argument for
+ * argument; ci mode refuses, by name and writing nothing, on each of the ten
  * facts of `ci-evidence.js`, on a red shard of any tier, and on every way a
- * shard's report can be missing, which is the state of every code-touching run
- * today (#3488's tier sharding retired the single `test-results` artifact this
- * file originally expected); and on fixtures of real node junit the merge holds
+ * shard's report can be missing; on fixtures of real node junit the merge holds
  * every shard's report whole, binds them with the facts, and obeys the identity
- * `lib/test-results.js` reads.
+ * `lib/test-results.js` reads; and `docs/lane-ci-evidence.md` lists the
+ * artifacts and properties this command really uses.
  *
  * Every seam is faked: nothing here reaches git, GitHub or a test runner.
  */
@@ -42,8 +41,8 @@ const UPSTREAM_REF = 'refs/remotes/origin/feat/x';
 const NOW = '2026-10-22T20:00:00.000Z';
 
 /**
- * The `test_command` the project declares today, split on spaces, pinned as
- * text so a clone without a project state (CI's) holds the same words.
+ * The raw suite command local mode runs, split on spaces, pinned as text and
+ * not read from the stage runner that owns it.
  */
 const DECLARED_TEST_COMMAND = Object.freeze(['node', '--test', '--test-reporter=junit', '--test-reporter-destination={junit_xml}', 'test/*.test.js']);
 
@@ -512,6 +511,53 @@ describe('suite-evidence — ci mode, docs-only mode', () => {
     assert.ok(merged.includes('<property name="mode" value="docs"/>'));
     assert.ok(merged.includes(`<property name="shard_artifact_names" value="${RECORDS}"/>`));
     assert.ok(merged.includes('<testcase name="r1"'));
+  });
+});
+
+describe('suite-evidence — docs/lane-ci-evidence.md lists what the command really uses (#3968)', () => {
+  const page = fs.readFileSync(path.join(REPO_ROOT, 'docs', 'lane-ci-evidence.md'), 'utf8');
+
+  /**
+   * The body rows of the one table under a heading of the page.
+   *
+   * @param {string} heading - The heading's whole line
+   * @returns {string[][]} Each row's cells
+   */
+  function tableUnder(heading) {
+    const at = page.indexOf(`\n${heading}\n`);
+    assert.notEqual(at, -1, `the page has the heading "${heading}"`);
+    const section = page.slice(at + heading.length + 2).split(/\n#{2,} /)[0];
+    const lines = section.split('\n').filter((line) => line.startsWith('|'));
+    assert.ok(lines.length > 2 && /^\|[-|]+\|$/.test(lines[1]), `one table with rows under "${heading}"`);
+    return lines.slice(2).map((line) => line.slice(1, -1).split('|').map((cell) => cell.trim()));
+  }
+
+  /**
+   * Every name a cell writes between backticks, in order.
+   *
+   * @param {string} cell - The cell's markdown
+   * @returns {string[]}
+   */
+  const ticked = (cell) => [...cell.matchAll(/`([^`]+)`/g)].map((m) => m[1]);
+
+  it('the artifact table names each mode and exactly the artifacts that mode expects', () => {
+    const listed = Object.fromEntries(tableUnder('### The artifacts it expects').map(([mode, , artifacts]) => [ticked(mode)[0], ticked(artifacts)]));
+    assert.deepEqual(listed, { code: suite.shardArtifactNames('code'), docs: suite.shardArtifactNames('docs') });
+  });
+
+  for (const [mode, artifacts] of [['code', CODE_ARTIFACTS], ['docs', DOCS_ARTIFACTS]]) {
+    it(`the property table lists exactly the properties a ${mode}-mode report carries`, async (t) => {
+      const r = await run(t, { artifacts });
+      assert.equal(r.code, 0, r.out);
+      const written = [...fs.readFileSync(r.junitPath, 'utf8').matchAll(/<property name="([^"]+)"/g)].map((m) => m[1]);
+      const listed = tableUnder('### The merged report').flatMap(([names]) => ticked(names));
+      assert.deepEqual([...listed].sort(), [...written].sort());
+    });
+  }
+
+  it('the exemption row states the values the report carries', () => {
+    const row = tableUnder('### The merged report').find(([names]) => names.includes('exempt_red_policy'));
+    assert.deepEqual(ticked(row[0]).map((name, i) => [name, ticked(row[1])[i]]), Object.entries(suite.NO_EXEMPTION));
   });
 });
 

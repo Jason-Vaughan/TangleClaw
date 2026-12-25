@@ -9,6 +9,10 @@
   --primary: #8BC34A;
   --primary-bright: #9CCC65;
   --primary-dark: #558B2F;
+  /* Green for TEXT: --primary also fills backgrounds, dots and outlines, and
+     as text it is 2.1:1 on the Light theme's white card. Same value where the
+     background is dark, darker in the Light theme (#4096). */
+  --primary-text: #8BC34A;
   --chrome: #C0C0C0;
   --bg: #000000;
   --card-bg: #0D0D0D;
@@ -66,9 +70,14 @@
 /* ── Light Theme ── */
 [data-theme="light"] {
   --warning: #7A4F00;  /* 7.1:1 on the white card, 5.4:1 on the elevated grey */
+  /* #4106: the accent and engine colours are 2.1:1 to 4.8:1 on this theme's
+     white card. These clear 4.5:1 on every surface, their own tints included. */
+  --root-accent: #0B4F9E;
+  --engine-codex: #0D55A5;
   --bg: #F5F5F5;
   --card-bg: #FFFFFF;
   --elevated-bg: #E0E0E0;
+  --primary-text: #2A5D15;  /* 7.9:1 on the white card, 5.6:1 on a green tint over the elevated grey */
   --text: #1A1A1A;
   /* #1265: #666 measured 4.35:1 on --elevated-bg, below the 4.5:1 floor.
      #5f5f5f clears it (4.84:1) and still clears --card-bg/--bg (6.39:1, 5.86:1). */
@@ -89,6 +98,7 @@
   --text-muted: #BBBBBB;
   --primary: #A4D65E;
   --primary-bright: #B8E070;
+  --primary-text: #A4D65E;
   --danger: #FF6B6B;
 }
 
@@ -160,7 +170,7 @@ html[data-tc-keyboard] body {
 .dash-title {
   font-size: 14px;
   font-weight: 700;
-  color: var(--primary);
+  color: var(--primary-text);
   letter-spacing: 1px;
 }
 /* The version doubles as the "check for updates now" control (#716), so it is a
@@ -194,7 +204,7 @@ html[data-tc-keyboard] body {
 .dash-version.check-unknown::after,
 .dash-version.check-failed::after {
   content: " ?";
-  color: var(--amber);
+  color: var(--warning);
   font-weight: bold;
 }
 .dash-version.check-failed::after { content: " !"; }
@@ -429,7 +439,7 @@ html[data-tc-keyboard] body {
 .health-unknown .health-title { font-weight: 600; }
 .orphan-banner-btn {
   background: #1a1a1a;
-  color: var(--amber);
+  color: var(--amber); /* dark in every theme, so not --warning, which darkens on the light one */
   border: none;
   font-weight: 600;
   white-space: nowrap;
@@ -504,8 +514,8 @@ html[data-tc-keyboard] body {
   transition: border-color 0.15s, color 0.15s;
 }
 .dash-action:active, .dash-action.active {
-  border-color: var(--primary);
-  color: var(--primary);
+  border-color: var(--primary-text);
+  color: var(--primary-text);
 }
 .dash-gear {
   font-size: 14px;
@@ -514,10 +524,10 @@ html[data-tc-keyboard] body {
   padding: 2px 4px;
   color: var(--text-muted);
 }
-.dash-gear:active { color: var(--primary); }
+.dash-gear:active { color: var(--primary-text); }
 .dash-badge {
   background: rgba(139, 195, 74, 0.15);
-  color: var(--primary);
+  color: var(--primary-text);
   font-size: 10px;
   font-weight: 600;
   padding: 1px 5px;
@@ -533,7 +543,7 @@ html[data-tc-keyboard] body {
   font-weight: 700;
 }
 .stat-green { color: var(--primary); }
-.stat-amber { color: var(--amber); }
+.stat-amber { color: var(--warning); }
 .stat-red { color: var(--danger); }
 
 /* ── Ports Panel ── */
@@ -637,7 +647,7 @@ html[data-tc-keyboard] body {
   user-select: none;
   min-height: 44px;
 }
-.port-group-toggle:active .port-group-name { color: var(--primary); }
+.port-group-toggle:active .port-group-name { color: var(--primary-text); }
 .port-group-toggle .arrow {
   display: inline-block;
   font-size: 10px;
@@ -667,7 +677,7 @@ html[data-tc-keyboard] body {
 .port-number {
   font-weight: 700;
   font-family: 'SF Mono', 'Menlo', monospace;
-  color: var(--primary);
+  color: var(--primary-text);
   min-width: 48px;
 }
 .port-project {
@@ -688,11 +698,11 @@ html[data-tc-keyboard] body {
 }
 .port-type-permanent {
   background: rgba(139, 195, 74, 0.15);
-  color: var(--primary);
+  color: var(--primary-text);
 }
 .port-type-ttl {
   background: rgba(255, 167, 38, 0.15);
-  color: var(--amber);
+  color: var(--warning);
 }
 .port-owner-kind {
   font-size: 10px;
@@ -700,7 +710,7 @@ html[data-tc-keyboard] body {
   border-radius: var(--radius-pill);
   font-weight: 600;
   background: rgba(255, 167, 38, 0.15);
-  color: var(--amber);
+  color: var(--warning);
 }
 .port-owner-undo {
   margin-left: auto;
@@ -745,7 +755,7 @@ html[data-tc-keyboard] body {
   user-select: none;
   min-height: 44px;
 }
-.group-item-toggle:active .group-item-name { color: var(--primary); }
+.group-item-toggle:active .group-item-name { color: var(--primary-text); }
 .group-item-toggle .arrow {
   display: inline-block;
   font-size: 10px;
@@ -825,7 +835,7 @@ html[data-tc-keyboard] body {
   flex-shrink: 0;
 }
 .doc-lock-indicator.locked {
-  color: var(--amber);
+  color: var(--warning);
 }
 
 /* ── Group Members List (modal) ── */
@@ -1109,7 +1119,7 @@ body.master-popout-mode #masterPanelFullscreenBtn {
 }
 .master-enforcement-degraded-why {
   margin-top: 6px;
-  color: var(--amber, #FFA726);
+  color: var(--warning);
   line-height: 1.45;
 }
 .master-access-grid {
@@ -1372,7 +1382,7 @@ body.master-popout-mode #masterPanelFullscreenBtn {
   user-select: none;
   min-height: 44px;
 }
-.oc-item-toggle:active .oc-item-name { color: var(--primary); }
+.oc-item-toggle:active .oc-item-name { color: var(--primary-text); }
 .oc-item-toggle .arrow {
   display: inline-block;
   font-size: 10px;
@@ -1472,7 +1482,7 @@ body.master-popout-mode #masterPanelFullscreenBtn {
 }
 .badge-tunnel-active {
   background: rgba(255, 167, 38, 0.2);
-  color: var(--amber);
+  color: var(--warning);
   font-size: 9px;
   padding: 1px 6px;
   border-radius: 4px;
@@ -1590,7 +1600,7 @@ body.master-popout-mode #masterPanelFullscreenBtn {
   margin-top: 6px;
   text-align: right;
 }
-.rules-status-ok { color: var(--primary); }
+.rules-status-ok { color: var(--primary-text); }
 .rules-status-err { color: var(--danger); }
 
 /* The launch-isolation override switches (#2229). The checkbox stays in the
@@ -1619,7 +1629,7 @@ body.master-popout-mode #masterPanelFullscreenBtn {
 .isolation-override-switch input:checked + .toggle-switch::after { transform: translateX(18px); }
 .isolation-override-switch input:focus-visible + .toggle-switch { outline: 2px solid var(--primary); outline-offset: 2px; }
 .isolation-override-switch input:disabled + .toggle-switch { opacity: 0.55; }
-.isolation-override-risk { color: var(--amber); }
+.isolation-override-risk { color: var(--warning); }
 .isolation-override-line { border-color: var(--amber); }
 /* 'unverified' (#1063): sent, nothing confirmed it landed — neither ok nor err. */
 .rules-status-warn { color: var(--warning, #ffb300); }
@@ -2003,7 +2013,7 @@ body.master-popout-mode #masterPanelFullscreenBtn {
   white-space: nowrap;
 }
 .count-num {
-  color: var(--primary);
+  color: var(--primary-text);
   font-weight: 700;
   font-size: 13px;
 }
@@ -2056,8 +2066,8 @@ body.master-popout-mode #masterPanelFullscreenBtn {
   outline-offset: 2px;
 }
 .btn-primary {
-  border-color: var(--primary);
-  color: var(--primary);
+  border-color: var(--primary-text);
+  color: var(--primary-text);
 }
 .btn-primary:active {
   background: var(--primary-dark);
@@ -2199,6 +2209,11 @@ body.master-popout-mode #masterPanelFullscreenBtn {
   border: 1px solid #1a3a5a;
   border-radius: var(--radius-btn);
   margin-bottom: 4px;
+}
+/* #4106: this panel is dark in every theme, so its text keeps the dark palette. */
+[data-theme="light"] .root-panel {
+  --root-accent: #4a9eff;
+  --text-muted: #848484;
 }
 .root-panel-line {
   display: flex;
@@ -2474,7 +2489,7 @@ body.master-popout-mode #masterPanelFullscreenBtn {
    row uses, because both are "this card is telling you something extra" rather
    than an error. */
 .detail-wrapping {
-  color: var(--primary);
+  color: var(--primary-text);
   font-weight: 600;
 }
 .status-dot-glyph {
@@ -2511,7 +2526,7 @@ body.master-popout-mode #masterPanelFullscreenBtn {
 }
 .badge-engine {
   background: rgba(139, 195, 74, 0.15);
-  color: var(--primary);
+  color: var(--primary-text);
   font-size: 9px;
 }
 /* ── Engine Status Dot ── */
@@ -2543,7 +2558,7 @@ body.master-popout-mode #masterPanelFullscreenBtn {
 /* ── Engine Status Pill States ── */
 .badge-engine.engine-pill-degraded {
   background: rgba(255, 167, 38, 0.2);
-  color: var(--amber);
+  color: var(--warning);
 }
 .badge-engine.engine-pill-partial_outage {
   background: rgba(255, 112, 67, 0.2);
@@ -2578,7 +2593,7 @@ body.master-popout-mode #masterPanelFullscreenBtn {
    apart, the same reasoning `renderStatusDot`'s glyphs give. */
 .badge-startup-readiness {
   background: rgba(255, 179, 0, 0.15);
-  color: var(--amber);
+  color: var(--warning);
 }
 .git-dirty {
   display: inline-block;
@@ -2632,8 +2647,8 @@ body.master-popout-mode #masterPanelFullscreenBtn {
 }
 .btn-compact:active { background: var(--elevated-bg); }
 .btn-launch {
-  border-color: var(--primary);
-  color: var(--primary);
+  border-color: var(--primary-text);
+  color: var(--primary-text);
 }
 .btn-launch:active { background: var(--primary-dark); color: #fff; }
 /* #2124: both Launch and Open are real <a href> controls (so right-click
@@ -2679,6 +2694,7 @@ body.master-popout-mode #masterPanelFullscreenBtn {
   background: var(--root-accent);
   color: #000;
 }
+[data-theme="light"] .btn-detach:active { color: #fff; } /* #4106: the accent is dark in this theme */
 .btn-kill-card {
   color: var(--danger);
   border-color: var(--danger-dark);
@@ -2712,7 +2728,15 @@ body.master-popout-mode #masterPanelFullscreenBtn {
    as that block: this must follow the `.dash-bar` / `.dash-actions` base rules. */
 @media (max-width: 900px) {
   .dash-bar { flex-wrap: wrap; row-gap: 4px; }
-  .dash-actions { flex-wrap: wrap; }
+  /* #3923: wrapping the pills needs the row to be given less width than its
+     content first, and the base rule's `flex-shrink: 0` never allows that: a
+     dozen pills measured 778px at 768px, so the row sat on its own line, kept
+     its content width and ran the ⚙ gear 26px past the right edge with a mouse
+     (a touch layout only hid it by zooming the page out to ~900px). The same
+     shrink-and-wrap the ≤760px shell rule uses (#3721): the row takes what the
+     bar gives it and its pills wrap onto a second line. The ≤600px block below
+     still gives the row the whole line. */
+  .dash-actions { flex: 0 1 auto; min-width: 0; flex-wrap: wrap; }
   /* Card row (#1569). Between this breakpoint and the portrait block nothing
      in the row wrapped, and the name was the only item allowed to shrink
      (`flex: 1` is basis 0%: it got what the badges and seven buttons left,
@@ -2848,11 +2872,11 @@ body.master-popout-mode #masterPanelFullscreenBtn {
 }
 .engine-pill {
   background: rgba(139, 195, 74, 0.15);
-  color: var(--primary);
+  color: var(--primary-text);
 }
-.status-green { background: rgba(139, 195, 74, 0.15); color: var(--primary); }
+.status-green { background: rgba(139, 195, 74, 0.15); color: var(--primary-text); }
 .status-blue { background: rgba(74, 158, 255, 0.15); color: var(--root-accent); }
-.status-yellow { background: rgba(255, 167, 38, 0.15); color: var(--amber); }
+.status-yellow { background: rgba(255, 167, 38, 0.15); color: var(--warning); }
 .status-red { background: rgba(239, 83, 80, 0.15); color: var(--danger); }
 
 /* ── Card Peek Panel ── */
@@ -2906,11 +2930,28 @@ body.master-popout-mode #masterPanelFullscreenBtn {
   border-radius: 4px;
 }
 .import-banner-item strong {
-  color: var(--primary);
+  color: var(--primary-text);
 }
 .import-banner-item .btn {
   margin-left: auto;
   flex-shrink: 0;
+}
+/* #3924: at 320px the row's text had shrunk to a word per line and the third
+   button (Ignore) still ran 34px past the screen edge: the row did not wrap and
+   its buttons do not shrink. Below the phone-portrait breakpoint (whose block
+   above wraps rather than shrinks, for the same reason) the row wraps: the name
+   and ports on their own line(s), the three buttons together on the next, kept
+   at the right end by the first button's auto margin. The buttons start that
+   line as a group whatever the text's length: `::after` is a zero-height flex
+   item that spans the whole line, sorted (`order`) between the text and the
+   buttons, so no button can stay on the text's line while the others wrap.
+   This block sits after the base rules it overrides at equal specificity, so
+   source order makes it win. */
+@media (max-width: 600px) {
+  .import-banner-item { flex-wrap: wrap; row-gap: 4px; }
+  .import-banner-item::after { content: ''; flex: 1 1 100%; order: 1; }
+  .import-banner-item .btn { order: 2; margin-left: 0; }
+  .import-banner-item .btn:first-of-type { margin-left: auto; }
 }
 
 /* ── Empty State ── */
@@ -2948,7 +2989,7 @@ body.master-popout-mode #masterPanelFullscreenBtn {
   border: 1px solid var(--amber);
   border-radius: 10px;
 }
-.unreachable-card h2 { margin-bottom: 10px; color: var(--amber); }
+.unreachable-card h2 { margin-bottom: 10px; color: var(--warning); }
 .unreachable-card p { font-size: 14px; margin-bottom: 12px; color: var(--text); }
 .unreachable-card pre {
   padding: 10px 12px;
@@ -2986,7 +3027,7 @@ body.master-popout-mode #masterPanelFullscreenBtn {
   margin: 6px auto 0;
   min-height: 44px;
   background: #000;
-  color: var(--amber);
+  color: var(--amber); /* dark in every theme, so not --warning, which darkens on the light one */
   border: 1px solid #000;
 }
 .toast .toast-action:focus-visible { outline: 2px solid #000; outline-offset: 2px; }
@@ -3262,7 +3303,7 @@ body.master-popout-mode #masterPanelFullscreenBtn {
   font-size: 10px;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  color: var(--primary);
+  color: var(--primary-text);
   margin-right: 6px;
 }
 /* The matched-substring highlight — the core search affordance. */
@@ -3684,14 +3725,14 @@ body.setup-active { overflow: hidden; }
 }
 .setup-engine-install-docs {
   font-size: 13px;
-  color: var(--primary);
+  color: var(--primary-text);
   /* 44px target — this is a link people tap, not only click. */
   display: inline-block;
   min-height: 44px;
   line-height: 44px;
 }
 .setup-engine-available {
-  color: var(--primary);
+  color: var(--primary-text);
   font-size: 16px;
   font-weight: 700;
   width: 20px;
@@ -3805,7 +3846,7 @@ body.setup-active { overflow: hidden; }
 }
 .setup-https-badge-ok {
   background: rgba(139, 195, 74, 0.15);
-  color: var(--primary);
+  color: var(--primary-text);
 }
 .setup-https-badge-warn {
   background: rgba(239, 83, 80, 0.15);
@@ -3859,7 +3900,7 @@ body.setup-active { overflow: hidden; }
   margin-bottom: 12px;
 }
 .setup-https-success {
-  color: var(--primary);
+  color: var(--primary-text);
   font-weight: 600;
   margin-bottom: 10px;
 }
@@ -3907,7 +3948,7 @@ body.setup-active { overflow: hidden; }
   margin-top: 10px;
 }
 .setup-https-confirmed-row {
-  color: var(--primary);
+  color: var(--primary-text);
   font-weight: 500;
   margin-top: 10px;
 }
@@ -3968,8 +4009,9 @@ body.setup-active { overflow: hidden; }
   cursor: pointer;
 }
 .next-toggle:hover { background: #202020; }
+[data-theme="light"] .next-toggle:hover { background: var(--card-bg); } /* #4096: its green text is dark in this theme */
 .next-toggle:hover .detail-label,
-.next-toggle:hover .next-chev { color: var(--primary); }
+.next-toggle:hover .next-chev { color: var(--primary-text); }
 .next-toggle:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 .next-spacer { flex: 1; }
 /* Collapsed, the row says outright that it opens. A chevron alone was not
@@ -3993,8 +4035,8 @@ body.setup-active { overflow: hidden; }
   color: #9E9E9E;
   transition: transform 0.18s ease, color 0.18s ease;
 }
-.next-toggle[aria-expanded="true"] .next-chev { transform: rotate(180deg); color: var(--primary); }
-.next-toggle[aria-expanded="true"] .detail-label { color: var(--primary); }
+.next-toggle[aria-expanded="true"] .next-chev { transform: rotate(180deg); color: var(--primary-text); }
+.next-toggle[aria-expanded="true"] .detail-label { color: var(--primary-text); }
 
 .next-block {
   font-size: 12px;
@@ -4031,8 +4073,8 @@ body.setup-active { overflow: hidden; }
   transition: transform 0.18s ease, color 0.18s ease;
 }
 .project-card:hover { border-color: #333; }
-.project-card:hover .card-chev { color: var(--primary); }
-.project-card.is-open .card-chev { transform: rotate(180deg); color: var(--primary); }
+.project-card:hover .card-chev { color: var(--primary-text); }
+.project-card.is-open .card-chev { transform: rotate(180deg); color: var(--primary-text); }
 
 @media (prefers-reduced-motion: reduce) {
   .next-chev, .card-chev { transition: none; }
@@ -4309,6 +4351,8 @@ body::-webkit-scrollbar-thumb:active,
 .v6-telemetry-chip.is-observed { border-color: #56d364; }
 .v6-telemetry-chip.is-estimated { border-color: #d4a72c; }
 .v6-telemetry-chip.is-unavailable { opacity: 0.6; }
+/* #3973: Health that is anything but healthy, however sure the reading is. */
+.v6-telemetry-chip.is-attention { border-color: var(--warning); color: var(--warning); font-weight: 600; }
 /* #3063: in a chat the telemetry bar sits inside the chat header row, as
    one-line pills like the status pill; a metric with no reading is left
    out of sight (its chip stays in the page; outside a chat it still shows,
@@ -4536,6 +4580,15 @@ body::-webkit-scrollbar-thumb:active,
 }
 .v6-overview-member.is-live .v6-overview-member-status { color: #56d364; }
 .v6-overview-member.is-offline .v6-overview-member-status { opacity: 0.65; }
+/* #3847: what a lane's Wrap, Kill or Relaunch came to, on a line of its own under its controls. */
+.v6-overview-lane-status {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 0.85em;
+  overflow-wrap: anywhere;
+}
+.v6-overview-lane-status.is-error { color: var(--danger); }
+.v6-overview-member .btn:disabled { opacity: 0.45; cursor: not-allowed; }
 .v6-open-hood {
   display: inline-block;
   margin-bottom: 12px;
@@ -4686,6 +4739,25 @@ body::-webkit-scrollbar-thumb:active,
   .v6-platform,
   .v6-whatif,
   .v6-recovery {
+    box-sizing: border-box;
+    min-width: 0;
+    max-width: 100%;
+    padding: 0 12px;
+    overflow-wrap: anywhere;
+  }
+  /* #3925: the page heading (`.v6-shell-title`, in the shell's own header)
+     and the pane-level lines detailMarkup draws outside any screen root (a
+     loading line, an error, an empty answer) sat at 0px while the roots
+     above start 12px in; so did the overview's cards and a plan preview.
+     The same gutter, so every screen reads as one column. The chat
+     (`.v6-conversation`) lays itself out and is not named here; in a chat
+     the heading is already visually hidden, so this adds nothing there. */
+  .v6-shell-header,
+  .v6-overview,
+  .v6-plan,
+  #v6ShellDetail > .v6-detail-loading,
+  #v6ShellDetail > .v6-detail-error,
+  #v6ShellDetail > .v6-detail-empty {
     box-sizing: border-box;
     min-width: 0;
     max-width: 100%;
@@ -5160,6 +5232,33 @@ p.v6-history-secret {
   border-color: var(--tc-venom-green, #9CF732);
   color: var(--tc-venom-green, #9CF732);
 }
+/* #4096: greens whose own rules are for a dark background, on the Light
+   theme's pale one. `.stat-green` is the header's CPU, memory and disk. */
+[data-theme="light"] .v6-view-toggle,
+[data-theme="light"] #v6ViewToggleBtn.is-active,
+[data-theme="light"] .v6-chat-toggle-under-hood[aria-pressed="true"],
+[data-theme="light"] .v6-chat-turn-status--processing,
+[data-theme="light"] .v6-uth-status--busy,
+[data-theme="light"] .v6-chat-pill.is-active,
+[data-theme="light"] .v6-member-ai-status.is-operational {
+  border-color: var(--primary-text);
+  color: var(--primary-text);
+}
+[data-theme="light"] #v6ChatHoodLiveIndicator,
+[data-theme="light"] .v6-chat-activity.is-busy::before,
+[data-theme="light"] .v6-chat-send-status.is-ok,
+[data-theme="light"] .v6-chat-context-pill.is-healthy,
+[data-theme="light"] .v6-overview-member.is-live .v6-overview-member-status,
+[data-theme="light"] .v6-shell-member-link.is-live,
+[data-theme="light"] .v6-shell-project.is-live,
+[data-theme="light"] .v6-shell-fleet.is-live,
+[data-theme="light"] .v6-medusa-hub-status.is-synced strong,
+[data-theme="light"] .v6-train-status.is-ok,
+[data-theme="light"] .v6-train-ok,
+[data-theme="light"] .oc-test-ok,
+[data-theme="light"] .stat-green {
+  color: var(--primary-text);
+}
 .v6-chat-to-delegate {
   text-decoration: none;
 }
@@ -5448,6 +5547,62 @@ p.v6-history-secret {
      below the 4.5:1 WCAG AA floor for normal text. #b42318 clears it at
      ~5.97:1 against that same composited background. */
   color: #b42318;
+}
+/* #4101: fixed yellows, oranges and reds chosen for a dark background, on the
+   Light theme's pale one. Orange keeps a colour of its own, so that "held" and
+   "needs attention" do not read as the yellow states beside them. Not here:
+   `.root-notice-*`, whose panel is dark in every theme. */
+[data-theme="light"] .v6-member-ai-status.is-degraded,
+[data-theme="light"] .v6-chat-pill.is-idle {
+  border-color: var(--warning);
+  color: var(--warning);
+}
+[data-theme="light"] .v6-history-secret,
+[data-theme="light"] .v6-chat-rename-warning,
+[data-theme="light"] .v6-shell-member-link.is-starting,
+[data-theme="light"] .v6-shell-member-link.is-wrapping,
+[data-theme="light"] .v6-status-pill--starting,
+[data-theme="light"] .v6-medusa-hub-status.is-hubRestartNeeded strong,
+[data-theme="light"] .v6-medusa-hub-status.is-updateAvailable strong,
+[data-theme="light"] .v6-chat-offline-hero.is-starting .v6-chat-offline-hero-title,
+[data-theme="light"] .v6-chat-send-status.is-warning,
+[data-theme="light"] .v6-chat-context-pill.is-warning,
+[data-theme="light"] .v6-connection-saturation-banner,
+[data-theme="light"] .count-unknown,
+[data-theme="light"] .detail-unknown,
+[data-theme="light"] .detail-row-warn .detail-label,
+[data-theme="light"] .git-unknown,
+[data-theme="light"] .status-dot-glyph {
+  color: var(--warning);
+}
+[data-theme="light"] .v6-chat-pill.is-held {
+  border-color: #9A3412;
+  color: #9A3412;  /* 7.3:1 on the white card, 4.7:1 on an orange tint over the elevated grey */
+}
+[data-theme="light"] .v6-shell-member-link.is-attention,
+[data-theme="light"] .session-rule-badge--proposed,
+[data-theme="light"] .badge-engine.engine-pill-partial_outage {
+  color: #9A3412;
+}
+[data-theme="light"] .v6-member-ai-status.is-outage,
+[data-theme="light"] .v6-chat-chip.is-error,
+[data-theme="light"] .master-attachment-chip.is-error {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+[data-theme="light"] .oc-test-fail,
+[data-theme="light"] .v6-wizard-fleetspec-errors,
+[data-theme="light"] .v6-detail-error,
+[data-theme="light"] .v6-status-pill--failed,
+[data-theme="light"] .v6-chat-release-result.is-error,
+[data-theme="light"] .v6-chat-send-status.is-error,
+[data-theme="light"] .v6-chat-context-pill.is-critical,
+[data-theme="light"] .v6-usage-pill.is-red .v6-usage-value,
+[data-theme="light"] .v6-usage-status.is-error,
+[data-theme="light"] .v6-workspace-empty.is-error,
+[data-theme="light"] .v6-workspace-item.is-error,
+[data-theme="light"] .v6-train-status.is-error {
+  color: var(--danger);
 }
 .v6-chat-live-turns:empty {
   display: none;
@@ -5977,6 +6132,41 @@ p.v6-history-secret {
     order: 2;
     flex: 1 1 100%;
   }
+  /* #3915: on these widths the header is two rows, the name and then the
+     buttons (two 44px rows and their gap, inside 6px and 1.5px edges). The
+     stand-in for a chat still loading holds both when it has no measured
+     height to copy; it held one, and the page moved 50px. */
+  body.v6-shell-active .dash-bar > .v6-chat-header.is-held:not([style]) {
+    min-height: 94px;
+  }
+  /* #3915: the buttons keep a row of their own, and one row, so a fleet's
+     header (one button more) and a member's are the same height. Labels give
+     way before the row wraps: first Under the Hood and Edit Session, which
+     have a tooltip and a spoken name, then the project's own Start, whose
+     name is on the line above. Start for the whole fleet is never shortened:
+     cut off, it would read like the project's. A HOLD adds controls and may
+     still wrap. */
+  body.v6-shell-active .dash-bar > .v6-chat-header > .v6-chat-actions {
+    flex: 1 1 100%;
+    gap: 4px;
+  }
+  body.v6-shell-active .dash-bar > .v6-chat-header > .v6-chat-actions .btn {
+    padding-inline: 8px;
+  }
+  body.v6-shell-active .dash-bar > .v6-chat-header > .v6-chat-actions > .v6-chat-toggle-under-hood,
+  body.v6-shell-active .dash-bar > .v6-chat-header > .v6-chat-actions > .v6-chat-settings-btn,
+  body.v6-shell-active .dash-bar > .v6-chat-header > .v6-chat-actions > .v6-chat-start {
+    display: block;
+    flex: 1 1 64px;
+    min-width: 0;
+    max-width: max-content;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  body.v6-shell-active .dash-bar > .v6-chat-header > .v6-chat-actions > .v6-chat-start {
+    flex-grow: 1000;
+  }
   body.v6-shell-active .dash-bar .v6-chat-version-badge,
   body.v6-shell-active .dash-bar .v6-chat-git-badge {
     max-width: 18ch;
@@ -6504,6 +6694,9 @@ p.v6-history-secret {
   gap: 8px;
   opacity: 1;
   text-align: left;
+  /* The usage breakdown is placed from here, not from its meter (#4173): the
+     footer's right edge is the window's, the meter's can be mid-screen. */
+  position: relative;
 }
 .v6-shell-status-bar {
   display: flex;
@@ -6535,6 +6728,19 @@ p.v6-history-secret {
 [data-theme="light"] .v6-chat-link {
   color: #0969da;
 }
+/* #4106: a link with no colour of its own gets the browser's link colour, and
+   `color-scheme: dark` makes that the pale one meant for dark pages. `:where()`
+   weighs nothing, so any rule that does colour a link still wins. */
+:where([data-theme="light"] a:any-link) { color: var(--root-accent); }
+/* #4106: fixed blues, purples and greys too pale for a light card. The hint
+   keeps its colour while the row is hovered: the row can be dark then. */
+[data-theme="light"] .badge-group { color: #0D55A5; }
+[data-theme="light"] .badge-meth { color: #7B1FA2; }
+[data-theme="light"] .audit-summary-table th,
+[data-theme="light"] .card-chev,
+[data-theme="light"] .next-chev,
+[data-theme="light"] .next-toggle:not(:hover) .next-hint { color: var(--text-muted); }
+[data-theme="light"] .next-block strong { color: var(--text); }
 .v6-chat-link-preview {
   display: inline-flex;
   align-items: center;
@@ -6812,25 +7018,53 @@ p.v6-history-secret {
    action buttons fit the row. The identity asks for 200px and then grows
    into what the actions leave, shrinking its text with an ellipsis rather
    than wrapping the actions onto a second row (at 1280 a fleet header was
-   94px against a member header's 44px); telemetry chips keep their own
-   width. The actions can still shrink (`flex: 0 1 auto`), so a set wider
-   than the row (a hold-release confirmation, a long rename) wraps inside
-   itself and grows the header instead of running off the right edge --
-   the header is taller then, never clipped. The identity itself clips
-   nothing (#3914): its focusable controls (Show Fleet, the rename pencil,
-   Save and Cancel) keep their focus rings whole; the text that must give
-   way is clipped by `.v6-chat-talking-to` alone, which holds no control. */
+   94px against a member header's 44px); the readings give up their labels
+   (#3915, below). The actions can still shrink (`flex: 0 1 auto`), so a set
+   wider than the row (a hold-release confirmation) wraps inside itself and
+   grows the header instead of running off the right edge -- the header is
+   taller then, never clipped. The identity itself clips nothing (#3914):
+   its focusable controls (Show Fleet, the rename pencil, Save and Cancel)
+   keep their focus rings whole; the text that must give way is clipped by
+   `.v6-chat-talking-to` alone, which holds no control. */
 @media (min-width: 1181px) {
   body.v6-shell-active .dash-bar > .v6-chat-header > .v6-chat-identity {
     flex: 1 1 200px;
     min-width: 0;
     flex-wrap: nowrap;
   }
+  /* #3915: the readings ask for the width of their values and grow, beside
+     the identity, up to their full text; when there is less than their full
+     width the labels are shortened, never a value. A row without room for
+     the values wraps the buttons below instead of cutting a reading off.
+     With no reading, every chip is hidden and all of this is 0px. */
   body.v6-shell-active .dash-bar > .v6-chat-header > .v6-telemetry-header {
-    flex: 0 1 auto;
-    min-width: 0;
+    flex: 1 1 0;
+    min-width: min-content;
+    max-width: max-content;
     flex-wrap: nowrap;
+  }
+  /* One line of text that may break anywhere: its smallest width is then one
+     letter, where `nowrap` with an ellipsis would claim the whole label. */
+  body.v6-shell-active .dash-bar > .v6-chat-header .v6-telemetry-label {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 1;
     overflow: hidden;
+    white-space: normal;
+    word-break: break-all;
+  }
+  /* #3915: a rename in progress asks for its whole width, so the buttons go
+     below it rather than under its text box, which had slid beneath the HELD
+     pill, and the chat's name stays in sight. */
+  body.v6-shell-active .dash-bar > .v6-chat-header > .v6-chat-identity:has(.v6-chat-rename) {
+    flex-basis: auto;
+  }
+  body.v6-shell-active .dash-bar > .v6-chat-header .v6-chat-rename {
+    min-width: 0;
+  }
+  body.v6-shell-active .dash-bar > .v6-chat-header .v6-chat-show-fleet {
+    flex-shrink: 0;
+    white-space: nowrap;
   }
   body.v6-shell-active .dash-bar > .v6-chat-header .v6-chat-talking-to {
     flex: 0 1 auto;
@@ -6886,9 +7120,6 @@ p.v6-history-secret {
 /* #3085: the 3-engine usage meter in the footer status bar, and its
    breakdown. Green above 25% left, amber at 25% or less, red and pulsing
    at 5% or less (Contract A753-1). */
-.v6-usage-slot {
-  position: relative;
-}
 .v6-usage-meter {
   display: inline-flex;
   flex-wrap: wrap;
@@ -6966,19 +7197,24 @@ p.v6-history-secret {
     line-height: 1.3;
   }
   /* The footer status bar and usage meter both `flex-wrap: wrap` by
-     default, which is exactly the multi-row growth #3452 flags — the same
-     fix as the workspace tab strip: one compact scrollable row instead of
-     several wrapped ones. The decorative watermark word is non-essential
-     branding, dropped here to give the two telemetry rows the space back. */
+     default, which is exactly the multi-row growth #3452 flags. On a phone
+     the footer is one line that scrolls sideways across the full width
+     (#4160): the footer is the only scroller, and nothing in it shrinks, so
+     every reading is reached with one swipe. The decorative watermark word
+     is non-essential branding, dropped here to give the readings its space. */
   .v6-shell-watermark.has-status {
     flex-wrap: nowrap;
-    overflow-x: hidden;
+    overflow-x: auto;
+    overflow-y: hidden;
   }
   .v6-shell-status-bar {
     flex-wrap: nowrap;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-    min-width: 0;
+    flex-shrink: 0;
+  }
+  /* #3973: a long Health reading wrapped inside its chip and made the footer
+     taller. On one line its first word fits at 320px, and the rest scrolls. */
+  .v6-shell-status-bar .v6-telemetry-chip {
+    white-space: nowrap;
   }
   /* PRR-A browser Round 2: `.v6-shell-status-bar` itself went nowrap/
      scrollable above, but its own nested `.dash-stats` child (the CPU/
@@ -6999,28 +7235,15 @@ p.v6-history-secret {
   .v6-shell-status-bar .dash-stat-up {
     white-space: nowrap;
   }
-  /* PRR-A browser Round 1, item 2: `.v6-usage-slot` is a flex item of
-     `.v6-shell-watermark.has-status` with no `min-width` of its own, so it
-     defaults to `min-width: auto` — refusing to shrink below its content's
-     (the meter's) natural width (451px measured) regardless of the
-     footer's actual allocation (260px measured). `min-width: 0` here is
-     what lets the meter's own `max-width: 100%`/`overflow-x: auto` below
-     actually engage against the real available width, instead of never
-     being tested against anything smaller than the content itself. */
   .v6-usage-slot {
-    min-width: 0;
-    max-width: 100%;
+    flex-shrink: 0;
   }
   .v6-usage-meter {
     flex-wrap: nowrap;
-    overflow-x: auto;
-    -webkit-overflow-scrolling: touch;
-    max-width: 100%;
-    min-width: 0;
   }
   /* Each pill must neither wrap its own text nor shrink below it — either
-     would hide the overflow inside the pill instead of in the meter's own
-     horizontal scroll, which is where #3452 wants it. */
+     would hide the overflow inside the pill instead of in the footer's
+     horizontal scroll (#3452, #4160). */
   .v6-usage-pill {
     white-space: nowrap;
     flex-shrink: 0;
@@ -7072,9 +7295,8 @@ p.v6-history-secret {
 .v6-usage-popover {
   position: absolute;
   bottom: calc(100% + 6px);
-  /* #3270 (V6-026): #v6EngineUsageSlot sits near the right edge of the
-     footer, so anchoring this with `left: 0` forced the min-width box past
-     the right edge of the viewport -- anchor from the right instead. */
+  /* Lined up with the footer's right edge, which is the window's (#3270,
+     #4173). With `max-width` below, neither side can leave the screen. */
   right: 0;
   left: auto;
   z-index: 30;
@@ -7098,18 +7320,66 @@ p.v6-history-secret {
   max-height: min(88vh, 880px);
   overflow-y: auto;
 }
+/* #4173: the page area clips the breakdown at its top edge, under the header.
+   How much height that leaves changes when the header or the footer wraps, so
+   the page measures it (`fitUsageBreakdown` in public/v6-shell.js). The width
+   is fixed, because long reset times would otherwise stretch it. */
+@media (min-width: 761px) {
+  .v6-usage-popover {
+    width: 880px;
+    max-height: min(88vh, 880px, var(--v6-usage-room, 88vh));
+  }
+}
+/* #4160: on a phone the footer scrolls, and a scroller clips whatever is
+   positioned inside it, so there the breakdown takes its place from the
+   screen instead: full width, just above the footer strip. */
+@media (max-width: 760px) {
+  .v6-usage-popover {
+    position: fixed;
+    left: 8px;
+    right: 8px;
+    bottom: calc(48px + env(safe-area-inset-bottom, 0px));
+    min-width: 0;
+    max-width: none;
+    /* `100%`, not a viewport unit: with the keyboard up, the page itself is
+       what a fixed box is measured against (see `data-tc-keyboard`). */
+    max-height: calc(100% - 56px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  }
+}
 .v6-usage-popover[hidden] {
   display: none;
 }
+/* The readings and the "Set % left" inputs do not fit side by side on a phone
+   (#4160), nor in two cards side by side (#4173), so the inputs get a line of
+   their own under the readings. The table is one grid, so each heading stays
+   over its number whatever the numbers are. */
 .v6-usage-table {
-  border-collapse: collapse;
+  display: grid;
+  grid-template-columns: repeat(6, auto);
+  align-items: baseline;
   width: 100%;
+}
+.v6-usage-table thead,
+.v6-usage-table tbody,
+.v6-usage-table tr {
+  display: contents;
 }
 .v6-usage-table th,
 .v6-usage-table td {
-  padding: 2px 6px;
+  padding: 3px;
+  font-size: 0.9em;
   text-align: left;
   white-space: nowrap;
+}
+.v6-usage-table th:last-child {
+  display: none;
+}
+.v6-usage-table td:last-child {
+  grid-column: 1 / -1;
+}
+/* Once an engine has been read, its reset times stand under "Left". */
+.v6-usage-table .v6-usage-probe-reset {
+  white-space: normal;
 }
 .v6-usage-calibrate {
   display: inline-flex;
@@ -7117,7 +7387,13 @@ p.v6-history-secret {
   align-items: center;
 }
 .v6-usage-input {
-  width: 4.5em;
+  width: 7.5em;
+}
+/* A phone keeps its own size (#4160). */
+@media (max-width: 760px) {
+  .v6-usage-input {
+    width: 6.5em;
+  }
 }
 .v6-usage-status.is-error {
   color: #f85149;
@@ -7247,6 +7523,13 @@ p.v6-history-secret {
   font-size: 0.8em;
   opacity: 0.7;
   white-space: nowrap;
+}
+/* #4160: a phone has no room for the reset time beside the bar and the "% left". */
+@media (max-width: 760px) {
+  .v6-usage-window-row .v6-usage-reset {
+    grid-column: 1 / -1;
+    white-space: normal;
+  }
 }
 .v6-usage-subtiers {
   list-style: none;

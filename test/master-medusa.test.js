@@ -76,6 +76,8 @@ const controlApi = require('../lib/control-api');
 const { createServer, _exchangeCaller } = require('../server');
 const { operatorHeaders, bindProject } = require('./_shared-docs-callers');
 
+require('./_tmux-guard').installTmuxGuard();
+
 const NO_FLEET = async () => ({ refreshed: false, count: 0 });
 const OPEN = 1;
 
@@ -786,6 +788,52 @@ describe('API — /api/master/medusa/* is the project route family, mounted for 
     const off = await req('/api/master/medusa/toggle', 'POST', { enabled: false }, dashboard());
     assert.equal(off.data.state, 'off');
     assert.equal(master.masterSettings(store.config.load()).medusaEnabled, false);
+  });
+
+  it('the switch changes medusaEnabled and no other stored field, on and off (#4013)', async () => {
+    // Everything stored beside the settings the pages show, and one field this version does not know.
+    const stored = {
+      accessLevel: 'write', scope: 'all', apiTokenEnabled: true, apiToken: 'made-up-master-token',
+      lifecycleGeneration: 4, lifecycleUpdatedAt: '2026-01-01T00:00:00.000Z', lifecycleUpdatedBy: 'operator',
+      fleetProvisioningEnabled: true, fieldOfALaterVersion: { kept: true }
+    };
+    store.config.save({ ...store.config.load(), master: stored });
+    for (const enabled of [true, false]) {
+      const { status } = await req('/api/master/medusa/toggle', 'POST', { enabled }, dashboard());
+      assert.equal(status, 200);
+      assert.deepEqual(store.config.load().master, { ...stored, medusaEnabled: enabled });
+    }
+  });
+
+  it('the running Master\'s own request is still accepted after the switch is pressed (#4013)', async () => {
+    const config = store.config.load();
+    // Creating a group needs the token, the authority's current generation and the permission to create projects.
+    masterAuthority.applyOperatorAuthorityChange(config, { accessLevel: 'write', actor: 'operator' });
+    const { generation } = masterAuthority.applyOperatorFleetProvisioningChange(config, { enabled: true, actor: 'operator' });
+    store.config.save(config);
+    const own = {
+      ...MASTER_PANE, authorization: `Bearer ${config.master.apiToken}`, 'x-tangleclaw-authority-generation': String(generation)
+    };
+    const createGroup = () => req('/api/groups', 'POST', { name: `group-${crypto.randomUUID()}` }, own);
+    const before = await createGroup();
+    assert.equal(before.status, 201, `control, before the switch is pressed: ${JSON.stringify(before.data)}`);
+    for (const enabled of [true, false]) {
+      await req('/api/master/medusa/toggle', 'POST', { enabled }, dashboard());
+      const { status, data } = await createGroup();
+      assert.equal(status, 201, `after switching ${enabled ? 'on' : 'off'}: ${JSON.stringify(data)}`);
+    }
+  });
+
+  // Read once, outside the test: `it` retries here, and a first attempt that wrote
+  // into the shared object would otherwise be the baseline of the second.
+  const defaults = structuredClone(store.DEFAULT_CONFIG.master);
+  it('with no Master settings stored yet, the switch is saved and the built-in defaults stay as they are (#4013)', async () => {
+    const { master: _removed, ...config } = store.config.load();
+    store.config.save(config);
+    const { status } = await req('/api/master/medusa/toggle', 'POST', { enabled: true }, dashboard());
+    assert.equal(status, 200);
+    assert.deepEqual(store.config.load().master, { ...defaults, medusaEnabled: true });
+    assert.deepEqual(store.DEFAULT_CONFIG.master, defaults, 'the shared default object was written to');
   });
 
   it('messages + read work for the Master inbox', async () => {

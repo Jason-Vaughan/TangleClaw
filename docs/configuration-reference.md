@@ -21,8 +21,8 @@ TangleClaw uses a layered configuration system: global config for system-wide se
 Everything in the table above that begins `~/.tangleclaw/` hangs off one base
 directory, derived in one place (`lib/tangleclaw-home.js`). Set `TANGLECLAW_HOME`
 to move all of it at once — the database, `config.json`, engine and orchestration
-profiles, logs, the PID file, master state, the git template, and the ttyd attach
-script:
+profiles, logs, the PID file, master state, the git template, the ttyd attach
+script, memory backups, and the workspaces a wrap falls back to:
 
 ```bash
 TANGLECLAW_HOME=/tmp/tc-rehearsal node server.js
@@ -33,8 +33,15 @@ value above the database is at `/tmp/tc-rehearsal/tangleclaw.db`, with no
 `.tangleclaw` segment appended. A blank value is ignored rather than treated as
 the current directory. Unset, the base directory is `~/.tangleclaw`.
 
-**What it does not move.** The variable is read by the Node process and by
-nothing else, so two families stay put:
+**Sessions follow the server that started them (#4010).** Every project session,
+the Project Master and the advisor are given the variable, so `tc` in the session
+uses the same base directory as the server. It is empty when the server has no
+override. An engine profile's `launch.env` can still replace it. TangleClaw's own
+test suite, run in a session that has the variable set, uses that base directory
+too, instead of a temporary one.
+
+**What it does not move.** The variable is read by TangleClaw's own Node
+processes and by nothing else, so two families stay put, and one cache does too:
 
 *The ingress, which is machine-global by construction* — the launchd jobs under
 `~/Library/LaunchAgents` (launchd reads a fixed per-user location, and the job
@@ -48,6 +55,11 @@ their stderr logs and Caddy's data directory. These are **state**, not ingress,
 and that is why they are called out separately: applying the variable to an
 installed service would put `tangleclaw.log` under the new base and
 `server.err.log` under the old one.
+
+*The ttyd build cache* — `~/.tangleclaw/cache/ttyd-build` is shared by every
+install on purpose. It holds only downloads that are checked against their pinned
+digest on every use, so a scratch install need not fetch them again. Use
+`scripts/build-ttyd.js --cache DIR` for another folder.
 
 **So use it for a scratch process, not for a second install.** Running
 `node server.js` or the test suite under an override is what it is for. Running
@@ -239,6 +251,9 @@ install and cutover says so. To return to the fix, unset the variable and follow
 ## Global Configuration (`config.json`)
 
 Auto-created on first run with defaults. Editable directly or via `PATCH /api/config`.
+A `PATCH` changes only the settings it names, and what follows from them, on the config as it is
+stored at that moment. When the stored settings it was decided on change while it is being checked,
+it saves nothing and answers 409 `CONFIG_CHANGED`: read the config again and repeat the request.
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
@@ -277,6 +292,7 @@ Master's control bar.
 | `master.launchModeEngine` | string\|null | `null` | The engine id `master.launchMode` was chosen for. Written by TangleClaw with the mode, and `null` beside `"default"`. **Not settable**: `PATCH /api/config` answers `400` for it. A non-default mode stored before this field existed has none recorded and is read as chosen for the engine configured at that moment; the next save of Master settings or of `defaultEngine` records it. `GET /api/master/status` reports it as `settings.launchModeEngine`, beside `configuredEngine` (the engine set for the Master: `master.engine`, else `defaultEngine`, `null` when neither is set), `resolvedEngine` (the engine that will start, which is another one when the engine set is not installed) and `resolvedLaunchMode`. |
 | `master.scope` | `"all"`\|object | `"all"` | A focus setting rendered into the Master's identity (`{type:'group', groupId}` narrows it). **Not a security boundary.** |
 | `master.autoStart` | boolean | `false` | Launch the Master at TangleClaw boot instead of on first open. |
+| `master.apiTokenEnabled` | boolean | absent (off) | Whether the Master's API token is in force ([below](#the-project-masters-api-token)). Giving the Master `write` access turns it on, unless the same request sends `false`. |
 
 **Enforcement is engine-dependent, and the difference is real.** On the Claude engine the level is
 STRUCTURAL: a generated `PreToolUse` hook reads it from `<master home>/.access-level` on every tool
@@ -325,6 +341,26 @@ the level-derived Hard rule, whose previous text is recoverable through the rule
 tier the guard denies writes to its own control surface, and that includes this file — otherwise one
 `suggest` confirmation here would buy permanent write at the next ensure.
 
+#### The Project Master's API token
+
+With `write` access the Master can start, stop and wrap other projects' sessions, and it proves that
+such a request is its own with an API token. TangleClaw creates the token when the Master is given
+`write` access, stores it in this file, and gives it to the Master's session when that session
+starts. It is never shown: `GET /api/config` says only whether there is one
+(`master.apiTokenConfigured`), and `PATCH /api/config` does not accept `master.apiToken`.
+
+**Replace it when it may have been seen by someone else:** press **Replace token** on the Master's
+control bar, beside the access toggle, or call `POST /api/master/api-token/rotate`. Only the operator
+can, with the same proof the access toggle asks for. The old token stops working at once, whatever
+the access level, and the answer does not contain the new one. Nothing else about the Master changes.
+Where there is no token to replace, the button is not shown and the route answers
+409 `MASTER_API_TOKEN_NOT_SET`.
+
+**A Master that is running does not get the new token until its session is restarted.** Until then
+TangleClaw refuses its requests to start, stop or wrap sessions. The control bar says so until the
+restart. `GET /api/master/status` reports it as `settings.apiTokenStale`: `true`, `false`, or `null`
+when tmux did not answer, with the time of the replacement in `settings.apiTokenReplacedAt`.
+
 ### Ingress and login gate
 
 These were absent from this reference until 2026-08-04 — the whole v5 authentication surface was
@@ -363,6 +399,12 @@ mode, and the result surfaces as the dashboard's Caddy Drift banner
 actions are being added in parallel (#1415). The check is boot-time only: a
 port registered or fronted after boot is not re-checked until the next
 restart.
+
+> **If you put another proxy in front, or change Caddy's `keepalive`.** TangleClaw keeps an idle
+> connection open for 5 minutes, and Caddy reuses one for 2. Keep the proxy's time the shorter of the
+> two. A proxy that reuses connections for longer can send a request into one that TangleClaw is just
+> closing, and that request is lost. Caddy repeats a lost GET by itself, but answers a lost POST with
+> `502` (#4041).
 
 > **Reaching the dashboard from another device.** A gated caddy-mode install serves the machine's
 > own mDNS name (`<hostname>.local`) alongside `localhost`, so a phone or laptop on the same network
@@ -781,7 +823,7 @@ Anything else is refused: `403 LAUNCH_BINDING_REQUIRED` when the request carries
 | `/api/config` | PATCH | Update config fields. The `200` answer is `{ok, config, requiresRestart, warnings}`. `warnings` is a list of sentences about settings the save changed that the request did not name, and is empty when there are none; today its sources are a Project Master launch mode reset by a change of engine, and one sent back that belongs to another engine (#2197, see `master.launchMode`) |
 | `/api/models/status` | GET | Upstream API status for all engines |
 | `/api/update-status` | GET | Last update-check result, from cache — no network, no side effect. `checkedAt: null` means never measured (the window after every boot) and `checkOk: false` means the last attempt failed; neither is "you are up to date" |
-| `/api/update/check` | POST | Measure now. `{"manual": true}` takes the 10s staleness floor, anything else the 5m one. Throttled and single-flight, so reloads and open tabs cannot multiply `git ls-remote` calls against `origin` |
+| `/api/update/check` | POST | Measure now. `{"manual": true}` takes the 10s staleness floor, anything else the 5m one. Throttled and single-flight, so reloads and open tabs cannot multiply `git ls-remote` calls against `origin`. A query that fails, or has no answer after 8 seconds, is still answered with `200`, and `checkOk: false` says so |
 
 ### Engines
 
@@ -794,7 +836,7 @@ Anything else is refused: `403 LAUNCH_BINDING_REQUIRED` when the request carries
 
 | Endpoint | Method | Description |
 |----------|--------|-------------|
-| `/api/projects` | GET | List projects (filterable). Shaped for the caller (#1739): the operator and the bound Project Master see every row whole, a bound project sees its own whole, and every other row is the public projection `{id, name, registered, archived, tags, engine: {id, name}, session: {active, status, startedAt}, restricted: true}`; `scan` then omits `dir` and `hint`. Each whole row carries `stranded` — `{total, unacknowledged, grandfathered, blocking, github}` — or `stranded: null` with `strandedError` when the records could not be read (#1541). `github` is the latest GitHub check's counts: `{state, lastOkAt, lastAttemptAt, reason, redCi, noPr, unchecked}` (#1542, #1543). Each project also carries `sessionHealth` (#1544): `null` when a session is active or the latest one did not end `killed` or `crashed`; otherwise `{scope: 'session', sessionId, status, endedAt, state, checkedAt, reason, newPaths, newPathCount, unpushed, snapshotComplete}`, where `state` is `left-work` (paths changed that were not changed at launch, or commits since launch on no remote-tracking ref), `clean`, `unknown` (with `reason`), or `checking` (read in the background; the next poll has it). `newPaths` holds at most five; `snapshotComplete: false` means the launch list was not captured or was truncated, so every changed path counts. A store that cannot be read gives `state: 'unknown'` with `status: null` |
+| `/api/projects` | GET | List projects (filterable). Shaped for the caller (#1739): the operator and the bound Project Master see every row whole, a bound project sees its own whole, and every other row is the public projection `{id, name, registered, archived, tags, engine: {id, name}, session: {active, status, startedAt}, restricted: true}`; `scan` then omits `dir` and `hint`. Each whole row carries `stranded` — `{total, unacknowledged, grandfathered, blocking, github}` — or `stranded: null` with `strandedError` when the records could not be read (#1541). `github` is the latest GitHub check's counts: `{state, lastOkAt, lastAttemptAt, reason, redCi, noPr, unchecked}` (#1542, #1543). Each project also carries `sessionHealth` (#1544): `null` when a session is active or the latest one did not end `killed` or `crashed`; otherwise `{scope: 'session', sessionId, status, endedAt, state, checkedAt, reason, newPaths, newPathCount, unpushed, snapshotComplete}`, where `state` is `left-work` (paths changed that were not changed at launch, or commits since launch on no remote-tracking ref), `clean`, `unknown` (with `reason`), or `checking` (read in the background; the next poll has it). `newPaths` holds at most five; `snapshotComplete: false` means the launch list was not captured or was truncated, so every changed path counts. A store that cannot be read gives `state: 'unknown'` with `status: null` Each engine's client payload (capabilities, launch modes, commands, install, config format) travels once per response in a top-level `engines` map keyed by engine id, and a whole row's `engine` keeps `id`, `name`, `available` and `pluginGoverned`; `tcHydrateProjectEngines` (public/api-helper.js) folds the map back into each row in the browser (#4075). |
 | `/api/projects/:name` | GET | Single project detail, shaped for the caller like the list (#1739) |
 | `/api/projects` | POST | Create project. Operator-only (#1752) |
 | `/api/projects/attach` | POST | Attach existing directory as project. Operator-only (#1752) |
@@ -878,6 +920,7 @@ Each `POST` here needs an identified caller (see "Who may write" above). A servi
 | `/api/groups/:id/members` | GET | List group members |
 | `/api/groups/:id/members` | POST | Add member to group |
 | `/api/groups/:id/members/:projectId` | DELETE | Remove member from group |
+| `/api/v6/fleets/:groupId/settings` | GET | A fleet's decider chain, failover policy and fleet rules, as **⚙ Fleet Settings** shows them. The operator only. With a login in force: a signed-in session and its CSRF token. On an install with no login (#4134): the dashboard's page token, on a request that came from this server's own dashboard under a host name it serves. A browser sends no `Origin` on its own page's `GET`, so without one `Sec-Fetch-Site` must say `same-origin`, or, where the browser does not send that either (plain HTTP by address), the `Referer` must name this host. Anything else is `403 CROSS_SITE_FORBIDDEN`, and a local process is `403 OPERATOR_REQUIRED`. The `PATCH` on the same address always needs an `Origin` |
 | `/api/shared-docs` | GET | List shared documents |
 | `/api/shared-docs` | POST | Register a shared document |
 | `/api/shared-docs/:id` | GET | Get shared document details |

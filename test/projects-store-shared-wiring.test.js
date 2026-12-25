@@ -35,6 +35,9 @@ const launchSequence = require('../lib/launch-sequence');
 const sessionBriefing = require('../lib/session-briefing');
 const masterAuthority = require('../lib/master-authority');
 const coordinatorRotation = require('../lib/coordinator-rotation');
+const transcript = require('../lib/transcript');
+
+require('./_tmux-guard').installTmuxGuard();
 
 let tmpDir;
 
@@ -138,11 +141,11 @@ describe('#2864: decideWorkspaceRename wired into the rename validator', () => {
     const oldPath = path.join(tmpDir, 'rename-src');
     const newPath = path.join(tmpDir, 'rename-dst');
     fs.mkdirSync(oldPath, { recursive: true });
-    const enc = oldPath.replace(/[/.]/g, '-');
+    const enc = transcript._encodeDir(oldPath);
     const dir = path.join(claudeHome, 'projects', enc);
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, 'sess.jsonl'), JSON.stringify({ type: 'message', cwd: oldPath }) + '\n');
-    const newEnc = newPath.replace(/[/.]/g, '-');
+    const newEnc = transcript._encodeDir(newPath);
     fs.mkdirSync(path.join(claudeHome, 'projects', newEnc), { recursive: true });
 
     const refused = workspaceRenameCheck.decideWorkspaceRename(oldPath, newPath, { claudeHome });
@@ -160,7 +163,7 @@ describe('#2864: decideWorkspaceRename wired into the rename validator', () => {
     const oldPath = path.join(tmpDir, 'rename-src-2');
     const newPath = path.join(tmpDir, 'rename-dst-2');
     fs.mkdirSync(oldPath, { recursive: true });
-    const enc = oldPath.replace(/[/.]/g, '-');
+    const enc = transcript._encodeDir(oldPath);
     const dir = path.join(claudeHome, 'projects', enc);
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, 'sess.jsonl'), JSON.stringify({ type: 'message', cwd: oldPath }) + '\n');
@@ -335,7 +338,7 @@ describe('#2864: lib/session-briefing.js wires findOrphanedSibling/orphanedSibli
     const claudeHome = path.join(tmpDir, 'ch');
     const workspacePath = path.join(tmpDir, 'own-state');
     fs.mkdirSync(workspacePath, { recursive: true });
-    const enc = workspacePath.replace(/[/.]/g, '-');
+    const enc = transcript._encodeDir(workspacePath);
     fs.mkdirSync(path.join(claudeHome, 'projects', enc), { recursive: true });
     fs.writeFileSync(
       path.join(claudeHome, 'projects', enc, 's.jsonl'),
@@ -360,7 +363,7 @@ describe('#2864: lib/session-briefing.js wires findOrphanedSibling/orphanedSibli
     const siblingPath = path.join(parent, 'old-sibling');
     fs.mkdirSync(workspacePath, { recursive: true });
     fs.mkdirSync(siblingPath, { recursive: true });
-    const enc = siblingPath.replace(/[/.]/g, '-');
+    const enc = transcript._encodeDir(siblingPath);
     fs.mkdirSync(path.join(claudeHome, 'projects', enc), { recursive: true });
     fs.writeFileSync(
       path.join(claudeHome, 'projects', enc, 's.jsonl'),

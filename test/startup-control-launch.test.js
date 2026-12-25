@@ -29,6 +29,11 @@ const launchKickoff = require('../lib/launch-kickoff');
 const wrapRunRegistry = require('../lib/wrap-run-registry');
 const { twoCodexInstalls } = require('./_codex-launchable');
 
+require('./_tmux-guard').installTmuxGuard();
+
+// The product types without holding the thread; the stand-ins below are the blocking functions.
+require('./helpers/background-tmux').throughStandIns();
+
 describe('startupControl at launch and teardown (codex)', () => {
   let tempDir;
   let prevBase;

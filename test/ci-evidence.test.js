@@ -205,11 +205,11 @@ describe('ci-evidence — the file a green run writes', () => {
     assert.equal(r.gitCalls.filter((c) => c === 'rev-parse --verify HEAD^{tree}').length, 2);
   });
 
-  it('says where the file is, and describes its role under A439-R5/v5.37.0 P1.1', async (t) => {
+  it('says where the file is, that no gate reads it, and which command the lane rules ask for', async (t) => {
     const r = await run(t);
     assert.match(r.out, new RegExp(`^CI evidence written: ${r.file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'm'));
     assert.match(r.out, /the complement is green: 2 of 2 ledger entries ran here/);
-    assert.match(r.out, /Under A439-R5\/v5\.37\.0 P1\.1, scripts\/suite-evidence\.js/);
+    assert.match(r.out, /no gate reads it\. The lane rules ask for scripts\/suite-evidence\.js with TANGLECLAW_SUITE_EVIDENCE=ci, which reads the same facts itself/);
   });
 
   it('records an entry that was not expected here with the measurement that says why', async (t) => {
@@ -722,19 +722,38 @@ describe('ci-evidence — reading GitHub', () => {
 describe('ci-evidence — what the documents must keep saying', () => {
   const page = fs.readFileSync(path.join(__dirname, '..', 'docs', 'lane-ci-evidence.md'), 'utf8');
   const feedback = fs.readFileSync(path.join(__dirname, '..', 'docs', 'prawduct-feedback.md'), 'utf8');
+  const RECORD_HEADING = '## How it came into force: the proposal of October 2026, kept as a record';
 
-  it('the proposed rule\'s heading says it is not in force', () => {
-    assert.match(page, /^## PROPOSED, NOT IN FORCE: it needs the Operator's approval and a Prawduct that accepts this evidence$/m);
+  it('the page opens by saying the lane rules require the suite command, and points at the rule', () => {
+    const opening = page.split('\n## ')[0].replace(/\s+/g, ' ');
+    assert.match(opening, /The lane rules require that last one on a pull request's head: \[What is in force\]\(#what-is-in-force\)/);
   });
 
-  it('the page still opens by saying no rule is in force', () => {
-    const opening = page.split('\n## ')[0].replace(/\s+/g, ' ');
-    assert.match(opening, /No rule lets a CI run stand in for the full local suite/);
+  it('what is in force names the rule by its title and the command it requires', () => {
+    const section = page.slice(page.indexOf('\n## What is in force\n') + 1).split('\n## ')[0].replace(/\s+/g, ' ');
+    assert.match(section, /^## What is in force /);
+    assert.match(section, /clause 5 of the Team Common Core, under "Testament \+ CI-Backed Suite Gate"/);
+    assert.match(section, /`TANGLECLAW_SUITE_EVIDENCE=ci node scripts\/suite-evidence\.js` on the exact head commit/);
+  });
+
+  it('what is in force says the rule binds and the page does not, and what the rule leaves out', () => {
+    const section = page.slice(page.indexOf('\n## What is in force\n') + 1).split('\n## ')[0].replace(/\s+/g, ' ');
+    assert.match(section, /That text is what binds, not this page/);
+    assert.match(section, /It does not name this page, or a digest of it/);
+    assert.match(section, /It does not carry the list of changes that still need the full local suite/);
+    assert.match(page, /^### The rule text proposed in October 2026 \(the active rule does not carry its exceptions\)$/m);
+  });
+
+  it('the proposal is kept as a record and says it is not what binds', () => {
+    const record = page.slice(page.indexOf(RECORD_HEADING)).replace(/\s+/g, ' ');
+    assert.match(record, /It is history: what binds a lane today is the rule named in \[What is in force\]\(#what-is-in-force\)/);
+    assert.doesNotMatch(page, /NOT IN FORCE|declared nowhere/);
   });
 
   it('the proposed rule keeps every case that still needs the full local suite', () => {
     // The rule is a block quote: its markers go before the line breaks do.
-    const rule = page.slice(page.indexOf('## PROPOSED, NOT IN FORCE')).replace(/^> ?/gm, '').replace(/\s+/g, ' ');
+    assert.notEqual(page.indexOf(RECORD_HEADING), -1, 'the record is on the page');
+    const rule = page.slice(page.indexOf(RECORD_HEADING)).replace(/^> ?/gm, '').replace(/\s+/g, ' ');
     for (const kept of [
       'any edit to `test/skip-ledger.json`', 'the test runner, the audit or evidence machinery or its configuration', 'schema',
       '`lib/store.js`', '`server.js`', 'shared test helpers', 'the last chunk of an issue', 'once before a deploy',

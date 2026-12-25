@@ -81,7 +81,6 @@
     "test/session-checkout-chip.test.js",
     "test/session-clipboard.test.js",
     "test/session-header-cleanup.test.js",
-    "test/session-permission-requests-ui.test.js",
     "test/session-relaunch-page.test.js",
     "test/session-rules-panel.test.js",
     "test/session-status-unknown.test.js",

@@ -17,6 +17,7 @@ const { setLevel } = require('../lib/logger');
 setLevel('error');
 
 const store = require('../lib/store');
+const decisionRouting = require('../lib/decision-routing');
 const { createServer } = require('../server');
 const { bindProject, sendAs, operatorOf, operatorHeaders, signInOperator } = require('./_shared-docs-callers');
 
@@ -159,6 +160,18 @@ describe('decision-request routes (#2037)', () => {
       { answer: 'yes', expectedPromptDigest: 'a-stale-digest-from-an-earlier-prompt' }, writeHeaders);
     assert.equal(res.status, 409);
     assert.equal(res.data.code, 'DECISION_PROMPT_MISMATCH');
+  });
+
+  it('409s DECISION_REQUEST_CLOSED over HTTP when the request was closed without an answer, and says why (#4034)', async () => {
+    const created = await createAs(binding.headers, { requestId: 'req-for-late-approve' });
+    const { decisionId, promptDigest } = created.data.request;
+    decisionRouting.supersedeDecisionRequest(decisionId, { reason: 'TangleClaw v2.0.0 was installed.' });
+    const res = await sendAs(server, 'POST', `/api/decisions/${encodeURIComponent(decisionId)}/answer`,
+      { answer: 'yes', expectedPromptDigest: promptDigest }, writeHeaders);
+    assert.equal(res.status, 409);
+    assert.equal(res.data.code, 'DECISION_REQUEST_CLOSED');
+    assert.equal(res.data.error, 'This decision request was closed without an answer: TangleClaw v2.0.0 was installed.');
+    assert.equal(res.data.request.answer, null);
   });
 
   it('refuses a self-answer regardless of requiredAuthority, reversible or gate — every decision is Operator-only (#2037 PRR-B Round 2)', async () => {
@@ -462,6 +475,20 @@ describe('decision-request routes (#2037)', () => {
         assert.deepEqual(listed.data.leases, [], 'nothing was minted');
       });
 
+      it('refuses to mint for an approver that holds a PRR or Architect role: 409, nothing minted (#3964)', async () => {
+        const asPrr = await sendAs(server, 'POST', '/api/release-leases', { approverProjectId: prrA.id, allowedVersions: ['v6.8.21'], ttlMs: 60000 }, session);
+        assert.equal(asPrr.status, 409, JSON.stringify(asPrr.data));
+        assert.equal(asPrr.data.code, 'RELEASE_LEASE_APPROVER_HOLDS_REVIEWER_ROLE');
+        assert.match(asPrr.data.error, /holds an active prr-a role/, 'the HTTP body carries the message as error');
+        assert.match(asPrr.data.recovery, /reviewer-roles\/:projectId\/revoke/);
+        const asArc = await sendAs(server, 'POST', '/api/release-leases', { approverProjectName: 'Fixture-Arc', allowedVersions: ['v6.8.21'], ttlMs: 60000 }, session);
+        assert.equal(asArc.status, 409, JSON.stringify(asArc.data));
+        assert.equal(asArc.data.code, 'RELEASE_LEASE_APPROVER_HOLDS_REVIEWER_ROLE');
+        assert.match(asArc.data.error, /holds an active architect role/);
+        const listed = await sendAs(server, 'GET', '/api/release-leases', undefined, session);
+        assert.deepEqual(listed.data.leases, [], 'nothing was minted');
+      });
+
       it('mints a lease by approver name, and reads it back with its trusted base', async () => {
         const res = await sendAs(server, 'POST', '/api/release-leases',
           { approverProjectName: 'Fixture-PM', allowedVersions: ['v6.8.21', 'v6.8.22'], maxUses: 2, ttlMs: 60 * 60 * 1000, note: 'overnight look-ahead' }, session);
@@ -479,6 +506,30 @@ describe('decision-request routes (#2037)', () => {
         const missing = await sendAs(server, 'GET', '/api/release-leases/lease_missing', undefined, session);
         assert.equal(missing.status, 404);
         assert.equal(missing.data.code, 'RELEASE_LEASE_NOT_FOUND');
+      });
+
+      it('#4048: a replayed requestId returns the same lease, an identical live mint is refused as RELEASE_LEASE_DUPLICATE, and a revoked twin frees the way', async () => {
+        // A shape no earlier case minted (the live-twin guard would otherwise refuse the first mint here, as it should).
+        const body = { requestId: 'panel-click-4048-a', approverProjectId: approver.id, allowedVersions: ['v6.8.23', 'v6.8.22'], maxUses: 3, ttlMs: 60000 };
+        const first = await sendAs(server, 'POST', '/api/release-leases', body, session);
+        assert.equal(first.status, 201, JSON.stringify(first.data));
+        assert.equal(first.data.lease.requestId, 'panel-click-4048-a');
+        const replay = await sendAs(server, 'POST', '/api/release-leases', body, session);
+        assert.equal(replay.status, 200, JSON.stringify(replay.data));
+        assert.equal(replay.data.replay, true);
+        assert.equal(replay.data.lease.leaseId, first.data.lease.leaseId, 'the same lease, no second row');
+        const twin = await sendAs(server, 'POST', '/api/release-leases', { ...body, requestId: 'panel-click-4048-b', allowedVersions: ['v6.8.22', 'v6.8.23'] }, session);
+        assert.equal(twin.status, 409, JSON.stringify(twin.data));
+        assert.equal(twin.data.code, 'RELEASE_LEASE_DUPLICATE');
+        assert.equal(twin.data.leaseId, first.data.lease.leaseId, 'the refusal names the live lease');
+        assert.match(twin.data.recovery, /revoke it first/);
+        const listed = await sendAs(server, 'GET', '/api/release-leases', undefined, session);
+        assert.equal(listed.data.leases.filter((l) => l.requestId === 'panel-click-4048-a').length, 1, 'exactly one live lease for the key');
+        const revoked = await sendAs(server, 'POST', `/api/release-leases/${first.data.lease.leaseId}/revoke`, { reason: 'twin test' }, session);
+        assert.equal(revoked.status, 200);
+        const again = await sendAs(server, 'POST', '/api/release-leases', { ...body, requestId: 'panel-click-4048-c' }, session);
+        assert.equal(again.status, 201, 'with the twin revoked, the same lease may be minted again');
+        await sendAs(server, 'POST', `/api/release-leases/${again.data.lease.leaseId}/revoke`, { reason: 'cleanup' }, session);
       });
 
       it('end to end: three reviewer receipts, then the approver exercises the lease on another project\'s decision', async () => {
@@ -621,6 +672,23 @@ describe('decision-request routes (#2037)', () => {
         const bad = await sendAs(server, 'POST', '/api/release-leases/reviewer-roles', { projectId: builder.id, role: 'architect' }, session);
         assert.equal(bad.status, 400);
         assert.equal(bad.data.code, 'RELEASE_REVIEWER_ROLE_INVALID');
+
+        // #3904: an archived project cannot review, so it is not granted a role,
+        // and an archived holder's grant stops counting until it is unarchived.
+        const parked = mkProject('Fixture-Archived');
+        store.projects.archive(parked.id);
+        const archived = await sendAs(server, 'POST', '/api/release-leases/reviewer-roles', { projectId: parked.id, role: 'prr-a' }, session);
+        assert.equal(archived.status, 409, JSON.stringify(archived.data));
+        assert.equal(archived.data.code, 'RELEASE_REVIEWER_ROLE_ARCHIVED');
+        assert.match(archived.data.error, /"Fixture-Archived" is archived/);
+        assert.match(archived.data.recovery, /unarchive/);
+        store.projects.archive(prrA.id);
+        const parkedReadiness = await sendAs(server, 'GET', '/api/release-leases/reviewer-roles', undefined, session);
+        assert.equal(parkedReadiness.data.readiness.ready, false, 'an archived holder cannot review');
+        assert.equal(parkedReadiness.data.readiness.prrA.problem, 'project-archived');
+        store.projects.unarchive(prrA.id);
+        const restored = await sendAs(server, 'GET', '/api/release-leases/reviewer-roles', undefined, session);
+        assert.equal(restored.data.readiness.ready, true, 'unarchiving restores the grant with nothing lost');
 
         const revoked = await sendAs(server, 'DELETE', `/api/release-leases/reviewer-roles/${prrA.id}`, undefined, session);
         assert.equal(revoked.status, 200, JSON.stringify(revoked.data));

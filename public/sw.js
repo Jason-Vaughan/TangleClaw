@@ -10,7 +10,7 @@
 // even after they hit Cmd+Shift+R. The network-first carve-out below
 // is the structural fix; this bump is the one-time unblock for
 // existing installs.
-const CACHE_NAME = 'tangleclaw-v3-88';
+const CACHE_NAME = 'tangleclaw-v3-89';
 const STATIC_ASSETS = [
   '/',
   '/style.css',
@@ -96,6 +96,9 @@ const STATIC_ASSETS = [
   // copy of an authorization-approval or settings module.
   '/bridge-step-up.js',
   '/bridge-settings-ui.js',
+  // view-access-panel.js (#3836) approves access from the Settings modal:
+  // precached for offline coherence of '/', network-first below.
+  '/view-access-panel.js',
   // remote-ca-assist.js (#400) is now mounted into the Setup Wizard
   // (#2886) -- precached here for offline coherence of '/', network-first
   // below (where it already was, pre-emptively).
@@ -107,6 +110,13 @@ const STATIC_ASSETS = [
   // coherence of '/', network-first below so the shell never mounts
   // against a stale copy behind an active worker.
   '/v6-shell.js',
+  // v6-phone-shell.css / .js (#4032) are dual-listed the same way: the phone
+  // shell is plain <link>/<script> tags on index.html after the shell, so a
+  // worker that has not learned them yet degrades to the desktop layout on a
+  // phone, never a broken page; network-first below so the car's real-phone
+  // iterations arrive without a CACHE_NAME bump each.
+  '/v6-phone-shell.css',
+  '/v6-phone-shell.js',
   // password-field-guard.js (#3645) is a plain <script src> on index.html
   // and session.html that lifts a modal's password fields out of their
   // declared `disabled` while the modal is open. Dual-listed: precached here
@@ -274,6 +284,7 @@ const NETWORK_FIRST_PATHS = new Set([
   // now that a page actually calls them.
   '/bridge-step-up.js',
   '/bridge-settings-ui.js',
+  '/view-access-panel.js',
   // fleet-recovery-panel.js sends an operator's clear of several launches
   // (#2049). A stale copy behind an active worker could word an outcome the
   // server has since changed, so it is fetched network-first.
@@ -320,6 +331,11 @@ const NETWORK_FIRST_PATHS = new Set([
   // link tag, so a cache-first copy would keep the drawer on the previous
   // generation. Network-first, beside the shell, leaves CACHE_NAME alone.
   '/v6.css',
+  // v6-phone-shell.css / .js (#4032) -- see the matching comment in
+  // STATIC_ASSETS above: the phone shell iterates with Operator real-phone
+  // testing, and a cache-first copy would cost a CACHE_NAME bump per round.
+  '/v6-phone-shell.css',
+  '/v6-phone-shell.js',
   // v6-ssot-charter-view.js (#3275) is a not-yet-mounted, standalone SSOT
   // index/reader module still under active review -- cache-first would
   // let the operator's browser hold a stale copy indefinitely.
