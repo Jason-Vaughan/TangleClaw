@@ -254,9 +254,24 @@ hook output at 10,000 characters and replaces anything longer with a short previ
 — which means a prime that exceeds it is not shortened, it is *replaced*, and the session never sees
 the directives it carried.
 
-TangleClaw assembles the prime against whatever an engine declares here: bulk sections yield first,
-each replaced by a pointer naming what was dropped, and anything still over budget is shipped whole
-with a notice rather than cut.
+TangleClaw assembles the prime against whatever an engine declares here. While it is over budget,
+sections give way in a fixed order (`PRIME_YIELD_ORDER` in `lib/sessions.js`), each only as far as is
+needed, and whatever still fits afterwards is put back:
+
+1. The Medusa consumer contract shrinks, then becomes a pointer.
+2. Reference material becomes a pointer naming what was dropped: the operating primer and the
+   chunk-boundary protocol, the last session's summary, active learnings, audit detail.
+3. On a launch with a `tc start` sequence, directives take a short form (`lib/prime-short-forms.js`).
+   It keeps the instruction and names the launch step that serves the section whole. A launch with no
+   sequence keeps them whole, because there is no step to point at.
+4. The TangleClaw Ecosystem section goes last. No launch step serves it, so the prime is the only place
+   a session is given it.
+
+The control state (a HOLD or STOP), the rules-delivery check and the index pointers never give way. Anything still over budget is shipped whole with a notice rather than cut.
+
+The server log's `Prime sections yielded to the size budget` line lists what became a pointer
+(`yielded`) and what took its short form (`condensed`). It is written at INFO while the Ecosystem
+section is delivered and at WARN when it is not.
 
 **The cap covers everything the hook prints, not the prime alone (#1888).** Claude's prime hook also
 prints the UI wrap advisory after the prime and, on a `clear` or `compact` fire, the re-entry
