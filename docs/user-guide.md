@@ -948,6 +948,8 @@ A periodic Discord Gateway resume may change the helper's “connected since” 
 
 ## Mobile Tips
 
+On a phone (760px wide or less) the Fleet View shows a phone-first shell: one 48px top bar with the `☰` fleet drawer on the left, the current session's name and status dot in the middle, and a `⋮` App Menu on the right. The App Menu holds every global tool (Classic View, Admin Fleet, Ports, Usage, Groups, OpenClaw, Audit, Recovery, Leases, Global Rules, Settings) and Sign out; tapping the session name opens its details and actions (branch and version, rename, Medusa, Under the Hood, the terminal, history, refresh and Edit Session). The tab strip stays one row, the composer is one row (⚡ Force is icon-only beside Send), and the chat gets the rest of the screen. Escape, the backdrop, or a tap on the page closes a sheet; desktop and tablet widths are unchanged.
+
 ### iPhone Safari
 
 - Use PWA mode (Add to Home Screen) for the best experience

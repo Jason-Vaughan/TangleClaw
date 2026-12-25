@@ -374,6 +374,7 @@ files = [
   "test/v6-kaizen-reports-viewer.test.js",
   "test/v6-lifecycle-stage-progress.test.js",
   "test/v6-mobile-responsive-layout.test.js",
+  "test/v6-phone-shell.test.js",
   "test/v6-providers-contract.test.js",
   "test/v6-shell-charter-failed-read.test.js",
   "test/v6-shell-charter-loading-perf.test.js",
