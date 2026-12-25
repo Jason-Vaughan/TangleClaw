@@ -155,6 +155,9 @@ describe('launch-binding guard: every mutating route is guarded or listed (#2233
 // is a decision about what that shape may authorize. It is made here, in
 // review, and not by registering a route.
 const SIGNED_IN_OPERATOR = Object.freeze([
+  // #3508: gives one project sight of, or control over, another's action
+  // queue. The POST spelling sits in its alphabetical place below.
+  'DELETE /api/medusa/queue/grants/:grantId',
   'DELETE /api/release-leases/:leaseId',
   'DELETE /api/release-leases/reviewer-roles/:projectId',
   'DELETE /api/session-rules/:id',
@@ -164,6 +167,7 @@ const SIGNED_IN_OPERATOR = Object.freeze([
   'POST /api/coordinator-roles',
   'POST /api/groups/:id/members',
   'POST /api/master/rules/restore-defaults',
+  'POST /api/medusa/queue/grants',
   'POST /api/merge-queue',
   'POST /api/merge-queue/:id/clear-halt',
   'POST /api/merge-queue/entries/:id/operator-gate',

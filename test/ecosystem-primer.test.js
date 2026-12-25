@@ -168,7 +168,7 @@ describe('lib/ecosystem-primer (#1122)', () => {
       // --help` already surface it.
       assert.deepEqual(
         verbsFor('unprimed', { switches: ['bridge-candidates'] }).map((v) => v.id),
-        ['help', 'chunk-boundary', 'queue', 'check', 'fleet', 'decision', 'merge-gate', 'roadmap', 'kaizen', 'usage', 'launch', 'model', 'wrap', 'capture']
+        ['help', 'chunk-boundary', 'queue', 'check', 'fleet', 'decision', 'merge-gate', 'roadmap', 'kaizen', 'usage', 'launch', 'model', 'wrap', 'capture', 'actions']
       );
       assert.ok(!verbsFor('pane', { switches: ['bridge-candidates'] }).some((v) => v.id === 'queue'));
       // The line itself follows only the switches it is handed. With none it

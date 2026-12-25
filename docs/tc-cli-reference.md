@@ -18,13 +18,14 @@ tc --help
 
 ## Command families at a glance
 
-This page lists every top-level verb `tc --help` shows, including the restricted ones. The tables below say what each command does. `queue`, `check`, `usage`, `launch`, `model`, `decision`, `merge-gate` and `roadmap` are left out of the verb list a launched session is primed with, and so is `candidate` unless the operator has the bridge on and has told every session about candidates; `tc --help` lists all of them either way.
+This page lists every top-level verb `tc --help` shows, including the restricted ones. The tables below say what each command does. `queue`, `check`, `usage`, `launch`, `model`, `decision`, `merge-gate`, `roadmap` and `actions` are left out of the verb list a launched session is primed with, and so is `candidate` unless the operator has the bridge on and has told every session about candidates; `tc --help` lists all of them either way.
 
 | Family | Purpose |
 | --- | --- |
 | `whoami`, `capabilities` | Identify this session and its permitted capabilities. |
 | `sessions`, `freshness` | Inspect the fleet and its checkout or launch-isolation state. |
 | `message` | Exchange and account for switchboard messages. |
+| `actions` | Turn switchboard messages into owned work items and follow them to done. |
 | `control` | Inspect or, with authority, change durable HOLD/STOP state. |
 | `chunk-boundary` | Reconcile a legacy completed wrap from durable handoff and successor READY evidence. |
 | `start` | Read and attest launch context; re-read it after a clear. |
@@ -99,6 +100,24 @@ The important distinction is: **new or unattested launch = `tc start next`; alre
 `--priority` is `normal` or `blocking`. Use exact workspace IDs, not a display name. Reply with `--in-reply-to <message-id>` before acknowledging a message that requires an answer. The initiator owns closing a reply-required exchange.
 
 **Single-action-owner targeting.** Message only the session that owns the next action. When a message is informational — an FYI, a receipt, a copy to a coordinator who does not need to act — send it to anyone other than the action owner with `--no-wake` rather than a plain CC: it still lands in their inbox, but does not spend one of their idle turns waking the pane for nothing to act on.
+
+### Medusa action queue
+
+Background: [the Medusa action queue](medusa-queue.md). None of these acknowledges a message or changes your inbox.
+
+| Command | What it does |
+| --- | --- |
+| `tc actions mine` | Shows this project's queue: the work it owns, and the messages to it nobody has triaged. |
+| `tc actions list [--owner <project-id>\|none] [--status open\|<status>] [--priority <p>] [--source <message-id>\|<project-id>] [--older-than <hours>] [--overdue]` | Lists every work item you may see, open and most urgent first, with the counts. |
+| `tc actions messages [--disposition untriaged\|linked\|no_action] [--recipient <project-id>] [--sender <project-id>] [--older-than <hours>] [--unread] [--open] [--duplicates]` | Lists the messages taken in, oldest first, with their delivery and triage state. Never their text. |
+| `tc actions show <item-id>` | Shows one work item, the messages behind it and its history. |
+| `tc actions create <message-id>... --summary "<text>" [--owner <project-id>] [--priority <p>] [--next "<text>"] [--due <date>] [--split]` | Turns one or more messages into one work item. `--split` allows a second item for a message that asks for two things. |
+| `tc actions update <item-id> [--status <s>] [--blocked-reason "<text>"] [--owner <project-id>\|none] [--summary "<text>"] [--priority <p>] [--next "<text>"] [--due <date>\|none] [--note "<text>"]` | Reassigns, moves or edits a work item. `--status blocked` needs `--blocked-reason`. |
+| `tc actions link <item-id> <message-id>... [--split]` | Adds another message about the same work. |
+| `tc actions merge <item-that-stays> <other-item> [--note "<text>"]` | Moves the other item's messages to the first and closes it as superseded. |
+| `tc actions dismiss <message-id>... [--note "<text>"]` | Records that messages need no work. They stay in the inbox. |
+| `tc actions restore <message-id>... [--note "<text>"]` | Puts dismissed messages back to untriaged. |
+| `tc actions access` | Shows which queues you may see or manage, and why. |
 
 ## Shared documents
 

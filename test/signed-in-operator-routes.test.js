@@ -180,7 +180,10 @@ describe('operator routes that grant authority need a signed-in operator (#2378)
       // sign a receipt leg — Class A, same as the lease routes above.
       r('POST', '/api/release-leases/reviewer-roles', '/api/release-leases/reviewer-roles', { projectId: pm.id, role: 'prr-a' }),
       r('POST', '/api/release-leases/reviewer-roles/:projectId/revoke', `/api/release-leases/reviewer-roles/${pm.id}/revoke`, {}),
-      r('DELETE', '/api/release-leases/reviewer-roles/:projectId', `/api/release-leases/reviewer-roles/${pm.id}`)
+      r('DELETE', '/api/release-leases/reviewer-roles/:projectId', `/api/release-leases/reviewer-roles/${pm.id}`),
+      // #3508: one project's access to another's Medusa action queue.
+      r('POST', '/api/medusa/queue/grants', '/api/medusa/queue/grants', { granteeProjectId: pm.id, targetProjectId: alpha.id, level: 'read' }),
+      r('DELETE', '/api/medusa/queue/grants/:grantId', '/api/medusa/queue/grants/qg_missing')
     ];
   }
 
@@ -256,7 +259,7 @@ describe('operator routes that grant authority need a signed-in operator (#2378)
       .sort();
     const tested = classA().map((r) => `${r.method} ${r.pattern}`).filter((k) => k !== 'PATCH /api/projects/:name').sort();
     assert.deepEqual(tested, registered);
-    assert.equal(classA().length, 33);
+    assert.equal(classA().length, 35);
   });
 
   describe('the release-lease routes (#3831) are Class A and fail closed behind their own policy gate', () => {
