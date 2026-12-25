@@ -1881,6 +1881,28 @@ describe('tmux', () => {
       }
     });
 
+    it('sendKeysAsync does the same in a real pane: out of copy-mode, over a draft, unchanged, submitted once (#4129)', async () => {
+      const { execFileSync } = require('node:child_process');
+      try {
+        tmux.createSession(testSession, { command: BARE_BASH });
+        awaitBashPrompt(testSession);
+        const pane = `=${testSession}:`;
+        execFileSync('tmux', ['send-keys', '-t', pane, '-l', 'echo OPERATOR-DRAFT']);
+        waitForPane(testSession, (lines) => lastLine(lines).endsWith('echo OPERATOR-DRAFT'), 'the draft');
+        execFileSync('tmux', ['copy-mode', '-t', pane]);
+        await tmux.sendKeysAsync(testSession, `echo 'a$b\`c\\d' "it's typed"`);
+        const lines = awaitOutput(testSession, "a$b`c\\d it's typed");
+        assert.equal(lines.some((l) => l.trim() === 'OPERATOR-DRAFT'), false, 'the draft was not run');
+        assert.equal(lines.filter((l) => l.trim() === "a$b`c\\d it's typed").length, 1);
+        await tmux.sendKeysAsync(testSession, 'echo NOT-YET', { enter: false });
+        assert.match(lastLine(waitForPane(testSession, (now) => lastLine(now).endsWith('echo NOT-YET'), 'the text without its Enter')), /echo NOT-YET$/);
+        const buffers = execFileSync('tmux', ['list-buffers', '-F', '#{buffer_sample}'], { encoding: 'utf8' });
+        assert.doesNotMatch(buffers, /it's typed|NOT-YET/, 'no paste buffer is left behind');
+      } finally {
+        try { tmux.killSession(testSession); } catch (_) {}
+      }
+    });
+
     it('should preserve single quotes in delivered text', () => {
       try {
         tmux.createSession(testSession, { command: BARE_BASH });
