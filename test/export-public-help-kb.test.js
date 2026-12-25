@@ -98,6 +98,50 @@ describe('allowlists and validators', () => {
     assert.deepEqual(leaks('at 13:03:22 today'), [], 'a clock time is not an address');
   });
 
+  it('findLeaks: refuses what names one machine, network, install or channel, and passes the product\'s own words for them', () => {
+    const cases = {
+      'discord-webhook': {
+        leak: ['https://discord.com/api/webhooks/123456789012345678/AbC-dEf_123', 'https://discordapp.com/api/v10/webhooks/1/x', 'DISCORD.COM/API/WEBHOOKS/1/x', 'https://ptb.discord.com/api/webhooks/1/x'],
+        pass: ['https://discord.com/api/webhooks/<id>/<token>', 'a Discord webhook', 'https://discord.com/developers']
+      },
+      'temp-path': {
+        leak: ['/private/var/folders/ab/cd1234/T/tc-x', '/var/folders/ab/cd1234/T', 'file:///private/tmp/x', '/PRIVATE/VAR/x', '/private/etc/hosts'],
+        pass: ['/tmp/tc-example', '/var/log/x', 'a private/public split', '/private/varnish']
+      },
+      'private-host': {
+        leak: ['studio.local', 'http://Some-Mac.local:3102/', 'ssh me@studio.local', 'STUDIO.LOCAL', 'nas.home.arpa', 'printer.lan', 'at studio.local.', 'a.b.local'],
+        pass: ['settings.local.json', 'CLAUDE.local.md', '.env.local', '`~/Projects`', 'localhost', 'a local file', 'local.example.com']
+      },
+      'home-relative-path': {
+        leak: ['~/code/x', '~/.ssh/id_ed25519', '~/Projects/client', '~/projects', 'cd ~/', '~someone/x', '$HOME/code', '${HOME}/code', '"~/Documents/taxes"'],
+        pass: ['~/Projects', '`~/Projects`', '"~/Projects"', 'outside ~/Documents, ~/Desktop and ~/Downloads.', 'about ~5/10', 'a ~10 ms wait']
+      },
+      'fleet-project': {
+        leak: ['TangleClaw-Architect', 'the TangleClaw-ProjectManager session', 'tangleclaw-shared'],
+        pass: ['TangleClaw-managed projects', 'a TangleClaw-launched pane', 'TangleClaw']
+      },
+      'fleet-lane-id': { leak: ['TC-Lane', 'TC-LANE-E', 'the TC-Lanes'], pass: ['a lane', 'tc-lanelet'] },
+      'workspace-id': {
+        leak: ['acme-portal-81fea566', 'to `acme-81FEA566`', 'project-master-1ad424e1'],
+        pass: ['settings-registry-global', 'project-master-settings', 'a1b2c3d4', 'tab-session-1234567']
+      }
+    };
+    for (const [detector, { leak, pass }] of Object.entries(cases)) {
+      const hits = (text) => exporter.findLeaks(text).filter((l) => l.detector === detector).length;
+      for (const text of leak) assert.ok(hits(text) > 0, `${detector} should refuse ${text}`);
+      for (const text of pass) assert.equal(hits(text), 0, `${detector} should pass ${text}`);
+    }
+  });
+
+  it('privateNamePatterns: finds a project name however it is joined, whole words only, and never the product\'s own names', () => {
+    const patterns = exporter.privateNamePatterns(['Acme Portal', 'x.y+z', 'TangleClaw', 'PortHub', 'Café']);
+    const found = (text) => exporter.findLeaks(text, patterns).map((l) => l.detector);
+    for (const text of ['Acme Portal', 'the acme-portal repo', 'ACME_PORTAL=1', '"acme  portal"', 'on x.y+z now', 'café']) assert.deepEqual(found(text), ['private-name'], text);
+    for (const text of ['acmeportal', 'Acme Portals', 'an acme', 'xzy+z', 'TangleClaw', 'PortHub', 'cafés']) assert.deepEqual(found(text), [], text);
+    assert.deepEqual(exporter.findLeaks('Acme Portal'), [], 'names are only known when they are given');
+    for (const bad of [['ok', ''], ['--'], [7], 'Acme', { a: 1 }]) assert.throws(() => exporter.privateNamePatterns(bad), (e) => e.code === 'USAGE', JSON.stringify(bad));
+  });
+
   it('isStructuralAllowance covers exactly the bundle\'s own fixed shapes and nothing credential-like', () => {
     assert.ok(exporter.isStructuralAllowance('key-value', '"secret": false,'));
     assert.ok(exporter.isStructuralAllowance('key-value', '"secret": true'));
@@ -262,12 +306,19 @@ describe('end to end over a synthetic repository', () => {
       ['a private IP', '# IPs\n\n## Bind\n\nBind to 10.0.0.5 instead.\n', 'ipv4'],
       ['a bearer token', '# Auth\n\n## Header\n\nSend Authorization: Bearer abc123DEF456ghi789.\n', 'bearer'],
       ['a tangleclaw secret path', '# Files\n\n## Where\n\nThe database is .tangleclaw/tangleclaw.db.\n', 'tangleclaw-path'],
-      ['a workspace id', '# Bridge\n\n## Who\n\nThe operator-bridge-7c2d9e1a workspace relays.\n', 'bridge-id']
+      ['a workspace id', '# Bridge\n\n## Who\n\nThe operator-bridge-7c2d9e1a workspace relays.\n', 'bridge-id'],
+      ['a webhook URL', '# Alerts\n\n## Where\n\nPost to https://discord.com/api/webhooks/123/abc.\n', 'discord-webhook'],
+      ['a macOS temp path', '# Temp\n\n## Where\n\nSee /private/var/folders/ab/cd/T/x.\n', 'temp-path'],
+      ['a machine name', '# Host\n\n## Which\n\nOpen http://studio.local:3102.\n', 'private-host'],
+      ['a home-relative path', '# Code\n\n## Where\n\nLook in ~/Projects/client.\n', 'home-relative-path'],
+      ['a coordinator project', '# Fleet\n\n## Who\n\nAsk TangleClaw-Architect.\n', 'fleet-project'],
+      ['another workspace id', '# Fleet\n\n## Who\n\nSend it to acme-81fea566.\n', 'workspace-id'],
+      ['a private project', '# Work\n\n## What\n\nAs in the acme-portal project.\n', 'private-name']
     ];
     for (const [label, md, detector] of cases) {
       const root = fixtureRepo({ pages: { 'leaky.md': md } });
       const out = path.join(tmp(), 'bundle');
-      assert.throws(() => exporter.exportPublicHelpKb({ out, root, version: '6.9.0' }), (e) => {
+      assert.throws(() => exporter.exportPublicHelpKb({ out, root, version: '6.9.0', privateNames: ['Acme Portal'] }), (e) => {
         return e instanceof exporter.ExportRefused && e.code === 'LEAK' && e.details.leaks.some((l) => l.detector === detector && l.file === 'pages/help-leaky.md');
       }, label);
       assert.ok(!fs.existsSync(path.join(out, 'manifest.json')), `${label}: nothing was written`);
@@ -330,27 +381,39 @@ describe('the command line', () => {
     assert.equal(cli([]).status, exporter.EXIT.USAGE);
     assert.equal(cli(['--bogus']).status, exporter.EXIT.USAGE);
     assert.equal(cli(['--help']).status, exporter.EXIT.OK);
-    const inside = cli(['--out', path.join(ROOT, 'docs', 'kb-out')]);
+    const NO_NAMES = '--no-private-names';
+    const names = path.join(tmp(), 'names.json');
+    fs.writeFileSync(names, JSON.stringify(['Getting Around']));
+    const target = () => ['--out', path.join(tmp(), 'bundle'), '--root', fixtureRepo(), '--version', '6.9.0'];
+    for (const args of [target(), [...target(), NO_NAMES, '--private-names', names]]) {
+      const r = cli(args);
+      assert.equal(r.status, exporter.EXIT.USAGE);
+      assert.match(r.stderr, /--no-private-names to export without that check/);
+    }
+    const named = cli([...target(), '--private-names', names]);
+    assert.equal(named.status, exporter.EXIT.REFUSED);
+    assert.match(named.stderr, /LEAK[\s\S]*private-name/);
+    const inside = cli(['--out', path.join(ROOT, 'docs', 'kb-out'), NO_NAMES]);
     assert.equal(inside.status, exporter.EXIT.REFUSED);
     assert.match(inside.stderr, /BAD_TARGET/);
     const root = fixtureRepo({ pages: { 'leaky.md': '# L\n\n## X\n\nSee /Users/jason/x.\n' } });
-    const leaky = cli(['--out', path.join(tmp(), 'bundle'), '--root', root]);
+    const leaky = cli(['--out', path.join(tmp(), 'bundle'), '--root', root, NO_NAMES]);
     assert.equal(leaky.status, exporter.EXIT.REFUSED);
     assert.match(leaky.stderr, /LEAK[\s\S]*home-path/);
-    const ok = cli(['--out', path.join(tmp(), 'bundle'), '--root', fixtureRepo(), '--version', '6.9.0']);
+    const ok = cli(['--out', path.join(tmp(), 'bundle'), '--root', fixtureRepo(), '--version', '6.9.0', NO_NAMES]);
     assert.equal(ok.status, exporter.EXIT.OK, ok.stderr);
     assert.match(ok.stdout, /exported 4 page\(s\)/);
     assert.match(ok.stdout, /search-index\.json/);
     const videosFile = path.join(tmp(), 'videos.json');
     fs.writeFileSync(videosFile, JSON.stringify({ 'help-ports': 'javascript:alert(1)' }));
-    const badVideo = cli(['--out', path.join(tmp(), 'bundle'), '--root', fixtureRepo(), '--version', '6.9.0', '--videos', videosFile]);
+    const badVideo = cli(['--out', path.join(tmp(), 'bundle'), '--root', fixtureRepo(), '--version', '6.9.0', '--videos', videosFile, NO_NAMES]);
     assert.equal(badVideo.status, exporter.EXIT.REFUSED);
     assert.match(badVideo.stderr, /BAD_VIDEO_URL/);
   });
 
   it('parseArgs reads every flag and refuses a flag with no value', () => {
-    const parsed = exporter.parseArgs(['--out', 'x', '--root', 'r', '--version', '1.2.3', '--videos', 'v.json', '--stamp', '--force-tmp-target']);
-    assert.deepEqual(parsed, { out: 'x', root: 'r', version: '1.2.3', videosFile: 'v.json', stamp: true, forceTmpTarget: true, help: false });
+    const parsed = exporter.parseArgs(['--out', 'x', '--root', 'r', '--version', '1.2.3', '--videos', 'v.json', '--private-names', 'n.json', '--stamp', '--force-tmp-target']);
+    assert.deepEqual(parsed, { out: 'x', root: 'r', version: '1.2.3', videosFile: 'v.json', privateNamesFile: 'n.json', noPrivateNames: false, stamp: true, forceTmpTarget: true, help: false });
     assert.throws(() => exporter.parseArgs(['--out']), (e) => e.code === 'USAGE');
   });
 });

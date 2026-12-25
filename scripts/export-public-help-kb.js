@@ -27,10 +27,20 @@
  *   that carries a `default`, `value` or `exampleSecret` for such a setting
  *   fails the export (exit 3).
  * - Every output text is checked with `lib/v6/f3-support-diagnostic-scrubber.js#findSecrets`
- *   plus this script's own detectors (fleet/lane identifiers, `.tangleclaw/`
- *   paths outside the documented product paths). Any hit outside the
- *   documented allowlist ({@link PUBLIC_EXAMPLE_HOSTS}, {@link isAllowlistedIp})
- *   aborts the export (exit 3) naming the file, the detector and a sample.
+ *   plus this script's own detectors ({@link EXPORT_DETECTORS}): fleet, lane
+ *   and workspace identifiers, `.tangleclaw/` paths outside the documented
+ *   product paths, home-relative and macOS temp paths, private-network host
+ *   names and Discord webhook URLs. Any hit outside the documented allowlist
+ *   ({@link PUBLIC_EXAMPLE_HOSTS}, {@link PUBLIC_HOME_PATHS},
+ *   {@link isAllowlistedIp}) aborts the export (exit 3) naming the file, the
+ *   detector and a sample.
+ * - The names of an install's own projects cannot be a pattern, and listing
+ *   them here would publish them. They come from a local file, a JSON array of
+ *   strings, given with `--private-names`; a page that uses one is a leak too.
+ *   Leave out a project whose name is an everyday word (`shared`): the guides
+ *   use the word, so it would refuse every export.
+ *   The command line refuses to run without that file unless
+ *   `--no-private-names` says it was left out on purpose.
  *
  * One parser, one slug source (Arc condition 4): sections and anchors come
  * from `lib/help-index.js#buildHelpSnapshot` over `lib/v6/f1-knowledge-base.js`,
@@ -47,8 +57,8 @@
  * path with no `..`, `//` or scheme; `javascript:` and `data:` are refused.
  *
  * Usage:
- *   node scripts/export-public-help-kb.js --out <dir> [--root <repo>] [--version X.Y.Z]
- *     [--videos <json>] [--stamp] [--force-tmp-target]
+ *   node scripts/export-public-help-kb.js --out <dir> (--private-names <json> | --no-private-names)
+ *     [--root <repo>] [--version X.Y.Z] [--videos <json>] [--stamp] [--force-tmp-target]
  * Exit: 0 exported · 2 usage · 3 refused (leak, secret value, bad target, bad video) · 1 unexpected.
  *
  * @module scripts/export-public-help-kb
@@ -81,13 +91,30 @@ const PUBLIC_EXAMPLE_HOSTS = Object.freeze(['localhost', 'example.com', 'example
 const PUBLIC_TANGLECLAW_PATHS = Object.freeze(['project.json', 'plans', 'priming', 'memories']);
 
 /**
+ * Home-relative paths the documentation names: the default projects directory,
+ * and the folders macOS protects. Each stands for itself alone; anything below
+ * one, `~/Projects/<name>` included, is somebody's own path.
+ */
+const PUBLIC_HOME_PATHS = Object.freeze(['~/Projects', '~/Documents', '~/Desktop', '~/Downloads']);
+
+/** Names of the product and its parts, which a project on the install may share. */
+const PUBLIC_PROJECT_NAMES = Object.freeze(['tangleclaw', 'porthub']);
+
+/**
  * The detectors this script adds to `f3.findSecrets`: instance identifiers a
- * fleet leaves in prose, and `.tangleclaw/` paths that are not product paths.
+ * fleet leaves in prose, places on one machine or network, and `.tangleclaw/`
+ * paths that are not product paths.
  * Each has a `name`, a global `pattern`, and an `allow` predicate for a match
  * that is public documentation rather than a leak.
  */
 const EXPORT_DETECTORS = Object.freeze([
-  { name: 'fleet-lane-id', pattern: /\b(?:TC-Lane|tc-lane)-[A-Za-z0-9-]+\b/g, allow: () => false },
+  { name: 'fleet-lane-id', pattern: /\btc-lanes?(?:-[A-Za-z0-9-]+)?\b/gi, allow: () => false },
+  // The projects a fleet's coordinators run in. Case matters in the first
+  // form: `TangleClaw-managed` is prose.
+  { name: 'fleet-project', pattern: /\bTangleClaw-[A-Z][A-Za-z0-9]*|\btangleclaw-(?:architect|projectmanager|shared|website)\b/g, allow: () => false },
+  // Every switchboard workspace id is a slug and eight hex characters
+  // (`lib/medusa-registry.js`), whatever the project is called.
+  { name: 'workspace-id', pattern: /\b[a-z0-9]+(?:-[a-z0-9]+)*-[0-9a-f]{8}\b/gi, allow: () => false },
   // A bridge workspace id is `operator-bridge-<hex>` / `project-master-<hex>`
   // (eight or more hex characters). A prose slug such as
   // `project-master-settings` is the product's own vocabulary, not an id.
@@ -100,6 +127,20 @@ const EXPORT_DETECTORS = Object.freeze([
       if (rest === '') return true;
       return PUBLIC_TANGLECLAW_PATHS.some((p) => rest === p || rest.startsWith(`${p}/`) || rest.startsWith(`${p}#`));
     }
+  },
+  // The address is the credential: whoever has it can post. A documented
+  // placeholder (`/webhooks/<id>/<token>`) does not match.
+  { name: 'discord-webhook', pattern: /\bdiscord(?:app)?\.com\/api\/(?:v\d+\/)?webhooks\/[^\s<>"'`)\\]+/gi, allow: () => false },
+  // macOS gives every account its own directory under `/var/folders`, and
+  // `/private` is where `/var`, `/tmp` and `/etc` really live.
+  { name: 'temp-path', pattern: /\/var\/folders\b|\/private\/(?:var|tmp|etc)\b/gi, allow: () => false },
+  // A name only a private network answers to. `settings.local.json` and
+  // `CLAUDE.local.md` are files, and `.local/bin` a directory.
+  { name: 'private-host', pattern: /(?<![\w.-])[\w-]+(?:\.[\w-]+)*\.(?:local|lan|home\.arpa)(?![\w-]|\.\w)/gi, allow: () => false },
+  {
+    name: 'home-relative-path',
+    pattern: /(?:~(?:[a-z_][\w.-]*)?|\$HOME|\$\{HOME\})\/[^\s"'`<>()\\,;]*/gi,
+    allow: (m) => PUBLIC_HOME_PATHS.includes(m.replace(/[.:!?]+$/, ''))
   }
 ]);
 
@@ -173,6 +214,27 @@ function isStructuralAllowance(detector, match) {
 }
 
 /**
+ * A pattern for each private project name, however its words are joined:
+ * `Acme Portal` also finds `acme-portal` and `ACME_PORTAL`, and not
+ * `acmeportals`. The product's own names are left out.
+ * @param {string[]} names
+ * @returns {RegExp[]}
+ * @throws {ExportRefused} `USAGE` when a name is not text, or holds no letter or digit
+ */
+function privateNamePatterns(names) {
+  if (!Array.isArray(names)) throw new ExportRefused('USAGE', 'the private names must be a JSON array of strings');
+  const patterns = [];
+  for (const name of names) {
+    const words = typeof name === 'string' ? name.split(/[\s_-]+/).filter(Boolean) : [];
+    if (!words.some((w) => /[\p{L}\p{N}]/u.test(w))) throw new ExportRefused('USAGE', `not a project name: ${JSON.stringify(name)}`);
+    if (PUBLIC_PROJECT_NAMES.includes(words.join('-').toLowerCase())) continue;
+    const joined = words.map((w) => w.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')).join('[\\s_-]+');
+    patterns.push(new RegExp(`(?<![\\p{L}\\p{N}])${joined}(?![\\p{L}\\p{N}])`, 'giu'));
+  }
+  return patterns;
+}
+
+/**
  * Every leak in one text: `f3.findSecrets`' detector hits, re-examined
  * against the allowlist where a detector has a documented public form
  * ({@link isAllowlistedIp}, {@link isPublicExampleHost},
@@ -180,9 +242,10 @@ function isStructuralAllowance(detector, match) {
  * finding names the detector and a short sample so the source document can
  * be fixed.
  * @param {string} text
+ * @param {RegExp[]} [privateNames] - From {@link privateNamePatterns}
  * @returns {Array<{detector: string, sample: string}>}
  */
-function findLeaks(text) {
+function findLeaks(text, privateNames = []) {
   const s = String(text);
   const findings = [];
   for (const name of f3.findSecrets(s)) {
@@ -202,6 +265,9 @@ function findLeaks(text) {
       if (d.allow(m[0])) continue;
       findings.push({ detector: d.name, sample: m[0].slice(0, 60) });
     }
+  }
+  for (const pattern of privateNames) {
+    for (const m of s.matchAll(pattern)) findings.push({ detector: 'private-name', sample: m[0].slice(0, 60) });
   }
   // IPv6 loopback is allowed; any other IPv6 literal in prose is a leak. The
   // scrubber has no IPv6 detector, so this one is the exporter's.
@@ -344,11 +410,12 @@ function _videoFor(pageId, markdown, videos) {
 /**
  * Build the whole bundle in memory. Nothing is written here, so a refusal
  * anywhere leaves no partial bundle behind.
- * @param {{root: string, version: string, videos?: Record<string, string>, stamp?: boolean}} options
+ * @param {{root: string, version: string, videos?: Record<string, string>, privateNames?: string[], stamp?: boolean}} options
  * @returns {{files: Record<string, string>, snapshot: object, leaks: never[]}} `files` maps bundle-relative path -> contents
  * @throws {ExportRefused} `LEAK`, `REGISTRY_SECRET_VALUE`, `BAD_VIDEO_URL`, `BAD_INPUT`
  */
 function buildBundle(options) {
+  const privateNames = privateNamePatterns(options.privateNames || []);
   const { manifest, helpManifest, pages, registry } = resolveInputs(options.root);
   const contents = {};
   for (const page of pages) contents[page.path] = fs.readFileSync(page.file, 'utf8');
@@ -404,7 +471,7 @@ function buildBundle(options) {
   // anywhere refuses the whole bundle.
   const leaks = [];
   for (const [file, text] of Object.entries(files)) {
-    for (const hit of findLeaks(text)) leaks.push({ file, ...hit });
+    for (const hit of findLeaks(text, privateNames)) leaks.push({ file, ...hit });
   }
   if (leaks.length > 0) {
     throw new ExportRefused('LEAK',
@@ -460,14 +527,14 @@ function writeBundle(outDir, files) {
 
 /**
  * The whole export: resolve inputs, build, vet the target, write.
- * @param {{out: string, root?: string, version?: string, videos?: Record<string, string>, stamp?: boolean, forceTmpTarget?: boolean}} options
+ * @param {{out: string, root?: string, version?: string, videos?: Record<string, string>, privateNames?: string[], stamp?: boolean, forceTmpTarget?: boolean}} options
  * @returns {{outDir: string, files: string[], sections: number, pages: number}}
  */
 function exportPublicHelpKb(options) {
   const root = options.root || path.join(__dirname, '..');
   const version = options.version || JSON.parse(fs.readFileSync(path.join(root, 'version.json'), 'utf8')).version;
   const outDir = resolveOutDir(options.out, { root, forceTmpTarget: options.forceTmpTarget === true });
-  const built = buildBundle({ root, version, videos: options.videos, stamp: options.stamp === true });
+  const built = buildBundle({ root, version, videos: options.videos, privateNames: options.privateNames, stamp: options.stamp === true });
   const files = writeBundle(outDir, built.files);
   return { outDir, files, sections: built.snapshot.sections.length, pages: built.snapshot.pages.length };
 }
@@ -475,11 +542,11 @@ function exportPublicHelpKb(options) {
 /**
  * Parse the command line.
  * @param {string[]} argv - Arguments after the script name
- * @returns {{out?: string, root?: string, version?: string, videosFile?: string, stamp: boolean, forceTmpTarget: boolean, help: boolean}}
+ * @returns {{out?: string, root?: string, version?: string, videosFile?: string, privateNamesFile?: string, noPrivateNames: boolean, stamp: boolean, forceTmpTarget: boolean, help: boolean}}
  * @throws {ExportRefused} `USAGE`
  */
 function parseArgs(argv) {
-  const opts = { stamp: false, forceTmpTarget: false, help: false };
+  const opts = { noPrivateNames: false, stamp: false, forceTmpTarget: false, help: false };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
     const val = () => { if (i + 1 >= argv.length) throw new ExportRefused('USAGE', `${a} needs a value`); i += 1; return argv[i]; };
@@ -487,6 +554,8 @@ function parseArgs(argv) {
     else if (a === '--root') opts.root = val();
     else if (a === '--version') opts.version = val();
     else if (a === '--videos') opts.videosFile = val();
+    else if (a === '--private-names') opts.privateNamesFile = val();
+    else if (a === '--no-private-names') opts.noPrivateNames = true;
     else if (a === '--stamp') opts.stamp = true;
     else if (a === '--force-tmp-target') opts.forceTmpTarget = true;
     else if (a === '--help' || a === '-h') opts.help = true;
@@ -496,7 +565,7 @@ function parseArgs(argv) {
 }
 
 /** The usage text. */
-const USAGE = 'usage: node scripts/export-public-help-kb.js --out <dir> [--root <repo>] [--version X.Y.Z] [--videos <json>] [--stamp] [--force-tmp-target]';
+const USAGE = 'usage: node scripts/export-public-help-kb.js --out <dir> (--private-names <json> | --no-private-names) [--root <repo>] [--version X.Y.Z] [--videos <json>] [--stamp] [--force-tmp-target]';
 
 /**
  * CLI entry.
@@ -514,13 +583,17 @@ function main(argv, io) {
   }
   if (opts.help) { io.stdout(`${USAGE}\n`); return EXIT.OK; }
   try {
+    if (Boolean(opts.privateNamesFile) === opts.noPrivateNames) {
+      throw new ExportRefused('USAGE', 'give --private-names <json>, a JSON array of this install\'s project names, so that a page naming one is refused; or --no-private-names to export without that check');
+    }
+    const privateNames = opts.privateNamesFile ? JSON.parse(fs.readFileSync(path.resolve(opts.privateNamesFile), 'utf8')) : [];
     let videos;
     if (opts.videosFile) {
       const parsed = JSON.parse(fs.readFileSync(path.resolve(opts.videosFile), 'utf8'));
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new ExportRefused('USAGE', '--videos must be a JSON object of pageId -> url');
       videos = parsed;
     }
-    const result = exportPublicHelpKb({ out: opts.out, root: opts.root, version: opts.version, videos, stamp: opts.stamp, forceTmpTarget: opts.forceTmpTarget });
+    const result = exportPublicHelpKb({ out: opts.out, root: opts.root, version: opts.version, videos, privateNames, stamp: opts.stamp, forceTmpTarget: opts.forceTmpTarget });
     io.stdout(`exported ${result.pages} page(s), ${result.sections} section(s) to ${result.outDir}\n${result.files.map((f) => `  ${f}`).join('\n')}\n`);
     return EXIT.OK;
   } catch (err) {
@@ -543,11 +616,13 @@ module.exports = {
   HELP_DIR,
   PUBLIC_EXAMPLE_HOSTS,
   PUBLIC_TANGLECLAW_PATHS,
+  PUBLIC_HOME_PATHS,
   EXPORT_DETECTORS,
   ExportRefused,
   isAllowlistedIp,
   isPublicExampleHost,
   isStructuralAllowance,
+  privateNamePatterns,
   findLeaks,
   validateVideoUrl,
   resolveInputs,
