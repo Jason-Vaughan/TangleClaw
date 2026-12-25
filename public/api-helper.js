@@ -4237,9 +4237,11 @@
    * session banner's static markup uses, so `shared-controls.css` styles both.
    * Hidden until a status answers, exactly as the banner's is.
    * @param {ReturnType<typeof tcMedusaIds>} ids - The host's id set.
+   * @param {string} [loops] - `tcMedusaLoopsControlMarkup`'s output. It goes
+   *   inside, as on the banner: the loops panel hangs from this control.
    * @returns {string} HTML.
    */
-  function tcMedusaControlMarkup(ids) {
+  function tcMedusaControlMarkup(ids, loops = '') {
     return `<span class="medusa-control is-off" id="${ids.control}" hidden>`
       + `<button class="medusa-heads" id="${ids.heads}" type="button" aria-pressed="false"`
       + ` aria-label="Medusa session comms: off. Click to enable.">`
@@ -4249,6 +4251,7 @@
       + '<img class="medusa-head medusa-head--out" src="/medusa-head-right.webp" alt="" width="24" height="29">'
       + '</span><span class="medusa-warn" aria-hidden="true">!</span></button>'
       + `<button class="medusa-badge" id="${ids.badge}" type="button" hidden aria-label="Open Medusa inbox">0</button>`
+      + loops
       + `<span class="medusa-peers group-popover" id="${ids.peers}" role="tooltip" hidden></span>`
       + `<div class="medusa-panel group-popover" id="${ids.panel}" role="dialog" aria-label="Medusa inbox" hidden></div>`
       + `<span class="sr-only" id="${ids.live}" aria-live="polite"></span>`
@@ -5265,18 +5268,20 @@
    */
 
   /**
-   * The Master bar's loop affordances (#1083) — `public/medusa-loops-ui.js`'s
-   * markup, guarded: that file loads right after this one on every real page,
-   * but a test that lifts `api-helper.js` alone (`test/_api-helper-globals.js`)
-   * never loads it, and this function must not throw there.
+   * The Master bar's Medusa control with its loop affordances (#1083) —
+   * `public/medusa-loops-ui.js`'s markup, guarded: that file loads right after
+   * this one on every real page, but a test that lifts `api-helper.js` alone
+   * (`test/_api-helper-globals.js`) never loads it, and this function must not
+   * throw there.
    * @param {ReturnType<typeof tcMedusaIds>} ids - The host's id set.
-   * @returns {string} HTML, or '' when the loops component is not loaded.
+   * @returns {string} HTML, without loops when that component is not loaded.
    */
-  function _masterMedusaLoopsMarkup(ids) {
+  function _masterMedusaMarkup(ids) {
     if (typeof global.tcMedusaLoopsControlMarkup !== 'function' || typeof global.tcMedusaLoopModalMarkup !== 'function') {
-      return '';
+      return tcMedusaControlMarkup(ids);
     }
-    return global.tcMedusaLoopsControlMarkup(ids, 'the Master') + global.tcMedusaLoopModalMarkup(ids, 'a Master loop');
+    return tcMedusaControlMarkup(ids, global.tcMedusaLoopsControlMarkup(ids, 'the Master'))
+      + global.tcMedusaLoopModalMarkup(ids, 'a Master loop');
   }
 
   function tcMasterControlBarMarkup(p) {
@@ -5303,7 +5308,7 @@
       <span class="master-dot" id="${p}Dot" aria-hidden="true"></span>
       <span class="master-status-text" id="${p}StatusText"></span>
       <span class="master-bar-model" id="${p}Model" hidden></span>
-      ${tcMedusaControlMarkup(tcMedusaIds(p))}${_masterMedusaLoopsMarkup(tcMedusaIds(p))}
+      ${_masterMedusaMarkup(tcMedusaIds(p))}
       <button class="btn btn-small hidden" id="${p}RetryBtn">Retry</button>
       <span class="master-bar-spacer"></span>
       <span class="master-bar-enforcement" id="${p}Enforce" hidden></span>
@@ -5853,7 +5858,7 @@
       subject: 'the Master',
       hooks: {
         onRender: (st) => { if (medusaLoops) medusaLoops.onControlRender(st); },
-        onOpenInbox: () => { if (medusaLoops) medusaLoops.closeModal(); }
+        onOpenInbox: () => { if (medusaLoops) { medusaLoops.closeModal(); medusaLoops.closePanel(); } }
       }
     });
 
@@ -5862,7 +5867,7 @@
     // read the SAME `loops`/`loopsError`/`outbound`/`messageLimitBytes` fields
     // `setMedusa`'s `applyStatus()` call already keeps current on every status
     // payload — no new fetch, no new field. Guarded the same way
-    // `_masterMedusaLoopsMarkup` is: a test that lifts this file alone never
+    // `_masterMedusaMarkup` is: a test that lifts this file alone never
     // loads the sibling.
     //
     // Toast: the Master bar has no toast surface of its own, only the standing
