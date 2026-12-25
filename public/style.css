@@ -4334,6 +4334,8 @@ body::-webkit-scrollbar-thumb:active,
 .v6-telemetry-chip.is-observed { border-color: #56d364; }
 .v6-telemetry-chip.is-estimated { border-color: #d4a72c; }
 .v6-telemetry-chip.is-unavailable { opacity: 0.6; }
+/* #3973: Health that is anything but healthy, however sure the reading is. */
+.v6-telemetry-chip.is-attention { border-color: var(--warning); color: var(--warning); font-weight: 600; }
 /* #3063: in a chat the telemetry bar sits inside the chat header row, as
    one-line pills like the status pill; a metric with no reading is left
    out of sight (its chip stays in the page; outside a chat it still shows,
@@ -7023,6 +7025,11 @@ p.v6-history-secret {
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
     min-width: 0;
+  }
+  /* #3973: a long Health reading wrapped inside its chip and made the footer
+     taller. On one line its first word fits at 320px, and the rest scrolls. */
+  .v6-shell-status-bar .v6-telemetry-chip {
+    white-space: nowrap;
   }
   /* PRR-A browser Round 2: `.v6-shell-status-bar` itself went nowrap/
      scrollable above, but its own nested `.dash-stats` child (the CPU/
