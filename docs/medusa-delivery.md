@@ -296,9 +296,10 @@ and it passes every gate a nudge passes.
   or been replaced is dropped.
 - **Answers from before announcing worked are not announced (#4033).** v6.8.20
   to v6.8.22 withheld every answer. The first start of a later version records
-  its time in `decision_resume_floor`, once per database, drops the answers
-  still waiting and names them in the log. If a session still needs one of
-  them, tell it yourself.
+  its time in `decision_resume_floor`, once per database, and announces no
+  answer given before it. The log names only those the monitor had already
+  seen. An answer given after its last look before that start is dropped
+  without a log line. If a session still needs one of them, tell it yourself.
 
 ## What a held wake means
 
