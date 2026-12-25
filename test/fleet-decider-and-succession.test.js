@@ -342,6 +342,19 @@ describe('a separate Chat Delegate chain (#3556)', () => {
     assert.equal(patch({ separateChatDelegate: true }).chatDelegate.projectId, ids[2], 'back on, with the seat it had');
   });
 
+  it('a fleet whose settings were saved without it reads as not separate, and such a write leaves a stored chain alone', (t) => {
+    freshStore();
+    t.after(cleanup);
+    const { groupId, ids } = fleet(2);
+    const before = { primaryDeciderId: ids[0], backupDeciderIds: [], failoverPolicy: 'manual', batonHolderId: ids[0], fleetRules: [] };
+    const old = store.fleetGovernance.write(groupId, before, { expectedRevision: 0, updatedBy: 'op' });
+    assert.deepEqual([old.separateChatDelegate, old.primaryChatDelegateId, old.backupChatDelegateIds], [false, null, []]);
+    assert.equal(succession.readChatDelegate(succession.readSettings(groupId)).projectId, ids[0]);
+    succession.updateSettings(groupId, { separateChatDelegate: true, primaryChatDelegateId: ids[1] }, { ...OP, expectedRevision: 1 });
+    const kept = store.fleetGovernance.write(groupId, before, { expectedRevision: 2, updatedBy: 'op' });
+    assert.deepEqual([kept.separateChatDelegate, kept.primaryChatDelegateId], [true, ids[1]]);
+  });
+
   it('refuses every invalid shape and writes nothing', (t) => {
     const { groupId, ids, patch } = governed(t, 3);
     const outsider = project('outsider');

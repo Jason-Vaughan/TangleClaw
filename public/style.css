@@ -8232,6 +8232,7 @@ p.v6-history-secret {
   align-items: center;
   gap: 10px;
   min-height: 44px;
+  font-size: 0.9em;
   cursor: pointer;
 }
 .fleet-split-toggle input { flex: none; width: 18px; height: 18px; margin: 0; }

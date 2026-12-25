@@ -3985,7 +3985,7 @@ function renderFleetChatDelegate(model, nameOf, locked) {
       <div class="form-hint" id="fleetSeparateChatHint">For a front-desk seat that handles chat while the Decider keeps the authority.</div>
       <div class="fleet-chat-chain" id="fleetChatChain" role="group" aria-labelledby="fleetChatChainHeading"${separate ? '' : ' hidden'}>
         <h5 id="fleetChatChainHeading">Chat Delegate Succession Chain</h5>
-        <div class="form-hint">With automatic failover, this is the first seat here that is online, and the primary again once it is back. With manual failover it stays the primary. It gives a seat no authority over the fleet.</div>
+        <div class="form-hint">With automatic failover, the first seat here that is online is the Chat Delegate, and the primary takes over again once it is back. With manual failover it is always the primary. The role gives no authority over the fleet.</div>
         <div class="fleet-chain-grid">
           ${slot('fleetPrimaryChatDelegate', 'Primary Chat Delegate', settings.primaryChatDelegateId)}
           ${slot('fleetChatBackup1', 'Chat Delegate Backup #1', backups[0])}
