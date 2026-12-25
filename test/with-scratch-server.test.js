@@ -576,18 +576,19 @@ describe('withScratchServer: the scratch tmux server and its panes are stopped a
   /** One tmux call against one socket, by bare name on PATH (through the lane's role-guard wrapper). */
   const tmuxAt = (sock, args, env) => execFileSync('tmux', ['-S', sock, ...args], { env, encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
   /**
-   * Start a detached tmux server at `sock` running `sleep 120` in one pane and
+   * Start a detached tmux server at `sock` running `command` in one pane and
    * return the server pid and the pane pid, the way `list-panes` reports them.
    * @param {string} sock
    * @param {object} env
+   * @param {string} [command]
    * @returns {{server: number, pane: number}}
    */
-  function startProbe(sock, env) {
+  function startProbe(sock, env, command = 'sleep 120') {
     fs.mkdirSync(path.dirname(sock), { mode: 0o700, recursive: true });
     // The session lives on the scratch server's own socket (never the host's),
     // and its name still comes from the factory, as every real session in a test does (#1983).
     const name = uniqueSessionName('scratch-probe');
-    tmuxAt(sock, ['new-session', '-d', '-s', name, 'sleep 120'], env);
+    tmuxAt(sock, ['new-session', '-d', '-s', name, command], env);
     const [server, pane] = tmuxAt(sock, ['list-panes', '-a', '-F', '#{pid} #{pane_pid}'], env).split(/\s+/).map(Number);
     assert.ok(Number.isInteger(server) && server > 1 && Number.isInteger(pane) && pane > 1, 'the probe server and its pane have pids');
     return { server, pane };
@@ -749,6 +750,152 @@ describe('withScratchServer: the scratch tmux server and its panes are stopped a
     } finally {
       for (const pid of sleeps) { try { process.kill(pid, 'SIGKILL'); } catch { /* gone */ } }
     }
+  });
+
+  it('(8) a job left in the background of a pane, in the shell\'s process group or in one of its own, is stopped too (#4095)', async () => {
+    let jobs = [];
+    try {
+      await scratch.withScratchServer(async ({ tmuxTmpdir }) => {
+        const list = path.join(tmuxTmpdir, 'jobs');
+        const job = `nohup sleep 120 >/dev/null 2>&1 & echo $! >> '${list}'`;
+        startProbe(productionSocket(tmuxTmpdir), tmuxEnvFor(tmuxTmpdir), `${job}; set -m; ${job}; exec sleep 120`);
+        const read = () => (fs.existsSync(list) ? fs.readFileSync(list, 'utf8').trim().split('\n').map(Number) : []);
+        for (const end = Date.now() + 5000; read().length < 2 && Date.now() < end;) await new Promise((r) => setTimeout(r, 20));
+        jobs = read();
+        assert.deepEqual(jobs.map(isAlive), [true, true], 'both jobs are running');
+      });
+      assert.deepEqual(jobs.map(isAlive), [false, false], 'neither outlives the harness');
+    } finally {
+      for (const pid of jobs) { try { process.kill(pid, 'SIGKILL'); } catch { /* gone, as it should be */ } }
+    }
+  });
+});
+
+describe('reapScratchTmux: what it says on stderr (#4095)', () => {
+  /**
+   * Run the teardown against one real socket file with a made-up tmux.
+   * @param {object} t - The test context.
+   * @param {object} io - Replaces the seam's calls.
+   * @returns {Promise<{result: object, said: string, sock: string}>}
+   */
+  async function reapWith(t, io) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-reap-said-'));
+    const sock = path.join(root, 'default');
+    const listener = net.createServer();
+    await new Promise((resolve, reject) => { listener.once('error', reject); listener.listen(sock, resolve); });
+    let said = '';
+    const write = t.mock.method(process.stderr, 'write', (text) => { said += text; return true; });
+    try {
+      const result = await scratch.reapScratchTmux({ tmuxTmpdir: root, childPid: 1, graceMs: 10,
+        io: { kill: () => true, ps: () => '', readdirSync: fs.readdirSync, lstatSync: fs.lstatSync, ...io } });
+      return { result, said, sock };
+    } finally {
+      write.mock.restore();
+      await new Promise((resolve) => listener.close(() => resolve()));
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }
+  /** What `execFile` reports for a call that ran into its timeout, and for a socket nobody listens on. */
+  const timedOut = () => Object.assign(new Error('Command failed: tmux'), { killed: true, signal: 'SIGTERM', code: null });
+  const noServer = () => Object.assign(new Error('no server running'), { killed: false, code: 1 });
+
+  it('names a tmux server that answers neither call, because it may still run', async (t) => {
+    const { said, sock } = await reapWith(t, { execFile: (file, args, opts, cb) => cb(timedOut(), '') });
+    assert.match(said, /^scratch tmux teardown: .* did not answer within 3 s and may still run\n$/);
+    assert.ok(said.includes(sock));
+  });
+
+  it('says nothing about a socket without a server, nor about one that is slow only once', async (t) => {
+    const cases = { 'no server': [noServer, noServer], 'list-panes is slow': [timedOut, () => null], 'gone after a slow list-panes': [timedOut, noServer],
+      'kill-server is slow, but the processes are known': [() => null, timedOut] };
+    for (const [name, [list, kill]] of Object.entries(cases)) {
+      const { said } = await reapWith(t, { execFile: (file, args, opts, cb) => cb((args.includes('kill-server') ? kill : list)(), '') });
+      assert.equal(said, '', name);
+    }
+  });
+
+  it('looks up neither the pid nor the terminal of a dead pane, which others may have by now', async (t) => {
+    const looked = [];
+    const { result } = await reapWith(t, {
+      execFile: (file, args, opts, cb) => cb(null, args.includes('list-panes') ? '4242 5001 0 /dev/ttys901\n4242 5002 1 /dev/ttys902\n' : ''),
+      ps: (args) => { if (args.includes('-t')) looked.push(args.at(-1)); return args.includes('-t') ? '5001\n5003' : ''; },
+      kill: () => { throw new Error('ESRCH'); }
+    });
+    assert.deepEqual([result.pids, looked], [[4242, 5001, 5003], ['/dev/ttys901']]);
+  });
+
+  it('a process that ends while the teardown looks at it is not reported as a reused pid', async (t) => {
+    const signals = [];
+    let looks = 0;
+    let ended = false;
+    const { result, said } = await reapWith(t, {
+      execFile: (file, args, opts, cb) => cb(null, args.includes('list-panes') ? '4242 4242\n' : ''),
+      // Its start time is read once to know it by; at the second look it has just ended.
+      ps: (args) => {
+        if (!args.includes('lstart=')) return '';
+        ended = ++looks > 1;
+        return ended ? '' : 'Thu Dec 24 17:00:00 2026';
+      },
+      kill: (pid, signal) => { if (ended) throw new Error('ESRCH'); if (signal !== 0) signals.push(signal); return true; }
+    });
+    assert.deepEqual([result.skipped, result.survivors, signals, said], [[], [], [], '']);
+  });
+
+  it('a process that still runs but whose start time cannot be read is skipped and reported, never signalled', async (t) => {
+    const signals = [];
+    let looks = 0;
+    const { result, said } = await reapWith(t, {
+      execFile: (file, args, opts, cb) => cb(null, args.includes('list-panes') ? '4242 4242\n' : ''),
+      ps: (args) => (args.includes('lstart=') && ++looks === 1 ? 'Thu Dec 24 17:00:00 2026' : ''),
+      kill: (pid, signal) => { if (signal !== 0) signals.push(signal); return true; }
+    });
+    assert.deepEqual([result.skipped, signals], [[4242], []]);
+    assert.match(said, /1 skipped .*\[4242\]/);
+  });
+});
+
+describe('the harness as a command (#4095)', () => {
+  /**
+   * Start `node scripts/with-scratch-server.js` with its directories in a
+   * folder of its own, act on it once its server is ready, and wait for its end.
+   * The tmux folder may be elsewhere, because a socket path has a length limit,
+   * so it is counted by the path the command prints.
+   * @param {function(import('node:child_process').ChildProcess): void} act
+   * @returns {Promise<{code: number|null, stderr: string, left: string[]}>} `left`: the directories still there.
+   */
+  async function runCommand(act) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'r-'));
+    const harness = spawn(process.execPath, [path.join(__dirname, '..', 'scripts', 'with-scratch-server.js')],
+      { env: { ...process.env, TMPDIR: dir }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const kill = setTimeout(() => harness.kill('SIGKILL'), 30000);
+    let tmuxTmpdir;
+    const left = () => [...new Set([...fs.readdirSync(dir).map((name) => path.join(dir, name)), tmuxTmpdir])].filter((entry) => entry && fs.existsSync(entry));
+    try {
+      let stderr = '';
+      harness.stderr.on('data', (d) => { stderr += d; });
+      harness.stdout.once('data', (said) => {
+        [, tmuxTmpdir] = /^tmux: (.+)$/m.exec(said);
+        assert.equal(left().length, 4, 'the harness made its four directories');
+        act(harness);
+      });
+      const code = await new Promise((resolve) => harness.once('close', resolve));
+      return { code, stderr, left: left() };
+    } finally {
+      clearTimeout(kill);
+      for (const entry of [dir, tmuxTmpdir].filter(Boolean)) fs.rmSync(entry, { recursive: true, force: true });
+    }
+  }
+
+  it('cleans up and fails when its server ends by itself', async () => {
+    const { code, stderr, left } = await runCommand((harness) => process.kill(findChildPid(harness.pid, 'server.js'), 'SIGKILL'));
+    assert.deepEqual([code, left], [1, []]);
+    assert.match(stderr, /the scratch server ended by itself \(code null, signal SIGKILL\)/);
+  });
+
+  it('says nothing of the kind when it is asked to stop', async () => {
+    const { code, stderr, left } = await runCommand((harness) => harness.kill('SIGINT'));
+    assert.deepEqual([code, left], [0, []]);
+    assert.doesNotMatch(stderr, /ended by itself/);
   });
 });
 
