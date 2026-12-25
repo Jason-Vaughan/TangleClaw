@@ -420,9 +420,10 @@ describe('history index and search — lib/history-search (#3700)', () => {
     assert.equal(r.results[0].ref, 'event:3', `the thrice-mentioning event first, got ${r.results.map((x) => x.ref).join(',')}`);
     for (let i = 1; i < r.results.length; i++) assert.ok(r.results[i].rank >= r.results[i - 1].rank, 'ordered best (most negative bm25) first');
     assert.match(r.results[0].snippet, /\[PortHub\]/, 'snippet marks the match');
-    // One lexical ranker, counted once: a hit's score is its own bm25 and
-    // nothing else, even for the learning and the rule derived from it,
-    // which are each other's neighbours and both match (SGM catch d).
+    // One lexical ranker, counted once: a hit's score is its own bm25, here
+    // even for the learning and the rule derived from it, which are each
+    // other's neighbours and both match (SGM catch d): neither is among the
+    // three seeds. What a seed adds is pinned in test/recall-history.test.js.
     for (const x of r.results) { assert.equal(x.hop, 0); assert.equal(x.via, null); assert.equal(x.score, -x.rank, `${x.ref} scored by bm25 alone`); }
     assert.ok(r.results.some((x) => x.ref === `learning:${learningId}`) && r.results.some((x) => x.ref === `rule:${newRule}`), 'both linked hits are present, unboosted');
   });
@@ -433,7 +434,7 @@ describe('history index and search — lib/history-search (#3700)', () => {
     assert.ok(r.total >= 2 && r.results.slice(1).every((x) => x.ref !== `learning:${learningId}`), 'the single-word matches follow');
     assert.ok(search({ query: 'leas*' }).total >= 3);
     assert.equal(historySearch._matchExpression('rebase "PR" #4047 leas*'), '"rebase" OR "PR" OR "4047" OR "leas"*');
-    assert.equal(historySearch._matchExpression('say "hi" there'), '"say" OR "hi" OR "there"', 'user quotes never reach FTS5 unescaped');
+    assert.equal(historySearch._matchExpression('say "hi" there'), '"say" OR "hi"', 'user quotes never reach FTS5 unescaped, and a word that only joins is left out');
     assert.equal(historySearch._matchExpression('   '), null);
   });
 
