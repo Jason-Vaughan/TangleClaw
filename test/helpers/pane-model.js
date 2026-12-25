@@ -88,10 +88,12 @@ class PaneModel {
    * @param {object} [state]
    * @param {string} [state.composer] - What is in its composer
    * @param {string[]} [state.screen] - Lines shown in place of a composer (a dialog)
-   * @returns {{composer: string, screen: (string[]|null), submitted: string[], at: number[]}}
+   * @param {string[]} [state.history] - Rows that have scrolled off, above the screen
+   * @param {string[]} [state.output] - Rows on the screen, above the composer
+   * @returns {{composer: string, screen: (string[]|null), history: string[], output: string[], submitted: string[], at: number[]}}
    */
   add(name, state = {}) {
-    const pane = { composer: state.composer || '', screen: state.screen || null, submitted: [], at: [] };
+    const pane = { composer: state.composer || '', screen: state.screen || null, history: state.history || [], output: state.output || ['⏺ Done.', ''], submitted: [], at: [] };
     this.panes.set(name, pane);
     return pane;
   }
@@ -131,7 +133,9 @@ class PaneModel {
     if (command === 'has-session') return { stdout: '' };
     if (command === 'display-message') return { stdout: this._facts(rest[rest.length - 1], drawn) };
     if (command === 'capture-pane') {
-      return { stdout: rest.includes('-e') ? drawn.lines[drawn.y] : drawn.lines.join('\n') };
+      if (rest.includes('-e')) return { stdout: drawn.lines[drawn.y] };
+      const from = Number(after('-S'));
+      return { stdout: [...(from < 0 ? pane.history.slice(from) : []), ...drawn.lines, ''].join('\n') };
     }
     if (command === 'paste-buffer') {
       const text = this.buffers.get(after('-b'));
@@ -165,13 +169,13 @@ class PaneModel {
     const rows = [];
     for (let i = 0; i < Math.max(1, pane.composer.length); i += ROW) rows.push(pane.composer.slice(i, i + ROW));
     const drawn = rows.map((r, i) => (i === 0 ? `❯\u00a0${r}` : `  ${r}`));
-    const lines = ['⏺ Done.', '', DIVIDER, ...drawn, DIVIDER, FOOTER];
-    return { lines, y: 2 + drawn.length, x: [...drawn[drawn.length - 1]].length };
+    const lines = [...pane.output, DIVIDER, ...drawn, DIVIDER, FOOTER];
+    return { lines, y: pane.output.length + drawn.length, x: [...drawn[drawn.length - 1]].length };
   }
 
   /** What `display-message` prints for the formats `lib/tmux.js` asks for. */
   _facts(format, drawn) {
-    const values = { alternate_on: 0, cursor_x: drawn.x, cursor_y: drawn.y, cursor_flag: 1, pane_current_command: 'node', window_width: 200, session_created: 1798160000 };
+    const values = { alternate_on: 0, cursor_x: drawn.x, cursor_y: drawn.y, cursor_flag: 1, pane_height: drawn.lines.length, pane_current_command: 'node', window_width: 200, session_created: 1798160000 };
     return format.replace(/#\{(\w+)\}/g, (all, key) => {
       if (!(key in values)) throw new Error(`the pane model does not know ${all}`);
       return String(values[key]);

@@ -418,6 +418,8 @@ describe('what changes while tmux answers still counts (#4129)', () => {
   });
 
   const ENGINES = { resolveDefaultEngine: () => 'claude' };
+  /** How far above the screen the first look at the Master reads. */
+  const FIRST_LOOK_ROWS = wake.TMUX_TAIL_LINES;
 
   it('the Project Master is typed to by the same rules', async () => {
     const answers = [];
@@ -443,6 +445,38 @@ describe('what changes while tmux answers still counts (#4129)', () => {
     const result = await master.injectMasterCommandAsync(nudge(), { config: {}, enginesLib: ENGINES });
     assert.equal(result.code, 'MASTER_COMPOSER_OCCUPIED');
     assert.deepEqual([pane.composer, pane.submitted], ['a half typed instruction', []]);
+  });
+
+  const AGENT = '  ◯ general-purpose  Reviewing the change';
+  const SPINNER = '✻ Thinking… (12s · esc to interrupt)';
+
+  for (const [what, row] of [['agent', AGENT], ['spinner', SPINNER]]) {
+    it(`an old ${what} row that has scrolled off the Master's screen counts the same at both looks (#4168)`, async () => {
+      for (const up of [15, 16, 40, 79, 80]) {
+        const answers = [];
+        for (const how of ['injectMasterCommand', 'injectMasterCommandAsync']) {
+          const history = Array.from({ length: 80 }, (_, i) => `earlier output ${i}`);
+          history[history.length - up] = row;
+          const pane = install({ sleepScale: 0 }).add(master.MASTER_TMUX_SESSION, { history });
+          const { ok, code } = await master[how](nudge(), { config: {}, enginesLib: ENGINES });
+          answers.push([ok, code, pane.submitted.length]);
+        }
+        const wanted = up > FIRST_LOOK_ROWS ? [true, undefined, 1] : [false, 'MASTER_PANE_BUSY', 0];
+        assert.deepEqual(answers, [wanted, wanted], `${up} rows above the screen`);
+      }
+    });
+  }
+
+  it('agents the Master starts while tmux answers are seen anywhere on its screen, whatever is above it (#4168)', async () => {
+    const filled = Array.from({ length: 80 }, (_, i) => `earlier output ${i}`);
+    for (const [above, history] of Object.entries({ nothing: [], output: filled, 'blank rows': filled.map(() => '') })) {
+      const model = install();
+      const pane = model.add(master.MASTER_TMUX_SESSION, { history });
+      model.onCommand = (c) => { if (c === 'load-buffer') pane.output = [AGENT, ...Array.from({ length: 40 }, (_, i) => `newer output ${i}`)]; };
+      const result = await master.injectMasterCommandAsync(nudge(), { config: {}, enginesLib: ENGINES });
+      assert.equal(result.code, 'MASTER_PANE_BUSY', `with ${above} above the screen`);
+      assert.deepEqual(model.typed, []);
+    }
   });
 });
 

@@ -263,7 +263,9 @@ held server used to guarantee is asked for instead:
 
 - **What may be typed is decided again** on a fresh reading of the pane, right
   before the first keystroke and right before the paste. A HOLD, a wrap, a
-  startup dialog or the end of the session in between refuses the line.
+  startup dialog or the end of the session in between refuses the line. Both
+  looks judge a pane at the same depth, so output that has scrolled away
+  cannot refuse at the second look what the first one allowed (#4168).
 - **One such line per pane.** A second one is refused, and nothing of it is
   typed. A send from elsewhere, such as the command bar, goes first: a line not
   yet pasted is given up and tried again later, and one already pasted gets its
