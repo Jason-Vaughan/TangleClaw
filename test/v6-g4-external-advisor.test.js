@@ -228,6 +228,87 @@ describe('readRepoFile — read-only, contained, scrubbed', () => {
   });
 });
 
+describe('readRepoFile — credential files are not read', () => {
+  /** Write `text` at `rel` in the test repo, creating its directories. */
+  const put = (rel, text = 'plain text\n') => {
+    fs.mkdirSync(path.dirname(path.join(repo, rel)), { recursive: true });
+    fs.writeFileSync(path.join(repo, rel), text);
+  };
+
+  const DENIED = ['.env', '.env.local', '.env.example', '.envrc', 'prod.env', 'id_rsa', 'id_ed25519', 'id_ecdsa_sk', 'id_rsa.bak', 'server.pem', 'server.key', 'store.p12',
+    'store.pfx', 'store.jks', 'app.keystore', 'login.ppk', 'vault.kdbx', '.npmrc', '.netrc', '.pypirc', '.pgpass', '.git-credentials', '.htpasswd', 'main.tfvars',
+    'main.tfvars.json', 'credentials', 'credentials.json', '.ssh/config', '.gnupg/ring.txt', '.aws/config', '.kube/config', '.docker/config.json', 'deep/er/.env'];
+
+  it('refuses each name, in any case, whether the file exists or not', () => {
+    for (const rel of DENIED) {
+      for (const asked of [rel, rel.toUpperCase(), `./src/${rel}`]) throwsCode(() => read(asked), 'PATH_DENIED');
+      put(rel);
+      for (const asked of [rel, rel.toUpperCase()]) throwsCode(() => read(asked), 'PATH_DENIED');
+      fs.rmSync(path.join(repo, rel));
+    }
+  });
+
+  it('refuses letters a disk may take for the plain ones', () => {
+    for (const asked of ['.\u017fsh/config', 'server.\u212aey', '\uff0eenv']) throwsCode(() => read(asked), 'PATH_DENIED');
+  });
+
+  it('reads files whose names only resemble these', () => {
+    for (const rel of ['environment.md', 'src/env.js', 'id_rsa.pub', 'keys.md', 'credentials.md', 'docs/ssh/config', 'pem.txt']) {
+      put(rel);
+      assert.equal(read(rel).text, 'plain text\n', rel);
+    }
+  });
+
+  it('refuses a plainly named link to such a file, and a link to its directory', () => {
+    put('.env');
+    put('.ssh/config');
+    fs.symlinkSync(path.join(repo, '.env'), path.join(repo, 'notes.txt'));
+    fs.symlinkSync(path.join(repo, '.ssh'), path.join(repo, 'notes'));
+    throwsCode(() => read('notes.txt'), 'SYMLINK_DENIED');
+    throwsCode(() => read('notes/config'), 'SYMLINK_DENIED');
+    fs.linkSync(path.join(repo, '.env'), path.join(repo, 'copy.txt'));
+    throwsCode(() => read('copy.txt'), 'HARDLINK_DENIED');
+  });
+
+  /**
+   * Read README.md while the third look at it — the one that checks its name
+   * on disk — is answered by `answer`.
+   * @param {(real: Function, args: any[]) => any} answer
+   * @returns {object}
+   */
+  function readWithNameCheck(answer) {
+    const target = path.join(repo, 'README.md');
+    const realOpen = fs.openSync;
+    const realLstat = fs.lstatSync;
+    let opened = false;
+    fs.openSync = (...args) => { opened = true; return realOpen.apply(fs, args); };
+    fs.lstatSync = (...args) => (opened && args[1] && args[1].bigint && args[0] === target ? answer(realLstat, args) : realLstat.apply(fs, args));
+    try {
+      return read('README.md');
+    } finally {
+      fs.openSync = realOpen;
+      fs.lstatSync = realLstat;
+    }
+  }
+
+  it('refuses when the name on disk cannot be read, or leads to another file', () => {
+    let asked = 0;
+    assert.equal(readWithNameCheck((real, args) => { asked++; return real.apply(fs, args); }).text, 'hello advisor\n');
+    assert.equal(asked, 1, 'the name on disk is looked up once');
+    throwsCode(() => readWithNameCheck(() => { throw new Error('gone'); }), 'FILE_CHANGED');
+    throwsCode(() => readWithNameCheck((real) => real.call(fs, path.join(repo, 'src', 'config.js'), { bigint: true })), 'FILE_CHANGED');
+  });
+
+  it('a refused read spends nothing and returns only its code', () => {
+    put('.env', 'A=1\n');
+    const ledger = createAdvisorLedger(new DatabaseSync(':memory:'));
+    const result = advise({ tenantId: 't', repoSlug: 'r', repoRoot: repo, relativePath: '.env', estimate: { tokens: 1, usd: 0 } },
+      { ledger, protectedRoots: [protectedRoot], now: 1_800_000_000_000 });
+    assert.deepEqual(result, { ok: false, code: 'PATH_DENIED' });
+    assert.equal(ledger.usage('t', 1_800_000_000_000).tokens, 0);
+  });
+});
+
 describe('resolveRepoRoot — isolation from internal checkouts', () => {
   it('refuses a target inside, equal to, or containing a protected root', () => {
     throwsCode(() => resolveRepoRoot(path.join(protectedRoot, 'internal'), [protectedRoot]), 'PROTECTED_ROOT');

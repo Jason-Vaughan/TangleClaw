@@ -18,17 +18,20 @@ const path = require('node:path');
 
 const store = require('../lib/store');
 const authGate = require('../lib/auth-gate');
+const logger = require('../lib/logger');
 const engineErrors = require('../lib/engine-errors');
 const engines = require('../lib/engines');
+const { setConsoleStream } = require('../lib/logger');
 const tmux = require('../lib/tmux');
 const serverInfo = require('../lib/server-info');
 const serviceToken = require('../lib/service-token');
 const view = require('../lib/view-session');
-const { createServer, handleRequest, route, _routePatterns, _recoveryFailures } = require('../server');
+const { createServer, handleRequest, route, _routePatterns, _recoveryFailures, _setPublicDir } = require('../server');
 const { bindProject, signInOperator, sendAs, operatorHeaders, DEFAULT_OPERATOR } = require('./_shared-docs-callers');
 
 const HOUR = 60 * 60 * 1000;
 const MARK = 'MARKER-that-must-not-be-seen';
+const WRONG_PASSWORD = 'not-the-password-4711';
 
 /** A path for a pattern, with a name in place of each parameter. */
 const concrete = (pattern) => pattern.replace(/:[^/]+/g, 'some-name');
@@ -95,6 +98,25 @@ describe('view-only access over the wire (#3836)', () => {
   const approve = (id, body = {}, headers = operator) => sendAs(server, 'POST', `/api/view-access/${id}/approve`,
     { password: DEFAULT_OPERATOR.password, ...body }, headers);
   const collect = (secret, from = asAlpha) => sendAs(server, 'POST', '/api/view-access/collect', { secret }, from.headers);
+
+  /**
+   * Every line logged while something runs, at every level.
+   * @param {() => Promise<void>} run
+   * @returns {Promise<string[]>}
+   */
+  async function logged(run) {
+    const lines = [];
+    const level = logger.getLevel();
+    logger.setLevel('debug');
+    logger.setConsoleStream({ write: (line) => { lines.push(String(line)); return true; } });
+    try {
+      await run();
+    } finally {
+      logger.setConsoleStream(null);
+      logger.setLevel(level);
+    }
+    return lines;
+  }
 
   /**
    * A live view session, through the routes.
@@ -192,6 +214,36 @@ describe('view-only access over the wire (#3836)', () => {
       assert.equal(store.viewAccess.listOpen()[0].state, 'waiting');
     });
 
+    it('logs two warnings for an approval with a wrong password: the failed check, then the action and the request', async () => {
+      const { id } = await ask();
+      const lines = await logged(async () => {
+        const wrong = await approve(id, { password: WRONG_PASSWORD });
+        assert.deepEqual([wrong.status, wrong.data],
+          [403, { error: 'That password did not match. Nothing was approved.', code: 'REAUTH_FAILED' }]);
+      });
+      // Every password check writes the first; only the second says what it was for.
+      const { username } = DEFAULT_OPERATOR;
+      assert.deepEqual(lines.filter((line) => line.includes('[WARN]')).map((line) => line.replace(/^\[[^\]]+\] /, '')), [
+        `[WARN] [store] User verify failed username=${username} reason=bad password\n`,
+        `[WARN] [view-access] Refused to approve view-only access: the password did not match username=${username} requestId=${id}\n`
+      ]);
+
+      const approved = await logged(async () => assert.equal((await approve(id)).status, 200));
+      assert.deepEqual(approved.filter((line) => line.includes('[WARN]')), []);
+    });
+
+    it('keeps the password out of the log, and an id that is not a number out of this line', async () => {
+      const { id } = await ask();
+      const lines = await logged(async () => {
+        assert.equal((await approve(id, { password: WRONG_PASSWORD })).status, 403);
+        assert.equal((await approve(`${MARK}%0Asecond-line`, { password: WRONG_PASSWORD })).status, 403);
+      });
+      const own = lines.filter((line) => line.includes('Refused to approve'));
+      assert.deepEqual(own.map((line) => line.split(' requestId=')[1]), [`${id}\n`, 'null\n']);
+      assert.ok(own.every((line) => !line.includes(MARK)), own.join(''));
+      assert.deepEqual(lines.filter((line) => line.includes(WRONG_PASSWORD)), []);
+    });
+
     it('lets only a project\'s current session ask and collect', async () => {
       const { id, secret } = await ask();
       await approve(id);
@@ -219,6 +271,19 @@ describe('view-only access over the wire (#3836)', () => {
       assert.deepEqual(store.viewAccess.listOpen(), []);
     });
 
+    it('refuses a second request with the same secret, and keeps the first (#4196)', async () => {
+      const { id, secret } = await ask();
+      const again = { reason: 'again', secretHash: crypto.createHash('sha256').update(secret).digest('hex') };
+      for (const from of [asAlpha, asBeta]) {
+        const res = await sendAs(server, 'POST', '/api/view-access', again, from.headers);
+        assert.equal(res.status, 409, JSON.stringify(res.data));
+        assert.equal(res.data.code, 'VIEW_ACCESS_REPEATED');
+      }
+      assert.deepEqual(store.viewAccess.listOpen().map((r) => [r.id, r.reason]), [[id, 'check the page']]);
+      assert.equal((await approve(id)).status, 200);
+      assert.equal((await collect(secret)).status, 200, 'the first request still works');
+    });
+
     it('takes no request where no login is in force', async () => {
       authGate.resolveGateState = () => authGate.GATE_STATES.OPEN;
       const res = await sendAs(server, 'POST', '/api/view-access', { reason: 'x', secretHash: 'a'.repeat(64) }, asAlpha.headers);
@@ -244,6 +309,17 @@ describe('view-only access over the wire (#3836)', () => {
       const signedOut = await viewing();
       assert.equal((await sendAs(server, 'POST', '/api/auth/logout-everywhere', {}, operator)).status, 200);
       assert.equal(await works(signedOut.cookie), 401);
+    });
+
+    it('says on the login page how a browser with an ended session gets back to it (#4196)', async () => {
+      const { cookie } = await viewing();
+      await sendAs(server, 'POST', '/api/view-access/close', {}, asAlpha.headers);
+      const res = await look(cookie, '/login');
+      assert.equal(res.status, 401);
+      assert.match(res.data, /delete the cookie "tc_view" for this address/);
+      assert.equal(res.headers['set-cookie'], undefined, 'the server never takes the cookie away: without it a browser may count as the operator');
+      const without = await sendAs(server, 'GET', '/login', undefined, operatorHeaders(server));
+      assert.match(without.data, /<form/, 'and that is the way back');
     });
   });
 
@@ -304,16 +380,16 @@ describe('view-only access over the wire (#3836)', () => {
      * @param {string} url
      * @param {string} cookie
      * @param {object} [headers] - Changed in place, as the server changes a request's own
-     * @returns {Promise<{status: number, body: string}>}
+     * @returns {Promise<{status: number, body: string, headers: object}>}
      */
     async function ask0(method, url, cookie, headers = {}) {
-      const got = { status: 0, body: '' };
+      const got = { status: 0, body: '', headers: {} };
       const req = {
         method, url, headers: Object.assign(headers, { host: 'localhost:3102', 'sec-fetch-site': 'same-origin', cookie }),
         socket: { remoteAddress: '127.0.0.1' }, on(event, cb) { if (event === 'end') cb(); }
       };
       const res = {
-        setHeader() {}, getHeader() {}, writeHead(status) { got.status = status; this.statusCode = status; return this; },
+        setHeader() {}, getHeader() {}, writeHead(status, sent) { got.status = status; got.headers = sent; this.statusCode = status; return this; },
         write() {}, end(chunk) { if (chunk) got.body = String(chunk); }
       };
       await handleRequest(req, res);
@@ -373,6 +449,45 @@ describe('view-only access over the wire (#3836)', () => {
       for (const file of ['/landing.js', '/session.js', '/style.css', '/manifest.json']) {
         assert.equal((await look(cookie, file)).status, 200, file);
       }
+    });
+
+    it('answers a page or a file it cannot read, instead of leaving the browser waiting (#4209)', async (t) => {
+      const { cookie } = await viewing();
+      const broken = path.join(tmpDir, `public-${MARK}`);
+      const unreadable = path.join(broken, 'style.css');
+      fs.mkdirSync(path.join(broken, 'session.html'), { recursive: true });
+      fs.writeFileSync(unreadable, 'body {}');
+      const read = fs.readFileSync;
+      t.mock.method(fs, 'readFileSync', (file, ...rest) => {
+        if (file === unreadable) throw Object.assign(new Error(`EACCES: permission denied, open '${file}'`), { code: 'EACCES' });
+        return read(file, ...rest);
+      });
+      const lines = [];
+      setConsoleStream({ write: (line) => lines.push(line) });
+      _setPublicDir(broken);
+      try {
+        // A page that is missing, a page that is a folder, a file nobody may read.
+        for (const [urlPath, code, file] of [
+          ['/', 'ENOENT', 'index.html'], ['/session/alpha', 'EISDIR', 'session.html'], ['/style.css', 'EACCES', 'style.css']
+        ]) {
+          lines.length = 0;
+          const got = await ask0('GET', urlPath, cookie);
+          assert.equal(got.status, 500, urlPath);
+          assert.match(got.body, /could not read one of its files/, urlPath);
+          assert.doesNotMatch(got.body, new RegExp(`${MARK}|${code}`), 'where the file is stays in the log');
+          assert.deepEqual(got.headers, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+          const logged = lines.filter((line) => line.includes(code));
+          assert.equal(logged.length, 1, `${urlPath}: ${lines.join('')}`);
+          assert.match(logged[0], /\[ERROR\]/);
+          assert.ok(logged[0].includes(` code=${code} file=${file} `), `the log names the file (#4228): ${logged[0]}`);
+          assert.doesNotMatch(logged[0], /alpha/, 'and not the address');
+        }
+        assert.equal((await ask0('GET', '/landing.js', cookie)).status, 403, 'a file that is not there is refused, as before');
+      } finally {
+        _setPublicDir(null);
+        setConsoleStream(null);
+      }
+      assert.equal((await ask0('GET', '/', cookie)).status, 200, 'and the page is back when its file is');
     });
 
     it('answers a HEAD without a body', async () => {

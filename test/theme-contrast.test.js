@@ -411,6 +411,22 @@ describe('blue links and labels are readable in the Light theme (#4106)', () => 
     assert.equal(property(rule.body, 'color').trim(), 'var(--root-accent)');
   });
 
+  it('reads at 4.5:1 or more in a chat message, whose tint is darker than the page behind it (#4194)', () => {
+    const rules = rulesOf(sources['style.css']);
+    const light = themeTokens(sources['style.css'], LIGHT);
+    const value = property(rules.find((r) => r.selectors.includes(`${LIGHT} .v6-chat-link`)).body, 'color').trim();
+    const colour = light[(value.match(/^var\((--[\w-]+)/) || [])[1]] || value;
+    for (const who of ['is-user', 'is-assistant']) {
+      const message = rules.find((r) => r.selectors.includes(`${LIGHT} .v6-conversation-event.${who}`));
+      for (const surface of SURFACES) {
+        const behind = ground(message.body, light[surface]);
+        assert.notEqual(behind, light[surface], `read the tint of ${who}`);
+        const ratio = contrast(colour, behind);
+        assert.ok(ratio >= FLOOR, `a link (${colour}) in ${who} over ${surface}: ${ratio.toFixed(2)}:1`);
+      }
+    }
+  });
+
   it('replaces the fixed blues, purples and greys, and the black on a pressed Detach', () => {
     for (const [sheet, selector, tint] of [
       ['style.css', '.badge-group', '.badge-group'],

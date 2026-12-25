@@ -63,6 +63,7 @@ const { execFileSync } = require('node:child_process');
 
 const graphLib = require('./_require-graph');
 const tiers = require('./test-tiers');
+const localTurn = require('./local-turn');
 
 const ROOT = graphLib.ROOT;
 
@@ -241,26 +242,31 @@ function report(selection, io) {
 }
 
 /**
- * Run a selection, each tier under its guard, and reconcile each run.
+ * Run a selection, each tier under its guard, and reconcile each run. It takes
+ * one turn on this machine for all its tiers (`scripts/local-turn.js`, #4200).
  *
  * @param {ReturnType<typeof select>} selection
- * @param {{root: string, out: {write: function(string): any}, ledger: object, junitPath: string}} io
+ * @param {{root: string, out: {write: function(string): any}, ledger: object, junitPath: string,
+ *   err?: {write: function(string): any}, testament?: object, changed?: function(): string|null}} io - `testament` as `test-stage.main`
+ *   takes it; `changed` from `local-turn.watchTree`
  * @returns {number} 0 when every tier ran green, 1 otherwise
  */
 function runSelection(selection, io) {
   const stage = require('./test-stage');
   const groups = byTier(selection, io.ledger);
-  let code = 0;
-  for (const tier of tiers.TIERS) {
-    const files = groups[tier];
-    if (files.length === 0) continue;
-    const junitPath = `${io.junitPath}.${tier}.xml`;
-    const argv = stage.tierArgv(tier, files, junitPath, 'stdout');
-    const shown = `${argv.slice(0, argv.length - files.length).join(' ')} ${files.join(' ')}`;
-    const r = stage.runSuite(`stage 2 (${tier}, ${files.length} files)`, argv, { root: io.root, junitPath, specPath: 'stdout', out: io.out, shown });
-    if (r !== 0) code = 1;
-  }
-  return code;
+  return localTurn.inTurn('the touched tests', () => {
+    let code = 0;
+    for (const tier of tiers.TIERS) {
+      const files = groups[tier];
+      if (files.length === 0) continue;
+      const junitPath = `${io.junitPath}.${tier}.xml`;
+      const argv = stage.tierArgv(tier, files, junitPath, 'stdout');
+      const shown = `${argv.slice(0, argv.length - files.length).join(' ')} ${files.join(' ')}`;
+      const r = stage.runSuite(`stage 2 (${tier}, ${files.length} files)`, argv, { root: io.root, junitPath, specPath: 'stdout', out: io.out, shown });
+      if (r !== 0) code = 1;
+    }
+    return code;
+  }, () => 1, { root: io.root, err: io.err, seam: io.testament, changed: io.changed });
 }
 
 /**
@@ -287,7 +293,8 @@ function parseArgs(argv) {
  * command line both call it.
  *
  * @param {{base: string, run: boolean, explain: boolean, junitPath: string|null}} parsed - From `parseArgs`
- * @param {{stdout?: {write: function(string): any}, root?: string, io?: object, ledgerPath?: string}} [seams] -
+ * @param {{stdout?: {write: function(string): any}, stderr?: {write: function(string): any}, root?: string,
+ *   io?: object, ledgerPath?: string, testament?: object}} [seams] -
  *   `io` replaces git and the file system (`repoIo` by default), and may carry `ring`, the always-run
  *   tests of that environment (the static ring by default); `root` the repository
  * @returns {number} 0 trusted (and green when run), 1 escalated or red
@@ -297,6 +304,8 @@ function stage2(parsed, seams = {}) {
   const root = seams.root || ROOT;
   const io = seams.io || repoIo(root);
   const ledger = tiers.loadLedger(seams.ledgerPath || path.join(root, 'test', 'tiers.json'));
+  // Before the selection: after a wait, the tests chosen here must still be the ones to run.
+  const changed = parsed.run && localTurn.fileFor(root, seams.testament) ? localTurn.watchTree(root) : undefined;
   const t0 = Date.now();
   const { mergeBase, files } = io.changed(parsed.base);
   const selection = select(files, { root, tests: io.tests(), graphIo: io.graphIo, ring: io.ring });
@@ -307,9 +316,9 @@ function stage2(parsed, seams = {}) {
   const junitPath = parsed.junitPath || path.join(os.tmpdir(), `tc-test-stage-2-${process.pid}`);
   if (!trusted) {
     out.write('stage 2 (touched): running stage 3 whole instead\n');
-    return stage.main(['3', '--junit', `${junitPath}.small.xml`], { stdout: out, root });
+    return stage.main(['3', '--junit', `${junitPath}.small.xml`], { stdout: out, stderr: seams.stderr, root, testament: seams.testament, changed });
   }
-  return runSelection(selection, { root, out, ledger, junitPath });
+  return runSelection(selection, { root, out, err: seams.stderr, ledger, junitPath, testament: seams.testament, changed });
 }
 
 /**

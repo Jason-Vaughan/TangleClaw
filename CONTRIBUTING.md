@@ -49,7 +49,10 @@ and to groom "41 open backlog items".
 items are #1032–#1072. Running the migration again would create duplicate issues, and GitHub cannot
 delete an issue.
 
-Create a minimal file in the new checkout instead:
+TangleClaw writes the file below for you when it registers a checkout that has none, whether you attach
+or import the folder, pick it in the first-run setup, or a fleet setup clones it. It never changes a
+file that is already there, so an older checkout, or a clone you use without TangleClaw, still needs
+the file made by hand:
 
 ```yaml
 # .prawduct/project-state.yaml: per-checkout, gitignored, not a copy of another clone's.
@@ -84,6 +87,8 @@ node --test 'test/*.test.js'
 ```
 
 The test suite uses `node:test` (built into Node.js 22+). Tests create temporary directories and in-memory SQLite databases — no external services needed.
+
+To run a few files, use `node scripts/run-tests.js test/<name>.test.js …`. It refuses an empty or missing file name, where `node --test` can start the whole suite or skip the file, and it ends every process of the run ([docs/test-pyramid.md](docs/test-pyramid.md)).
 
 A test run keeps TangleClaw's state and git's global configuration in a temporary folder of its own (#3943). While Node's test runner is in charge (it sets `NODE_TEST_CONTEXT`), `lib/tangleclaw-home.js#baseDir()` answers a fresh `tc-test-home-*` directory under the system temp dir instead of `~/.tangleclaw`, hands it to every child process through `TANGLECLAW_HOME`, and removes it when the process exits, and `lib/git-template.js` points `git config --global` at a `test-gitconfig` file inside it. So running one file with a plain `node --test` on a machine that runs TangleClaw changes neither the live hook scripts, the live Project Master nor your `~/.gitconfig`. Set `TANGLECLAW_HOME` or `GIT_CONFIG_GLOBAL` only to choose where that state goes.
 

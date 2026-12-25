@@ -794,6 +794,8 @@ TangleClaw's HTTP API lives under `/api/`; the tables below are the reference. A
 { "error": "Human-readable message", "code": "MACHINE_READABLE_CODE" }
 ```
 
+**When an address or a page cannot be read (#4228).** An address that cannot be read is answered with **400** `BAD_REQUEST` ("This address cannot be read.") before anything else happens, and the connection is closed. That covers an address or `Host` that does not parse, an address that starts with `//`, and a path or query with a broken `%` code. Under `/terminal`, `/openclaw` and `/openclaw-direct`, the rest of the path and the query belong to the program behind the proxy and are passed on as they are. When TangleClaw fails while answering, for instance because a file under `public/` cannot be read, the answer is **500** `INTERNAL_ERROR`, as plain text for a page. The server log then names the file or the place in the code. It writes at most one line a minute for each kind of failure, with a `count`, and never the address. A WebSocket upgrade in the same situation is closed without an answer.
+
 **Who may write (#2233).** Every `POST`, `PUT`, `PATCH` and `DELETE` under `/api/` must say who is asking before its route runs. The caller is one of:
 
 - **The operator.** With a TangleClaw login in force, that is a signed-in session (its cookie, and the CSRF token on a write). On an install with no login, or while the login is stood down by the fallback marker, the dashboard is recognised by the shape of its request: a browser's `Origin` or `Sec-Fetch-Site`, or the `x-tangleclaw-client: dashboard` header the dashboard's own requests carry. That is not a credential: a local process that sends it is taken for the dashboard, which is the protection an install with no login has always had.

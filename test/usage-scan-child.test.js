@@ -380,6 +380,99 @@ describe('usage reader: a synthetic Claude line (#4074)', () => {
   });
 });
 
+describe('usage reader: a Claude reply written over several lines (#4227)', () => {
+  /** One line of a reply: Claude Code writes one per content block, each with the reply's id and its usage so far. */
+  const block = (id, output, { input = 100, model = 'claude-opus-5-6', ...rest } = {}) => JSON.stringify({
+    type: 'assistant', timestamp: new Date(rest.at || NOW - HOUR).toISOString(),
+    message: { id, model, usage: { input_tokens: input, output_tokens: output, cache_creation_input_tokens: 10, cache_read_input_tokens: 1000 } }
+  });
+  const outputs = (reader) => reader.records('claude').map((r) => r.outputTokens);
+
+  it('counts it once, with its largest output, whatever is written between its lines', () => {
+    const toolResult = JSON.stringify({ type: 'user', message: { content: [] } });
+    fs.writeFileSync(at('s.jsonl'), `${[block('m1', 3), toolResult, block('m1', 50), block('m2', 7), block('m1', 20)].join('\n')}\n`);
+    const reader = createUsageReader();
+    reader.advance('claude', dir);
+    assert.deepEqual(outputs(reader), [50, 7]);
+    const { models } = sumUp(reader.records('claude'), NOW, { fiveHour: NOW - 5 * HOUR, weekly: NOW - DAY, monthly: NOW - DAY, sprint: null });
+    assert.equal(models['claude-opus-5-6'].fiveHour.totalTokens, 50 + 7 + 2 * (100 + 10 + 1000), 'its input and cache tokens are counted once too');
+  });
+
+  it('counts it once when its lines arrive in two reads of the file, also from a last line without a line end', () => {
+    const file = at('s.jsonl');
+    const reader = createUsageReader();
+    fs.writeFileSync(file, `${block('m1', 3)}\n`);
+    reader.advance('claude', dir, { pass: 1 });
+    assert.deepEqual(outputs(reader), [3]);
+
+    bytesRead = 0;
+    const second = block('m1', 40);
+    fs.appendFileSync(file, second);
+    reader.advance('claude', dir, { pass: 2 });
+    assert.equal(bytesRead, second.length + 1, 'the first line is not read again');
+    assert.deepEqual(outputs(reader), [40]);
+
+    fs.appendFileSync(file, `\n${block('m1', 50)}\n${block('m2', 7)}\n`);
+    reader.advance('claude', dir, { pass: 3 });
+    assert.deepEqual(outputs(reader), [50, 7]);
+  });
+
+  it('counts it once, for the session that has it whole, when a forked subagent\'s log repeats a line of it', () => {
+    fs.mkdirSync(at('s/subagents'), { recursive: true });
+    fs.writeFileSync(at('s.jsonl'), `${block('m1', 50)}\n${block('m1', 50)}\n`);
+    fs.writeFileSync(at('s/subagents/agent-a.jsonl'), `${block('m1', 2)}\n${block('m2', 7)}\n`);
+    // Whichever of the two is read first.
+    for (const [older, newer] of [['s.jsonl', 's/subagents/agent-a.jsonl'], ['s/subagents/agent-a.jsonl', 's.jsonl']]) {
+      age(at(older), 2 * HOUR);
+      age(at(newer), HOUR);
+      const reader = createUsageReader();
+      reader.advance('claude', dir);
+      assert.deepEqual(reader.records('claude').map((r) => `${r.sessionId}:${r.outputTokens}`).sort(), ['agent-a:7', 's:50']);
+    }
+  });
+
+  it('puts a reply that was being written when a window began in or out of it whole', () => {
+    fs.writeFileSync(at('s.jsonl'), `${block('m1', 50, { at: NOW - 2 * HOUR })}\n${block('m1', 50, { at: NOW })}\n`);
+    const reader = createUsageReader();
+    reader.advance('claude', dir);
+    assert.equal(reader.records('claude', NOW - 3 * HOUR).length, 1);
+    assert.equal(reader.records('claude', NOW - HOUR).length, 0, 'its second line is not taken for a reply of its own');
+  });
+
+  it('counts every line that names no reply', () => {
+    fs.writeFileSync(at('s.jsonl'), `${[block(undefined, 5), block(undefined, 5), block('', 5)].join('\n')}\n`);
+    const reader = createUsageReader();
+    reader.advance('claude', dir);
+    assert.deepEqual(outputs(reader), [5, 5, 5]);
+  });
+});
+
+describe('usage reader: cached tokens in the total (#4233)', () => {
+  const when = new Date(NOW - HOUR).toISOString();
+  const starts = { fiveHour: NOW - 5 * HOUR, weekly: NOW - DAY, monthly: NOW - DAY, sprint: NOW - DAY };
+  /** One record of each engine as its own log has it: 90 cached tokens, 5 written. */
+  const logs = {
+    // These two count the cached tokens in their input, and their own total is input and output.
+    codex: { file: 'rollout.jsonl', total: 105, input: 100, text: { type: 'token_usage_record', timestamp: when, payload: { session_id: 's', usage: { input_tokens: 100, cached_input_tokens: 90, output_tokens: 5, total_tokens: 105 } } } },
+    grok: { file: 'cwd/s/usage.json', total: 105, input: 100, text: { turns: [{ endedAt: when, inputTokens: 100, cachedReadTokens: 90, outputTokens: 5, totalTokens: 105 }] } },
+    // These two leave them out of it.
+    claude: { file: 's.jsonl', total: 105, input: 10, text: { type: 'assistant', timestamp: when, message: { id: 'm1', usage: { input_tokens: 10, cache_read_input_tokens: 90, output_tokens: 5 } } } },
+    antigravity: { file: 's/.system_generated/logs/transcript.jsonl', total: 105, input: 10, text: { created_at: when, input_tokens: 10, cache_read_tokens: 90, output_tokens: 5 } }
+  };
+  for (const [provider, { file, total, input, text }] of Object.entries(logs)) {
+    it(`counts them once for ${provider}, in every window, and leaves the numbers per kind as they are`, () => {
+      fs.mkdirSync(path.dirname(at(file)), { recursive: true });
+      fs.writeFileSync(at(file), JSON.stringify(text));
+      const reader = createUsageReader();
+      reader.advance(provider, dir);
+      const { models, sessions } = sumUp(reader.records(provider), NOW, starts);
+      const { fiveHour, weekly, monthly, sprint } = models.unknown;
+      assert.deepEqual([fiveHour, weekly, monthly, sprint, sessions.s.unknown.weekly].map((w) => w.totalTokens), Array(5).fill(total));
+      assert.deepEqual([fiveHour.inputTokens, fiveHour.cacheReadInputTokens, fiveHour.outputTokens], [input, 90, 5]);
+    });
+  }
+});
+
 describe('usage reader: the sums', () => {
   const starts = { fiveHour: NOW - 5 * HOUR, weekly: NOW - 7 * DAY, monthly: NOW - 23 * DAY, sprint: NOW - 2 * DAY };
   const record = (agoMs, inputTokens, extra = {}) => ({
