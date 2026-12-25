@@ -105,6 +105,7 @@
         { "anchor": "session-retirement", "heading": "Session retirement" },
         { "anchor": "branch-safety", "heading": "Branch safety" },
         { "anchor": "session-capture", "heading": "Session capture" },
+        { "anchor": "history-search", "heading": "History search" },
         { "anchor": "exit-codes-and-failure-posture", "heading": "Exit codes and failure posture" },
         { "anchor": "keeping-this-page-true", "heading": "Keeping this page true" }
       ]

@@ -2638,8 +2638,12 @@ describe('api-sessions', () => {
         const tmux = require('../lib/tmux');
         const project = store.projects.getByName('api-sess-test');
         const session = store.sessions.start({ projectId: project.id, engineId, tmuxSession: 'peek-composer-3661' });
-        const real = { has: tmux.hasSession, capture: tmux.capturePane, read: tmux._readDraft };
+        const chatExtractor = require('../lib/chat-extractor');
+        const real = { has: tmux.hasSession, capture: tmux.capturePane, read: tmux._readDraft, frame: chatExtractor._internal.readFrame };
         const reads = [];
+        // #3547: the live view's source rides on the same flag; its pane read
+        // is stubbed to fail here so no test reaches a tmux server.
+        chatExtractor._internal.readFrame = () => { throw new Error('no pane in this test'); };
         tmux.hasSession = () => true;
         tmux.capturePane = () => ({ lines: ['❯ run the tests'], alternateScreen: false });
         tmux._readDraft = (tmuxSession, engine) => {
@@ -2653,6 +2657,8 @@ describe('api-sessions', () => {
           tmux.hasSession = real.has;
           tmux.capturePane = real.capture;
           tmux._readDraft = real.read;
+          chatExtractor._internal.readFrame = real.frame;
+          chatExtractor._reset();
           store.sessions.kill(session.id, 'test cleanup');
         }
       }
@@ -2705,6 +2711,30 @@ describe('api-sessions', () => {
         await withPane('codex', { state: 'empty', text: '' }, async (reads) => {
           await request(server, 'GET', '/api/sessions/api-sess-test/peek?lines=40&composer=1');
           assert.deepEqual(reads, [{ tmuxSession: 'peek-composer-3661', engine: 'codex' }]);
+        });
+      });
+
+      // #3547: the live view's `source` rides on the same `composer=1` flag.
+      // The engine here has no local transcript (OpenClaw's is on another host)
+      // and `withPane` stubs the pane read to fail, so both halves answer with
+      // their reason; the legacy shape without the flag is untouched.
+      describe('the live-view source (#3547)', () => {
+        it('composer=1 adds `source` too, each half naming why it fell back; the plain peek never carries it', async () => {
+          await withPane('openclaw', { state: 'empty', text: '' }, async () => {
+            const plain = await request(server, 'GET', '/api/sessions/api-sess-test/peek?lines=40');
+            assert.equal(plain.status, 200);
+            assert.equal(Object.hasOwn(plain.body, 'source'), false, 'without the flag the shape is the legacy one');
+            const res = await request(server, 'GET', '/api/sessions/api-sess-test/peek?lines=40&composer=1');
+            assert.equal(res.status, 200);
+            assert.deepEqual(res.body.lines, ['❯ run the tests']);
+            assert.deepEqual(res.body.composer, { state: 'empty', text: '' });
+            assert.equal(res.body.source.provenance, 'pane');
+            assert.equal(res.body.source.harness, 'openclaw');
+            assert.equal(res.body.source.reason, 'unsupported-harness');
+            assert.equal(res.body.source.turns, null);
+            assert.equal(res.body.source.screen, null);
+            assert.equal(res.body.source.screenReason, 'pane-unreadable');
+          });
         });
       });
     });

@@ -114,6 +114,12 @@ const STATIC_ASSETS = [
   // iterations arrive without a CACHE_NAME bump each.
   '/v6-phone-shell.css',
   '/v6-phone-shell.js',
+  // v6-live-source.js (#3547) is a plain <script src> on index.html after
+  // the phone shell: the chat live view's source merge (transcript turns,
+  // rendered-screen gate rows). Dual-listed the same way: precached here for
+  // offline coherence of '/', network-first below so a fix to the merge
+  // reaches a browser behind an active worker on the next reload.
+  '/v6-live-source.js',
   // password-field-guard.js (#3645) is a plain <script src> on index.html
   // and session.html that lifts a modal's password fields out of their
   // declared `disabled` while the modal is open. Dual-listed: precached here
@@ -332,6 +338,10 @@ const NETWORK_FIRST_PATHS = new Set([
   // testing, and a cache-first copy would cost a CACHE_NAME bump per round.
   '/v6-phone-shell.css',
   '/v6-phone-shell.js',
+  // v6-live-source.js (#3547) -- see the matching comment in STATIC_ASSETS
+  // above: the shell calls it only when present, so a worker that has not
+  // learned it yet renders the pane parse, never a broken page.
+  '/v6-live-source.js',
   // v6-ssot-charter-view.js (#3275) is a not-yet-mounted, standalone SSOT
   // index/reader module still under active review -- cache-first would
   // let the operator's browser hold a stale copy indefinitely.

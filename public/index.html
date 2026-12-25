@@ -957,6 +957,8 @@ Print the Instance Dir explicitly as an absolute path. Prefer a pinned image tag
   <!-- Phone-first Fleet View shell's sheets and badges (#4032): after the shell
        and ui.js, never changing their mount order. -->
   <script src="/v6-phone-shell.js"></script>
+  <!-- Live-view source merge (#3547): the shell calls tcV6LiveSource only when it is present. -->
+  <script src="/v6-live-source.js"></script>
   <!-- Loaded before history-drawer.js: it calls transcriptSourceBadge (#2881). -->
   <script src="/session-history-ui.js"></script>
   <script src="/history-drawer.js"></script>

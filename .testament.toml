@@ -57,6 +57,7 @@ files = [
   "test/changelog-fragments.test.js",
   "test/changelog-released-immutable.test.js",
   "test/changelog-structure.test.js",
+  "test/chat-extractor.test.js",
   "test/check-watch-state.test.js",
   "test/chime-control.test.js",
   "test/chunk-boundary-ui-browser.test.js",
@@ -220,6 +221,7 @@ files = [
   "test/remote-ca-installer.test.js",
   "test/remote-output-callers.test.js",
   "test/remote-output.test.js",
+  "test/rendered-screen.test.js",
   "test/require-graph.test.js",
   "test/roadmap-admission.test.js",
   "test/roadmap-feed.test.js",
@@ -376,6 +378,7 @@ files = [
   "test/v6-interactive-choices.test.js",
   "test/v6-kaizen-reports-viewer.test.js",
   "test/v6-lifecycle-stage-progress.test.js",
+  "test/v6-live-source.test.js",
   "test/v6-mobile-responsive-layout.test.js",
   "test/v6-phone-shell.test.js",
   "test/v6-providers-contract.test.js",
@@ -449,7 +452,7 @@ medusa = ["test/medusa*"]
 control = ["test/check*", "test/control*", "test/interactive*", "test/merge-queue*", "test/release-leases*"]
 launch = ["test/chunk*", "test/ecosystem*", "test/feature-index*", "test/handoff*", "test/launch*", "test/launchagent*", "test/managed*", "test/provenance*", "test/recovery*", "test/session-reentry*", "test/startup*"]
 session-rules = ["test/rule*", "test/session-rules*", "test/team*"]
-sessions = ["test/advisor*", "test/continuity*", "test/folder*", "test/host-gui*", "test/jsonl*", "test/macho*", "test/master*", "test/orchestration*", "test/pty*", "test/session-banner*", "test/session-checkout*", "test/session-engine*", "test/session-governed*", "test/session-header*", "test/session-history*", "test/session-medusa*", "test/session-modal*", "test/session-permission*", "test/session-relaunch*", "test/session-secure*", "test/session-ui*", "test/session-unreachable*", "test/session-update*", "test/session-wrap*", "test/tick*", "test/transcript*", "test/ttyd*", "test/uploads*", "test/usage*", "test/workload*", "test/workspace*"]
+sessions = ["test/advisor*", "test/chat*", "test/continuity*", "test/folder*", "test/host-gui*", "test/jsonl*", "test/macho*", "test/master*", "test/orchestration*", "test/pty*", "test/rendered*", "test/session-banner*", "test/session-checkout*", "test/session-engine*", "test/session-governed*", "test/session-header*", "test/session-history*", "test/session-medusa*", "test/session-modal*", "test/session-permission*", "test/session-relaunch*", "test/session-secure*", "test/session-ui*", "test/session-unreachable*", "test/session-update*", "test/session-wrap*", "test/tick*", "test/transcript*", "test/ttyd*", "test/uploads*", "test/usage*", "test/workload*", "test/workspace*"]
 auth = ["test/auth-gate*", "test/auth-identity*", "test/auth-session*", "test/auth-status*", "test/bind-policy*", "test/gate*", "test/ingress*", "test/open-install*", "test/password*", "test/secret*", "test/service*", "test/setup-credential*", "test/ssh*"]
 setup = ["test/caddy*", "test/path*", "test/pidfile*", "test/remote-ca*", "test/scratch*", "test/setup-engine*", "test/setup-wizard*", "test/tailscale*"]
 projects = ["test/git-hooks*", "test/plan*", "test/project*", "test/projects*", "test/stranded*"]
@@ -884,6 +887,7 @@ files = [
   "test/handoff-orchestration.test.js",
   "test/handoff-publish.test.js",
   "test/head-requests.test.js",
+  "test/history-search.test.js",
   "test/host-check.test.js",
   "test/http-settle.test.js",
   "test/https-setup.test.js",
@@ -1158,7 +1162,7 @@ medusa = ["test/api-medusa*", "test/medusa*"]
 control = ["test/api-control*", "test/check-watch*", "test/control*", "test/deploy*", "test/merge*"]
 launch = ["test/api-chunk*", "test/api-coordinator*", "test/api-launch*", "test/api-recovery*", "test/codex-compat*", "test/handoff*", "test/launch*", "test/legacy*", "test/prime-hook*", "test/provenance*", "test/recorded*", "test/recovery*", "test/startup*"]
 session-rules = ["test/api-session-rules*", "test/rule-receipt*", "test/session-rule*", "test/session-rules*"]
-sessions = ["test/activity*", "test/advisor-discord*", "test/advisor.test.js", "test/api-continuity*", "test/api-lifecycle*", "test/api-session-finalize*", "test/api-sessions*", "test/api-uploads*", "test/condition*", "test/exec*", "test/http-settle*", "test/master*", "test/model-switch*", "test/profile*", "test/secure*", "test/session-clipboard*", "test/session-hierarchy*", "test/session-leftovers*", "test/session-lifecycle*", "test/session-model*", "test/session-ownership*", "test/session-status*", "test/sessions-launch*", "test/sessions-prime*", "test/sessions-retry*", "test/sessions-silent*", "test/sessions-standalone*", "test/sessions-switch*", "test/sessions-webui*", "test/sessions-wrap*", "test/tmux*", "test/ttyd*", "test/usage*", "test/workload*"]
+sessions = ["test/activity*", "test/advisor-discord*", "test/advisor.test.js", "test/api-continuity*", "test/api-lifecycle*", "test/api-session-finalize*", "test/api-sessions*", "test/api-uploads*", "test/condition*", "test/exec*", "test/history*", "test/http-settle*", "test/master*", "test/model-switch*", "test/profile*", "test/secure*", "test/session-clipboard*", "test/session-hierarchy*", "test/session-leftovers*", "test/session-lifecycle*", "test/session-model*", "test/session-ownership*", "test/session-status*", "test/sessions-launch*", "test/sessions-prime*", "test/sessions-retry*", "test/sessions-silent*", "test/sessions-standalone*", "test/sessions-switch*", "test/sessions-webui*", "test/sessions-wrap*", "test/tmux*", "test/ttyd*", "test/usage*", "test/workload*"]
 auth = ["test/api-auth*", "test/api-gate*", "test/api-service*", "test/auth-credential*", "test/auth-gate*", "test/bind*", "test/gate-fallback*", "test/setup-credential*"]
 setup = ["test/api-setup*", "test/caddy*", "test/host*", "test/https*", "test/port-scanner*", "test/setup-ingress*", "test/setup-provisioning*", "test/setup-scan*", "test/setup-wizard*", "test/tangleclaw*"]
 projects = ["test/actions*", "test/api-actions*", "test/api-plan*", "test/api-projects*", "test/api-stranded*", "test/dir*", "test/git-template*", "test/project*", "test/projects*", "test/ssot*", "test/stranded*", "test/workspace*"]
