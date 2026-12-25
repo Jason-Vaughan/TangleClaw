@@ -1,0 +1,34 @@
+/* The guided interview in the fleet setup wizard (#3695). */
+#v6FleetInterview { margin: 8px 0 16px; }
+.fi { max-width: 760px; }
+.fi:has(#v6fiTitle) { padding: 16px; border: 1px solid var(--text-muted); border-radius: var(--radius-card); background: var(--card-bg); }
+.fi h3 { margin: 0 0 4px; font-size: 18px; }
+.fi h3:focus { outline: none; }
+.fi h4 { margin: 16px 0 4px; font-size: 14px; }
+.fi ul { margin: 4px 0; padding-left: 20px; }
+.fi li { margin: 4px 0; overflow-wrap: anywhere; }
+.fi small, .fi-hint { display: block; margin: 2px 0; font-size: 13px; color: var(--text-muted); }
+.fi-field { display: block; margin: 12px 0; font-size: 14px; }
+.fi .filter-input { display: block; box-sizing: border-box; width: 100%; min-height: 44px; margin-top: 4px; padding-right: 12px; font-size: 16px; border-color: var(--text-muted); background: var(--bg); }
+.fi textarea.filter-input { resize: vertical; font-family: inherit; }
+.fi input[type="number"].filter-input { max-width: 96px; }
+.fi-group { min-width: 0; margin: 12px 0; padding: 0; border: 0; }
+.fi-group legend { padding: 0; font-size: 14px; }
+.fi-choice { display: flex; gap: 10px; align-items: flex-start; min-height: 44px; box-sizing: border-box; padding: 10px 0; cursor: pointer; }
+.fi-choice input { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--primary); }
+.fi-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.fi details { margin: 12px 0; }
+.fi summary { min-height: 44px; display: list-item; line-height: 44px; cursor: pointer; }
+.fi-error { color: var(--danger); }
+.fi-note { padding-left: 10px; border-left: 3px solid var(--primary); }
+.fi-roles { margin: 8px 0; padding: 0; list-style: none; }
+.fi-role { padding: 8px 0; border-bottom: 1px solid var(--text-muted); }
+.fi-role-head { display: flex; flex-wrap: wrap; gap: 0 12px; align-items: flex-end; }
+.fi-role-head .fi-field { flex: 1 1 160px; }
+.fi-role-head .fi-count { flex: 0 0 96px; }
+.fi-role-head .btn { margin-bottom: 12px; }
+.fi-seats { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 0 12px; }
+.fi-seats .fi-field { margin: 4px 0; }
+.fi :is(button, input, select, textarea, summary):focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+/* The light theme's green text reads at only 2.1:1; the border keeps the green. */
+.fi .btn-primary { color: var(--text); font-weight: 600; }

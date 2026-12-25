@@ -12547,6 +12547,7 @@ if (typeof window.tcCreateV6Shell === 'function') {
     // own `detail`; each lands its outcome in the Wizard's own state.
     onCreateWorkspaceProject(form) { v6Live.createWorkspaceProject(form); },
     onConvertToFleet(form) { v6Live.convertToFleet(form); },
+    onFleetCreated(name) { v6Live.fleetCreated(name); },
     onProvisionFleet(args) { v6Live.provisionFleet(args); },
     // #3107: the chat's own click-to-preview affordance (Ruling A752 — never auto-fetched).
     onUnfurlLink(url) { v6Live.requestUnfurl(url); },

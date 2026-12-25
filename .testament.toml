@@ -268,6 +268,7 @@ files = [
   "test/settings-tailscale-mode-render.test.js",
   "test/setup-credential.test.js",
   "test/setup-engine-picker.test.js",
+  "test/setup-interview-ui.test.js",
   "test/setup-wizard-dir-error.test.js",
   "test/setup-wizard-engines.test.js",
   "test/setup-wizard-git-unknown.test.js",
@@ -451,7 +452,7 @@ launch = ["test/chunk*", "test/ecosystem*", "test/feature-index*", "test/handoff
 session-rules = ["test/rule*", "test/session-rules*", "test/team*"]
 sessions = ["test/advisor*", "test/continuity*", "test/folder*", "test/host-gui*", "test/jsonl*", "test/macho*", "test/master*", "test/orchestration*", "test/pty*", "test/session-banner*", "test/session-checkout*", "test/session-engine*", "test/session-governed*", "test/session-header*", "test/session-history*", "test/session-medusa*", "test/session-modal*", "test/session-permission*", "test/session-relaunch*", "test/session-secure*", "test/session-ui*", "test/session-unreachable*", "test/session-update*", "test/session-wrap*", "test/tick*", "test/transcript*", "test/ttyd*", "test/uploads*", "test/usage*", "test/workload*", "test/workspace*"]
 auth = ["test/auth-gate*", "test/auth-identity*", "test/auth-session*", "test/auth-status*", "test/bind-policy*", "test/gate*", "test/ingress*", "test/open-install*", "test/password*", "test/secret*", "test/service*", "test/setup-credential*", "test/ssh*"]
-setup = ["test/caddy*", "test/path*", "test/pidfile*", "test/remote-ca*", "test/scratch*", "test/setup-engine*", "test/setup-wizard*", "test/tailscale*"]
+setup = ["test/caddy*", "test/path*", "test/pidfile*", "test/remote-ca*", "test/scratch*", "test/setup-engine*", "test/setup-interview*", "test/setup-wizard*", "test/tailscale*"]
 projects = ["test/git-hooks*", "test/plan*", "test/project*", "test/projects*", "test/stranded*"]
 engines = ["test/engine*", "test/model*"]
 shared-docs = ["test/shared*"]

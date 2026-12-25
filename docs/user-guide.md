@@ -344,6 +344,20 @@ engine supports the requested launch mode or silent prime and whether tags are v
 with the chosen name appears while creation is in progress, TangleClaw refuses to write into it;
 choose another name or inspect the folder before trying again.
 
+### Setting Up a Fleet With the Interview
+
+In Fleet View, open **Wizard**. On the **Template** and **Convert to Fleet** tabs, choose **Ask Admin-PM to help set up this fleet**. The forms below it still work as before.
+
+1. **Six short questions.** What the fleet is for, which project leads it (one you have, or a new one), how much work goes on at once, how it is checked, what folder each seat gets, and what the seats share. Where the manual covers a question, the passage is quoted under it.
+2. **A plan.** You see each role and what it owns, each seat's name, the folders, the shared group and the starter rules. Change or remove any of it.
+3. **One confirmation.** Nothing is created before you press **Create this fleet**. The list above the button says what it will do. No session is started.
+
+The interview suggests a standing seat only for work that comes up most days. A reviewer needed now and then, or a reader who must see something for the first time, is suggested as a role to start fresh when needed. The leading project gets a startup rule that says so.
+
+To talk the plan over, open **Talk it over with Admin-PM** under the plan. Your answers go into Admin-PM's message box for you to send. When it has sent a plan back, press **Use the plan it sent**, or paste its reply. That plan is shown like any other, and you still confirm it.
+
+Creating a fleet this way needs you to be signed in. With login off, **Move it to the form** fills in the Convert to Fleet form instead, where each seat gets an empty folder. If some seats could not be made, the result names them with the reason and can try only those again.
+
 ### Deleting a Project
 
 Tap the delete button on a project card. If a `deletePassword` is configured, you'll need to enter it. Deletion releases registered ports and removes the project from TangleClaw's database. The project directory itself is preserved on disk.

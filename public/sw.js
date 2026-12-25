@@ -340,6 +340,10 @@ const NETWORK_FIRST_PATHS = new Set([
   // cache-bump-guard without a shared generation bump.
   '/tanglelens-stage.js',
   '/tanglelens-stage.css',
+  // The fleet setup interview (#3695). v6-shell.js guards its mount, so a
+  // page without it keeps the plain wizard forms. Network-first, no bump.
+  '/fleet-interview.js',
+  '/fleet-interview.css',
   // Presenter Q&A console (#3432). v6-shell.js injects it, so a cache-first
   // copy would keep the first generation. Network-first, no CACHE_NAME bump.
   '/tanglelens-presenter-qa.js',
