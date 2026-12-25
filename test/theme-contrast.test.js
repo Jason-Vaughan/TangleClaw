@@ -355,6 +355,92 @@ describe('full-width chat wrapping and the busy-indicator CSS (#3167)', () => {
 });
 
 /*
+ * #4106: the accent and engine colours had one value for every theme, 2.1:1 to
+ * 4.8:1 on the Light theme's white card, and a link with no colour of its own
+ * took the browser's pale link colour for dark pages.
+ */
+describe('blue links and labels are readable in the Light theme (#4106)', () => {
+  const LIGHT = '[data-theme="light"]';
+  const read = (sheet) => fs.readFileSync(path.join(PUB, sheet), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const sources = Object.fromEntries(['style.css', 'session.css', 'shared-controls.css'].map((sheet) => [sheet, read(sheet)]));
+  const rulesOf = (src) => [...src.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .map((m) => ({ selectors: m[1].split(/,(?![^(]*\))/).map((s) => s.trim()), body: m[2] }));
+  const property = (body, name) => (body.match(new RegExp(`(?:^|[;\\s])${name}:\\s*([^;]+)`)) || [])[1];
+  /** An `rgba()` background laid over an opaque surface; any other value leaves the surface as it is. */
+  const ground = (body, surface) => {
+    const tint = (property(body, 'background') || '').match(/^rgba\((\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\)$/);
+    if (!tint) return surface;
+    const base = surface.slice(1).match(/../g).map((pair) => parseInt(pair, 16));
+    return '#' + base.map((v, i) => Math.round(tint[i + 1] * tint[4] + v * (1 - tint[4])).toString(16).padStart(2, '0')).join('');
+  };
+  const ACCENT = /^var\((--root-accent|--engine-(?:codex|aider|antigravity))\b/;
+
+  for (const [page, sheets] of [['style.css', ['style.css', 'shared-controls.css']], ['session.css', ['session.css', 'shared-controls.css']]]) {
+    it(`reads at 4.5:1 or more wherever ${page} uses an accent or engine colour for text`, () => {
+      const light = themeTokens(sources[page], LIGHT);
+      const used = sheets.flatMap((sheet) => rulesOf(sources[sheet]))
+        .map((r) => ({ ...r, token: (ACCENT.exec((property(r.body, 'color') || '').trim()) || [])[1] }))
+        // The root panel is dark in every theme; the next test covers it.
+        .filter((r) => r.token && !r.selectors.every((s) => s.startsWith('.root-')));
+      assert.ok(used.length >= 10, `the scan finds them (found ${used.length})`);
+      for (const { selectors, body, token } of used) {
+        assert.ok(light[token], `${page} has a Light value for ${token}`);
+        for (const surface of SURFACES) {
+          const ratio = contrast(light[token], ground(body, light[surface]));
+          assert.ok(ratio >= FLOOR, `${selectors.join(', ')} over ${surface}: ${ratio.toFixed(2)}:1`);
+        }
+      }
+      // The accent also fills buttons and banners, under white text.
+      assert.ok(contrast('#ffffff', light['--root-accent']) >= FLOOR);
+    });
+  }
+
+  it('keeps the bright accent inside the root panel, which is dark in every theme', () => {
+    const src = sources['style.css'];
+    const panel = property(rulesOf(src).find((r) => r.selectors.includes('.root-panel')).body, 'background').trim();
+    const inside = themeTokens(src, `${LIGHT} .root-panel`);
+    for (const token of ['--root-accent', '--text-muted']) {
+      const ratio = contrast(inside[token] || themeTokens(src, LIGHT)[token], panel);
+      assert.ok(ratio >= FLOOR, `${token} on ${panel}: ${ratio.toFixed(2)}:1`);
+    }
+  });
+
+  it('gives a link with no colour of its own the accent, without outweighing a rule that has one', () => {
+    const rule = rulesOf(sources['style.css']).find((r) => r.selectors.includes(`:where(${LIGHT} a:any-link)`));
+    assert.ok(rule, 'the rule exists and is wrapped in :where()');
+    assert.equal(property(rule.body, 'color').trim(), 'var(--root-accent)');
+  });
+
+  it('replaces the fixed blues, purples and greys, and the black on a pressed Detach', () => {
+    for (const [sheet, selector, tint] of [
+      ['style.css', '.badge-group', '.badge-group'],
+      ['style.css', '.badge-meth', '.badge-meth'],
+      ['style.css', '.audit-summary-table th'],
+      ['style.css', '.card-chev'],
+      ['style.css', '.next-chev'],
+      ['style.css', '.next-toggle:not(:hover) .next-hint'],
+      ['style.css', '.next-block strong'],
+      ['session.css', '.shared-doc-group'],
+      ['session.css', '.project-action-btn']
+    ]) {
+      const rules = rulesOf(sources[sheet]);
+      const light = themeTokens(sources[sheet], LIGHT);
+      const rule = rules.find((r) => r.selectors.includes(`${LIGHT} ${selector}`));
+      assert.ok(rule, `${selector} has a Light rule`);
+      const value = property(rule.body, 'color').trim();
+      const colour = light[(value.match(/^var\((--[\w-]+)/) || [])[1]] || value.match(/#[0-9a-f]{6}/i)[0];
+      const body = tint ? rules.find((r) => r.selectors.includes(tint)).body : '';
+      for (const surface of SURFACES) {
+        const ratio = contrast(colour, ground(body, light[surface]));
+        assert.ok(ratio >= FLOOR, `${selector} (${colour}) over ${surface}: ${ratio.toFixed(2)}:1`);
+      }
+    }
+    const pressed = rulesOf(sources['style.css']).find((r) => r.selectors.includes(`${LIGHT} .btn-detach:active`));
+    assert.equal(property(pressed.body, 'color').trim(), '#fff');
+  });
+});
+
+/*
  * #3173: `.v6-shell-root`'s `align-items: start` let `.v6-shell-view` size to
  * its own content instead of the bounded `1fr` track, overflowing the root's
  * `overflow: hidden` and disabling the view's own `overflow-y: auto` — the
