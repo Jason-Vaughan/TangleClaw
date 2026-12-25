@@ -1256,7 +1256,7 @@
       "key": "workloadNudge",
       "scope": "project",
       "title": "Workload nudge",
-      "summary": "Whether a session whose workload report expired is nudged, with what text, and which coordinator is told after how many minutes when the nudge goes unanswered. With no coordinator to tell, the operator is.",
+      "summary": "Whether a session whose workload report expired is nudged, with what text, and which coordinator is told after how many minutes when the nudge goes unanswered. With no coordinator to tell, TangleClaw records that the operator is owed the news, and a notice goes out only while the Discord bridge is on.",
       "type": "object|null",
       "exposure": "api",
       "secret": false,
