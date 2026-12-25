@@ -266,6 +266,9 @@ HTTPS install, below) and is never committed.
     it share its lane.
   - A registered project that is itself a linked worktree of that clone gets an explicit
     `{ungoverned: true}` marker, so two projects sharing one clone stay isolated.
+    Each launch or assignment change of a governed lane looks for them among all registered projects.
+    It reads each project's `.git` entry to pick out the ones in that clone, and starts git only for
+    those, so what a launch costs does not grow with the number of registered projects.
   - A governed linked worktree does not govern its clone's main checkout.
 - **Foreign hooks** are preserved and chained, never overwritten.
   - An existing hook is renamed to `<hook>.tc-chained`. The rename keeps its type, its bytes or
