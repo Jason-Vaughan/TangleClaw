@@ -274,16 +274,35 @@ describe('every sender at once (#4139)', () => {
   });
 });
 
+/** How many lines and keys have got in line for a pane so far. */
+let inLine = 0;
+for (const name of ['sendKeysAsync', 'paneFree']) {
+  const real = tmux[name];
+  tmux[name] = (...args) => { const over = real(...args); inLine += 1; return over; };
+}
+
+/**
+ * Ask for a line or a key and wait until it stands in line: how long a request takes to get there depends on the machine.
+ * @template T
+ * @param {() => Promise<T>} ask - Asks for it
+ * @returns {Promise<{over: Promise<T>}>} Its answer, wrapped so that awaiting this does not await that
+ */
+async function getInLine(ask) {
+  const before = inLine;
+  const over = ask();
+  await until(() => inLine > before, 'it to get in line');
+  return { over };
+}
+
 describe('text somebody asked for goes in, in its turn (#4139)', () => {
   it('commands and a key go in the order they were asked for, each command with its own Enter', async () => {
     const model = install();
     const l = lane(model);
     const first = l.command({ command: 'first' });
     await until(() => l.pane.composer === 'first', 'the first paste');
-    const second = l.command({ command: 'second' });
-    await rest(40);
+    const second = await getInLine(() => l.command({ command: 'second' }));
     const key = l.command({ rawKey: 'Escape' });
-    const got = await Promise.all([first, second, key]);
+    const got = await Promise.all([first, second.over, key]);
     assert.deepEqual(got.map((r) => r.status), [200, 200, 200], JSON.stringify(got));
     assert.deepEqual(l.pane.submitted, ['first', 'second']);
     assert.ok(model.typed[model.typed.length - 1].endsWith(' Escape'), model.typed.join(', '));
@@ -297,6 +316,85 @@ describe('text somebody asked for goes in, in its turn (#4139)', () => {
     assert.deepEqual(l.pane.submitted, ['asked for']);
     assert.ok(model.typed[0].endsWith(' Down'));
     assert.equal(model.buffers.size, 0);
+  });
+
+  it('a line whose pane a key took keeps its place in front of those that wait (#4176)', async () => {
+    const model = install();
+    const l = lane(model);
+    const options = { engineId: 'claude', enterDelay: 10, queue: true };
+    const send = (text) => tmux.sendKeysAsync(l.name, text, options);
+    let late;
+    let key;
+    at(model, 'capture-pane', () => {
+      tmux.sendRawKey(l.name, 'Down');
+      // Nothing has the pane now: the first line has lost it and not started over yet.
+      late = send('four');
+      key = tmux.paneFree(l.name).then(() => [...l.pane.submitted]);
+    });
+    await Promise.all(['one', 'two', 'three'].map(send));
+    await late;
+    assert.deepEqual(l.pane.submitted, ['one', 'two', 'three', 'four']);
+    assert.deepEqual(await key, ['one', 'two', 'three', 'four'], 'and a key asked for after them waits for them all');
+    assert.equal(model.buffers.size, 0);
+  });
+
+  it('and so does a command from the command bar, with two more waiting (#4176)', async () => {
+    const model = install();
+    const l = lane(model);
+    // The first command gets no further than its own buffer until all three stand in line.
+    const answer = tmux._async.execFile;
+    let go;
+    const all = new Promise((resolve) => { go = resolve; });
+    tmux._async.execFile = (...args) => { if (args[1][0] === 'load-buffer') all.then(() => answer(...args)); else answer(...args); };
+    at(model, 'load-buffer', () => tmux.sendRawKey(l.name, 'Down'));
+    const commands = [];
+    for (const command of ['one', 'two', 'three']) commands.push((await getInLine(() => l.command({ command }))).over);
+    go();
+    const got = await Promise.all(commands);
+    assert.deepEqual(got.map((r) => r.status), [200, 200, 200], JSON.stringify(got));
+    assert.ok(model.typed[0].endsWith(' Down'), 'the key went first');
+    assert.deepEqual(l.pane.submitted, ['one', 'two', 'three']);
+  });
+
+  it('a line refused when it starts over gives up its place, and those behind it go in order (#4176)', async () => {
+    const model = install();
+    const l = lane(model);
+    const options = { engineId: 'claude', enterDelay: 10, queue: true };
+    let keyed = false;
+    at(model, 'capture-pane', () => { keyed = true; tmux.sendRawKey(l.name, 'Down'); });
+    const check = () => { if (keyed) throw new Error('not any more'); };
+    const sends = await Promise.allSettled([
+      tmux.sendKeysAsync(l.name, 'one', { ...options, check }),
+      tmux.sendKeysAsync(l.name, 'two', options),
+      tmux.sendKeysAsync(l.name, 'three', options)
+    ]);
+    assert.deepEqual(sends.map((x) => (x.reason ? x.reason.message : x.status)), ['not any more', 'fulfilled', 'fulfilled']);
+    assert.deepEqual(l.pane.submitted, ['two', 'three']);
+  });
+
+  it('a line asked for when the first has gone in still goes after those that wait (#4176)', async () => {
+    const model = install();
+    const l = lane(model);
+    const send = (text) => tmux.sendKeysAsync(l.name, text, { engineId: 'claude', enterDelay: 10, queue: true });
+    const late = send('one').then(() => rest(5)).then(() => send('four'));
+    await Promise.all([send('two'), send('three'), late]);
+    assert.deepEqual(l.pane.submitted, ['one', 'two', 'three', 'four']);
+  });
+
+  it('keys between commands do not change the order of the commands (#4176)', async () => {
+    const model = install();
+    const l = lane(model);
+    const first = l.command({ command: 'one' });
+    await until(() => l.pane.composer === 'one', 'the first paste');
+    const others = [];
+    for (const body of [{ rawKey: 'Escape' }, { command: 'two' }, { command: 'three' }]) {
+      others.push((await getInLine(() => l.command(body))).over);
+    }
+    const got = await Promise.all([first, ...others]);
+    assert.deepEqual(got.map((r) => r.status), [200, 200, 200, 200], JSON.stringify(got));
+    assert.deepEqual(l.pane.submitted, ['one', 'two', 'three']);
+    const typed = model.typed.map((t) => t.slice(l.name.length + 1));
+    assert.ok(typed.indexOf('Escape') > typed.indexOf('Enter') && typed.indexOf('Escape') < typed.lastIndexOf('paste'), 'the key went between them: ' + typed.join(', '));
   });
 
   it('a send that fails lets the next one go', async () => {
@@ -317,16 +415,44 @@ describe('text somebody asked for goes in, in its turn (#4139)', () => {
     unready.tick(Date.now() + HOUR);
     const ticks = unready.tick(Date.now() + HOUR);
     await until(() => l.pane.composer !== '', 'the nudge to be pasted');
-    const waiting = sessions.injectCommandAsync(l.project.name, 'too late', { sessionId: l.session.id, queue: true });
-    await rest(40);
+    const waiting = await getInLine(() => sessions.injectCommandAsync(l.project.name, 'too late', { sessionId: l.session.id, queue: true }));
     assert.equal(l.sequence().nudgeCount, 0);
     const settled = tmux.settleSends();
     assert.equal(l.pane.submitted.length, 1, 'submitted at once: the process may not live much longer');
     await settled;
     assert.equal(l.sequence().nudgeCount, 1, 'and recorded, or it is typed again after the restart');
-    assert.equal((await waiting).code, 'PANE_TAKEN');
+    assert.equal((await waiting.over).code, 'PANE_TAKEN');
     await ticks;
     assert.equal(l.pane.submitted.length, 1);
+  });
+
+  it('a server that stops waits for a line that the wake monitor, stopping first, has already submitted (#4176)', async () => {
+    const model = install();
+    const l = lane(model, { steps: true });
+    unready.tick(Date.now() + HOUR);
+    const ticks = unready.tick(Date.now() + HOUR);
+    await until(() => l.pane.composer !== '', 'the nudge to be pasted');
+    // As `server.js` shuts down: the monitors one by one, and only then the wait.
+    require('../lib/medusa-wake').stop();
+    assert.equal(l.pane.submitted.length, 1);
+    unready.stop();
+    await tmux.settleSends();
+    assert.equal(l.sequence().nudgeCount, 1, 'or it is typed again after the restart');
+    await ticks;
+  });
+
+  it('a server that stops types none of several lines that wait, also when the first has just lost its pane (#4176)', async () => {
+    const model = install();
+    const l = lane(model);
+    const options = { engineId: 'claude', enterDelay: 10, queue: true };
+    let settled;
+    at(model, 'capture-pane', () => { tmux.sendRawKey(l.name, 'Down'); settled = tmux.settleSends(); });
+    const sends = await Promise.allSettled(['one', 'two', 'three'].map((text) => tmux.sendKeysAsync(l.name, text, options)));
+    await settled;
+    assert.deepEqual(sends.map((x) => x.reason && x.reason.code), ['PANE_TAKEN', 'PANE_TAKEN', 'PANE_TAKEN']);
+    nothingTyped(model, l);
+    await tmux.sendKeysAsync(l.name, 'later', options);
+    assert.deepEqual(l.pane.submitted, ['later'], 'and nothing is left standing in the queue');
   });
 });
 
