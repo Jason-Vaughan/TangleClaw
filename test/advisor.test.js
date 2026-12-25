@@ -390,6 +390,7 @@ describe('Advisor (#2819)', () => {
       assert.equal(typeof env.TANGLECLAW_LAUNCH_ID, 'string');
       assert.ok(env.TANGLECLAW_LAUNCH_ID.length > 0);
       assert.equal(env.TANGLECLAW_PROJECT_ID, undefined);
+      assert.equal(env.TANGLECLAW_HOME, require('../lib/tangleclaw-home').baseDir(), 'the pane uses this install\'s base directory (#4010)');
     });
 
     it('is a no-op (not created) when the session is already live', async () => {

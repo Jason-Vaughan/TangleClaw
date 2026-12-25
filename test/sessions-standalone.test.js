@@ -1383,6 +1383,15 @@ describe('private temp root in the pane environment (#1904)', () => {
     assert.equal(operator.CLAUDE_CODE_TMPDIR, '/operator/choice', 'a profile that names the variable keeps it');
   });
 
+  it('gives the pane this install\'s base directory, which a profile can still replace (#4010)', () => {
+    const { baseDir } = require('../lib/tangleclaw-home');
+    const env = sessions._paneEnvironment(project, { launch: { env: {} } }, 'launch-1', null);
+    assert.equal(env.TANGLECLAW_HOME, baseDir());
+
+    const operator = sessions._paneEnvironment(project, { launch: { env: { TANGLECLAW_HOME: '/operator/choice' } } }, 'launch-1', null);
+    assert.equal(operator.TANGLECLAW_HOME, '/operator/choice');
+  });
+
   it('adds nothing when no root applies', () => {
     const env = sessions._paneEnvironment(project, { launch: { env: {} } }, 'launch-1', null);
     assert.equal(env.CLAUDE_CODE_TMPDIR, undefined);

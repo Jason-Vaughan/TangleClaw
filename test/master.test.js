@@ -372,6 +372,8 @@ describe('ensureMasterSession', () => {
     assert.equal(opts.env.TANGLECLAW_ROLE, 'master', 'the actor rides the role var');
     assert.equal(opts.env.TANGLECLAW_PROJECT_ID, undefined,
       'the Master has no project and must not claim one');
+    assert.equal(opts.env.TANGLECLAW_HOME, require('../lib/tangleclaw-home').baseDir(),
+      'the pane uses this install\'s base directory (#4010)');
     assert.match(opts.env.TANGLECLAW_API || '', /^https?:\/\/localhost:\d+$/,
       'the API origin ships like a project pane\'s');
     assert.match(opts.command, /^export PATH="[^"]+\/bin:\$PATH"; /,
