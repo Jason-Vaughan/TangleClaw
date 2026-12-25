@@ -10,6 +10,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 
 const store = require('../lib/store');
 const projectConfig = require('../lib/project-config');
@@ -17,8 +18,10 @@ const productManual = require('../lib/product-manual');
 const f1 = require('../lib/v6/f1-knowledge-base');
 const f2 = require('../lib/v6/f2-code-doc-parity');
 const helpIndex = require('../lib/help-index');
+const { liftDeclaration } = require('./helpers/lift');
 
 const ROOT = path.join(__dirname, '..');
+const UI_SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'ui.js'), 'utf8');
 const registry = helpIndex.loadRegistry();
 const live = { globalDefaults: store.DEFAULT_CONFIG, projectDefaults: projectConfig.DEFAULT_PROJECT_CONFIG };
 
@@ -53,15 +56,81 @@ describe('the settings registry (docs/settings-registry.json)', () => {
     assert.deepEqual(projectKeys, Object.keys(projectConfig.DEFAULT_PROJECT_CONFIG).sort());
   });
 
-  it('classifies every entry by scope and exposure, and an internal entry says why', () => {
+  it('classifies every entry by scope, exposure and risk level, and an internal entry says why', () => {
     for (const e of registry.entries) {
       assert.ok(helpIndex.SCOPES.includes(e.scope), e.key);
       assert.ok(helpIndex.EXPOSURES.includes(e.exposure), e.key);
+      assert.ok(helpIndex.RISK_LEVELS.includes(e.riskLevel), `${e.key} needs a riskLevel (safe | sensitive | destructive)`);
       if (e.exposure === 'internal') assert.ok(e.internalReason && e.internalReason.length > 10, `${e.key} needs an internalReason`);
       if (e.exposure === 'ui') assert.match(e.uiSurface, /^public\//, `${e.key} names its control's file`);
     }
     const byExposure = Object.fromEntries(helpIndex.EXPOSURES.map((x) => [x, registry.entries.filter((e) => e.exposure === x).length]));
     assert.ok(byExposure.ui > 0 && byExposure.api > 0 && byExposure.internal > 0, JSON.stringify(byExposure));
+    // The header's vocabulary is the module's, sentence for sentence present.
+    assert.deepEqual(Object.keys(registry.riskLevels).sort(), [...helpIndex.RISK_LEVELS].sort());
+    for (const level of helpIndex.RISK_LEVELS) assert.ok(registry.riskLevels[level].length > 20, level);
+    // A credential, a listener, an ingress knob or a command the wrap runs is never 'safe'.
+    for (const e of registry.entries) {
+      if (e.secret || e.restart || /Command$/.test(e.key) || /^(?:caddy|https|basicAuth|auth|serviceToken|bindAll)/.test(e.key)) {
+        assert.notEqual(e.riskLevel, 'safe', `${e.scope}.${e.key} cannot be safe`);
+      }
+    }
+  });
+
+  // The Integrator's finding on PR #3865: `portScannerIntervalMs` and
+  // `wrapKeepSessionRunning` were `api` ("no dashboard control today") while
+  // `public/ui.js` saved both from Settings controls, and the parity test
+  // accepted it because exposure was author-declared with no cross-check:
+  // the one control binding (`data-tc-setting`, below) is an attribute no
+  // control carries yet. This case holds the `api` claim to the code.
+  it('an api entry ("no dashboard control today") has no dashboard write of its key; each lookalike is named with its reason, and the reason is proven', () => {
+    const apiKeys = registry.entries.filter((e) => e.exposure === 'api').map((e) => e.key);
+    const writes = helpIndex.findDashboardWrites(apiKeys);
+    // A view-model field that shares a setting's name. Each row says why it is
+    // not a setting write, and the assertion after it proves that reason.
+    const lookalikes = {
+      ports: 'the landing page builds a display model for the lease-import banner with a ports field; the import itself (the dashboard\'s importLeaseProjects) posts {names} only, never ports.'
+    };
+    const unexplained = writes.filter((w) => !lookalikes[w.key]);
+    assert.deepEqual(unexplained, [], `api entries written by a dashboard script (make them ui with their uiSurface, or name the lookalike with its reason):\n${unexplained.map((w) => `  ${w.file}:${w.line} ${w.key}: ${w.text}`).join('\n')}`);
+    for (const key of Object.keys(lookalikes)) assert.ok(writes.some((w) => w.key === key), `${key} is listed as a lookalike but no longer matches: drop the row`);
+    // The reason, run rather than read: the real importLeaseProjects, lifted
+    // from the dashboard script, posts {names} and nothing about ports.
+    const calls = [];
+    const sandbox = {
+      apiMutate: async (url, method, body) => { calls.push({ url, method, body }); return { ok: true }; },
+      showToast() {}, dismissImportBanner() {}, loadProjects: async () => {}, checkPortImports() {}
+    };
+    vm.createContext(sandbox);
+    vm.runInContext(`${liftDeclaration(UI_SRC, 'async function importLeaseProjects(names)')}
+    globalThis.__run = importLeaseProjects;`, sandbox);
+    return sandbox.__run(['alpha', 'beta']).then(() => {
+      // The body was built inside the sandbox realm, so compare its JSON, not its prototype.
+      assert.deepEqual(JSON.parse(JSON.stringify(calls)), [{ url: '/api/projects/import', method: 'POST', body: { names: ['alpha', 'beta'] } }]);
+    });
+  });
+
+  it('the four entries the finding reclassified are ui, and each names as its uiSurface a file where the dashboard writes the key', () => {
+    const flipped = ['portScannerIntervalMs', 'wrapKeepSessionRunning', 'httpsCertPath', 'httpsKeyPath'];
+    const writes = helpIndex.findDashboardWrites(flipped);
+    for (const key of flipped) {
+      const e = registry.entries.find((x) => x.key === key);
+      assert.equal(e.exposure, 'ui', key);
+      assert.ok(writes.some((w) => w.key === key && w.file === e.uiSurface), `${e.uiSurface} writes ${key}: ${JSON.stringify(writes.filter((w) => w.key === key))}`);
+    }
+  });
+
+  it('the dashboard-write scanner reads assignments and payload fields, skips comments, and reports where', () => {
+    const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'tc-setting-writes-'));
+    fs.mkdirSync(path.join(dir, 'public'));
+    fs.writeFileSync(path.join(dir, 'public', 'a.js'), [
+      '// serverPort: 1 is a comment', ' * theme: also a comment', 'body.theme = pick();', "wizard['serverPort'] = 3102;",
+      '  peekMode: value,', 'if (a.theme === b) {}', 'const x = { nested: { ttydPort: 1 } };', 'label: "serverPort:"'
+    ].join('\n'));
+    const found = helpIndex.findDashboardWrites(['serverPort', 'theme', 'peekMode', 'ttydPort'], path.join(dir, 'public'));
+    assert.deepEqual(found.map((w) => [w.key, w.line]), [['theme', 3], ['serverPort', 4], ['peekMode', 5]]);
+    assert.equal(found[0].file, 'public/a.js');
+    fs.rmSync(dir, { recursive: true, force: true });
   });
 
   it('a secret or internal setting carries metadata only: no default, no value, anywhere in the registry or the rendered pages', () => {
@@ -110,12 +179,12 @@ describe('the settings registry (docs/settings-registry.json)', () => {
       schema: 'wrong',
       entries: [
         { key: '9bad', scope: 'nowhere', title: '', summary: '', type: '', exposure: 'ui', secret: 'no', routes: [], help: 'x' },
-        { key: 'ok', scope: 'global', title: 'Ok', summary: 'Fine.', type: 'string', exposure: 'internal', secret: false, routes: ['GET /api/config'], help: 'help-settings#global-settings', default: 'x' },
+        { key: 'ok', scope: 'global', title: 'Ok', summary: 'Fine.', type: 'string', exposure: 'internal', riskLevel: 'safe', secret: false, routes: ['GET /api/config'], help: 'help-settings#global-settings', default: 'x' },
         { key: 'odd', scope: 'project', title: 'Odd', summary: 'Odd one.', type: 'string', exposure: 'magic', secret: false, routes: ['GET /api/projects/:name'], help: 'help-settings#project-settings', default: 1 }
       ]
     };
     const { problems } = helpIndex.validateRegistry(broken);
-    for (const needle of ['schema', 'key must be an identifier', 'scope must be', 'title', 'summary', 'exposure', 'secret must be', 'routes must be', 'help must be', 'uiSurface', 'internalReason', 'metadata only']) {
+    for (const needle of ['schema', 'key must be an identifier', 'scope must be', 'title', 'summary', 'exposure', 'riskLevel must be one of safe, sensitive, destructive', 'secret must be', 'routes must be', 'help must be', 'uiSurface', 'internalReason', 'metadata only']) {
       assert.ok(problems.some((p) => p.includes(needle)), `expected a problem mentioning "${needle}" in:\n${problems.join('\n')}`);
     }
     assert.throws(() => helpIndex.loadRegistry(path.join(ROOT, 'docs/manual-manifest.json')), helpIndex.HelpIndexError);

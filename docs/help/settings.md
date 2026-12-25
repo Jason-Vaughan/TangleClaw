@@ -6,7 +6,7 @@ Where TangleClaw's settings live, how to change them, and which ones need care. 
 
 Global settings live in `config.json` under the TangleClaw home directory and apply to every project on the install. Read them with `GET /api/config` and change them with `PATCH /api/config`, or from the dashboard's gear menu (Settings). Most take effect at once; the port and binding settings (`serverPort`, `ttydPort`, `bindAllInterfaces`) take effect after a restart.
 
-The registry classifies each global setting by exposure: `ui` settings have a dashboard control, `api` settings are set through the routes only, and `internal` settings are written by TangleClaw itself and are listed for completeness, never as something to edit.
+The registry classifies each global setting by exposure: `ui` settings have a dashboard control, `api` settings are set through the routes only, and `internal` settings are written by TangleClaw itself and are listed for completeness, never as something to edit. Each setting also carries a risk level: `safe` (reversible from the same control), `sensitive` (changes who can reach TangleClaw or its machine, what runs or is spent on your behalf, or a credential) or `destructive` (can lose data or end work that cannot be resumed; no setting carries this today).
 
 ## Project settings
 

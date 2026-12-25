@@ -1,10 +1,15 @@
 {
   "schema": "tc.settings-registry/v1",
-  "description": "The single source of truth for every operator-facing setting: scope, exposure, routes, live default and help page. lib/help-index.js renders it into the knowledge base; test/settings-api-and-help-parity.test.js holds every default to the code.",
+  "description": "The single source of truth for every operator-facing setting: scope, exposure, risk level, routes, live default and help page. lib/help-index.js renders it into the knowledge base; test/settings-api-and-help-parity.test.js holds every default to the code.",
   "exposures": {
     "ui": "set from a dashboard control named by uiSurface",
     "api": "set through the listed routes only; no dashboard control today",
     "internal": "written by TangleClaw itself; metadata only, never a value"
+  },
+  "riskLevels": {
+    "safe": "changes how the dashboard, a session or a wrap behaves; reversible from the same control",
+    "sensitive": "changes who can reach TangleClaw or its machine, what runs or is spent on the operator's behalf, or a credential",
+    "destructive": "can lose data or end work that cannot be resumed; no setting carries this today"
   },
   "entries": [
     {
@@ -15,6 +20,7 @@
       "type": "number",
       "exposure": "api",
       "secret": false,
+      "riskLevel": "sensitive",
       "routes": [
         "GET /api/config",
         "PATCH /api/config"
@@ -31,6 +37,7 @@
       "type": "number",
       "exposure": "api",
       "secret": false,
+      "riskLevel": "sensitive",
       "routes": [
         "GET /api/config",
         "PATCH /api/config"
@@ -47,6 +54,7 @@
       "type": "string",
       "exposure": "ui",
       "secret": false,
+      "riskLevel": "safe",
       "routes": [
         "GET /api/config",
         "PATCH /api/config"
@@ -63,6 +71,7 @@
       "type": "null",
       "exposure": "ui",
       "secret": false,
+      "riskLevel": "safe",
       "routes": [
         "GET /api/config",
         "PATCH /api/config"
@@ -79,6 +88,7 @@
       "type": "null",
       "exposure": "ui",
       "secret": false,
+      "riskLevel": "safe",
       "routes": [
         "GET /api/config",
         "PATCH /api/config"
@@ -95,6 +105,7 @@
       "type": "object",
       "exposure": "ui",
       "secret": false,
+      "riskLevel": "sensitive",
       "routes": [
         "GET /api/config",
         "PATCH /api/config"
@@ -119,6 +130,7 @@
       "type": "string",
       "exposure": "ui",
       "secret": false,
+      "riskLevel": "sensitive",
       "routes": [
         "GET /api/config",
         "PATCH /api/config"
@@ -135,6 +147,7 @@
       "type": "null",
       "exposure": "ui",
       "secret": true,
+      "riskLevel": "sensitive",
       "routes": [
         "GET /api/config",
         "PATCH /api/config"
@@ -150,6 +163,7 @@
       "type": "array",
       "exposure": "ui",
       "secret": false,
+      "riskLevel": "safe",
       "routes": [
         "GET /api/config",
         "PATCH /api/config"
@@ -179,6 +193,7 @@
       "type": "string",
       "exposure": "ui",
       "secret": false,
+      "riskLevel": "safe",
       "routes": [
         "GET /api/config",
         "PATCH /api/config"
@@ -195,6 +210,7 @@
       "type": "boolean",
       "exposure": "ui",
       "secret": false,
+      "riskLevel": "safe",
       "routes": [
         "GET /api/config",
         "PATCH /api/config"
@@ -211,6 +227,7 @@
       "type": "boolean",
       "exposure": "ui",
       "secret": false,
+      "riskLevel": "safe",
       "routes": [
         "GET /api/config",
         "PATCH /api/config"
@@ -227,6 +244,7 @@
       "type": "string",
       "exposure": "ui",
       "secret": false,
+      "riskLevel": "safe",
       "routes": [
         "GET /api/config",
         "PATCH /api/config"
@@ -243,6 +261,7 @@
       "type": "array",
       "exposure": "ui",
       "secret": false,
+      "riskLevel": "safe",
       "routes": [
         "GET /api/config",
         "PATCH /api/config"
@@ -259,6 +278,7 @@
       "type": "boolean",
       "exposure": "ui",
       "secret": false,
+      "riskLevel": "safe",
       "routes": [
         "GET /api/config",
         "PATCH /api/config"
@@ -273,13 +293,15 @@
       "title": "Port scanner interval",
       "summary": "How often the port scanner runs, in milliseconds.",
       "type": "number",
-      "exposure": "api",
+      "exposure": "ui",
       "secret": false,
+      "riskLevel": "safe",
       "routes": [
         "GET /api/config",
         "PATCH /api/config"
       ],
       "help": "help-troubleshooting#port-conflicts",
+      "uiSurface": "public/ui.js",
       "default": 60000
     },
     {
@@ -290,6 +312,7 @@
       "type": "number",
       "exposure": "ui",
       "secret": false,
+      "riskLevel": "safe",
       "routes": [
         "GET /api/config",
         "PATCH /api/config"
@@ -306,6 +329,7 @@
       "type": "boolean",
       "exposure": "api",
       "secret": false,
+      "riskLevel": "sensitive",
       "routes": [
         "GET /api/config",
         "PATCH /api/config"
@@ -321,6 +345,7 @@
       "type": "boolean",
       "exposure": "internal",
       "secret": false,
+      "riskLevel": "safe",
       "routes": [
         "GET /api/config",
         "PATCH /api/config"
@@ -336,6 +361,7 @@
       "type": "boolean",
       "exposure": "ui",
       "secret": false,
+      "riskLevel": "sensitive",
       "routes": [
         "GET /api/config",
         "PATCH /api/config"
@@ -350,13 +376,15 @@
       "title": "HTTPS certificate path",
       "summary": "PEM certificate file for the server's own HTTPS listener.",
       "type": "null",
-      "exposure": "api",
+      "exposure": "ui",
       "secret": false,
+      "riskLevel": "sensitive",
       "routes": [
         "GET /api/config",
         "PATCH /api/config"
       ],
       "help": "help-settings#https-and-remote-access",
+      "uiSurface": "public/setup.js",
       "default": null
     },
     {
@@ -365,13 +393,15 @@
       "title": "HTTPS key path",
       "summary": "PEM private-key file for the server's own HTTPS listener. A path, not the key itself.",
       "type": "null",
-      "exposure": "api",
+      "exposure": "ui",
       "secret": false,
+      "riskLevel": "sensitive",
       "routes": [
         "GET /api/config",
         "PATCH /api/config"
       ],
       "help": "help-settings#https-and-remote-access",
+      "uiSurface": "public/setup.js",
       "default": null
     },
     {
@@ -382,6 +412,7 @@
       "type": "string",
       "exposure": "ui",
       "secret": false,
+      "riskLevel": "sensitive",
       "routes": [
         "GET /api/config",
         "PATCH /api/config"
@@ -398,6 +429,7 @@
       "type": "boolean",
       "exposure": "ui",
       "secret": false,
+      "riskLevel": "sensitive",
       "routes": [
         "GET /api/config",
         "PATCH /api/config"
@@ -415,6 +447,7 @@
       "type": "null",
       "exposure": "ui",
       "secret": false,
+      "riskLevel": "sensitive",
       "routes": [
         "GET /api/config",
         "PATCH /api/config"
@@ -431,6 +464,7 @@
       "type": "number",
       "exposure": "ui",
       "secret": false,
+      "riskLevel": "sensitive",
       "routes": [
         "GET /api/config",
         "PATCH /api/config"
@@ -447,6 +481,7 @@
       "type": "number",
       "exposure": "api",
       "secret": false,
+      "riskLevel": "sensitive",
       "routes": [
         "GET /api/config",
         "PATCH /api/config"
@@ -462,6 +497,7 @@
       "type": "boolean",
       "exposure": "ui",
       "secret": false,
+      "riskLevel": "sensitive",
       "routes": [
         "GET /api/config",
         "PATCH /api/config"
@@ -478,6 +514,7 @@
       "type": "null",
       "exposure": "internal",
       "secret": false,
+      "riskLevel": "sensitive",
       "routes": [
         "GET /api/config",
         "PATCH /api/config"
@@ -493,6 +530,7 @@
       "type": "null",
       "exposure": "internal",
       "secret": true,
+      "riskLevel": "sensitive",
       "routes": [
         "GET /api/config",
         "PATCH /api/config"
@@ -508,6 +546,7 @@
       "type": "null",
       "exposure": "internal",
       "secret": false,
+      "riskLevel": "sensitive",
       "routes": [
         "GET /api/config",
         "PATCH /api/config"
@@ -523,6 +562,7 @@
       "type": "boolean",
       "exposure": "api",
       "secret": false,
+      "riskLevel": "sensitive",
       "routes": [
         "GET /api/config",
         "PATCH /api/config"
@@ -538,6 +578,7 @@
       "type": "null",
       "exposure": "ui",
       "secret": false,
+      "riskLevel": "sensitive",
       "routes": [
         "GET /api/config",
         "PATCH /api/config"
@@ -554,6 +595,7 @@
       "type": "null",
       "exposure": "api",
       "secret": false,
+      "riskLevel": "sensitive",
       "routes": [
         "GET /api/config",
         "PATCH /api/config"
@@ -569,6 +611,7 @@
       "type": "boolean",
       "exposure": "ui",
       "secret": false,
+      "riskLevel": "sensitive",
       "routes": [
         "GET /api/config",
         "PATCH /api/config"
@@ -585,6 +628,7 @@
       "type": "null",
       "exposure": "internal",
       "secret": true,
+      "riskLevel": "sensitive",
       "routes": [
         "GET /api/config",
         "PATCH /api/config"
@@ -600,6 +644,7 @@
       "type": "boolean",
       "exposure": "ui",
       "secret": false,
+      "riskLevel": "safe",
       "routes": [
         "GET /api/config",
         "PATCH /api/config"
@@ -616,6 +661,7 @@
       "type": "null",
       "exposure": "ui",
       "secret": false,
+      "riskLevel": "safe",
       "routes": [
         "GET /api/projects/:name",
         "PATCH /api/projects/:name"
@@ -632,6 +678,7 @@
       "type": "boolean",
       "exposure": "ui",
       "secret": false,
+      "riskLevel": "safe",
       "routes": [
         "GET /api/projects/:name",
         "PATCH /api/projects/:name"
@@ -648,6 +695,7 @@
       "type": "boolean",
       "exposure": "ui",
       "secret": false,
+      "riskLevel": "safe",
       "routes": [
         "GET /api/projects/:name",
         "PATCH /api/projects/:name"
@@ -664,6 +712,7 @@
       "type": "boolean",
       "exposure": "ui",
       "secret": false,
+      "riskLevel": "sensitive",
       "routes": [
         "GET /api/projects/:name",
         "PATCH /api/projects/:name"
@@ -680,6 +729,7 @@
       "type": "boolean",
       "exposure": "ui",
       "secret": false,
+      "riskLevel": "safe",
       "routes": [
         "GET /api/projects/:name",
         "PATCH /api/projects/:name"
@@ -696,6 +746,7 @@
       "type": "null",
       "exposure": "ui",
       "secret": false,
+      "riskLevel": "sensitive",
       "routes": [
         "GET /api/projects/:name",
         "PATCH /api/projects/:name"
@@ -712,6 +763,7 @@
       "type": "boolean",
       "exposure": "api",
       "secret": false,
+      "riskLevel": "sensitive",
       "routes": [
         "GET /api/projects/:name",
         "PATCH /api/projects/:name"
@@ -727,6 +779,7 @@
       "type": "null",
       "exposure": "ui",
       "secret": false,
+      "riskLevel": "safe",
       "routes": [
         "GET /api/projects/:name",
         "PATCH /api/projects/:name"
@@ -743,6 +796,7 @@
       "type": "boolean",
       "exposure": "ui",
       "secret": false,
+      "riskLevel": "sensitive",
       "routes": [
         "GET /api/projects/:name",
         "PATCH /api/projects/:name"
@@ -757,13 +811,15 @@
       "title": "Keep the session after a wrap",
       "summary": "What a completed wrap does to the session when the caller did not say: true keeps it running, false ends it, null keeps the current behaviour.",
       "type": "null",
-      "exposure": "api",
+      "exposure": "ui",
       "secret": false,
+      "riskLevel": "safe",
       "routes": [
         "GET /api/projects/:name",
         "PATCH /api/projects/:name"
       ],
       "help": "help-settings#project-settings",
+      "uiSurface": "public/ui.js",
       "default": null
     },
     {
@@ -774,6 +830,7 @@
       "type": "null",
       "exposure": "ui",
       "secret": false,
+      "riskLevel": "safe",
       "routes": [
         "GET /api/projects/:name",
         "PATCH /api/projects/:name"
@@ -790,6 +847,7 @@
       "type": "object",
       "exposure": "ui",
       "secret": false,
+      "riskLevel": "safe",
       "routes": [
         "GET /api/projects/:name",
         "PATCH /api/projects/:name"
@@ -806,6 +864,7 @@
       "type": "null",
       "exposure": "ui",
       "secret": false,
+      "riskLevel": "safe",
       "routes": [
         "GET /api/projects/:name",
         "PATCH /api/projects/:name"
@@ -822,6 +881,7 @@
       "type": "string",
       "exposure": "ui",
       "secret": false,
+      "riskLevel": "safe",
       "routes": [
         "GET /api/projects/:name",
         "PATCH /api/projects/:name"
@@ -838,6 +898,7 @@
       "type": "boolean",
       "exposure": "ui",
       "secret": false,
+      "riskLevel": "safe",
       "routes": [
         "GET /api/projects/:name",
         "PATCH /api/projects/:name"
@@ -854,6 +915,7 @@
       "type": "null",
       "exposure": "api",
       "secret": false,
+      "riskLevel": "sensitive",
       "routes": [
         "GET /api/projects/:name",
         "PATCH /api/projects/:name"
@@ -869,6 +931,7 @@
       "type": "object",
       "exposure": "ui",
       "secret": false,
+      "riskLevel": "safe",
       "routes": [
         "GET /api/projects/:name",
         "PATCH /api/projects/:name"
@@ -902,6 +965,7 @@
       "type": "object",
       "exposure": "api",
       "secret": false,
+      "riskLevel": "safe",
       "routes": [
         "GET /api/projects/:name",
         "PATCH /api/projects/:name"
@@ -917,6 +981,7 @@
       "type": "array",
       "exposure": "ui",
       "secret": false,
+      "riskLevel": "safe",
       "routes": [
         "GET /api/projects/:name",
         "PATCH /api/projects/:name"
@@ -933,6 +998,7 @@
       "type": "array",
       "exposure": "ui",
       "secret": false,
+      "riskLevel": "safe",
       "routes": [
         "GET /api/projects/:name",
         "PATCH /api/projects/:name"
@@ -949,6 +1015,7 @@
       "type": "object",
       "exposure": "ui",
       "secret": false,
+      "riskLevel": "sensitive",
       "routes": [
         "GET /api/projects/:name",
         "PATCH /api/projects/:name"
@@ -985,6 +1052,7 @@
       "type": "null",
       "exposure": "ui",
       "secret": false,
+      "riskLevel": "sensitive",
       "routes": [
         "GET /api/projects/:name",
         "PATCH /api/projects/:name"
@@ -1001,6 +1069,7 @@
       "type": "null",
       "exposure": "ui",
       "secret": false,
+      "riskLevel": "sensitive",
       "routes": [
         "GET /api/projects/:name",
         "PATCH /api/projects/:name"
@@ -1017,6 +1086,7 @@
       "type": "object",
       "exposure": "ui",
       "secret": false,
+      "riskLevel": "safe",
       "routes": [
         "GET /api/projects/:name",
         "PATCH /api/projects/:name"
@@ -1037,6 +1107,7 @@
       "type": "null",
       "exposure": "ui",
       "secret": false,
+      "riskLevel": "sensitive",
       "routes": [
         "GET /api/projects/:name",
         "PATCH /api/projects/:name"
@@ -1053,6 +1124,7 @@
       "type": "null",
       "exposure": "ui",
       "secret": false,
+      "riskLevel": "safe",
       "routes": [
         "GET /api/projects/:name",
         "PATCH /api/projects/:name"
@@ -1069,6 +1141,7 @@
       "type": "null",
       "exposure": "ui",
       "secret": false,
+      "riskLevel": "safe",
       "routes": [
         "GET /api/projects/:name",
         "PATCH /api/projects/:name"
@@ -1085,6 +1158,7 @@
       "type": "null",
       "exposure": "api",
       "secret": false,
+      "riskLevel": "safe",
       "routes": [
         "GET /api/projects/:name",
         "PATCH /api/projects/:name"
@@ -1100,6 +1174,7 @@
       "type": "boolean",
       "exposure": "ui",
       "secret": false,
+      "riskLevel": "safe",
       "routes": [
         "GET /api/projects/:name",
         "PATCH /api/projects/:name"
@@ -1116,6 +1191,7 @@
       "type": "null",
       "exposure": "api",
       "secret": false,
+      "riskLevel": "sensitive",
       "routes": [
         "GET /api/projects/:name",
         "PATCH /api/projects/:name"
@@ -1131,6 +1207,7 @@
       "type": "boolean",
       "exposure": "ui",
       "secret": false,
+      "riskLevel": "sensitive",
       "routes": [
         "GET /api/tc/fleet/coordinator",
         "POST /api/tc/fleet/coordinator"
