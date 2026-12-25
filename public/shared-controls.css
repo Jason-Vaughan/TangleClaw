@@ -101,19 +101,16 @@
 .medusa-badge:focus-visible { outline: 2px solid var(--root-accent); outline-offset: 1px; }
 /* ── Inbox read panel + peers popover (reuse .group-popover chrome) ──
    .group-popover sets display:none by default (shown via .open); these are
-   toggled by the [hidden] attribute instead, so restore display and let
-   [hidden] win by specificity. */
-.medusa-panel, .medusa-peers { display: block; }
-.medusa-panel[hidden], .medusa-peers[hidden] { display: none; }
-.medusa-panel {
-  right: 0;
-  left: auto;
+   toggled by the [hidden] attribute instead. Its rule comes later in this file,
+   so whatever a panel sets for itself needs more than one class to win: with
+   one, the panels opened without ever being seen (#4118). */
+.medusa-panel:not([hidden]), .medusa-peers:not([hidden]) { display: block; }
+.group-popover.medusa-panel {
   min-width: 220px;
   max-width: 320px;
   max-height: 50vh;
   overflow-y: auto;
 }
-.medusa-peers { right: 0; left: auto; }
 /* ── Loop launch (outbound) — the ➤ button (MED-2K9P v2 T3; class name kept
    from the compose era it replaced — same banner slot, same visual). The setup
    form itself rides the shared modal + form-* primitives. ── */
@@ -200,7 +197,7 @@
   gap: 0 12px;
 }
 
-.medusa-loops-panel { min-width: 260px; max-width: 360px; }
+.group-popover.medusa-loops-panel { min-width: 260px; max-width: 360px; }
 .medusa-loop-row {
   padding: 8px 0;
   border-bottom: 1px solid rgba(255,255,255,0.06);

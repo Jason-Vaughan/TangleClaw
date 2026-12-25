@@ -158,6 +158,7 @@ files = [
   "test/medusa-drift.test.js",
   "test/medusa-escalation-watchdog.test.js",
   "test/medusa-listener.test.js",
+  "test/medusa-panels-visible.test.js",
   "test/merge-inbox-gate.test.js",
   "test/merge-queue-github.test.js",
   "test/merge-queue-release-guard.test.js",

@@ -1841,7 +1841,10 @@ const medusaControl = window.tcCreateMedusaControl({
   state: sessionState.medusa,
   hooks: {
     onRender: (m) => { if (medusaLoops) medusaLoops.onControlRender(m); },
-    onOpenInbox: () => { if (medusaLoops) medusaLoops.closeModal(); }
+    onOpenInbox: () => {
+      if (medusaLoops) { medusaLoops.closeModal(); medusaLoops.closePanel(); }
+      closePermissionRequestsPanel();
+    }
   }
 });
 
@@ -1951,8 +1954,8 @@ function renderPermissionRequestsChip(requests) {
 function renderPermissionRequestsPanel(requests) {
   const panel = document.getElementById('permissionRequestsPanel');
   if (!panel) return;
-  const head = '<div class="group-popover-title">Pending permission requests'
-    + '<button type="button" class="permission-requests-close" aria-label="Close pending permission requests">✕</button></div>';
+  const head = '<div class="group-popover-title medusa-panel-head"><span>Pending permission requests</span>'
+    + '<button type="button" class="medusa-panel-close permission-requests-close" aria-label="Close pending permission requests">✕</button></div>';
   if (!requests.length) {
     panel.innerHTML = `${head}<div class="medusa-msg-empty">No pending permission requests.</div>`;
     return;
