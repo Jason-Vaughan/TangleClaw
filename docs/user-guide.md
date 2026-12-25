@@ -518,6 +518,8 @@ The terminal fills the main area, showing the ttyd-powered terminal where your A
 
 A session's terminal is 200 columns wide, which is more than a phone can show. On a phone the page keeps all 200 columns, so no line is cut off: swipe sideways to read along a line, up and down to scroll. **Aa** switches to smaller text and back. Held upright, that shows more rows and more of each line; held sideways, whole lines fit on most phones. The choice is remembered for each project (#3858).
 
+A browser window with room for fewer than 120 columns (about 870px at the default text size) works the same way: move sideways with the trackpad, with Shift and the mouse wheel, or with the scrollbar, or switch to smaller text with **Aa**. In a wider window the terminal takes the window's width, and longer lines wrap instead of being cut off (#4119). Everyone who watches a session shares one terminal size. While a page or program narrower than 120 columns is attached to it as well, the terminal stays 200 columns wide, and a window with less room than that cuts longer lines until the narrow one is closed.
+
 #### Command Bar
 
 Open it from the banner's **⋯** menu (**☰** on a phone) → **Command bar** (the ⋯ button stays highlighted while the bar is open). The command bar lets you inject commands without touching the terminal:
