@@ -19,6 +19,7 @@ const store = require('../lib/store');
 const releaseLeases = require('../lib/release-leases');
 
 const NOW = '2026-12-24T00:00:00.000Z';
+const realAppRoot = releaseLeases._internal.appRoot;
 
 /** Each PRR role, its slot in the readiness answer, and the other slot. */
 const SLOTS = [
@@ -65,6 +66,7 @@ beforeEach(() => {
 
 afterEach(() => {
   releaseLeases._internal.resolveReviewerRole = null;
+  releaseLeases._internal.appRoot = realAppRoot;
   store.close();
   store._setBasePath(prevBase);
   fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -128,5 +130,85 @@ describe('release-lease readiness checks that each PRR grant still counts (#3886
     assert.equal(readiness.prrA.verified, false);
     assert.equal(readiness.prrA.problem, 'role-mismatch');
     assert.equal(readiness.prrB.verified, true);
+  });
+});
+
+describe('a release lease is refused for an approver that holds a reviewer or Architect role (#3964)', () => {
+  // A lease is exercised by its approver, and every receipt from a party to
+  // the decision is refused as self-authored, so a holder of one of the three
+  // receipt legs could never use the lease the Operator just minted. Refuse it
+  // at mint time, naming the role, instead of handing out an unusable lease.
+  let approver = null;
+
+  /**
+   * Point the trusted base at a fresh version.json and enable the policy, the
+   * two gates a mint passes before it looks at the approver.
+   * @returns {void}
+   */
+  function enableMinting() {
+    const root = fs.mkdtempSync(path.join(tmpDir, 'approot-'));
+    fs.writeFileSync(path.join(root, 'version.json'), JSON.stringify({ version: '6.8.22' }));
+    releaseLeases._internal.appRoot = root;
+    const policy = releaseLeases.setPolicy({ enabled: true, ratifiedRuleDigest: 'c0ffee00'.repeat(8), ratificationReceipt: 'Rule #292 amendment ratified (fixture)', actor: 'operator' });
+    assert.equal(policy.ok, true, JSON.stringify(policy));
+  }
+
+  /**
+   * @param {number} approverProjectId
+   * @returns {object} The mint result
+   */
+  function mintFor(approverProjectId) {
+    return releaseLeases.mintLease({ approverProjectId, allowedVersions: ['v6.8.23'], ttlMs: 60000 });
+  }
+
+  beforeEach(() => {
+    enableMinting();
+    approver = createProject('Project-Manager');
+  });
+
+  it('mints for a project that holds neither role, and for a project-manager coordinator', () => {
+    const plain = mintFor(approver.id);
+    assert.equal(plain.ok, true, JSON.stringify(plain));
+    assert.equal(plain.lease.approverProjectId, approver.id);
+    setCoordinatorRole(approver.id, 'project-manager');
+    assert.equal(mintFor(approver.id).ok, true, 'a project-manager role is not a receipt leg');
+  });
+
+  for (const { role, slot } of SLOTS) {
+    it(`refuses an approver that holds ${role}, naming the role, and mints once that grant is revoked`, () => {
+      const refused = mintFor(holders[slot].id);
+      assert.equal(refused.ok, false);
+      assert.equal(refused.code, 'RELEASE_LEASE_APPROVER_HOLDS_REVIEWER_ROLE');
+      assert.equal(refused.approverRole, role);
+      assert.equal(refused.approverProjectId, holders[slot].id);
+      assert.match(refused.message, new RegExp(`holds an active ${role} role`));
+      assert.match(refused.message, /RELEASE_PROOF_SELF_AUTHORED/, 'says why the lease would be unusable');
+      assert.match(refused.recovery, /reviewer-roles\/:projectId\/revoke/, 'the recovery names the revoke route');
+      assert.equal(releaseLeases.listLeases().length, 0, 'nothing was minted');
+      assert.equal(releaseLeases.reviewerRolesReadiness().ready, true, 'readiness speaks for the grants, not for the approver');
+
+      assert.equal(releaseLeases.revokeReviewerRole(holders[slot].id).ok, true);
+      assert.equal(mintFor(holders[slot].id).ok, true, 'without the grant the project may hold a lease');
+    });
+  }
+
+  it('refuses an approver that holds the architect coordinator role, and one that holds both roles names both', () => {
+    setCoordinatorRole(approver.id, 'architect');
+    const architect = mintFor(approver.id);
+    assert.equal(architect.ok, false);
+    assert.equal(architect.code, 'RELEASE_LEASE_APPROVER_HOLDS_REVIEWER_ROLE');
+    assert.equal(architect.approverRole, 'architect');
+
+    setCoordinatorRole(holders.prrB.id, 'architect');
+    const both = mintFor(holders.prrB.id);
+    assert.equal(both.ok, false);
+    assert.equal(both.approverRole, 'architect and prr-b', 'every role held is named, so the Operator knows what to revoke');
+    assert.equal(releaseLeases.listLeases().length, 0);
+  });
+
+  it('checks the approver only after the policy gate and the existence check, so those refusals keep their own codes', () => {
+    assert.equal(mintFor(999999).code, 'RELEASE_LEASE_INVALID');
+    releaseLeases.setPolicy({ enabled: false, ratifiedRuleDigest: 'c0ffee00'.repeat(8), ratificationReceipt: 'disabled (fixture)', actor: 'operator' });
+    assert.equal(mintFor(holders.prrA.id).code, 'RELEASE_LEASE_POLICY_DISABLED');
   });
 });
