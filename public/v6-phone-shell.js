@@ -263,10 +263,39 @@
       setAttr(id, 'role', 'button');
       setAttr(id, 'tabindex', '0');
       setAttr(id, 'aria-expanded', openKind === 'session' ? 'true' : 'false');
-      setAttr(id, 'aria-label', 'Session details and actions');
+      // PRR-A on #4032: an aria-label REPLACES the button's accessible name,
+      // so a plain "Session details and actions" dropped the session name
+      // and status the sheet keeps in the tree at font-size 0
+      // (v6-phone-shell.css, the status dot). Name them first.
+      setAttr(id, 'aria-label', identityLabel(id));
       const header = nearest(id, (n) => hasClass(n, 'v6-chat-header'));
       const actions = header && typeof header.querySelector === 'function' ? header.querySelector('.v6-chat-actions') : null;
       if (actions) setAttr(id, 'aria-controls', ensureId(actions, SESSION_SHEET_ID));
+    }
+
+    /**
+     * The identity's accessible name as the Session-sheet opener: the
+     * session name and its status, then what the control does.
+     * @param {object} id - The `.v6-chat-identity` node.
+     * @returns {string}
+     */
+    function identityLabel(id) {
+      const text = (n) => (n ? String(n.textContent != null ? n.textContent : (n.text || '')).trim() : '');
+      const q = (sel) => (id && typeof id.querySelector === 'function' ? id.querySelector(sel) : null);
+      const name = text(q('.v6-chat-talking-to strong')) || text(q('strong'));
+      const status = text(q('.v6-chat-pill'));
+      const who = [name, status].filter(Boolean).join(', ');
+      return who ? `${who}: session details and actions` : 'Session details and actions';
+    }
+
+    /**
+     * Whether a node is still on the page (a parent walk, so a mini DOM
+     * and a real one read the same way).
+     * @param {object} node
+     * @returns {boolean}
+     */
+    function attached(node) {
+      return Boolean(node && nearest(node, (n) => n === doc || n === doc.body));
     }
 
     /**
@@ -341,6 +370,7 @@
      */
     function closeSheets(refocus) {
       if (!openKind) return;
+      const wasKind = openKind;
       const was = opener;
       openKind = null;
       opener = null;
@@ -352,7 +382,13 @@
       const id = identity();
       if (id && typeof id.getAttribute === 'function' && id.getAttribute('role') === 'button') setAttr(id, 'aria-expanded', 'false');
       setHidden(backdrop, true);
-      if (refocus && was && typeof was.focus === 'function') was.focus();
+      if (!refocus) return;
+      // PRR-A on #4032: `dockChatHeader` may have replaced the header while
+      // the Session sheet was open, leaving the remembered opener a detached
+      // node; focusing it sends focus to the page. Fall back to the live
+      // identity (or the `⋮` button) when the opener is no longer attached.
+      const back = attached(was) ? was : (wasKind === 'session' ? identity() : menuButton);
+      if (back && typeof back.focus === 'function') back.focus();
     }
 
     /**
@@ -431,10 +467,64 @@
         return;
       }
       if (openKind) {
+        // PRR-A Round 2 on #4032 (BLOCKING): three Session-sheet controls are
+        // two-step flows that draw their next step INSIDE the sheet: Release
+        // Hold (its Release/Cancel confirmation and refusal message), Start
+        // Fleet ("Click again to start N sessions", ten seconds to do so) and
+        // Rename on a stopped session (the name field). Each click redraws the
+        // header, so the tapped node is detached by the time the click reaches
+        // this listener: it reads as neither a sheet tool nor a tap in the bar,
+        // and closing here hid the step the operator was about to take. These
+        // keep the sheet open; nothing else about the click is touched.
+        if (openKind === 'session' && twoStepSessionControl(target)) return;
+        // PRR-A on #4032 (BLOCKING): a tool tapped inside the open sheet
+        // (Ports, Usage, Admin Fleet, … in `.dash-actions`; Medusa, Refresh,
+        // … in `.v6-chat-actions`) opened its panel BEHIND the sheet, which
+        // stayed up over it. The control's own handler has already run by
+        // the time this document-level listener sees the click (it bubbles
+        // from the button), so closing here leaves the panel in front.
+        // Only an activated button or link counts: the engine `<select>` and
+        // any other field in a sheet is being operated, not left.
+        if (sheetToolActivated(target)) { closeSheets(false); return; }
         // A click outside the bar and the sheet closes it (a tap on the page).
         const inBar = nearest(target, (n) => hasClass(n, 'dash-bar'));
         if (!inBar) closeSheets(false);
       }
+    }
+
+    /** The id prefixes of the Session-sheet controls whose next step draws inside the sheet. */
+    const TWO_STEP_SESSION_CONTROLS = ['v6ChatRename', 'v6ChatStartFleet', 'v6ChatReleaseHold'];
+
+    /**
+     * Whether a click landed in one of the Session sheet's two-step controls
+     * (Rename, Start Fleet, Release Hold: any of their steps, by id prefix).
+     * Read on the target's own ancestry, so it answers for a node the
+     * control's redraw has already detached.
+     * @param {object} target
+     * @returns {boolean}
+     */
+    function twoStepSessionControl(target) {
+      return Boolean(nearest(target, (n) => {
+        const id = n && typeof n.id === 'string' ? n.id : '';
+        return id !== '' && TWO_STEP_SESSION_CONTROLS.some((prefix) => id.indexOf(prefix) === 0);
+      }));
+    }
+
+    /**
+     * Whether a click landed on a button or link inside the open sheet's
+     * own container (`.dash-actions` for the App sheet, `.v6-chat-actions`
+     * for the Session sheet). A `<select>`, input or label there is not a
+     * tool being left, so it never closes the sheet.
+     * @param {object} target
+     * @returns {boolean}
+     */
+    function sheetToolActivated(target) {
+      const control = nearest(target, (n) => Boolean(INTERACTIVE[tagOf(n)]));
+      if (!control) return false;
+      const tag = tagOf(control);
+      if (tag !== 'BUTTON' && tag !== 'A') return false;
+      const container = openKind === 'menu' ? 'dash-actions' : 'v6-chat-actions';
+      return Boolean(nearest(control, (n) => hasClass(n, container)));
     }
 
     /**

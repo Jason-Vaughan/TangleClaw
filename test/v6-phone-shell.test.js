@@ -392,6 +392,8 @@ function makePage(o) {
     identity.appendChild(el('button', 'btn btn-secondary btn-small v6-chat-icon-btn', 'v6ChatRename', '✎'));
     h.appendChild(identity);
     const actions = el('div', 'v6-chat-actions');
+    actions.appendChild(el('button', 'btn btn-secondary btn-small v6-chat-release-btn', 'v6ChatReleaseHold', 'Release hold'));
+    actions.appendChild(el('button', 'btn btn-secondary btn-small v6-chat-start-fleet', 'v6ChatStartFleet', 'Start Fleet'));
     actions.appendChild(el('button', 'btn btn-secondary btn-small v6-chat-icon-btn', 'v6ChatRefresh', '↻'));
     h.appendChild(actions);
     return h;
@@ -719,6 +721,131 @@ describe('v6 phone shell (#4032) — module on the mini DOM', () => {
     observer.cb([{ target: handle.menuButton(), type: 'attributes' }, { target: handle.backdrop(), type: 'attributes' }]);
     void realSync; void synced;
     assert.equal(writes.length, 1);
+  });
+
+  // PRR-A Round 1 on PR #4038 (BLOCKING): tapping a tool in the open App
+  // sheet opened its panel behind the sheet, which stayed up over it.
+  it('a tool tapped inside an open sheet closes the sheet after the tool\'s own click, but a <select> there does not', () => {
+    const page = makePage();
+    const handle = mountOn(page);
+    page.doc.fire('click', handle.menuButton());
+    assert.equal(handle.state(), 'menu');
+    const ports = page.doc.getElementById('portsToggle');
+    const evt = page.doc.fire('click', ports.querySelector('.dash-badge') || ports);
+    assert.equal(evt.defaultPrevented, false, 'the tool keeps its own click');
+    assert.equal(handle.state(), null, 'the App sheet closed behind it');
+    assert.ok(!page.doc.body.classList.contains('v6-phone-menu-open'));
+    assert.equal(handle.backdrop().hidden, true);
+    assert.notEqual(page.doc.activeElement, handle.menuButton(), 'focus is not pulled back to ⋮ over the panel that opened');
+
+    // The Session sheet: Refresh closes it; the engine <select> does not.
+    page.doc.fire('click', page.identity().querySelector('strong'));
+    assert.equal(handle.state(), 'session');
+    const actions = page.bar.querySelector('.v6-chat-actions');
+    const select = page.doc.createElement('select');
+    select.className = 'v6-chat-engine-select';
+    actions.appendChild(select);
+    page.doc.fire('click', select);
+    assert.equal(handle.state(), 'session', 'operating a field in the sheet is not leaving it');
+    page.doc.fire('click', page.doc.getElementById('v6ChatRefresh'));
+    assert.equal(handle.state(), null, 'a Session-sheet tool closes the sheet');
+
+    // A tool in the OTHER container does not count for the open sheet
+    // (it is not visible inside it); the ordinary in-bar rule applies.
+    page.doc.fire('click', handle.menuButton());
+    page.doc.fire('click', page.doc.getElementById('v6ChatRefresh'));
+    assert.equal(handle.state(), 'menu');
+  });
+
+  // PRR-A Round 1 (WARNING): the aria-label replaced the session name and
+  // status as the opener's accessible name.
+  it('the identity\'s accessible name carries the session name and status, and follows a redraw', () => {
+    const page = makePage();
+    mountOn(page);
+    assert.equal(page.identity().getAttribute('aria-label'), 'TC-Lane-PM, Idle: session details and actions');
+    const fresh = page.redrawHeader();
+    fresh.querySelector('.v6-chat-pill').textContent = 'Working';
+    FakeObserver.fire();
+    assert.equal(page.identity().getAttribute('aria-label'), 'TC-Lane-PM, Working: session details and actions');
+  });
+
+  // PRR-A Round 1 (NOTE): Escape after a redraw focused a detached opener.
+  it('Escape after the header was redrawn while the Session sheet was open focuses the live identity, not the detached one', () => {
+    const page = makePage();
+    const handle = mountOn(page);
+    const stale = page.identity();
+    page.doc.fire('click', stale.querySelector('strong'));
+    assert.equal(handle.state(), 'session');
+    page.redrawHeader();
+    FakeObserver.fire();
+    assert.notEqual(page.identity(), stale);
+    page.doc.fire('keydown', page.doc.body, { key: 'Escape' });
+    assert.equal(handle.state(), null);
+    assert.equal(page.doc.activeElement, page.identity(), 'focus landed on the identity now on the page');
+    assert.notEqual(page.doc.activeElement, stale);
+  });
+
+  // PRR-A Round 2 on PR #4038 (BLOCKING): three Session-sheet controls draw
+  // their next step inside the sheet, and each click redraws the header, so
+  // the tapped node is detached by the time the shell's listener sees the
+  // click. Closing the sheet there hid the step the operator was about to
+  // take. Each case plays the control's own redraw first, as v6-shell's
+  // render() does, then lets the click reach the shell.
+  /**
+   * Play one two-step flow: tap `firstId` (its handler redraws the header and
+   * draws `nextId` inside the sheet), then tap `nextId` (which redraws again).
+   * @param {object} page
+   * @param {object} handle
+   * @param {string} firstId
+   * @param {string} nextId
+   * @param {'actions'|'identity'} where - Which part of the fresh header holds the next step.
+   * @param {string} [nextTag]
+   */
+  function playTwoStep(page, handle, firstId, nextId, where, nextTag = 'button') {
+    page.doc.fire('click', page.identity().querySelector('strong'));
+    assert.equal(handle.state(), 'session');
+    const first = page.doc.getElementById(firstId);
+    assert.ok(first, `${firstId} is in the fixture header`);
+    // The control's own click handler ran first and redrew the header: the
+    // tapped node is now detached, and the next step is drawn in the fresh one.
+    let fresh = page.redrawHeader();
+    const next = page.doc.createElement(nextTag);
+    next.id = nextId; next.setAttribute('id', nextId); page.doc._register(next);
+    (where === 'identity' ? fresh.querySelector('.v6-chat-identity') : fresh.querySelector('.v6-chat-actions')).appendChild(next);
+    FakeObserver.fire();
+    const evt = page.doc.fire('click', first);
+    assert.equal(evt.defaultPrevented, false, 'the control keeps its own click');
+    assert.equal(handle.state(), 'session', `${firstId}: the sheet stays open over the next step`);
+    assert.ok(page.doc.body.classList.contains('v6-phone-session-open'));
+    // The next step, tapped: its handler redraws again, then the click bubbles.
+    const step = page.doc.getElementById(nextId);
+    assert.ok(step && !step.hidden, 'the next step is on the page');
+    fresh = page.redrawHeader();
+    FakeObserver.fire();
+    page.doc.fire('click', step);
+    assert.equal(handle.state(), 'session', `${nextId}: completing the flow does not close the sheet`);
+    // Leaving by an ordinary tool still closes it.
+    page.doc.fire('click', page.doc.getElementById('v6ChatRefresh'));
+    assert.equal(handle.state(), null);
+  }
+
+  it('Release Hold: the request redraws a Release/Cancel confirmation inside the Session sheet, and the sheet stays open through it', () => {
+    const page = makePage();
+    const handle = mountOn(page);
+    playTwoStep(page, handle, 'v6ChatReleaseHold', 'v6ChatReleaseHoldConfirm', 'actions');
+  });
+
+  it('Start Fleet: the first tap arms "Click again to start N sessions" inside the sheet, and the second tap starts it with the sheet still open', () => {
+    const page = makePage();
+    const handle = mountOn(page);
+    // The second step IS the same button, redrawn with the armed label.
+    playTwoStep(page, handle, 'v6ChatStartFleet', 'v6ChatStartFleet', 'actions');
+  });
+
+  it('Rename on a stopped session: the pencil redraws the name field inside the sheet, and the sheet stays open over it', () => {
+    const page = makePage();
+    const handle = mountOn(page);
+    playTwoStep(page, handle, 'v6ChatRename', 'v6ChatRenameInput', 'identity', 'input');
   });
 
   it('destroy() closes, removes its nodes, observers and listeners', () => {
