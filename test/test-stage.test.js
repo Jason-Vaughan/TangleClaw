@@ -595,6 +595,9 @@ describe('testamentBypassReason: when a tier must run locally, never through the
   it('bypasses on CI=true and on GITHUB_ACTIONS=true', () => {
     const restoreCi = saveEnv('CI');
     const restoreGa = saveEnv('GITHUB_ACTIONS');
+    const restoreNo = saveEnv('TANGLECLAW_NO_TESTAMENT');
+    // The opt-out outranks CI, and a tier run here on purpose has it set (#3979).
+    delete process.env.TANGLECLAW_NO_TESTAMENT;
     try {
       delete process.env.GITHUB_ACTIONS;
       process.env.CI = 'true';
@@ -602,7 +605,7 @@ describe('testamentBypassReason: when a tier must run locally, never through the
       delete process.env.CI;
       process.env.GITHUB_ACTIONS = 'true';
       assert.equal(stage.testamentBypassReason(REPO, {}), 'CI');
-    } finally { restoreCi(); restoreGa(); }
+    } finally { restoreCi(); restoreGa(); restoreNo(); }
   });
 
   it('bypasses a root other than this repository unless an io.testament seam is given', () => {
