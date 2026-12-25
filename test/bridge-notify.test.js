@@ -2006,36 +2006,46 @@ describe('bridge notifications (#2031)', () => {
       assert.ok(open.includes('Open https://tc.example.com:3101/ to decide.'), open);
     });
 
-    it('announces only what "Waiting on: YOU" lists: human decisions, and no other class (#3901)', () => {
+    it('announces every authority class, the same set "Waiting on: YOU" lists since #3910, naming a non-human class from a fixed set of words (Architect ruling W8-4)', () => {
       httpsConfig();
       const alpha = liveSession('Alpha');
       enableAndCutOver();
-      for (const requiredAuthority of ['architect', 'pm', 'role-based', 'autonomous-within-lease']) {
-        raise(alpha, { requiredAuthority });
-        assert.equal(bridgeNotify.reconcile().decisionWaiting, 0, requiredAuthority);
+      const words = { architect: 'the Architect', pm: 'the PM', 'role-based': 'a role', 'autonomous-within-lease': 'a lease' };
+      const raised = {};
+      for (const requiredAuthority of Object.keys(words)) {
+        raised[requiredAuthority] = raise(alpha, { requiredAuthority });
+        assert.equal(bridgeNotify.reconcile().decisionWaiting, 1, requiredAuthority);
       }
-      assert.deepEqual(decisionNotices(), []);
       const mine = raise(alpha);
-      assert.equal(bridgeNotify.reconcile().decisionWaiting, 1, 'the same session, now asking the operator');
-      assert.deepEqual(decisionNotices().map((x) => x.key), [`notify:decision-waiting:decision:${mine.decisionId}`]);
+      assert.equal(bridgeNotify.reconcile().decisionWaiting, 1, 'the operator\'s own class, as before');
+      const byKey = Object.fromEntries(decisionNotices().map((x) => [x.key, x.text]));
+      for (const [requiredAuthority, word] of Object.entries(words)) {
+        const text = byKey[`notify:decision-waiting:decision:${raised[requiredAuthority].decisionId}`];
+        assert.ok(text, requiredAuthority);
+        assert.ok(text.includes(`, asked of ${word}`), text);
+        for (const secret of SECRETS) assert.ok(!text.includes(secret), `${requiredAuthority}: ${secret}`);
+      }
+      const human = byKey[`notify:decision-waiting:decision:${mine.decisionId}`];
+      assert.ok(human && !human.includes('asked of'), human);
     });
 
-    it('checks the class twice: other classes are never re-read, and the re-read has the last word (#3901)', () => {
+    it('the class a notice names is the one the re-read reports, not the row\'s: the re-read has the last word (#3901, #3910)', () => {
       httpsConfig();
       const alpha = liveSession('Alpha');
       enableAndCutOver();
-      raise(alpha, { requiredAuthority: 'pm' });
       const mine = raise(alpha);
       const real = decisionRouting.getDecisionRequest;
       const read = [];
       decisionRouting.getDecisionRequest = (id) => { read.push(id); return { ...real(id), requiredAuthority: 'pm' }; };
       try {
-        assert.equal(bridgeNotify.reconcile().decisionWaiting, 0, 'the re-read says it is not the operator\'s');
+        assert.equal(bridgeNotify.reconcile().decisionWaiting, 1);
       } finally {
         decisionRouting.getDecisionRequest = real;
       }
       assert.deepEqual(read, [mine.decisionId]);
-      assert.equal(bridgeNotify.reconcile().decisionWaiting, 1, 'the real re-read says it is');
+      const [text] = decisionNotices().map((x) => x.text);
+      assert.ok(text.includes(', asked of the PM'), text);
+      assert.equal(bridgeNotify.reconcile().decisionWaiting, 0, 'announced once, whatever the class');
     });
 
     it('honours an opted-out project and the decision-waiting notification policy, per project and globally', () => {

@@ -7368,22 +7368,45 @@
   }
 
   /**
-   * Open `human`-authority decision requests for the YOU panel (#3781): the
-   * raw `/api/sessions/:project/decisions` listing, narrowed to what the
-   * Operator can act on here — `state === 'waiting_decision'` (an answered,
-   * expired or superseded row has nothing left to click) and
-   * `requiredAuthority === 'human'` (an `architect`/`pm`/role-routed
-   * decision is someone else's panel, not this one).
+   * Open decision requests for the YOU panel (#3781, #3910): the raw
+   * `/api/sessions/:project/decisions` listing, narrowed to
+   * `state === 'waiting_decision'` (an answered, expired or superseded row has
+   * nothing left to click). Every authority class is kept: only the Operator
+   * can answer a decision today, whatever class it carries (#2037), and a
+   * decision kept out of this panel was shown to nobody (#3910, Architect
+   * ruling W8-4). A non-`human` class is labelled on its card instead.
    * @param {Array<object>|null} requests - `chat.decisions` (raw server rows).
    * @returns {Array<object>} The subset to render, oldest first (same order
    *   the route already returns, newest first, reversed here — #3781 asks
    *   for the longest-waiting prompt to surface first).
    */
-  function openHumanDecisions(requests) {
+  function openDecisions(requests) {
     return (Array.isArray(requests) ? requests : [])
-      .filter((r) => r && r.state === 'waiting_decision' && r.requiredAuthority === 'human')
+      .filter((r) => r && r.state === 'waiting_decision')
       .slice()
       .reverse();
+  }
+
+  /**
+   * How a decision's authority class reads on its card when it is not the
+   * Operator's own (#3910): the four other classes `lib/decision-routing.js`
+   * accepts, as short words. A class this map does not know is shown as
+   * written (escaped), never hidden.
+   */
+  const DECISION_AUTHORITY_LABELS = Object.freeze({
+    architect: 'Architect', pm: 'PM', 'role-based': 'role', 'autonomous-within-lease': 'lease'
+  });
+
+  /**
+   * The "Asked of" chip for a decision whose class is not `human` (#3910).
+   * @param {object} decision
+   * @returns {string} HTML, or '' for a `human` decision.
+   */
+  function decisionAuthorityChip(decision) {
+    const cls = decision && decision.requiredAuthority;
+    if (!cls || cls === 'human') return '';
+    const label = DECISION_AUTHORITY_LABELS[cls] || String(cls);
+    return `<span class="v6-waiting-on-decision-gate v6-waiting-on-decision-asked-of" title="Asked of ${escapeHtml(label)} (${escapeHtml(String(cls))}); only the Operator can answer">Asked of: ${escapeHtml(label)}</span>`;
   }
 
   /**
@@ -7409,7 +7432,7 @@
    * a newer prompt reusing the same id. While an answer is being sent every
    * button is disabled and the chosen one reads "Submitting…"; a refused
    * answer says why, on the card.
-   * @param {object} decision - One {@link openHumanDecisions} entry.
+   * @param {object} decision - One {@link openDecisions} entry.
    * @param {{state: 'submitting'|'error', answer: string, message?: string}|null} [status]
    * @returns {string} HTML.
    */
@@ -7419,7 +7442,7 @@
       `<button type="button" id="v6DecisionChoice-${escapeHtml(decision.decisionId)}-${i}" class="v6-waiting-on-decision-choice" data-decision-id="${escapeHtml(decision.decisionId)}" data-decision-digest="${escapeHtml(decision.promptDigest || '')}" data-decision-answer="${escapeHtml(c)}"${submitting ? ' disabled' : ''}>${submitting && status.answer === c ? 'Submitting…' : escapeHtml(c)}</button>`
     )).join('');
     return `<li class="v6-waiting-on-decision-item" id="v6DecisionCard-${escapeHtml(decision.decisionId)}" tabindex="-1" data-decision-card="${escapeHtml(decision.decisionId)}"${submitting ? ' aria-busy="true"' : ''}>
-        <div class="v6-waiting-on-decision-meta">${decision.gate ? `<span class="v6-waiting-on-decision-gate">${escapeHtml(decision.gate)}</span>` : ''}
+        <div class="v6-waiting-on-decision-meta">${decision.gate ? `<span class="v6-waiting-on-decision-gate">${escapeHtml(decision.gate)}</span>` : ''}${decisionAuthorityChip(decision)}
         ${decision.createdAt ? `<span class="v6-waiting-on-decision-asked" title="Asked ${escapeHtml(decision.createdAt)}">Asked ${escapeHtml(decisionTime(decision.createdAt))}</span>` : ''}
         ${decision.isOverdue ? '<span class="v6-waiting-on-decision-overdue">Overdue</span>'
           : (decision.deadlineAt ? `<span class="v6-waiting-on-decision-deadline" title="Due ${escapeHtml(decision.deadlineAt)}">Due ${escapeHtml(decisionTime(decision.deadlineAt))}</span>` : '')}</div>
@@ -7547,7 +7570,7 @@
       todo,
       ai: openQueuedPrompts(c.queuedPrompts, c.pending, events, liveTurns),
       fleet,
-      decision: openHumanDecisions(c.decisions),
+      decision: openDecisions(c.decisions),
       decisionStatus: c.decisionStatus || null
     };
   }

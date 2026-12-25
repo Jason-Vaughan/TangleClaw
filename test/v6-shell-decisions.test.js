@@ -169,18 +169,48 @@ describe('waitingOnModel/waitingOnMarkup: open decisions in the YOU panel (#3781
     assert.match(html, /YOU \(<span id="v6ChatWaitingOnYouCount">1<\/span>\)/);
   });
 
-  it('answered, expired, superseded and non-human-authority rows never render', () => {
+  it('answered, expired and superseded rows never render', () => {
     for (const row of [
       decisionRow({ state: 'answered' }),
       decisionRow({ state: 'expired' }),
-      decisionRow({ state: 'superseded' }),
-      decisionRow({ requiredAuthority: 'architect' }),
-      decisionRow({ requiredAuthority: 'pm' })
+      decisionRow({ state: 'superseded' })
     ]) {
       const m = model({ decisions: [row] });
-      assert.equal(m.decision.length, 0, JSON.stringify(row.state || row.requiredAuthority));
+      assert.equal(m.decision.length, 0, JSON.stringify(row.state));
       assert.doesNotMatch(G.tcV6WaitingOnMarkup(m, new Set()), /v6-waiting-on-decision-item/);
     }
+  });
+
+  it('a waiting decision of every other authority class renders too, labelled with its class, with its answer buttons, and counts toward YOU (#3910, Architect ruling W8-4)', () => {
+    // Only the Operator can answer a decision today (#2037); before #3910 these
+    // four classes were shown to nobody and expired unanswered.
+    const labels = { architect: 'Architect', pm: 'PM', 'role-based': 'role', 'autonomous-within-lease': 'lease' };
+    for (const [cls, label] of Object.entries(labels)) {
+      const m = model({ decisions: [decisionRow({ requiredAuthority: cls })] });
+      assert.equal(m.decision.length, 1, cls);
+      const html = G.tcV6WaitingOnMarkup(m, new Set());
+      assert.match(html, new RegExp(`<span class="v6-waiting-on-decision-gate v6-waiting-on-decision-asked-of"[^>]*>Asked of: ${label}</span>`), cls);
+      assert.match(html, /data-decision-answer="Operator schedules the refresh now"/, cls);
+      assert.match(html, /YOU \(<span id="v6ChatWaitingOnYouCount">1<\/span>\)/, cls);
+    }
+  });
+
+  it('a human decision carries no class chip, and a class the labels do not know is shown as written, escaped', () => {
+    const human = G.tcV6WaitingOnMarkup(model(), new Set());
+    assert.doesNotMatch(human, /Asked of:/);
+    const odd = G.tcV6WaitingOnMarkup(model({ decisions: [decisionRow({ requiredAuthority: '<b>x</b>' })] }), new Set());
+    assert.match(odd, /Asked of: &lt;b&gt;x&lt;\/b&gt;/);
+    assert.doesNotMatch(odd, /<b>x<\/b>/);
+  });
+
+  it('mixed classes all count: three waiting decisions of three classes make YOU read 3, oldest first', () => {
+    const m = model({ decisions: [
+      decisionRow({ decisionId: 'c', requiredAuthority: 'pm', createdAt: '2026-12-21T12:00:00.000Z' }),
+      decisionRow({ decisionId: 'b', requiredAuthority: 'human', createdAt: '2026-12-21T10:00:00.000Z' }),
+      decisionRow({ decisionId: 'a', requiredAuthority: 'architect', createdAt: '2026-12-21T09:00:00.000Z' })
+    ] });
+    assert.deepEqual(m.decision.map((d) => d.decisionId), ['a', 'b', 'c']);
+    assert.match(G.tcV6WaitingOnMarkup(m, new Set()), /YOU \(<span id="v6ChatWaitingOnYouCount">3<\/span>\)/);
   });
 
   it('an overdue decision shows "Overdue" instead of its deadline; a non-overdue one shows the deadline', () => {
