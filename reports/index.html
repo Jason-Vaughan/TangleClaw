@@ -256,8 +256,8 @@
     <div class="nav-links" style="align-items:center;gap:0.75rem;">
       <label for="topnav-report-picker" style="color:var(--text-muted);font-size:0.82rem;font-weight:700;">Jump to Report (88):</label>
       <select id="topnav-report-picker" aria-label="Select a Sprint Report" onchange="if(this.value)window.location.href=this.value" style="background:var(--bg-card-alt);color:var(--text);border:1px solid var(--cyan);border-radius:8px;padding:0.38rem 0.65rem;font-size:0.84rem;font-weight:600;max-width:390px;cursor:pointer;">
-          <option value="./v6.8.23/">v6.8.23 — Sprint Report</option>
-          <option value="./v6.8.22/" selected>🟢 [Latest Release] v6.8.22 — Pre-v6.9.0 Leg 6: Bugfix, Hygiene, Release-Lease Unlock &amp; Finalizer-Removal Packet</option>
+          <option value="./v6.8.23/" selected>🟢 [Latest Release] v6.8.23 — Availability, First Autonomous Release Lease &amp; Wave 9 Bugfix</option>
+          <option value="./v6.8.22/">📄 v6.8.22 — Pre-v6.9.0 Leg 6: Bugfix, Hygiene, Release-Lease Unlock &amp; Finalizer-Removal Packet</option>
           <option value="./v6.8.21/">📄 v6.8.21 — Pre-v6.9.0 Leg 5: Release Leases, Desktop &amp; Mobile Shell Polish &amp; Usage Reliability</option>
           <option value="./v6.8.20/">📄 v6.8.20 — Pre-v6.9.0 Leg 4: Bridge Reliability, Wake Receipts, Mobile Layout &amp; CI Stabilization</option>
           <option value="./v6.8.19/">📄 v6.8.19 — Pre-v6.9.0 Leg 3: Operator Bridge Approvals, Mobile QA Tooling &amp; Fleet Hygiene</option>
@@ -421,8 +421,8 @@
         </div>
         <div style="display:flex;align-items:center;gap:0.6rem;flex-wrap:wrap;flex:1;max-width:560px;justify-content:flex-end;">
           <select id="hero-report-picker" aria-label="Quick Report Picker" onchange="if(this.value)window.location.href=this.value" style="flex:1;min-width:260px;background:var(--bg-card);color:var(--text);border:1px solid var(--border-hi);border-radius:10px;padding:0.55rem 0.8rem;font-size:0.9rem;font-weight:600;cursor:pointer;">
-          <option value="./v6.8.23/">v6.8.23 — Sprint Report</option>
-          <option value="./v6.8.22/" selected>🟢 [Latest Release] v6.8.22 — Pre-v6.9.0 Leg 6: Bugfix, Hygiene, Release-Lease Unlock &amp; Finalizer-Removal Packet</option>
+          <option value="./v6.8.23/" selected>🟢 [Latest Release] v6.8.23 — Availability, First Autonomous Release Lease &amp; Wave 9 Bugfix</option>
+          <option value="./v6.8.22/">📄 v6.8.22 — Pre-v6.9.0 Leg 6: Bugfix, Hygiene, Release-Lease Unlock &amp; Finalizer-Removal Packet</option>
           <option value="./v6.8.21/">📄 v6.8.21 — Pre-v6.9.0 Leg 5: Release Leases, Desktop &amp; Mobile Shell Polish &amp; Usage Reliability</option>
           <option value="./v6.8.20/">📄 v6.8.20 — Pre-v6.9.0 Leg 4: Bridge Reliability, Wake Receipts, Mobile Layout &amp; CI Stabilization</option>
           <option value="./v6.8.19/">📄 v6.8.19 — Pre-v6.9.0 Leg 3: Operator Bridge Approvals, Mobile QA Tooling &amp; Fleet Hygiene</option>
@@ -552,7 +552,7 @@
       <article class="report-card" style="border-color:rgba(56,189,248,0.65);background:linear-gradient(135deg,rgba(15,23,42,0.96),rgba(14,116,144,0.18));">
         <div class="report-header">
           <div>
-            <span class="badge badge-cyan">● Live Sprint In Progress · Updated 2026-12-25 07:22 UTC</span>
+            <span class="badge badge-cyan">● Live Sprint In Progress · Updated 2026-12-25 07:27 UTC</span>
             <h2 class="report-title"><a href="./v5.48.0/">TangleClaw <code>v5.48.0</code> — Live Wave &amp; Gate Tracker</a></h2>
           </div>
           <span class="badge badge-purple">0/9 Cars Merged · 0 In Review</span>
@@ -572,11 +572,27 @@
         </div>
       </article>
       <!-- LIVE_SPRINT_CARD_END -->
+      <!-- v6.8.23 Card -->
+      <article class="report-card">
+        <div class="report-header">
+          <div>
+            <span class="badge badge-green">● Latest Release · Dec 25, 2026 (A6823-G4 ACCEPTED WITH CONDITIONS)</span>
+            <h2 class="report-title"><a href="./v6.8.23/">TangleClaw <code>v6.8.23</code>: “Availability, First Autonomous Release Lease &amp; Wave 9 Bugfix”</a></h2>
+          </div>
+          <span class="badge badge-cyan">Tag v6.8.23 → 52e7e48c · Milestone #171 (94/94 Closed, 0 Open) · Gate 4 Accepted</span>
+        </div>
+        <p style="color:#cbd5e1; margin:0;">
+          Merged <strong>42 product PRs</strong> plus reconciliation (<code>PR #4103</code>) and release (<code>PR #4115</code>, <code>52e7e48c</code>) with <strong>zero red <code>main</code> commits across all 44 merges</strong>, closing Milestone <code>#171</code> (<code>94/94</code> closed, <code>0</code> open), and executed TangleClaw's <strong>first autonomous Rule #541 Release Lease cut</strong> backed by all 3 server qualification receipts plus Observer O-Gate PASS. Live Gate 4 verification measured <strong><code>0.0%</code> paused</strong> (<code>0</code> pauses &ge; 1 s in the clean hour; <code>0.64%</code> during prior active fleet work vs <code>6.4%</code> on <code>v6.8.22</code>), <code>/api/usage/windows</code> <code>p99 &lt; 0.1 s</code>, <code>0</code> unexpected <code>5xx</code>, and PASS on live hold+wake and mobile layout. Pre-existing stall ceilings (<code>#4129</code>, <code>#4145</code>, <code>#4150</code>) and newly surfaced launch/UI follow-ups (<code>#4143</code>, <code>#4144</code>, <code>#4151</code>) are carried into <code>v6.8.24</code> under Architect Gate 4 verdict <code>G4-FINAL</code> (<strong>ACCEPTED WITH CONDITIONS</strong>).
+        </p>
+        <div class="actions">
+          <a class="btn btn-primary" href="./v6.8.23/">📄 Open v6.8.23 Sprint Report →</a>
+        </div>
+      </article>
       <!-- v6.8.22 Card -->
       <article class="report-card">
         <div class="report-header">
           <div>
-            <span class="badge badge-green">● Latest Release · Dec 24, 2026 (A6822-G4 ACCEPTED WITH CARRYOVERS)</span>
+            <span class="badge badge-blue">● Shipped · Dec 24, 2026 (A6822-G4 ACCEPTED WITH CARRYOVERS)</span>
             <h2 class="report-title"><a href="./v6.8.22/">TangleClaw <code>v6.8.22</code>: “Pre-v6.9.0 Leg 6: Bugfix, Hygiene, Release-Lease Unlock &amp; Finalizer-Removal Packet”</a></h2>
           </div>
           <span class="badge badge-cyan">Tag v6.8.22 → 29c54e16 · Milestone #170 (26/26 Closed, 0 Open) · Gate 4 QA Scoped Pass</span>
@@ -585,7 +601,7 @@
           Leg 6 merged <strong>24 feature PRs</strong> plus reconciliation (<code>PR #4012</code>) and release (<code>PR #4018</code>, <code>29c54e16</code>) with <strong>zero bot finalizer PR</strong> under <code>#3867</code>, closing Milestone <code>#170</code> (<code>26/26</code> closed, <code>0</code> open). Deployed live on <code>:3102</code> / <code>:8443</code> with <code>global-rules.md</code> preserved. Gate 4 QA signed a <strong>scoped pass</strong> for all <code>v6.8.22</code> changes while recording two live failures: server pauses (<code>#4035</code>, P1, scheduled Wave 0 Car 1 of <code>v6.8.23</code>), which began before <code>v6.8.22</code> and which QA later traced to code that <code>v6.8.22</code> did not change, and four <code>502</code> errors (QA F2, P3) — plus an unstyled presenter block (QA F3, P4). Formal Architect Gate 4 verdict (<code>A6822-G4</code>) issued <strong>ACCEPT WITH TRACKED CARRYOVERS</strong>.
         </p>
         <div class="actions">
-          <a class="btn btn-primary" href="./v6.8.22/">📄 Open v6.8.22 Sprint Report →</a>
+          <a class="btn" href="./v6.8.22/">📄 Open v6.8.22 Sprint Report →</a>
         </div>
       </article>
       <!-- v6.8.21 Card -->
