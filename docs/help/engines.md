@@ -1,18 +1,18 @@
 # Engines
 
-An engine is the AI coding tool a session runs: Claude Code, Codex, Aider, Antigravity or OpenClaw, each described by an engine profile. This page covers the choices an operator makes; the [Engine Guide](../engine-guide.md) covers how profiles work and how to add one.
+An engine is the AI coding tool a session runs: Claude Code, Codex, Aider, Antigravity, Grok Build or OpenClaw, each described by an engine profile. This page covers the choices an operator makes; the [Engine Guide](../engine-guide.md) covers how profiles work and how to add one.
 
 ## Change the default engine
 
-The global `defaultEngine` setting names the engine new projects start with and the engine the Project Master follows when it pins none. Change the default engine from Settings in the dashboard, or with `PATCH /api/config` and a body of `{"defaultEngine": "codex"}`. The default is used only when that engine is installed; otherwise TangleClaw substitutes the first installed engine, by id, and logs the substitution. An id that matches no profile is kept as written so a typo is reported by name.
+The global `defaultEngine` setting names the engine new projects start with and the engine the Project Master follows when it pins none. Change the default engine from Settings in the dashboard, or with `PATCH /api/config` and a body of `{"defaultEngine": "codex"}`. The default is used only when that engine is installed; otherwise TangleClaw substitutes the first installed engine, by id, and logs the substitution. `PATCH /api/config` refuses an id that matches no engine profile; one written into the file by hand is kept, so that the typo is reported by name.
 
 ## Choosing an engine per project
 
-A project's `engine` setting overrides the global default for that project's sessions; `null` follows the default. Set it from Project Settings or with `PATCH /api/projects/:name`. Changing a project's engine resets its `defaultLaunchMode` to `default`, because launch modes belong to the engine they were chosen for.
+A project records its `engine` when it is created or attached: the one chosen, or else the global default at that moment. It keeps that engine when the default changes later. Change it from Project Settings, or with `PATCH /api/projects/:name` and an engine id; `null` is answered with 200 and changes nothing. Changing a project's engine resets its `defaultLaunchMode` to `default` and clears its `model` and `effort`, unless the same save names new ones, because all three belong to the engine they were chosen for.
 
 ## Launch modes
 
-Each engine profile declares launch modes (for example `default` and `bypassPermissions`). A project's `defaultLaunchMode` is the mode it launches in, and `showLaunchModePicker` decides whether the launcher asks or goes straight to that mode. The same mode key can mean different things on different engines, which is why a mode is always recorded beside the engine it was chosen for.
+Each engine profile declares launch modes (for example `default` and `bypassPermissions`). A project's `defaultLaunchMode` is the mode it launches in, and `showLaunchModePicker` decides whether the launcher asks first, on an engine with more than one mode, or goes straight to that mode. A mode such as `bypassPermissions` runs without asking for approval, so hiding the picker over it needs an explicit confirmation. The same mode key can mean different things on different engines, which is why a mode does not move with the project to another engine.
 
 ## Engine detection
 

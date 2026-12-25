@@ -11,6 +11,7 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const vm = require('node:vm');
 
@@ -78,8 +79,11 @@ describe('the settings registry (docs/settings-registry.json)', () => {
     // A credential, a listener, an ingress knob or a command the wrap runs is never 'safe'.
     // Read once at start, and none of them opens a port: two timers and the log's level.
     const readAtStart = ['updateCheckIntervalMs', 'modelStatusIntervalMs', 'logLevel'];
+    // A launch mode can switch an engine's approvals off, and the picker is what shows its warning.
+    const approvals = ['defaultLaunchMode', 'showLaunchModePicker'];
+    for (const key of approvals) assert.ok(helpIndex.entryFor(registry, 'project', key), key);
     for (const e of registry.entries) {
-      if (e.secret || (e.restart && !readAtStart.includes(e.key)) || /Command$/.test(e.key) || /^(?:caddy|https|basicAuth|auth|serviceToken|bindAll)/.test(e.key)) {
+      if (e.secret || approvals.includes(e.key) || (e.restart && !readAtStart.includes(e.key)) || /Command$/.test(e.key) || /^(?:caddy|https|basicAuth|auth|serviceToken|bindAll)/.test(e.key)) {
         assert.notEqual(e.riskLevel, 'safe', `${e.scope}.${e.key} cannot be safe`);
       }
     }
@@ -331,6 +335,20 @@ describe('the help pages (docs/help/*.md) and the manual manifest', () => {
     assert.deepEqual(notOk, [], JSON.stringify(notOk, null, 2));
   });
 
+  it('the pages that list something the code also lists leave nothing out: the engines, and the settings that need a restart', () => {
+    const engines = fs.readdirSync(path.join(ROOT, 'data/engines')).filter((f) => f.endsWith('.json'))
+      .map((f) => JSON.parse(fs.readFileSync(path.join(ROOT, 'data/engines', f), 'utf8')).name);
+    const enginesPage = fs.readFileSync(path.join(ROOT, 'docs/help/engines.md'), 'utf8');
+    assert.ok(engines.length > 0);
+    assert.deepEqual(engines.filter((name) => !enginesPage.includes(name)), [], 'engines docs/help/engines.md does not name');
+    // Only the sentences about a restart count: the page names some of these settings elsewhere too.
+    const settingsPage = fs.readFileSync(path.join(ROOT, 'docs/help/settings.md'), 'utf8')
+      .split(/(?<=\.)\s/).filter((sentence) => /\brestart\b/.test(sentence)).join(' ');
+    const restart = registry.entries.filter((e) => e.restart).map((e) => e.key);
+    assert.ok(restart.length > 0);
+    assert.deepEqual(restart.filter((key) => !settingsPage.includes(`\`${key}\``)), [], 'settings docs/help/settings.md does not name where it speaks of a restart');
+  });
+
   it('never registers the virtual registry pages on disk: they exist only inside a snapshot', () => {
     for (const scope of helpIndex.SCOPES) {
       const v = helpIndex.VIRTUAL_PAGES[scope];
@@ -383,7 +401,7 @@ describe('the help index is a thin layer over the one knowledge base (A690-LA R1
     assert.ok(out.results.some((r) => r.citation === 'help-engines#change-the-default-engine'), pages.join(', '));
     assert.ok(pages.includes('settings-registry-global'), `registry entry missing from ${pages.join(', ')}`);
     assert.ok(out.results.some((r) => r.citation === 'settings-registry-global#default-engine-defaultengine'));
-    assert.ok(out.results.length >= 3, 'the first result no longer consumes the whole budget');
+    for (const r of out.results) assert.ok(r.text.length / 4 <= 1500 / 2, `${r.citation} takes more than half of the budget`);
   });
 
   it('buildHelpSnapshot composes a caller\'s manifest and pages with the registry\'s virtual pages into ONE f1 snapshot, no disk involved', () => {
@@ -403,6 +421,36 @@ describe('the help index is a thin layer over the one knowledge base (A690-LA R1
     assert.ok(fs.existsSync(path.join(ROOT, helpIndex.REGISTRY_PATH)) && fs.existsSync(path.join(ROOT, helpIndex.MANIFEST_PATH)));
   });
 
+  it('a manual page that cannot be read is left out and reported; the rest of the manual and the registry still answer', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-help-missing-'));
+    try {
+      const page = (id) => ({ id, path: `docs/${id}.md`, title: `The ${id} guide`, audience: ['human'], surfaces: [`lib/${id}.js`], sections: [] });
+      fs.mkdirSync(path.join(root, 'docs', 'folder.md'), { recursive: true });
+      fs.writeFileSync(path.join(root, 'docs', 'mini.md'), '# The mini guide\n## Only\nHow a zebra is configured.');
+      fs.writeFileSync(path.join(root, 'docs', 'manual-manifest.json'), JSON.stringify({ schema: 'tc.manual-manifest/v1', pages: [page('gone'), page('folder'), page('mini')] }));
+      const registryPath = path.join(ROOT, helpIndex.REGISTRY_PATH);
+      const { kb, snapshot } = helpIndex.buildHelpKnowledgeBase({ root, registryPath, version: '6.9.0' });
+      assert.deepEqual(snapshot.missingPages, ['gone', 'folder']);
+      const ctx = { audience: 'human', budgetTokens: 600 };
+      assert.ok(helpIndex.searchHelp(kb, 'zebra', ctx).results.some((r) => r.pageId === 'mini'));
+      assert.ok(helpIndex.searchHelp(kb, 'default engine', ctx).results.some((r) => r.pageId === 'settings-registry-global'));
+      // Without its manifest there is nothing to serve, and that is said loudly.
+      fs.rmSync(path.join(root, 'docs', 'manual-manifest.json'));
+      assert.throws(() => helpIndex.buildHelpKnowledgeBase({ root, registryPath, version: '6.9.0' }));
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('a default that holds a backtick stays inside its inline code, and still reads as the same value', () => {
+    const value = 'run `date` now';
+    const entry = { ...helpIndex.entryFor(registry, 'global', 'theme'), default: value };
+    const { contentsByPath } = helpIndex.renderRegistryPages({ entries: [entry] });
+    const shown = /^- Default: `([^`]*)`$/m.exec(contentsByPath[helpIndex.VIRTUAL_PAGES.global.path]);
+    assert.ok(shown, 'one code span, closed at its end');
+    assert.equal(JSON.parse(shown[1]), value);
+  });
+
   it('contextual help for the config route surfaces the global registry page', () => {
     const out = helpIndex.helpFor(built.kb, 'lib/routes/config.js', { audience: 'human', budgetTokens: 800 });
     assert.equal(out.ok, true);
@@ -420,7 +468,7 @@ describe('data-tc-setting controls under public/ (A690-LA R1 §4)', () => {
   });
 
   it('the scanner finds a control and the check would refuse an unknown key', () => {
-    const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'tc-tc-setting-'));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-tc-setting-'));
     fs.mkdirSync(path.join(dir, 'public'));
     fs.writeFileSync(path.join(dir, 'public', 'x.html'), '<input data-tc-setting="defaultEngine"><input data-tc-setting="noSuchSetting">');
     fs.writeFileSync(path.join(dir, 'public', 'y.js'), 'el.innerHTML = `<select data-tc-setting=\'theme\'></select>`;');
