@@ -63,6 +63,8 @@ const net = require('node:net');
 const http = require('node:http');
 const { spawn, execFile, execFileSync } = require('node:child_process');
 
+const { TCC_AUTHORIZED_SOCKET } = require('../lib/tmux-guard');
+
 const ROOT = path.join(__dirname, '..');
 const SERVER_ENTRY = path.join(ROOT, 'server.js');
 
@@ -79,6 +81,8 @@ const TMUX_EXIT_KILL_TIMEOUT_MS = 2000;
 /** The socket walk's bounds (#3913, A1): production is `tmux-<uid>/{default,…}` at depth 2. */
 const TMUX_WALK_MAX_DEPTH = 4;
 const TMUX_WALK_MAX_ENTRIES = 256;
+/** The longest unix socket path macOS accepts, in bytes; Linux accepts four more. */
+const SOCKET_PATH_MAX_BYTES = 103;
 /** How often the teardown polls a pid it is waiting on. */
 const REAP_POLL_MS = 50;
 /** The last wait after SIGKILL before a pid is reported as surviving. */
@@ -134,6 +138,26 @@ function waitForReady(port, timeoutMs, io = {}) {
     };
     attempt();
   });
+}
+
+/**
+ * Make the scratch server's own `TMUX_TMPDIR`: in the temp root, or in `/tmp`
+ * when a socket path there would be too long for the operating system (#4015).
+ * macOS gives each user a long temp root. tmux then answers "File name too
+ * long" for the TCC-authorized server, which TangleClaw rightly reads as
+ * "unknown", so a Project Master it had just stopped was never confirmed as
+ * stopped.
+ *
+ * @param {string} [root] - The temp root to prefer
+ * @returns {string} The created directory, open to this user only
+ */
+function makeTmuxTmpdir(root = os.tmpdir()) {
+  const prefix = 'tc-scratch-tmux-';
+  // tmux resolves links in TMUX_TMPDIR before it builds the path.
+  const uid = process.getuid ? process.getuid() : 0;
+  const longest = path.join(fs.realpathSync(root), `${prefix}XXXXXX`, `tmux-${uid}`, TCC_AUTHORIZED_SOCKET);
+  const fits = process.platform === 'win32' || Buffer.byteLength(longest) <= SOCKET_PATH_MAX_BYTES;
+  return fs.mkdtempSync(path.join(fits ? root : '/tmp', prefix));
 }
 
 /**
@@ -403,7 +427,7 @@ async function withScratchServer(fn, opts = {}) {
   // and from projectsDir above, neither of which touches $HOME-derived
   // paths like os.homedir() or the live fleet's tmux server socket.
   const osHomeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-scratch-os-home-'));
-  const tmuxTmpdir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-scratch-tmux-'));
+  const tmuxTmpdir = makeTmuxTmpdir();
   // #3913 (A1): the teardown's discovery root, and its real path (macOS
   // gives temp directories under /var/folders, a link to /private/var)
   // computed once, here, so no later read of a link decides where to look.
@@ -559,7 +583,7 @@ async function withScratchServer(fn, opts = {}) {
   }
 }
 
-module.exports = { withScratchServer, freePort, waitForReady, seedConfig, sanitizeEnv, stopServerGroup, discoverScratchTmuxSockets, reapScratchTmux };
+module.exports = { withScratchServer, freePort, waitForReady, makeTmuxTmpdir, seedConfig, sanitizeEnv, stopServerGroup, discoverScratchTmuxSockets, reapScratchTmux };
 
 if (require.main === module) {
   // #3754: `withScratchServer` itself now owns SIGINT/SIGTERM teardown and

@@ -20,6 +20,7 @@ const { spawn, execSync, execFile, execFileSync } = require('node:child_process'
 const net = require('node:net');
 
 const scratch = require('../scripts/with-scratch-server');
+const tmux = require('../lib/tmux');
 const { uniqueSessionName } = require('./_tmux-session-names');
 
 /**
@@ -225,9 +226,10 @@ describe('withScratchServer: a real isolated server, start to finish', () => {
 });
 
 describe('withScratchServer: SIGINT/SIGTERM teardown leaves zero leaked tc-scratch-* directories (#3754)', () => {
-  /** Every `tc-scratch-*` entry currently in the OS temp root. */
+  /** The full path of every `tc-scratch-*` entry in the OS temp root and in `/tmp`, where the tmux folder goes when the temp root's path is too long (#4015). */
   function scratchEntries() {
-    return new Set(fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('tc-scratch-')));
+    return new Set([os.tmpdir(), '/tmp'].flatMap((root) => fs.readdirSync(root)
+      .filter((n) => n.startsWith('tc-scratch-')).map((n) => path.join(fs.realpathSync(root), n))));
   }
 
   /**
@@ -383,14 +385,15 @@ describe('withScratchServer: orphan self-termination (#3315)', () => {
     const scratchModulePath = path.join(__dirname, '..', 'scripts', 'with-scratch-server.js');
     fs.writeFileSync(helperFile, [
       `const { withScratchServer } = require(${JSON.stringify(scratchModulePath)});`,
-      'withScratchServer(async () => {',
-      "  process.stdout.write('ready\\n');",
+      'withScratchServer(async ({ tmuxTmpdir }) => {',
+      "  process.stdout.write(`tmux:${tmuxTmpdir}\\nready\\n`);",
       '  await new Promise(() => {});', // never resolves -- SIGKILL is the only way out
       '}).catch(() => {});'
     ].join('\n'));
 
     // A harness killed with SIGKILL cannot remove its directories, so they are
     // made inside this test's own, which the `finally` below removes (#3997).
+    // The tmux folder can be in `/tmp` instead (#4015), so the helper names it.
     const helper = spawn(process.execPath, [helperFile], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, TMPDIR: helperDir } });
     let helperOut = '';
     helper.stdout.on('data', (d) => { helperOut += d.toString(); });
@@ -427,6 +430,8 @@ describe('withScratchServer: orphan self-termination (#3315)', () => {
         try { helper.kill('SIGKILL'); } catch (_err) { /* already gone */ }
       }
       fs.rmSync(helperDir, { recursive: true, force: true });
+      const tmuxDir = /^tmux:(.+)$/m.exec(helperOut);
+      if (tmuxDir) fs.rmSync(tmuxDir[1], { recursive: true, force: true });
     }
   });
 });
@@ -511,6 +516,45 @@ describe('withScratchServer: programs the server left running are stopped before
     const { pid, stopped } = await stopScript('trap "" TERM; echo ready; while :; do sleep 0.05; done', 100);
     assert.equal(stopped, true);
     assert.equal(isAlive(pid), false);
+  });
+});
+
+describe('withScratchServer: every tmux socket path fits the operating system\'s limit (#4015)', () => {
+  /** The path tmux itself uses for the longer of the two servers' sockets: it resolves links first. */
+  const longestSocket = (dir) => path.join(fs.realpathSync(dir), `tmux-${process.getuid()}`, 'tangleclaw-tcc-authorized');
+
+  it('makes the tmux folder in the temp root when the path fits there, and in /tmp when it does not', () => {
+    const base = fs.mkdtempSync('/tmp/tc-scratch-root-');
+    const long = path.join(base, 'x'.repeat(60));
+    fs.mkdirSync(long);
+    const made = [];
+    try {
+      for (const root of [base, long]) made.push(scratch.makeTmuxTmpdir(root));
+      assert.deepEqual(made.map((dir) => path.dirname(dir)), [base, '/tmp']);
+      for (const dir of made) {
+        assert.ok(Buffer.byteLength(longestSocket(dir)) <= 103, `macOS allows 103 bytes: ${longestSocket(dir)}`);
+        assert.equal(fs.statSync(dir).mode & 0o777, 0o700, 'only this user can open it');
+      }
+    } finally {
+      for (const dir of [...made, base]) fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('lets TangleClaw confirm that a session on the scratch tmux server was stopped, which is how it stops the Project Master', async () => {
+    const saved = process.env.TMUX_TMPDIR;
+    await scratch.withScratchServer(async ({ tmuxTmpdir }) => {
+      const sock = path.join(tmuxTmpdir, `tmux-${process.getuid()}`, 'default');
+      fs.mkdirSync(path.dirname(sock), { mode: 0o700, recursive: true });
+      const name = uniqueSessionName('scratch-stop');
+      execFileSync('tmux', ['-S', sock, '-f', '/dev/null', 'new-session', '-d', '-s', name, 'sleep 120'], { env: scratch.sanitizeEnv(process.env), timeout: 10000, stdio: 'ignore' });
+      process.env.TMUX_TMPDIR = tmuxTmpdir;
+      try {
+        // false when either tmux server gives no usable answer: the route then says MASTER_LIVENESS_UNKNOWN.
+        assert.equal(tmux.killSession(name), true);
+      } finally {
+        if (saved === undefined) delete process.env.TMUX_TMPDIR; else process.env.TMUX_TMPDIR = saved;
+      }
+    });
   });
 });
 

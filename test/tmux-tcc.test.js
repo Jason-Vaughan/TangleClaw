@@ -459,6 +459,18 @@ describe('probeReadableDiagnostic (#3663 Phase 1: mid-session TCC/FDA EPERM dete
   });
 });
 
+describe('the tmux servers this file starts (#4015)', () => {
+  it('keep their socket files in the private folder that stop() removes, not in the user\'s own tmux folder', () => {
+    startAuthorizedAnchor();
+    const socketOf = (server) => execFileSync('tmux', [...server, 'display-message', '-p', '#{socket_path}'], { encoding: 'utf8' }).trim();
+    const own = fs.realpathSync(path.dirname(sandbox.socketPath()));
+    assert.match(own, /\/tc-tmux-sbx-[^/]+\/tmux-\d+$/);
+    for (const server of [[], ['-L', tmux.TCC_SOCKET]]) {
+      assert.equal(fs.realpathSync(path.dirname(socketOf(server))), own, `server ${server.join(' ') || 'default'}`);
+    }
+  });
+});
+
 describe('sessionSocketFlags (#2929)', () => {
   it('returns no flags for a session that lives only on the default server', () => {
     const name = uniqueSessionName('sockflags_default');
