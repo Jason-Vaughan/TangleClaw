@@ -913,6 +913,7 @@
     "test/rule-receipt-redelivery-digest.test.js",
     "test/rule-receipt-redelivery.test.js",
     "test/secure-clipboard.test.js",
+    "test/senders-off-server-thread.test.js",
     "test/server-info.test.js",
     "test/server-pauses-live.test.js",
     "test/server.test.js",

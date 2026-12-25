@@ -587,7 +587,7 @@ describe('the draft store', () => {
 });
 
 describe('every injection names its engine', () => {
-  it('each sendKeys call outside lib/tmux.js passes engineId', () => {
+  it('each sendKeys or sendKeysAsync call outside lib/tmux.js passes engineId', () => {
     const root = path.join(__dirname, '..', 'lib');
     const files = [];
     const walk = (dir) => {
@@ -601,7 +601,7 @@ describe('every injection names its engine', () => {
     const calls = [];
     for (const f of files) {
       const src = fs.readFileSync(f, 'utf8');
-      const re = /\bsendKeys\(/g;
+      const re = /\bsendKeys(?:Async)?\(/g;
       let m;
       while ((m = re.exec(src))) {
         // The call's own argument list, up to its matching close paren.

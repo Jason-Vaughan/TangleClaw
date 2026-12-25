@@ -22,6 +22,9 @@ const store = require('../lib/store');
 const { standInCodex, detectWithCodex } = require('./_codex-launchable');
 const { installTmuxGuard, removeTmuxGuard, reapFixtureSessions } = require('./_tmux-guard');
 
+// The product types without holding the thread; the stand-ins below are the blocking functions.
+require('./helpers/background-tmux').throughStandIns();
+
 describe('#741 a silentPrime that does not apply on this engine says so', () => {
   let tmpDir;
   let projectsDir;

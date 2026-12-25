@@ -113,14 +113,14 @@ describe('native startup-control recovery (#3581)', () => {
    * The verdict a tick returns for one sequence.
    * @param {object} sequence
    * @param {number} elapsedMs
-   * @returns {string}
+   * @returns {Promise<string>}
    */
-  function verdictFor(sequence, elapsedMs) {
+  async function verdictFor(sequence, elapsedMs) {
     const created = sessions._parseSqliteUtcMs(store.launchSequences.getByLaunchId(sequence.launchId).createdAt);
-    return launchUnready.tick(created + elapsedMs)[sequence.id];
+    return (await launchUnready.tick(created + elapsedMs))[sequence.id];
   }
 
-  it('calls retryKickoff for a native sequence past its window, returning the pre-existing native-startup verdict regardless of retryKickoff\'s own result', () => {
+  it('calls retryKickoff for a native sequence past its window, returning the pre-existing native-startup verdict regardless of retryKickoff\'s own result', async () => {
     const { session, sequence } = bindNativeSequence('native-recovery-scheduled');
     retryKickoffReturns = 'retry-scheduled';
     // `launch_sequences.last_unready_verdict` has a DB-level CHECK
@@ -129,49 +129,49 @@ describe('native startup-control recovery (#3581)', () => {
     // would throw at the first write, not merely look wrong, so the
     // returned/persisted code must stay this one pre-existing string no
     // matter what retryKickoff itself reports.
-    assert.equal(verdictFor(sequence, 11 * MINUTE), 'native-startup');
+    assert.equal(await verdictFor(sequence, 11 * MINUTE), 'native-startup');
     assert.deepEqual(retryKickoffCalls, [session.id]);
     const row = store.launchSequences.getByLaunchId(sequence.launchId);
     assert.ok(row.unreadyAt, 'the observation is still durably stamped');
     assert.equal(row.nudgeCount, 0, 'native delivery never spends the one-nudge budget');
   });
 
-  it('returns native-startup for every retryKickoff result, never a value outside the schema\'s allowed verdict set', () => {
+  it('returns native-startup for every retryKickoff result, never a value outside the schema\'s allowed verdict set', async () => {
     const { sequence } = bindNativeSequence('native-recovery-mapping');
     for (const code of ['retry-scheduled', 'retry-in-progress', 'already-fired', 'control-refused', 'session-gone', 'some-future-code-this-monitor-predates']) {
       retryKickoffReturns = code;
-      assert.equal(verdictFor(sequence, 11 * MINUTE), 'native-startup', code);
+      assert.equal(await verdictFor(sequence, 11 * MINUTE), 'native-startup', code);
     }
   });
 
-  it('calls retryKickoff again on a LATER tick -- recovery is retried, not a one-shot nudge', () => {
+  it('calls retryKickoff again on a LATER tick -- recovery is retried, not a one-shot nudge', async () => {
     const { session, sequence } = bindNativeSequence('native-recovery-repeated');
     retryKickoffReturns = 'retry-in-progress';
     // `tick()` judges every unready sequence of every live session, not
     // just this test's own -- scoped the same way the sibling file's own
     // `injectedFor(sessionId)` helper scopes injections, for the same
     // reason (a shared store across tests in this file).
-    assert.equal(verdictFor(sequence, 11 * MINUTE), 'native-startup');
-    assert.equal(verdictFor(sequence, 12 * MINUTE), 'native-startup');
+    assert.equal(await verdictFor(sequence, 11 * MINUTE), 'native-startup');
+    assert.equal(await verdictFor(sequence, 12 * MINUTE), 'native-startup');
     assert.deepEqual(retryKickoffCalls.filter((id) => id === session.id), [session.id, session.id]);
   });
 
-  it('never reaches assessPaneIdle, capturePane, or inject for a native sequence -- confirmed by throwing stubs, not merely by absence of a call list', () => {
+  it('never reaches assessPaneIdle, capturePane, or inject for a native sequence -- confirmed by throwing stubs, not merely by absence of a call list', async () => {
     const { sequence } = bindNativeSequence('native-recovery-no-legacy-chain');
     // If this reaches capturePane/inject/assessIdle, the throwing stub fails
     // the test outright -- a stronger guarantee than asserting an empty list.
-    assert.doesNotThrow(() => verdictFor(sequence, 11 * MINUTE));
+    await assert.doesNotReject(verdictFor(sequence, 11 * MINUTE));
   });
 
-  it('a native sequence never spends the one-nudge budget, so nudgeCount cannot gate its recovery', () => {
+  it('a native sequence never spends the one-nudge budget, so nudgeCount cannot gate its recovery', async () => {
     const { session, sequence } = bindNativeSequence('native-recovery-no-nudge-budget');
     retryKickoffReturns = 'retry-scheduled';
-    verdictFor(sequence, 11 * MINUTE);
+    await verdictFor(sequence, 11 * MINUTE);
     assert.equal(store.launchSequences.getByLaunchId(sequence.launchId).nudgeCount, 0);
     // A later tick still calls retryKickoff -- not short-circuited by any
     // nudge-budget check, since that check is scoped to the legacy path.
     retryKickoffCalls = [];
-    verdictFor(sequence, 30 * MINUTE);
+    await verdictFor(sequence, 30 * MINUTE);
     assert.equal(retryKickoffCalls.filter((id) => id === session.id).length, 1);
   });
 });

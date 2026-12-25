@@ -17,6 +17,9 @@ const launchKickoff = require('../lib/launch-kickoff');
 const { uniqueSessionName } = require('./_tmux-session-names');
 const { createTmuxSandbox } = require('./helpers/tmux-sandbox');
 const fixtures = require('./_startup-dialog-fixtures');
+
+// The product types without holding the thread; the stand-ins below are the blocking functions.
+require('./helpers/background-tmux').throughStandIns();
 const { CLAUDE, TRUST_DIALOG, at, cursorOf, served, COMPOSER, QUOTING_SESSION, DIALOGS, WAKE, REAL_SEAMS } = fixtures;
 
 describe('startup dialogs — boot watch & senders (#2128)', () => {
@@ -293,12 +296,12 @@ describe('each launch-time sender, against the dialog (#2128)', () => {
       'the unready nudge': () => require('../lib/launch-unready')._internal.inject('sender-proj', 'run tc start next', {}),
       'the switchboard wake': () => medusaWake._internal.injectCommand('sender-proj', 'you have mail', { sessionId: session.id, controlExempt: 'medusa-wake' }),
       'the wrap hand-back': () => require('../lib/wrap-handback')._internal.inject('sender-proj', 'wrap finished', {}),
-      'a command sent over the API': () => sessions.injectCommand('sender-proj', 'ls')
+      'a command sent over the API': () => sessions.injectCommandAsync('sender-proj', 'ls')
     };
 
     for (const [name, send] of Object.entries(SENDERS)) {
-      it(`${name} types nothing and is told why`, () => {
-        const res = send();
+      it(`${name} types nothing and is told why`, async () => {
+        const res = await send();
         assert.equal(res.ok, false);
         assert.match(res.error, /^trust_required: /);
         assert.deepEqual(typed, []);

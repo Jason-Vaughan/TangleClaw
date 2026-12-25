@@ -2373,7 +2373,7 @@ describe('lib/usage-windows — #3132 automated CLI usage probe', () => {
 
   describe('refreshUsageProbe — grok (disposable utility-session prober, #3381)', () => {
     /**
-     * Same shape as the codex `fakeTmux` above, plus `sendKeys` (grok's
+     * Same shape as the codex `fakeTmux` above, plus `sendKeysAsync` (grok's
      * probe sends `/usage` as text, not a raw key) and `createdCommand`
      * recorded directly so a test can assert the launch flags without
      * reaching into `calls.created.options`.
@@ -2389,7 +2389,7 @@ describe('lib/usage-windows — #3132 automated CLI usage probe', () => {
         createSession: (name, options) => { calls.created = { name, options }; },
         killSession: (name) => { calls.killed.push(name); },
         sendRawKey: (name, key) => { calls.rawKeys.push(key); },
-        sendKeys: (name, text) => { calls.sentKeys.push(text); },
+        sendKeysAsync: async (name, text) => { calls.sentKeys.push(text); },
         readPaneAsync: () => {
           const lines = paneSequence[Math.min(reads, paneSequence.length - 1)].split('\n');
           reads += 1;
@@ -2573,7 +2573,7 @@ describe('lib/usage-windows — #3132 automated CLI usage probe', () => {
         createSession: () => {},
         killSession: () => {},
         sendRawKey: () => {},
-        sendKeys: () => {},
+        sendKeysAsync: async () => {},
         // Grok and Codex each run their own disposable utility session
         // (#3373/#3381) and share this one mock — keyed by session name so
         // both get a pane shaped for their own parser.

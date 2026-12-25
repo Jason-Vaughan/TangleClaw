@@ -513,8 +513,9 @@ under its cursor is "No, exit". A line ending in Enter typed into that screen en
   declared dialog is there. An unknown screen must never cost a healthy launch its first turn.
 
 Every later text send TangleClaw makes into the pane is refused with the code while the dialog is
-up. The refusal is in `tmux.sendKeys` and in `tmux.sendKeysAsync`, which sends without holding the
-server (#4129). Text sends converge on those two, so it covers the command bar, a wake nudge, a
+up. The refusal is in `tmux.sendKeysAsync`, which sends without holding the server (#4129, #4139),
+and in `tmux.sendKeys`, which holds it and is left only for the recovery of a wake's lost Enter. Text
+sends converge on those two, so it covers the command bar, a wake nudge, a
 coordinator's command, a wrap's content prompt and the Critic action. What it covers depends on what
 the send names. A send that names the session's engine, which a test requires of every caller in
 `lib/`, has the pane read against that engine's declared dialogs. A send that names none cannot be
