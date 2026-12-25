@@ -213,24 +213,25 @@ describe('view-only access over the wire (#3836)', () => {
       assert.equal(store.viewAccess.listOpen()[0].state, 'waiting');
     });
 
-    it('logs one warning for an approval with a wrong password: who, and which request', async () => {
+    it('logs two warnings for an approval with a wrong password: the failed check, then the action and the request', async () => {
       const { id } = await ask();
       const lines = await logged(async () => {
         const wrong = await approve(id, { password: WRONG_PASSWORD });
         assert.deepEqual([wrong.status, wrong.data],
           [403, { error: 'That password did not match. Nothing was approved.', code: 'REAUTH_FAILED' }]);
       });
-      const own = lines.filter((line) => line.includes('[view-access]'));
-      assert.equal(own.length, 1, own.join(''));
-      assert.equal(own[0].replace(/^\[[^\]]+\] /, ''),
-        '[WARN] [view-access] Refused to approve view-only access: the password did not match '
-        + `username=${DEFAULT_OPERATOR.username} requestId=${id}\n`);
+      // Every password check writes the first; only the second says what it was for.
+      const { username } = DEFAULT_OPERATOR;
+      assert.deepEqual(lines.filter((line) => line.includes('[WARN]')).map((line) => line.replace(/^\[[^\]]+\] /, '')), [
+        `[WARN] [store] User verify failed username=${username} reason=bad password\n`,
+        `[WARN] [view-access] Refused to approve view-only access: the password did not match username=${username} requestId=${id}\n`
+      ]);
 
       const approved = await logged(async () => assert.equal((await approve(id)).status, 200));
-      assert.deepEqual(approved.filter((line) => line.includes('Refused to approve')), []);
+      assert.deepEqual(approved.filter((line) => line.includes('[WARN]')), []);
     });
 
-    it('keeps the password, and an id that is not a number, out of the log', async () => {
+    it('keeps the password out of the log, and an id that is not a number out of this line', async () => {
       const { id } = await ask();
       const lines = await logged(async () => {
         assert.equal((await approve(id, { password: WRONG_PASSWORD })).status, 403);
