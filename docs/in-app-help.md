@@ -50,15 +50,20 @@ setting, put `data-tc-setting="<registry key>"` on its form group in
 ## Hide private details for screen sharing
 
 The switch at the bottom of Help covers folder paths, account and machine names,
-email addresses and tailnet addresses on the dashboard: solid grey over text, dots
-in fields and tooltips. The choice is kept in this browser, and the **?** button is
+email addresses, and tailnet and home network addresses on the dashboard: solid grey
+over text, dots in fields and tooltips. The choice is kept in this browser, and the **?** button is
 outlined while it is on.
 
-It covers what it can recognise, so look over the page before you share it. It
-does not cover:
+The fields and lines that are known to hold such details are always covered: the
+signed-in name, project and shared folders, and the host, SSH user, key and folder
+of an OpenClaw connection. In other text it covers what it can recognise, so look
+over the page before you share it. It does not cover:
 
 - terminals, because they draw their own text
 - pictures
 - the browser's address bar, or the address shown when you point at a link
 - pages other than the dashboard, such as a session opened in its own tab
+- the rest of a path after a space, when the path stands in a sentence
+- a machine name on its own, unless it is part of an address on the page or stands
+  where a connection's host is shown
 - project names, or other private words it has no way to recognise

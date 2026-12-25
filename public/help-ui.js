@@ -460,7 +460,9 @@
   // ── Screen-share privacy mask ──
 
   /**
-   * Where a text gives away a path, a tailnet or email address, or a known name.
+   * Where a text gives away a path, a tailnet, home network or email address, or a known name.
+   * Every open-ended repeat that can start in mid-word has a limit: without one, a
+   * long unbroken word takes time by the square of its length, on every key typed.
    * @param {string} text
    * @param {Iterable<string>} [names] - Account and host names learned so far
    * @returns {Array<[number, number]>} Start and end offsets, in order, not overlapping
@@ -471,10 +473,13 @@
     // The first group is what comes before, so no lookbehind is needed: older
     // Safari cannot parse one, and a parse error would take the whole file down.
     const patterns = [
-      /(^|[^\w.~/])((?:~|\/(?:Users|home|Volumes|root|private|var\/folders))\/[^\s"'<>|]*|[A-Za-z]:\\Users\\[^\s"'<>|]*)/g,
-      /(^|[^\w.-])((?:[a-z]+:\/\/)?(?:[\w-]+\.)+ts\.net(?::\d+)?(?:\/[^\s"'<>|]*)?)/gi,
-      /(^|[^\d.])((?:[a-z]+:\/\/)?100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}(?::\d+)?)(?![\d.]*\d)/gi,
-      /(^|[^\w.+-])([\w.+-]+@[\w-]+(?:\.[\w-]+)+)/g
+      /(^|[^\w.~/])((?:file:\/\/)?(?:~|\/(?:Users|home|Volumes|root|private|var\/folders))\/[^\s"'<>|]*|[A-Za-z]:\\Users\\[^\s"'<>|]*)/g,
+      /(^|[^\w.-])((?:[a-z]{1,10}:\/\/)?(?:[\w-]+\.)+ts\.net(?::\d+)?(?:\/[^\s"'<>|]*)?)/gi,
+      /(^|[^\w.-])((?:[a-z]{1,10}:\/\/)?[\w-]+\.local(?::\d+)?)(?![\w-]|\.\w)/gi,
+      /(^|[^\d.])((?:[a-z]{1,10}:\/\/)?(?:100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])|192\.168|172\.(?:1[6-9]|2\d|3[01])|10\.\d{1,3})\.\d{1,3}\.\d{1,3}(?::\d+)?)(?![\d.]*\d)/gi,
+      /(^|[^\w:])((?:[a-z]{1,10}:\/\/)?\[?fd7a:115c:a1e0:[\da-f:]*\]?(?::\d+)?)/gi,
+      /(^|[^\w.+-])([\w.+-]+@[\w-]+(?:\.[\w-]+)+)/g,
+      /(\bssh\s(?:[^\n]{0,300}?\s)??)([\w.-]{1,64}@[\w.-]+)/g
     ];
     // A text that is nothing but a path may have spaces in it: take it whole.
     if (/^\s*(?:~|\/(?:Users|home|Volumes))\//.test(src)) found.push([0, src.length]);
@@ -484,7 +489,8 @@
     for (const re of patterns) {
       for (let m = re.exec(src); m; m = re.exec(src)) {
         const start = m.index + m[1].length;
-        const end = start + m[2].replace(/[.,;:)\]]+$/, '').length;
+        let end = start + m[2].length;
+        while (end > start && '.,;:)]'.includes(src[end - 1])) end--;
         if (end > start) found.push([start, end]);
         re.lastIndex = Math.max(end, m.index + 1);
       }
@@ -508,7 +514,7 @@
     const src = String(text || '');
     const out = [];
     for (const m of src.matchAll(/(?:\/(?:Users|home)\/|:\\Users\\)([^\s/\\"'<>|:,;)]+)/g)) out.push(m[1]);
-    for (const m of src.matchAll(/([\w-]+)\.([\w-]+)\.ts\.net/gi)) out.push(m[1], m[2]);
+    for (const m of src.matchAll(/([\w-]{1,63})\.([\w-]{1,63})\.ts\.net/gi)) out.push(m[1], m[2]);
     return out.filter((n) => n.length >= 3 && !GENERIC_NAMES.includes(n.toLowerCase()));
   }
 
@@ -517,6 +523,14 @@
    * registry, which leaves the page's own elements alone, so nothing that
    * redraws the page has to know about it. A browser without that registry
    * gets the whole element masked instead.
+   *
+   * What the page knows to be private it marks: `data-tc-private` on a text or
+   * a field is hidden by the style sheet alone while the mask is on, whatever it
+   * holds and however it got there; `data-tc-private="name"` is hidden wherever
+   * else it stands too; `data-tc-private-title` is for a tooltip. The patterns
+   * are for free text. A script that fills free-text fields has to say so with a
+   * `tc:filled` event on them, or on what holds them: setting `.value` changes
+   * no attribute and sends no event of its own.
    * @param {object} env
    * @param {Document} env.document
    * @param {object} env.window
@@ -531,25 +545,49 @@
     const tracked = new Map();
     const titles = new Map();
     const names = new Set();
+    /** How many texts keep an element covered as a whole. */
+    const held = new Map();
     let observer = null;
 
     /** @param {object} node Forget what was masked in one text node. */
     const forget = (node) => {
       const was = tracked.get(node);
       if (!was) return;
-      if (paints) was.forEach((r) => highlight.delete(r));
-      else if (was[0]) was[0].classList.remove('tc-private-text');
       tracked.delete(node);
+      if (was.ranges) {
+        was.ranges.forEach((r) => highlight.delete(r));
+        return;
+      }
+      // Another text in the same element, or another option, may still be private.
+      held.set(was.el, held.get(was.el) - 1);
+      if (held.get(was.el) > 0) return;
+      held.delete(was.el);
+      was.el.classList.remove(was.cls);
+    };
+
+    /**
+     * Cover a whole element for a text in it.
+     * @param {object} node
+     * @param {object} el
+     * @param {string} cls
+     */
+    const coverWhole = (node, el, cls) => {
+      el.classList.add(cls);
+      held.set(el, (held.get(el) || 0) + 1);
+      tracked.set(node, { el, cls });
     };
 
     /**
      * Learn the names in a text.
      * @param {string} text
+     * @param {object|null} [parent] - The element it stands in; one marked as a name is learned whole
      * @returns {boolean} Whether any was new
      */
-    const learn = (text) => {
+    const learn = (text, parent) => {
       const before = names.size;
       learnNames(text).forEach((n) => names.add(n));
+      const who = parent && parent.closest('[data-tc-private="name"]') ? text.trim() : '';
+      if (who.length >= 3 && !GENERIC_NAMES.includes(who.toLowerCase())) names.add(who);
       return names.size > before;
     };
 
@@ -562,19 +600,18 @@
       if (!spans.length) return;
       if (parent.tagName === 'OPTION') {
         const select = parent.closest('select');
-        if (select) select.classList.add('tc-private-field');
+        if (select) coverWhole(node, select, 'tc-private-field');
         return;
       }
       if (!paints) {
-        parent.classList.add('tc-private-text');
-        tracked.set(node, [parent]);
+        coverWhole(node, parent, 'tc-private-text');
         return;
       }
-      tracked.set(node, spans.map(([startOffset, endOffset]) => {
+      tracked.set(node, { ranges: spans.map(([startOffset, endOffset]) => {
         const range = new win.StaticRange({ startContainer: node, startOffset, endContainer: node, endOffset });
         highlight.add(range);
         return range;
-      }));
+      }) });
     };
 
     /** @param {object} el Mask what an element shows outside its text: a field's value and a tooltip. */
@@ -582,12 +619,17 @@
       if (/^(INPUT|TEXTAREA)$/.test(el.tagName) && el.type !== 'password') {
         el.classList.toggle('tc-private-field', findPrivate(el.value, names).length > 0);
       }
-      const title = el.getAttribute('title');
-      if (!title) return;
-      const spans = findPrivate(title, names);
+      const now = el.getAttribute('title');
+      const was = titles.get(el);
+      // Not what was put there, so the page has changed it since: the old one is gone.
+      if (was && was.shown !== now) titles.delete(el);
+      if (!now) return;
+      const title = titles.has(el) ? was.title : now;
+      const spans = el.hasAttribute('data-tc-private-title') ? [[0, title.length]] : findPrivate(title, names);
       if (!spans.length) return;
-      titles.set(el, title);
-      el.setAttribute('title', spans.reduceRight((t, [a, b]) => `${t.slice(0, a)}•••${t.slice(b)}`, title));
+      const shown = spans.reduceRight((t, [a, b]) => `${t.slice(0, a)}•••${t.slice(b)}`, title);
+      titles.set(el, { title, shown });
+      if (shown !== now) el.setAttribute('title', shown);
     };
 
     /**
@@ -608,7 +650,7 @@
     const scan = (roots) => {
       const parts = roots.map(collect);
       const fresh = parts.map((p) => {
-        const inText = p.texts.map((n) => learn(n.data)).some(Boolean);
+        const inText = p.texts.map((n) => learn(n.data, n.parentElement)).some(Boolean);
         return p.elements.map((e) => learn(`${e.value || ''} ${e.getAttribute('title') || ''}`)).some(Boolean) || inText;
       }).some(Boolean);
       (fresh && roots[0] !== doc.body ? [collect(doc.body)] : parts).forEach((p) => {
@@ -637,21 +679,21 @@
       if (live.length) scan(live);
     };
 
-    /** @param {Event} e A field being typed in. */
+    /** @param {Event} e A field being typed in, or fields a script has filled. */
     const onInput = (e) => { if (e.target && e.target.tagName) scan([e.target]); };
 
     /** Start masking. */
     const start = () => {
       doc.documentElement.classList.add('tc-privacy-blur');
       if (paints) win.CSS.highlights.set('tc-private', highlight);
-      learn(`https://${win.location.hostname}`);
-      const signedIn = doc.getElementById('authUser');
-      const who = signedIn ? signedIn.textContent.replace(/[^\w.@-]/g, '') : '';
-      if (who.length >= 3 && !GENERIC_NAMES.includes(who.toLowerCase())) names.add(who);
+      const host = win.location.hostname;
+      learn(`https://${host}`);
+      if (/^[\w-]{3,}\.local$/i.test(host)) names.add(host.replace(/\.local$/i, ''));
       scan([doc.body]);
       observer = new win.MutationObserver(onChange);
       observer.observe(doc.body, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['title', 'value'] });
       doc.addEventListener('input', onInput, true);
+      doc.addEventListener('tc:filled', onInput, true);
     };
 
     /** Stop masking and put the tooltips back. */
@@ -659,10 +701,11 @@
       observer.disconnect();
       observer = null;
       doc.removeEventListener('input', onInput, true);
+      doc.removeEventListener('tc:filled', onInput, true);
       doc.documentElement.classList.remove('tc-privacy-blur');
       [...tracked.keys()].forEach(forget);
       if (paints) win.CSS.highlights.delete('tc-private');
-      titles.forEach((title, el) => el.setAttribute('title', title));
+      titles.forEach(({ title, shown }, el) => { if (el.getAttribute('title') === shown) el.setAttribute('title', title); });
       titles.clear();
       doc.querySelectorAll('.tc-private-field').forEach((el) => el.classList.remove('tc-private-field'));
     };
@@ -812,7 +855,7 @@
         <div class="tc-help-body" id="${prefix}Body" aria-live="polite"></div>
         <div class="tc-help-foot">
           <button type="button" class="tc-help-switch" role="switch" id="${prefix}Privacy" data-help-privacy aria-checked="${privacy.on()}" aria-describedby="${prefix}PrivacyNote"><span>Hide private details for screen sharing</span><span class="toggle-switch" aria-hidden="true"></span></button>
-          <p class="tc-help-note" id="${prefix}PrivacyNote">Covers folder paths, account and machine names, email addresses and tailnet addresses on this page. It does not cover terminals, pictures or the browser's address bar.</p>
+          <p class="tc-help-note" id="${prefix}PrivacyNote">Covers folder paths, account and machine names, email addresses, and tailnet and home network addresses on this page. It does not cover terminals, pictures or the browser's address bar.</p>
         </div>`;
       const find = (sel) => el.querySelector(sel);
       const search = find('input');

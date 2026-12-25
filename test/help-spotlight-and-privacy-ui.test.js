@@ -20,6 +20,7 @@ const PUBLIC = path.join(__dirname, '..', 'public');
 const INDEX = fs.readFileSync(path.join(PUBLIC, 'index.html'), 'utf8');
 const UI = fs.readFileSync(path.join(PUBLIC, 'ui.js'), 'utf8');
 const CSS = fs.readFileSync(path.join(PUBLIC, 'style.css'), 'utf8');
+const LANDING = fs.readFileSync(path.join(PUBLIC, 'landing.js'), 'utf8');
 
 // ── A small DOM ──
 
@@ -45,6 +46,8 @@ class Node {
   get className() { return this.attrs.class || ''; } set className(v) { this.attrs.class = v; }
   get type() { return this.attrs.type || ''; } set type(v) { this.attrs.type = v; }
   get disabled() { return 'disabled' in this.attrs; }
+  get hidden() { return 'hidden' in this.attrs; } set hidden(v) { if (v) this.attrs.hidden = ''; else delete this.attrs.hidden; }
+  get dataset() { const name = (k) => 'data-' + k.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase()); return new Proxy(this.attrs, { get: (t, k) => t[name(k)], set: (t, k, v) => { t[name(k)] = String(v); return true; }, deleteProperty: (t, k) => delete t[name(k)] }); }
   get value() { return this.typed !== undefined ? this.typed : this.tagName === 'SELECT' ? (this.querySelector('option') || { textContent: '' }).textContent : this.attrs.value || ''; } set value(v) { this.typed = v; }
   get children() { return this.childNodes.filter((n) => n.nodeType === 1); }
   get nextElementSibling() { const k = this.parentElement.children; return k[k.indexOf(this) + 1] || null; }
@@ -52,7 +55,7 @@ class Node {
   get isConnected() { for (let n = this; n; n = n.parentElement) if (n === this.ownerDocument.documentElement) return true; return false; }
   get textContent() { return this.nodeType === 3 ? this.data : this.childNodes.map((n) => n.textContent).join(''); }
   set textContent(v) { this.childNodes = []; this.put(new Node(this.ownerDocument, null, String(v)), 0); }
-  set innerHTML(html) { this.childNodes = []; parse(this.ownerDocument, html).forEach((n) => this.put(n, this.childNodes.length)); }
+  set innerHTML(html) { [...this.childNodes].forEach((n) => n.remove()); parse(this.ownerDocument, html).forEach((n) => this.put(n, this.childNodes.length)); }
   put(n, at) { n.remove(); n.parentElement = this; this.childNodes.splice(at, 0, n); this.ownerDocument.changed({ type: 'childList', target: this, addedNodes: [n], removedNodes: [] }); }
   appendChild(n) { this.put(n, this.childNodes.length); return n; }
   remove() { const p = this.parentElement; if (!p) return; p.childNodes.splice(p.childNodes.indexOf(this), 1); this.parentElement = null; p.ownerDocument.changed({ type: 'childList', target: p, addedNodes: [], removedNodes: [this] }); }
@@ -75,6 +78,7 @@ class Node {
   focus() { this.ownerDocument.activeElement = this; }
   select() { this.selected = true; this.focus(); }
   click() { this.ownerDocument.send(this, 'click'); }
+  dispatchEvent(e) { this.ownerDocument.send(this, e.type); }
 }
 /** @param {Node} n @param {string[]} chain A selector's parts, outermost first. @returns {boolean} */
 function matchPath(n, chain) {
@@ -130,7 +134,7 @@ function page(o = {}) {
   const win = { on: [], innerWidth: 375, innerHeight: 700, location: { hostname: o.host || 'localhost' }, addEventListener: Node.prototype.addEventListener,
     MutationObserver: class { constructor(fn) { this.w = { fn, records: [] }; } observe(root, how) { this.w.root = root; this.w.how = how; watchers.push(this.w); } disconnect() { watchers.splice(watchers.indexOf(this.w), 1); } },
     ...(o.highlights === false ? {} : { CSS: { highlights }, Highlight: Set, StaticRange: class { constructor(i) { Object.assign(this, i); } } }) };
-  doc.body.innerHTML = `<button id="helpBtn" data-tc-panel="help">?</button><button id="portsToggle" data-tc-panel="ports" aria-controls="portsGrid" aria-expanded="false">Ports</button><button id="masterToggle" data-tc-panel="master" aria-expanded="false">Master</button><span id="authUser">${o.user || ''}</span><div id="portsGrid" hidden>grid</div>
+  doc.body.innerHTML = `<button id="helpBtn" data-tc-panel="help">?</button><button id="portsToggle" data-tc-panel="ports" aria-controls="portsGrid" aria-expanded="false">Ports</button><button id="masterToggle" data-tc-panel="master" aria-expanded="false">Master</button><span id="authUser">${o.user ? `👤 <span data-tc-private="name">${o.user}</span>` : ''}</span><div id="portsGrid" hidden>grid</div>
     <div class="modal-backdrop" id="settingsModal"><div role="dialog"><button data-ps-category="advanced" data-tc-tab="project.advanced">Advanced</button><div id="settingsBody"></div></div></div>
     <div class="modal-backdrop" id="globalSettingsModal"><div role="dialog"><button data-gs-category="security" data-tc-tab="global.security">Security</button><div id="globalSettingsBody"></div></div></div>`;
   const $ = (s) => doc.querySelector(s);
@@ -260,14 +264,32 @@ describe('#3486 the page', () => {
     assert.doesNotMatch(CSS.slice(CSS.indexOf('In-app help (#3486)'), CSS.indexOf('#3580: the pre-existing Charter')), /blur\(/);
   });
 
-  it('brings back the rows a settings search hid when the search is left', () => {
-    const row = { hidden: true };
-    const section = { hidden: true, getAttribute: () => 'general' };
-    const doc = { getElementById: () => null, querySelectorAll: (s) => ({ '.gs-category-section': [section], '.gs-category-section .form-group': [row] }[s] || []) };
-    const show = liftDeclaration(UI, 'function _gsShowCategory(');
-    const leaveSearch = new Function('document', 'window', `const GS_CATEGORIES=['general']; const GS_HASH_PREFIX='#settings/'; let gsActiveCategory; let _gsReturnHash='#x'; const _gsSetSearchEmptyState=()=>{}; ${show}; _gsShowCategory('general');`);
-    leaveSearch(doc, {});
-    assert.deepEqual([section.hidden, row.hidden], [false, false]);
+  it('brings back the rows a settings search hid, and leaves a closed Live-Switch panel to its button', async () => {
+    const p = page();
+    p.doc.body.innerHTML = '<button class="gs-category-rail-item" data-gs-category="general">General</button><button class="gs-category-rail-item" data-gs-category="engines">Engines</button>'
+      + '<section class="gs-category-section" data-gs-category="general"><div class="form-group" id="theme">Theme</div></section>'
+      + '<section class="gs-category-section" data-gs-category="engines"><div class="form-group" id="gsSunsetAlertsBanner"></div><div class="form-group" id="def">Default</div></section>';
+    const api = async (url) => (/sunset-alerts$/.test(url) ? { alerts: [{ projectName: 'Alpha', engineId: 'e' }] } : { models: [{ id: 'm', label: 'Model M', available: true }] });
+    const ctx = vm.createContext({ document: p.doc, window: { location: { hash: '' } }, api, console, encodeURIComponent });
+    vm.runInContext(`const GS_CATEGORIES=['general','engines']; const GS_HASH_PREFIX='#settings/'; let gsActiveCategory='general'; let _gsReturnHash='#x'; const _gsSetSearchEmptyState=()=>{};
+      ${liftDeclaration(LANDING, 'function esc(')}\n${liftDeclaration(UI, 'function _gsSearchHides(')}\n${liftDeclaration(UI, 'function _gsShowCategory(')}\n${liftDeclaration(UI, 'function _gsApplySearchFilter(')}\n${liftDeclaration(UI, 'async function _loadSunsetAlertsBanner(')}`, ctx);
+    const press = async () => { p.$('.gs-sunset-live-switch-toggle').click(); await p.settle(); return !p.$('#gsSunsetLiveSwitch0').hidden; };
+    const ways = {
+      'choosing its category': () => ctx._gsShowCategory('engines'),
+      'searching for its category': () => ctx._gsApplySearchFilter('engines'),
+      'searching for a setting, then leaving': () => { ctx._gsApplySearchFilter('theme'); assert.ok(p.$('#def').hidden && !p.$('#theme').hidden); ctx._gsApplySearchFilter(''); ctx._gsShowCategory('engines'); assert.ok(!p.$('#def').hidden); }
+    };
+    for (const [how, go] of Object.entries(ways)) {
+      await ctx._loadSunsetAlertsBanner(); go();
+      assert.ok(p.$('#gsSunsetLiveSwitch0').hidden, how);
+      assert.ok(await press(), `${how}: the first press opens it`);
+      assert.match(p.$('#gsSunsetLiveSwitch0').textContent, /Model M/);
+    }
+    ctx._gsApplySearchFilter('theme'); assert.ok(p.$('#gsSunsetLiveSwitch0').hidden); ctx._gsApplySearchFilter('');
+    assert.ok(!p.$('#gsSunsetLiveSwitch0').hidden, 'an open one is open again after the search');
+    assert.ok(!(await press()));
+    ctx._gsApplySearchFilter('model m'); assert.ok(p.$('#gsSunsetLiveSwitch0').hidden, 'and a search that matches inside a closed one leaves it closed');
+    ctx._gsApplySearchFilter('zzz'); assert.ok(p.doc.querySelectorAll('.gs-category-section').every((el) => el.hidden));
   });
 });
 
@@ -489,12 +511,38 @@ describe('#3486 the privacy mask', () => {
     assert.deepEqual(hits('GET /api/users/home/x, v6.8.23, 3 / 4, docs/help/a.md, https://example.com/home/x'), []);
   });
 
+  it('finds file links, .local names, home network and IPv6 tailnet addresses', () => {
+    assert.deepEqual(hits('open file:///Users/pat/a.md or http://den.local:3102 on den.local.'), ['file:///Users/pat/a.md', 'http://den.local:3102', 'den.local']);
+    assert.deepEqual(hits('10.0.0.5:22 http://192.168.1.20 172.16.0.1 172.32.0.1 192.169.1.1 1.10.0.0.5'), ['10.0.0.5:22', 'http://192.168.1.20', '172.16.0.1']);
+    assert.deepEqual(hits('http://[fd7a:115c:a1e0::12]:80 fd7a:115c:a1e0:ab12::1 fd00::1'), ['http://[fd7a:115c:a1e0::12]:80', 'fd7a:115c:a1e0:ab12::1']);
+    assert.deepEqual(hits('.claude/settings.local.json, v6.8.24, localhost, notes.localised'), []);
+    const p = page({ host: 'den.local' }); p.doc.body.appendChild(new Node(p.doc, 'p')).textContent = 'on den'; p.ui.privacy.set(true);
+    assert.deepEqual(p.covered(), ['den'], "this machine's own name, from the page's address");
+  });
+
+  it('stays quick on long unbroken text', () => {
+    const n = 20000;
+    const words = { letters: 'a'.repeat(n), digits: '1'.repeat(n), dashes: 'a-'.repeat(n / 2), labels: 'a.'.repeat(n / 2), 'a path and dots': `/Users/x${'.'.repeat(n)}y`, ssh: 'ssh '.repeat(n / 4), 'ssh and words': `ssh ${'a '.repeat(n / 2)}` };
+    const slow = Object.entries(words).filter(([, t]) => { const at = performance.now(); help.findPrivate(t, ['pat']); help.learnNames(t); return performance.now() - at > 250; }).map(([k]) => k);
+    assert.deepEqual(slow, []);
+  });
+
+  it('shows a dropdown again when its private options are gone', () => {
+    for (const highlights of [true, false]) {
+      const p = page({ highlights }); const sel = new Node(p.doc, 'select'); p.doc.body.appendChild(sel);
+      sel.innerHTML = '<option>/Users/pat/a</option><option>/Users/pat/b</option>'; p.ui.privacy.set(true);
+      const is = () => sel.classList.contains('tc-private-field');
+      assert.ok(is()); sel.children[0].remove(); p.doc.flush(); assert.ok(is(), 'one is left');
+      sel.innerHTML = '<option>plain</option>'; p.doc.flush(); assert.ok(!is());
+    }
+  });
+
   it('learns names from paths and addresses, but not words everyone uses', () => {
     assert.deepEqual(help.learnNames('/Users/pat/x /home/sam:/y https://box.tail1.ts.net /Users/Shared/z /home/root/q'), ['pat', 'sam', 'box', 'tail1']);
   });
 
   it('covers what is there, what arrives, fields and tooltips, and puts everything back', () => {
-    const p = page({ user: '👤 robin', host: 'den.tail9.ts.net' });
+    const p = page({ user: 'robin', host: 'den.tail9.ts.net' });
     const add = (html) => { const d = new Node(p.doc, 'div'); d.innerHTML = html; p.doc.body.appendChild(d); return d; };
     add('<p title="/Users/pat/notes">hello pat</p><script>/Users/pat/s</script>'); const field = add('<input value="/Users/pat/dir">').children[0];
     p.ui.privacy.set(true);
@@ -541,5 +589,100 @@ describe('#3486 the privacy mask', () => {
     const el = new Node(p.doc, 'p'); el.textContent = 'in /Users/pat/x'; p.doc.body.appendChild(el);
     p.ui.privacy.set(true); assert.ok(el.classList.contains('tc-private-text'));
     p.ui.privacy.set(false); assert.ok(!el.classList.contains('tc-private-text'));
+  });
+
+  it('keeps an element covered while another text in it is private, without highlights', () => {
+    const p = page({ highlights: false });
+    const el = new Node(p.doc, 'p'); el.innerHTML = '/Users/pat/a<b>and</b>/Users/pat/c'; p.doc.body.appendChild(el);
+    p.ui.privacy.set(true);
+    const say = (i, text) => { el.childNodes[i].data = text; p.doc.changed({ type: 'characterData', target: el.childNodes[i] }); p.doc.flush(); };
+    say(0, 'nothing'); assert.ok(el.classList.contains('tc-private-text'), 'the second one still is');
+    say(2, 'nothing'); assert.ok(!el.classList.contains('tc-private-text'));
+  });
+
+  /**
+   * Run some of the dashboard's own functions against a test page.
+   * @param {object} p - The page
+   * @param {string} code - The functions, lifted from the script they are in
+   * @param {object} [more] - What else they reach for
+   * @returns {object} The sandbox
+   */
+  function run(p, code, more) {
+    const ctx = vm.createContext({ document: p.doc, setTimeout: () => 0, CustomEvent: class { constructor(type) { this.type = type; } }, ...more });
+    const shared = `${liftDeclaration(LANDING, 'function esc(')}\n${liftDeclaration(LANDING, 'function jsArg(')}\n${liftDeclaration(LANDING, 'function announceFilled(')}`;
+    vm.runInContext(`${shared}\n${code}`, ctx);
+    return ctx;
+  }
+  /** @param {object} p @param {string} html @returns {Node} */
+  const put = (p, html) => { const d = new Node(p.doc, 'div'); d.innerHTML = html; p.doc.body.appendChild(d); return d; };
+  /** @param {Node} root @param {string} text @returns {Node[]} The innermost elements that show it. */
+  const showing = (root, text) => root.all.filter((n) => n.childNodes.some((c) => c.nodeType === 3 && c.data.includes(text)));
+
+  it('hides the places marked private by style alone', () => {
+    assert.match(CSS, /\.tc-privacy-blur \[data-tc-private\]:not\(input\) \{ color: transparent !important; background: #7a7a7a !important; \}/);
+    assert.match(CSS, /\.tc-privacy-blur input\[data-tc-private\] \{ -webkit-text-security: disc; \}/);
+    for (const id of ['ocHost', 'ocSshUser', 'ocSshKeyPath', 'ocInstanceDir', 'groupSharedDir', 'docFilePath']) assert.match(INDEX, new RegExp(`<input [^>]*id="${id}" data-tc-private `), id);
+  });
+
+  it('marks the host, SSH user, key and folder of a connection, bare names too', () => {
+    const p = page(); const panel = put(p, '<div id="openclawPanel"></div>').children[0];
+    const conn = { id: 'c1', name: 'Build', host: 'buildbox', port: 1, sshUser: 'deploy', sshKeyPath: '/opt/keys/k', localPort: 2, instanceDir: '/opt/claw' };
+    run(p, liftDeclaration(UI, 'function renderOpenclawConnections('), { state: { openclawConnections: [conn], openclawItemsOpen: {}, openclawTunnelStatus: {} } }).renderOpenclawConnections();
+    for (const [text, times] of [['buildbox', 2], ['deploy', 1], ['/opt/keys/k', 1]]) {
+      const els = showing(panel, text);
+      assert.equal(els.length, times, text); assert.ok(els.every((n) => n.hasAttribute('data-tc-private') && n.textContent === text), text);
+    }
+    p.ui.privacy.set(true);
+    assert.equal(p.$('#ocVer-c1').getAttribute('title'), '•••');
+  });
+
+  it('covers the signed-in name when it arrives after a reload with the mask on', () => {
+    const p = page({ saved: { tc_privacyBlur: '1' } });
+    put(p, '<p>last changed by robin</p>'); p.doc.flush();
+    assert.deepEqual(p.covered(), []);
+    const { renderAuthUser } = run(p, liftDeclaration(LANDING, 'function renderAuthUser('));
+    renderAuthUser('robin'); p.doc.flush();
+    assert.ok(showing(p.$('#authUser'), 'robin')[0].hasAttribute('data-tc-private'));
+    assert.deepEqual(p.covered(), ['robin', 'robin'], 'in its own place, and elsewhere');
+    renderAuthUser('admin'); p.doc.flush();
+    assert.ok(showing(p.$('#authUser'), 'admin')[0].hasAttribute('data-tc-private'));
+    assert.deepEqual(p.covered(), ['robin'], 'a name everyone uses is hidden in its own place only');
+  });
+
+  it('sees what the dashboard fills in by script', async () => {
+    const p = page(); const PRIVATE = 'see /Users/pat/x';
+    const make = (id, tag) => put(p, `<${tag} id="${id}"></${tag}>`).children[0];
+    for (const [id, fields] of [['groupModal', ['groupDesc', 'groupName']], ['openclawModal', ['ocCliCommand', 'ocName']], ['docModal', ['docDescription', 'docName']]]) make(id, 'div').innerHTML = fields.map((f) => `<textarea id="${f}"></textarea>`).join('');
+    for (const id of ['rulesEditor', 'startupPromptEditor']) make(id, 'textarea');
+    const find = p.doc.getElementById; p.doc.getElementById = (id) => find(id) || new Node(p.doc, 'i');
+    const api = async (url) => (url === '/api/rules/global' ? { content: PRIVATE } : url === '/api/startup-prompt' ? { text: PRIVATE, revision: 1, firerProjectIds: [] } : { name: 'plain', description: PRIVATE, cliCommand: PRIVATE });
+    put(p, '<p>/Users/pat/known</p>'); // a name learned later would have the whole page looked at again
+    p.ui.privacy.set(true);
+    const covered = (id) => p.$('#' + id).classList.contains('tc-private-field');
+    const ui = run(p, `${liftDeclaration(UI, 'async function openGroupModal(')}\n${liftDeclaration(UI, 'async function openConnectionModal(')}\n${liftDeclaration(UI, 'async function openDocModal(')}`, { api, renderGroupMembers() {}, renderGroupReleaseOwner() {}, renderGroupDocs() {} });
+    await ui.openGroupModal('g'); await ui.openConnectionModal('c'); await ui.openDocModal('g', 'd');
+    const landing = run(p, `${liftDeclaration(LANDING, 'async function loadGlobalRules(')}\n${liftDeclaration(LANDING, 'async function loadStartupPrompt(')}`, { api, state: { projects: [{ id: 1, name: 'A' }] } });
+    await landing.loadGlobalRules(); await landing.loadStartupPrompt();
+    assert.deepEqual(['groupDesc', 'ocCliCommand', 'docDescription', 'rulesEditor', 'startupPromptEditor'].filter((id) => !covered(id)), []);
+    assert.deepEqual(['groupName', 'ocName', 'docName'].filter(covered), []);
+    p.ui.privacy.set(false); landing.announceFilled(p.$('#rulesEditor')); landing.announceFilled(null);
+    assert.ok(!covered('rulesEditor'), 'and not once it is off');
+  });
+
+  it('covers who and where in an ssh command, bare names too', () => {
+    assert.deepEqual(hits('Copied: ssh -i /opt/k deploy@build-box'), ['deploy@build-box']);
+    assert.deepEqual(hits('ssh sam@box, then plugin@market'), ['sam@box']);
+  });
+
+  it('gives back the tooltip the page last set, not the one it covered', () => {
+    const p = page(); const div = new Node(p.doc, 'div'); p.doc.body.appendChild(div);
+    div.innerHTML = '<p title="/Users/pat/old">x</p><p title="/Users/pat/b">x</p><p title="/Users/pat/c">x</p><p title="any words" data-tc-private-title>x</p>';
+    const [a, b, c, d] = div.children; p.ui.privacy.set(true);
+    assert.deepEqual([a, b, c, d].map((el) => el.getAttribute('title')), ['•••', '•••', '•••', '•••']);
+    const say = (el, t) => { el.setAttribute('title', t); p.doc.changed({ type: 'attributes', target: el }); };
+    say(a, 'Ready'); say(b, 'in /Users/pat/new'); p.doc.flush(); c.setAttribute('title', 'set just before');
+    assert.deepEqual([a, b].map((el) => el.getAttribute('title')), ['Ready', 'in •••']);
+    p.ui.privacy.set(false);
+    assert.deepEqual([a, b, c, d].map((el) => el.getAttribute('title')), ['Ready', 'in /Users/pat/new', 'set just before', 'any words']);
   });
 });

@@ -187,12 +187,12 @@
       </div>
       <div class="form-group">
         <label class="form-label" for="ocHost">Host</label>
-        <input type="text" class="form-input" id="ocHost" autocomplete="off" spellcheck="false" placeholder="198.51.100.10">
+        <input type="text" class="form-input" id="ocHost" data-tc-private autocomplete="off" spellcheck="false" placeholder="198.51.100.10">
       </div>
       <div class="form-row">
         <div class="form-group form-group-half">
           <label class="form-label" for="ocSshUser">SSH User</label>
-          <input type="text" class="form-input" id="ocSshUser" autocomplete="off" spellcheck="false" placeholder="admin">
+          <input type="text" class="form-input" id="ocSshUser" data-tc-private autocomplete="off" spellcheck="false" placeholder="admin">
         </div>
         <div class="form-group form-group-half">
           <label class="form-label" for="ocPort">Gateway Port</label>
@@ -201,7 +201,7 @@
       </div>
       <div class="form-group">
         <label class="form-label" for="ocSshKeyPath">SSH Key Path</label>
-        <input type="text" class="form-input" id="ocSshKeyPath" autocomplete="off" spellcheck="false" placeholder="~/.ssh/id_rsa">
+        <input type="text" class="form-input" id="ocSshKeyPath" data-tc-private autocomplete="off" spellcheck="false" placeholder="~/.ssh/id_rsa">
       </div>
       <div class="form-group">
         <label class="form-label" for="ocGatewayToken">Gateway Token <span style="color:var(--text-muted);font-weight:normal">(optional)</span></label>
@@ -233,7 +233,7 @@
       <div class="form-group">
         <label class="form-label" for="ocInstanceDir">Instance Dir <span style="opacity:0.6;font-weight:normal">(recommended — absolute host path of the OpenClaw stack; enables the version display. See Read Me.)</span></label>
         <div class="oc-detect-row">
-          <input type="text" class="form-input" id="ocInstanceDir" autocomplete="off" spellcheck="false" placeholder="e.g. ~/openclaw-tilt">
+          <input type="text" class="form-input" id="ocInstanceDir" data-tc-private autocomplete="off" spellcheck="false" placeholder="e.g. ~/openclaw-tilt">
           <button type="button" class="btn btn-small" id="ocDetectBtn" title="SSH to the host and auto-discover the OpenClaw stack directory (fill Host, SSH User, and SSH Key Path first)">Detect</button>
         </div>
       </div>
@@ -335,7 +335,7 @@ Print the Instance Dir explicitly as an absolute path. Prefer a pinned image tag
       <div class="form-group">
         <label class="form-label" for="groupSharedDir">Shared Directory (optional)</label>
         <div style="display:flex;gap:4px">
-          <input type="text" class="form-input" id="groupSharedDir" autocomplete="off" placeholder="/path/to/shared-docs/" style="flex:1">
+          <input type="text" class="form-input" id="groupSharedDir" data-tc-private autocomplete="off" placeholder="/path/to/shared-docs/" style="flex:1">
           <button class="btn btn-small" id="groupSyncBtn" title="Sync now" style="white-space:nowrap" onclick="syncGroupDir()">Sync</button>
         </div>
         <div id="groupSyncStatus" class="form-hint hidden" style="margin-top:4px"></div>
@@ -374,7 +374,7 @@ Print the Instance Dir explicitly as an absolute path. Prefer a pinned image tag
       </div>
       <div class="form-group">
         <label class="form-label" for="docFilePath">File path</label>
-        <input type="text" class="form-input" id="docFilePath" autocomplete="off" spellcheck="false" placeholder="/path/to/shared-doc.md">
+        <input type="text" class="form-input" id="docFilePath" data-tc-private autocomplete="off" spellcheck="false" placeholder="/path/to/shared-doc.md">
         <div class="form-hint">Absolute path to the document file</div>
       </div>
       <div class="form-group">

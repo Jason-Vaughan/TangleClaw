@@ -8727,8 +8727,10 @@ p.v6-history-secret {
 /* The mask covers rather than blurs: a blurred path can still be made out.
    Custom highlights take plain colours, so one grey serves all three themes. */
 ::highlight(tc-private) { color: transparent; background-color: #7a7a7a; }
-.tc-privacy-blur .tc-private-text { color: transparent !important; background: #7a7a7a !important; }
-.tc-privacy-blur .tc-private-field { -webkit-text-security: disc; }
+.tc-privacy-blur .tc-private-text,
+.tc-privacy-blur [data-tc-private]:not(input) { color: transparent !important; background: #7a7a7a !important; }
+.tc-privacy-blur .tc-private-field,
+.tc-privacy-blur input[data-tc-private] { -webkit-text-security: disc; }
 .tc-privacy-blur select.tc-private-field { color: transparent; }
 
 /* #3580: the pre-existing Charter-document section renderer (#3275), styled

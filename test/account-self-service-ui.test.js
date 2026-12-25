@@ -408,7 +408,7 @@ describe('global settings → Your account (#1457, #1463)', () => {
     const { els, ctx } = load({ '/api/auth/me': { authenticated: true, username: '<i>rosie</i>' } });
     await ctx.load();
     const html = els.gsAccountSection.innerHTML;
-    assert.match(html, /Signed in as <strong>&lt;i&gt;rosie&lt;\/i&gt;<\/strong>/);
+    assert.match(html, /Signed in as <strong data-tc-private="name">&lt;i&gt;rosie&lt;\/i&gt;<\/strong>/);
     assert.match(html, /id="gsPasswordCurrent"[^>]*autocomplete="current-password"/);
     assert.match(html, /id="gsPasswordNew"[^>]*autocomplete="new-password"/);
     assert.match(html, /Sign out everywhere/);

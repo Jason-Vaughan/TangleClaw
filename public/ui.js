@@ -323,7 +323,7 @@ function renderRootPanel() {
   return `<div class="root-panel${degradedClass}">
     <div class="root-panel-line">
       <span class="root-label">ROOT</span>
-      <span class="root-path">${esc(state.config.projectsDir)}</span>
+      <span class="root-path" data-tc-private>${esc(state.config.projectsDir)}</span>
       <span class="root-count">${countLabel}</span>
     </div>
     ${noticeHtml}
@@ -2442,7 +2442,7 @@ function openSettings(name, options) {
         </div>
         <div class="form-group">
           <label class="form-label">Workspace path</label>
-          <div class="form-hint" id="settingsPathBadge" style="font-family:monospace; word-break:break-all;">${esc(project.path || 'unknown')}</div>
+          <div class="form-hint" id="settingsPathBadge" data-tc-private style="font-family:monospace; word-break:break-all;">${esc(project.path || 'unknown')}</div>
           <div class="form-hint" id="settingsPathHealthBadge">${pathHealthBadgeHtml(project)}</div>
         </div>
         <div class="form-group" data-tc-setting="tags">
@@ -7218,7 +7218,7 @@ async function _loadAccountSection() {
     return;
   }
   box.innerHTML = `
-    <div class="form-hint">Signed in as <strong>${esc(me.username)}</strong>.</div>
+    <div class="form-hint">Signed in as <strong data-tc-private="name">${esc(me.username)}</strong>.</div>
     <label class="form-label" for="gsPasswordCurrent">Current password</label>
     <input type="password" class="form-input" id="gsPasswordCurrent" autocomplete="current-password">
     <label class="form-label" for="gsPasswordNew">New password</label>
@@ -7445,7 +7445,7 @@ async function _loadCredentialSection() {
   }
   box.innerHTML = `
     <label class="form-label" for="gsCredUser">Username</label>
-    <input type="text" class="form-input" id="gsCredUser" autocomplete="username"
+    <input type="text" class="form-input" id="gsCredUser" data-tc-private autocomplete="username"
            value="${esc(info.user || '')}" readonly aria-readonly="true"
            spellcheck="false" autocapitalize="none">
     <div class="form-hint">
@@ -7516,7 +7516,7 @@ async function _loadCredentialSection() {
     // command that fixes it — which is the whole of what they can act on.
     box.innerHTML = `
       <div class="form-hint">
-        <strong>Your login is changed${res.user ? ` for ${esc(res.user)}` : ''}.</strong>
+        <strong>Your login is changed${res.user ? ` for <span data-tc-private="name">${esc(res.user)}</span>` : ''}.</strong>
         The next page you load will ask for the new password.
         ${res.reloadCommand
           ? `<br><br>If you are never asked, and the old password still works, Caddy did not
@@ -7633,7 +7633,7 @@ function openGlobalSettings() {
     <div class="gs-section-label">Project Defaults</div>
     <div class="form-group" data-tc-setting="projectsDir">
       <label class="form-label" for="gsProjectsDir">Projects directory</label>
-      <input type="text" class="form-input" id="gsProjectsDir" value="${esc(c.projectsDir || '~/Projects')}"
+      <input type="text" class="form-input" id="gsProjectsDir" data-tc-private value="${esc(c.projectsDir || '~/Projects')}"
              autocomplete="off" autocorrect="off" spellcheck="false">
     </div>
 
@@ -8068,7 +8068,7 @@ function _gsShowCategory(category) {
     section.hidden = section.getAttribute('data-gs-category') !== cat;
   });
   // A search hides single rows, so leaving it has to bring them back (#3486).
-  document.querySelectorAll('.gs-category-section .form-group').forEach((group) => { group.hidden = false; });
+  document.querySelectorAll('.gs-category-section .form-group').forEach((group) => _gsSearchHides(group, false));
   document.querySelectorAll('.gs-category-rail-item').forEach((item) => {
     const isActive = item.getAttribute('data-gs-category') === cat;
     item.classList.toggle('is-active', isActive);
@@ -8111,6 +8111,21 @@ function _gsSetSearchEmptyState(show) {
 }
 
 /**
+ * Hide a settings row for a search, or bring back one a search hid. A row that
+ * was hidden for a reason of its own, like the closed Live-Switch panel under a
+ * retired model, stays as it is (#3486).
+ * @param {HTMLElement} group
+ * @param {boolean} hide
+ * @returns {void}
+ */
+function _gsSearchHides(group, hide) {
+  if (hide && !group.hidden) group.dataset.gsSearchHid = '1';
+  else if (hide || !group.dataset.gsSearchHid) return;
+  else delete group.dataset.gsSearchHid;
+  group.hidden = hide;
+}
+
+/**
  * A non-empty query searches every category at once (#3319): each
  * `.form-group` whose own text matches stays visible, every other one
  * hides, and a category section with at least one visible match reveals
@@ -8145,7 +8160,7 @@ function _gsApplySearchFilter(query) {
     gsActiveCategory = cat;
     document.querySelectorAll('.gs-category-section').forEach((section) => {
       section.hidden = section.getAttribute('data-gs-category') !== cat;
-      section.querySelectorAll('.form-group').forEach((group) => { group.hidden = false; });
+      section.querySelectorAll('.form-group').forEach((group) => _gsSearchHides(group, false));
     });
     railItems.forEach((item) => {
       const isActive = item === titleMatch;
@@ -8160,9 +8175,8 @@ function _gsApplySearchFilter(query) {
   document.querySelectorAll('.gs-category-section').forEach((section) => {
     let anyMatch = false;
     section.querySelectorAll('.form-group').forEach((group) => {
-      const matches = group.textContent.toLowerCase().includes(q);
-      group.hidden = !matches;
-      if (matches) anyMatch = true;
+      _gsSearchHides(group, !group.textContent.toLowerCase().includes(q));
+      if (!group.hidden) anyMatch = true;
     });
     section.hidden = !anyMatch;
     if (anyMatch) anyMatchAtAll = true;
@@ -8860,7 +8874,7 @@ async function loadGroupDetail(groupId, pendingFoldKey, renderGeneration) {
       html += `<div class="group-item-desc">${esc(data.description)}</div>`;
     }
     if (data.sharedDir) {
-      html += `<div class="group-item-desc" style="font-family:monospace;font-size:0.85em;opacity:0.7">${esc(data.sharedDir)}</div>`;
+      html += `<div class="group-item-desc" data-tc-private style="font-family:monospace;font-size:0.85em;opacity:0.7">${esc(data.sharedDir)}</div>`;
     }
 
     // Members
@@ -8973,6 +8987,7 @@ async function openGroupModal(groupId) {
     const docsSection = document.getElementById('groupDocsSection');
     docsSection.classList.remove('hidden');
     renderGroupDocs(data.docs || []);
+    announceFilled(document.getElementById('groupModal'));
   } else {
     document.getElementById('groupName').value = '';
     document.getElementById('groupDesc').value = '';
@@ -9291,23 +9306,23 @@ function renderOpenclawConnections() {
         <span class="${arrowClass}">&#9660;</span>
         <span class="oc-item-name">${esc(conn.name)}</span>
         ${engineBadge}
-        <span class="oc-item-meta">${esc(conn.host)}:${conn.port}</span>
+        <span class="oc-item-meta"><span data-tc-private>${esc(conn.host)}</span>:${conn.port}</span>
       </button>
       <button type="button" class="btn btn-compact btn-icon-tiny" data-fold-key="edit-conn-${esc(conn.id)}" onclick="openConnectionModal(${jsArg(conn.id)})" title="Edit connection" aria-label="Edit connection ${esc(conn.name)}">&#9998;</button>
     </div>`;
     html += `<div class="${contentClass}">`;
     html += `<div class="oc-detail-grid">
-      <span class="oc-detail-label">Host</span><span class="oc-detail-value">${esc(conn.host)}</span>
+      <span class="oc-detail-label">Host</span><span class="oc-detail-value" data-tc-private>${esc(conn.host)}</span>
       <span class="oc-detail-label">Port</span><span class="oc-detail-value">${conn.port}</span>
-      <span class="oc-detail-label">SSH User</span><span class="oc-detail-value">${esc(conn.sshUser)}</span>
-      <span class="oc-detail-label">SSH Key</span><span class="oc-detail-value" style="font-family:monospace;font-size:0.85em">${esc(conn.sshKeyPath)}</span>
+      <span class="oc-detail-label">SSH User</span><span class="oc-detail-value" data-tc-private>${esc(conn.sshUser)}</span>
+      <span class="oc-detail-label">SSH Key</span><span class="oc-detail-value" data-tc-private style="font-family:monospace;font-size:0.85em">${esc(conn.sshKeyPath)}</span>
       <span class="oc-detail-label">CLI Command</span><span class="oc-detail-value" style="font-family:monospace;font-size:0.85em">${esc(conn.cliCommand || 'openclaw-cli')}</span>
       <span class="oc-detail-label">Local Port</span><span class="oc-detail-value">${conn.localPort}</span>
       ${conn.bridgePort
         ? `<span class="oc-detail-label">Bridge Port</span><span class="oc-detail-value" title="ClawBridge port (auto-allocatable — see Edit → Bridge Port)">${conn.bridgePort}</span>`
         : ''}
       <span class="oc-detail-label">Version</span>${conn.instanceDir
-        ? `<span class="oc-detail-value" id="ocVer-${esc(conn.id)}" title="OpenClaw instance image tag (${esc(conn.instanceDir)}/.env)">checking…</span>`
+        ? `<span class="oc-detail-value" id="ocVer-${esc(conn.id)}" data-tc-private-title title="OpenClaw instance image tag (${esc(conn.instanceDir)}/.env)">checking…</span>`
         : `<span class="oc-detail-value oc-detail-muted" title="Set this connection's Instance Dir (Edit → Instance Dir) to read its OpenClaw image tag over SSH">Set Instance Dir to enable</span>`}
     </div>`;
     // Tunnel status + kill button
@@ -9532,6 +9547,7 @@ async function openConnectionModal(connId) {
       : 'Paste bridge token…';
     document.getElementById('ocInstanceDir').value = data.instanceDir || '';
     document.getElementById('ocDeleteBtn').classList.remove('hidden');
+    announceFilled(document.getElementById('openclawModal'));
   } else {
     document.getElementById('ocName').value = '';
     document.getElementById('ocHost').value = '';
@@ -9768,6 +9784,7 @@ async function openDocModal(groupId, docId) {
     document.getElementById('docDescription').value = data.description || '';
     document.getElementById('docInjectMode').value = data.injectMode || 'reference';
     document.getElementById('docInjectToggle').checked = data.injectIntoConfig !== false;
+    announceFilled(document.getElementById('docModal'));
   } else {
     document.getElementById('docName').value = '';
     document.getElementById('docFilePath').value = '';

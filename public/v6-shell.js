@@ -2886,7 +2886,7 @@
     return `<form id="v6WizardStandaloneForm" class="v6-wizard-form" aria-label="Create a standalone workspace project">
       <label class="v6-wizard-field">Project name<input type="text" id="v6WizardStandaloneName" class="filter-input" value="${escapeHtml(f.name || '')}" maxlength="64" required></label>
       <label class="v6-wizard-field">AI Engine<select id="v6WizardStandaloneEngine" class="filter-input">${engineOptions}</select></label>
-      <label class="v6-wizard-field">Workspace path <span class="v6-wizard-hint">(optional — attaches an existing directory instead of creating one)</span><input type="text" id="v6WizardStandalonePath" class="filter-input" value="${escapeHtml(f.path || '')}" placeholder="/path/to/existing/repo"></label>
+      <label class="v6-wizard-field">Workspace path <span class="v6-wizard-hint">(optional — attaches an existing directory instead of creating one)</span><input type="text" id="v6WizardStandalonePath" data-tc-private class="filter-input" value="${escapeHtml(f.path || '')}" placeholder="/path/to/existing/repo"></label>
       <button type="submit" id="v6WizardStandaloneSubmit" class="btn btn-primary btn-small">Create Workspace Project</button>
     </form>`;
   }
