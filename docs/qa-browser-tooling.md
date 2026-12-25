@@ -265,6 +265,10 @@ neither are file paths, account names or tokens. The list is in
 `lib/view-session.js`, and what each entry answers is in
 `lib/view-session-answers.js`.
 
+A page that answers 500 with "could not read one of its files" is a finding about
+the install, not about the page: a file under `public/` is missing or cannot be
+read. The server log names it. During an update, try once more first.
+
 **How long it lasts.**
 
 | | |
