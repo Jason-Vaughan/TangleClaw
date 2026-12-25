@@ -69,24 +69,24 @@ function cli(args, opts = {}) {
 describe('allowlists and validators', () => {
   it('allows only loopback and the RFC 5737 documentation ranges as IPs, and example hosts', () => {
     for (const ok of ['127.0.0.1', '192.0.2.1', '192.0.2.255', '198.51.100.7', '203.0.113.42']) assert.ok(exporter.isAllowlistedIp(ok), ok);
-    for (const bad of ['10.0.0.5', '192.168.1.1', '100.74.90.65', '8.8.8.8', '192.0.3.1', '172.16.0.1']) assert.ok(!exporter.isAllowlistedIp(bad), bad);
+    for (const bad of ['10.0.0.5', '192.168.1.1', '100.64.12.34', '8.8.8.8', '192.0.3.1', '172.16.0.1']) assert.ok(!exporter.isAllowlistedIp(bad), bad);
     for (const ok of ['localhost', 'example.com', 'docs.example.com', 'EXAMPLE.ORG']) assert.ok(exporter.isPublicExampleHost(ok), ok);
-    assert.ok(!exporter.isPublicExampleHost('cursatory.tail123678.ts.net'));
+    assert.ok(!exporter.isPublicExampleHost('studio.tail0a1b2c.ts.net'));
   });
 
   it('findLeaks: fails closed on every leak class the ruling names, and passes the documented public examples', () => {
     const leaks = (text) => exporter.findLeaks(text).map((l) => l.detector);
     assert.deepEqual(leaks('Open http://localhost:3102, 127.0.0.1, ::1, 192.0.2.10 or https://docs.example.com; see `.tangleclaw/project.json` and `.tangleclaw/plans/`.'), []);
     assert.ok(leaks('TC-Lane-E owns this').includes('fleet-lane-id'));
-    assert.ok(leaks('workspace tc-lane-pm-13f33a6b').includes('fleet-lane-id'));
-    assert.ok(leaks('from operator-bridge-7c2d9e1a').includes('bridge-id'));
-    assert.ok(leaks('the project-master-1ad424e1 workspace').includes('bridge-id'));
+    assert.ok(leaks('workspace tc-lane-pm-0a1b2c3d').includes('fleet-lane-id'));
+    assert.ok(leaks('from operator-bridge-0a1b2c3d').includes('bridge-id'));
+    assert.ok(leaks('the project-master-0a1b2c3d workspace').includes('bridge-id'));
     assert.deepEqual(leaks('The project-master-settings card'), [], 'a prose slug is not a workspace id');
-    assert.ok(leaks('lives in /Users/jason/Documents/x').includes('home-path'));
+    assert.ok(leaks('lives in /Users/alex/Documents/x').includes('home-path'));
     assert.ok(leaks('on /home/alice/project').includes('home-path'));
-    assert.ok(leaks('at cursatory.tail123678.ts.net').includes('tailnet-host'));
+    assert.ok(leaks('at studio.tail0a1b2c.ts.net').includes('tailnet-host'));
     assert.ok(leaks('bind 10.0.0.5 here').includes('ipv4'));
-    assert.ok(leaks('bind 100.74.90.65 here').includes('ipv4'));
+    assert.ok(leaks('bind 100.64.12.34 here').includes('ipv4'));
     assert.ok(leaks('Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.abcdefgh.ijklmnop').includes('bearer'));
     assert.ok(leaks('sk-ant-abcdefghijklmnopqrstuvwxyz').includes('api-key'));
     assert.ok(leaks('token=ghp_abcdefghijklmnopqrstuvwxyz0123').includes('github-token'));
@@ -115,9 +115,9 @@ describe('allowlists and validators', () => {
         leak: ['https://discord.com/channels/123456789012345678/234567890123456789', 'https://discord.com/channels/@me/123456789012345678'],
         pass: ['https://discord.com/channels/<server>/<channel>', 'order 123456789012345678', 'a Discord channel']
       },
-      'exchange-id': { leak: ['mx_w-yJz3SRWbCG3Ioa', 'exchange `mx_Od47fM1VJWjD9YAi`.'], pass: ['mx_short', 'an mx record'] },
+      'exchange-id': { leak: ['mx_Ab-dEfGhIjKlMnOp', 'exchange `mx_AbCdEfGhIjKlMnOp`.'], pass: ['mx_short', 'an mx record'] },
       uuid: {
-        leak: ['9427a852-8d43-4f1a-b911-808ff3889a4a', 'session 9427A852-8D43-4F1A-B911-808FF3889A4A.'],
+        leak: ['12345678-90ab-4cde-8f01-234567890abc', 'session 12345678-90AB-4CDE-8F01-234567890ABC.'],
         pass: ['00000000-0000-0000-0000-000000000000', '2026-12-25', '<session-id>']
       },
       'machine-path': {
@@ -144,9 +144,18 @@ describe('allowlists and validators', () => {
         leak: ['TangleClaw-Architect', 'the TangleClaw-ProjectManager session', 'tangleclaw-shared'],
         pass: ['TangleClaw-managed projects', 'a TangleClaw-launched pane', 'TangleClaw']
       },
+      'web-address': {
+        leak: ['https://tangle.acme-corp.dev/login', 'https://www.notion.so/acme/Plan-0a1b', '[the sheet](https://docs.google.com/document/d/1AbC/edit)', 'https://claude.ai/artifact/abc', 'HTTP://ACME-CORP.DEV', 'wss://acme-corp.dev/socket', '[x](//acme-corp.dev/x)', 'https:\\\\acme-corp.dev',
+          'https://example.com.acme-corp.dev/', 'https://example.com@acme-corp.dev/', 'https://notexample.com', 'http://127.0.0.1.acme-corp.dev', 'http://192.168.1.7:3102', 'https://<name>.acme-corp.dev', 'http://[fd00::a:1]:3102/'],
+        pass: ['http://localhost:3102', 'open https://docs.example.com:8443/a?b=c#d.', '`https://example.org`', '**https://example.net**', '(http://127.0.0.1:3102)', 'http://192.0.2.10/x', 'http://[::1]:3102/', 'starts with `https://`', 'and/or', '// a comment', 'a//b']
+      },
+      'tangleclaw-path': {
+        leak: ['.tangleclaw/plans/acme-merger-2026.md', '.tangleclaw/memories/alex-salary.md', '.tangleclaw/priming/acme.md', '.tangleclaw/plans/../tangleclaw.db', '.tangleclaw/plans/..', '.tangleclaw/../x', '.tangleclaw/plans/été.md', '.tangleclaw/project.json/x', '.TANGLECLAW/plans/acme.md'],
+        pass: ['`.tangleclaw/`', '.tangleclaw/plans', '.tangleclaw/plans/, .tangleclaw/priming/ and .tangleclaw/memories/.', '.tangleclaw/project.json:', '`.tangleclaw/plans/<name>.md`']
+      },
       'fleet-lane-id': { leak: ['TC-Lane', 'TC-LANE-E', 'the TC-Lanes'], pass: ['a lane', 'tc-lanelet'] },
       'workspace-id': {
-        leak: ['acme-portal-81fea566', 'to `acme-81FEA566`', 'project-master-1ad424e1'],
+        leak: ['acme-portal-0a1b2c3d', 'to `acme-0A1B2C3D`', 'project-master-0a1b2c3d'],
         pass: ['settings-registry-global', 'project-master-settings', 'a1b2c3d4', 'tab-session-1234567']
       }
     };
@@ -160,9 +169,10 @@ describe('allowlists and validators', () => {
   it('privateNamePatterns: finds a project name however it is joined, whole words only, and never the product\'s own names', () => {
     const patterns = exporter.privateNamePatterns(['Acme Portal', 'x.y+z', 'TangleClaw', 'PortHub', 'Café']);
     const found = (text) => exporter.findLeaks(text, patterns).map((l) => l.detector);
-    for (const text of ['Acme Portal', 'the acme-portal repo', 'ACME_PORTAL=1', '"acme  portal"', 'on x.y+z now', 'café']) assert.deepEqual(found(text), ['private-name'], text);
-    for (const text of ['acmeportal', 'Acme Portals', 'an acme', 'xzy+z', 'TangleClaw', 'PortHub', 'cafés']) assert.deepEqual(found(text), [], text);
+    for (const text of ['Acme Portal', 'the acme-portal repo', 'ACME_PORTAL=1', '"acme  portal"', 'AcmePortal', 'acmeportal', 'acme.portal', 'on x.y+z now', 'café']) assert.deepEqual(found(text), ['private-name'], text);
+    for (const text of ['acmeportals', 'Acme Portals', 'an acme', 'xzy+z', 'TangleClaw', 'PortHub', 'cafés']) assert.deepEqual(found(text), [], text);
     assert.deepEqual(exporter.findLeaks('Acme Portal'), [], 'names are only known when they are given');
+    assert.equal(exporter.findLeaks('the acme portal', exporter.privateNamePatterns(['AcmePortal'])).length, 1, 'a name given as one word is found as two');
     for (const bad of [['ok', ''], ['--'], [7], 'Acme', { a: 1 }]) assert.throws(() => exporter.privateNamePatterns(bad), (e) => e.code === 'USAGE', JSON.stringify(bad));
   });
 
@@ -227,6 +237,38 @@ describe('output target vetting (Arc §5)', () => {
     const file = path.join(tmp(), 'a-file');
     fs.writeFileSync(file, 'x');
     assert.throws(() => exporter.resolveOutDir(file, opts), (e) => e.code === 'BAD_TARGET');
+  });
+
+  it('writes only to a missing or empty directory, so a withdrawn page cannot stay behind', () => {
+    const root = fixtureRepo();
+    const out = path.join(tmp(), 'bundle');
+    fs.mkdirSync(out);
+    exporter.exportPublicHelpKb({ out, root, version: '6.9.0' });
+    assert.throws(() => exporter.exportPublicHelpKb({ out, root, version: '6.9.0' }), (e) => e.code === 'BAD_TARGET' && /missing or empty/.test(e.message));
+    const repo = path.join(tmp(), 'repo');
+    fs.mkdirSync(repo);
+    const linked = tmp();
+    fs.symlinkSync(repo, path.join(linked, 'pages'));
+    for (const forceTmpTarget of [false, true]) {
+      assert.throws(() => exporter.exportPublicHelpKb({ out: linked, root, version: '6.9.0', forceTmpTarget }), (e) => e.code === 'BAD_TARGET');
+    }
+    assert.throws(() => exporter.writeBundle(linked, { 'pages/x.md': 'x' }), (e) => e.code === 'EEXIST', 'nor does the writer follow the link');
+    assert.deepEqual(fs.readdirSync(repo), []);
+    const nowhere = path.join(tmp(), 'link');
+    fs.symlinkSync(path.join(root, 'not-there'), nowhere);
+    assert.throws(() => exporter.resolveOutDir(nowhere, { root }), (e) => e.code === 'BAD_TARGET');
+  });
+
+  it('knows the checkout by its name on disk, however the target is typed', () => {
+    const root = fixtureRepo();
+    const typed = path.join(path.dirname(root), path.basename(root).toUpperCase());
+    const target = path.join(typed, 'DOCS', 'newdir');
+    if (fs.existsSync(typed)) {
+      assert.throws(() => exporter.resolveOutDir(target, { root }), (e) => e.code === 'BAD_TARGET' && /checkout/.test(e.message));
+    } else {
+      // Where the disk tells the two names apart, this is another folder.
+      assert.equal(path.basename(path.dirname(path.dirname(exporter.resolveOutDir(target, { root })))), path.basename(typed));
+    }
   });
 
   it('sees through a symlinked parent into the checkout', () => {
@@ -322,21 +364,63 @@ describe('end to end over a synthetic repository', () => {
     assert.throws(() => exporter.resolveInputs(root3), (e) => e.code === 'BAD_INPUT' && /plain file name/.test(e.message));
   });
 
+  it('refuses a page id that is more than a plain name, and a docs/help that lives elsewhere', () => {
+    const withId = (id) => {
+      const root = fixtureRepo();
+      const file = path.join(root, 'docs/manual-manifest.json');
+      const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
+      manifest.pages.find((p) => p.id === 'help-ports').id = id;
+      fs.writeFileSync(file, JSON.stringify(manifest));
+      return root;
+    };
+    for (const id of ['../../escaped', 'help/ports', 'Help-Ports', 'help.ports', 'help ports', 'help-ports\n', 'settings-registry-global']) {
+      const out = path.join(tmp(), 'a', 'bundle');
+      assert.throws(() => exporter.exportPublicHelpKb({ out, root: withId(id), version: '6.9.0' }), (e) => e.code === 'BAD_INPUT' && /page id/.test(e.message), id);
+      assert.ok(!fs.existsSync(path.dirname(out)), `${id}: nothing was written`);
+    }
+    assert.equal(exporter.resolveInputs(withId('help-ports-2')).pages.length, 2);
+
+    const root = fixtureRepo();
+    const elsewhere = path.join(tmp(), 'help');
+    fs.renameSync(path.join(root, 'docs/help'), elsewhere);
+    fs.symlinkSync(elsewhere, path.join(root, 'docs/help'));
+    assert.throws(() => exporter.resolveInputs(root), (e) => e.code === 'BAD_INPUT' && /link to another folder/.test(e.message));
+  });
+
+  it('checks a JSON value as it is, not only escaped: a line break hides no name', () => {
+    const registry = structuredClone(REAL_REGISTRY);
+    registry.description = 'One line\ntc-lane-a';
+    const root = fixtureRepo({ registry });
+    assert.throws(() => exporter.buildBundle({ root, version: '6.9.0' }), (e) => {
+      assert.deepEqual(e.details.leaks, [{ file: 'settings-registry.json', detector: 'fleet-lane-id', sample: 'tc-lane-a' }]);
+      return e.code === 'LEAK';
+    });
+  });
+
+  it('refuses private names that name nothing to look for', () => {
+    const root = fixtureRepo();
+    for (const privateNames of [[], ['TangleClaw', 'PortHub'], null]) {
+      assert.throws(() => exporter.buildBundle({ root, version: '6.9.0', privateNames }), (e) => e.code === 'USAGE', JSON.stringify(privateNames));
+    }
+  });
+
   it('fails closed, never scrubs: a leak in a help page or in the registry aborts the whole export and writes nothing', () => {
     const cases = [
       ['a lane id', '# Fleet\n\n## Lanes\n\nTC-Lane-E does the work.\n', 'fleet-lane-id'],
-      ['a home path', '# Paths\n\n## Where\n\nLook in /Users/jason/Documents/Projects.\n', 'home-path'],
-      ['a tailnet host', '# Hosts\n\n## Which\n\nOpen https://cursatory.tail123678.ts.net:8443/.\n', 'tailnet-host'],
+      ['a home path', '# Paths\n\n## Where\n\nLook in /Users/alex/Documents/Projects.\n', 'home-path'],
+      ['a tailnet host', '# Hosts\n\n## Which\n\nOpen https://studio.tail0a1b2c.ts.net:8443/.\n', 'tailnet-host'],
       ['a private IP', '# IPs\n\n## Bind\n\nBind to 10.0.0.5 instead.\n', 'ipv4'],
       ['a bearer token', '# Auth\n\n## Header\n\nSend Authorization: Bearer abc123DEF456ghi789.\n', 'bearer'],
       ['a tangleclaw secret path', '# Files\n\n## Where\n\nThe database is .tangleclaw/tangleclaw.db.\n', 'tangleclaw-path'],
-      ['a workspace id', '# Bridge\n\n## Who\n\nThe operator-bridge-7c2d9e1a workspace relays.\n', 'bridge-id'],
+      ['a workspace id', '# Bridge\n\n## Who\n\nThe operator-bridge-0a1b2c3d workspace relays.\n', 'bridge-id'],
       ['a webhook URL', '# Alerts\n\n## Where\n\nPost to https://discord.com/api/webhooks/123/abc.\n', 'discord-webhook'],
       ['a macOS temp path', '# Temp\n\n## Where\n\nSee /private/var/folders/ab/cd/T/x.\n', 'temp-path'],
       ['a machine name', '# Host\n\n## Which\n\nOpen http://studio.local:3102.\n', 'private-host'],
       ['a home-relative path', '# Code\n\n## Where\n\nLook in ~/Projects/client.\n', 'home-relative-path'],
       ['a coordinator project', '# Fleet\n\n## Who\n\nAsk TangleClaw-Architect.\n', 'fleet-project'],
-      ['another workspace id', '# Fleet\n\n## Who\n\nSend it to acme-81fea566.\n', 'workspace-id'],
+      ['another workspace id', '# Fleet\n\n## Who\n\nSend it to acme-0a1b2c3d.\n', 'workspace-id'],
+      ['an address of the install', '# Host\n\n## Which\n\nOpen https://tangle.acme-corp.dev/login.\n', 'web-address'],
+      ['a plan', '# Plans\n\n## Where\n\nSee .tangleclaw/plans/acme-merger.md.\n', 'tangleclaw-path'],
       ['a private project', '# Work\n\n## What\n\nAs in the acme-portal project.\n', 'private-name']
     ];
     for (const [label, md, detector] of cases) {
@@ -422,13 +506,19 @@ describe('the command line', () => {
       assert.equal(r.status, exporter.EXIT.USAGE);
       assert.match(r.stderr, /--no-private-names to export without that check/);
     }
+    const none = path.join(tmp(), 'none.json');
+    fs.writeFileSync(none, '[]');
+    const unnamed = cli([...target(), '--private-names', none]);
+    assert.equal(unnamed.status, exporter.EXIT.USAGE);
+    assert.match(unnamed.stderr, /nothing to look for/);
+    assert.match(cli(['--help']).stdout, /machine and account names/);
     const named = cli([...target(), '--private-names', names]);
     assert.equal(named.status, exporter.EXIT.REFUSED);
     assert.match(named.stderr, /LEAK[\s\S]*private-name/);
     const inside = cli(['--out', path.join(ROOT, 'docs', 'kb-out'), NO_NAMES]);
     assert.equal(inside.status, exporter.EXIT.REFUSED);
     assert.match(inside.stderr, /BAD_TARGET/);
-    const root = fixtureRepo({ pages: { 'leaky.md': '# L\n\n## X\n\nSee /Users/jason/x.\n' } });
+    const root = fixtureRepo({ pages: { 'leaky.md': '# L\n\n## X\n\nSee /Users/alex/x.\n' } });
     const leaky = cli(['--out', path.join(tmp(), 'bundle'), '--root', root, NO_NAMES]);
     assert.equal(leaky.status, exporter.EXIT.REFUSED);
     assert.match(leaky.stderr, /LEAK[\s\S]*home-path/);

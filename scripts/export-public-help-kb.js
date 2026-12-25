@@ -12,9 +12,11 @@
  * inputs** and nothing else, and it **fails closed**: a leak is a reason to
  * fix the source document, never something this script scrubs on the way out.
  *
- * Inputs (the allowlist, resolved by realpath; a symlink is refused):
+ * Inputs (the allowlist, resolved by realpath; a symlink is refused, and so is
+ * a `docs/help` that is itself a link to a folder elsewhere):
  * - `docs/manual-manifest.json`, but only its pages whose path resolves inside
- *   `docs/help/`; every other page (user guide, configuration reference, CLI
+ *   `docs/help/`, each with an id of `a-z`, `0-9` and `-`, because the id names
+ *   the file written; every other page (user guide, configuration reference, CLI
  *   reference, release notes) is neither read nor walked.
  * - those `docs/help/*.md` files.
  * - `docs/settings-registry.json` (#3484).
@@ -30,14 +32,19 @@
  *   plus this script's own detectors ({@link EXPORT_DETECTORS}): fleet, lane
  *   and workspace identifiers, `.tangleclaw/` paths outside the documented
  *   product paths, exchange and session ids, home-relative, temp and other
- *   one-machine paths, private-network host names and IPv6 addresses, and
- *   Discord and Slack addresses. Any hit outside the documented allowlist
- *   ({@link PUBLIC_EXAMPLE_HOSTS}, {@link PUBLIC_HOME_PATHS},
+ *   one-machine paths, private-network host names and IPv6 addresses,
+ *   Discord and Slack addresses, and every web address whose host is not a
+ *   documented example. The values of the JSON files are checked as they are
+ *   and again as the bytes written, where a line break reads `\n`. Any hit
+ *   outside the documented allowlist ({@link PUBLIC_EXAMPLE_HOSTS},
+ *   {@link PUBLIC_TANGLECLAW_PATHS}, {@link PUBLIC_HOME_PATHS},
  *   {@link isAllowlistedIp}) aborts the export (exit 3) naming the file, the
  *   detector and a sample.
  * - The names of an install's own projects cannot be a pattern, and listing
  *   them here would publish them. They come from a local file, a JSON array of
  *   strings, given with `--private-names`; a page that uses one is a leak too.
+ *   The file should also hold the machine and account names. A list that names
+ *   nothing to look for is refused.
  *   Leave out a project whose name is an everyday word (`shared`): the guides
  *   use the word, so it would refuse every export.
  *   The command line refuses to run without that file unless
@@ -48,7 +55,8 @@
  * the same call the in-product search uses; this script derives no slug of
  * its own.
  *
- * Output (Arc condition 5): `--out <dir>` is required; a target inside the
+ * Output (Arc condition 5): `--out <dir>` is required and must be missing or
+ * empty, so a page withdrawn since an earlier export cannot stay in it; a target inside the
  * repository checkout, under `docs/` or `website/`, or on any
  * `TangleClaw-Website` path is refused (exit 3) unless the test-only
  * `--force-tmp-target` flag is set AND the target is inside the OS temp
@@ -83,11 +91,16 @@ const EXIT = Object.freeze({ OK: 0, UNEXPECTED: 1, USAGE: 2, REFUSED: 3 });
 /** The one directory help pages may live in, repo-relative. */
 const HELP_DIR = 'docs/help';
 
-/** Hostnames public documentation may name. Subdomains of `example.com` count. */
+/**
+ * Hostnames public documentation may name, in a web address or an email
+ * address. Subdomains count. A page or a video that needs another host adds it
+ * here, where the change is reviewed.
+ */
 const PUBLIC_EXAMPLE_HOSTS = Object.freeze(['localhost', 'example.com', 'example.org', 'example.net']);
 
 /**
- * `.tangleclaw/` paths the product documents publicly. Any other
+ * `.tangleclaw/` paths the product documents publicly. Each stands for itself
+ * alone: what lies below a folder is somebody's own plan or memory. Any other
  * `.tangleclaw/...` reference in an output text is a leak.
  */
 const PUBLIC_TANGLECLAW_PATHS = Object.freeze(['project.json', 'plans', 'priming', 'memories']);
@@ -123,13 +136,20 @@ const EXPORT_DETECTORS = Object.freeze([
   { name: 'bridge-id', pattern: /\b(?:operator-bridge|project-master)-[0-9a-f]{6,}\b/gi, allow: () => false },
   {
     name: 'tangleclaw-path',
-    pattern: /\.tangleclaw\/[A-Za-z0-9._/-]*/g,
+    pattern: /\.tangleclaw\/[^\s"'`<>()|\\*,;]*/gi,
     allow: (m) => {
-      // One full stop after a name ends the sentence, not the path.
-      const rest = m.slice('.tangleclaw/'.length).replace(/(?<=[A-Za-z0-9/])\.$/, '').replace(/\/$/, '');
-      if (rest === '') return true;
-      return PUBLIC_TANGLECLAW_PATHS.some((p) => rest === p || rest.startsWith(`${p}/`) || rest.startsWith(`${p}#`));
+      // One mark after a name ends the sentence, not the path.
+      const rest = m.slice('.tangleclaw/'.length).replace(/(?<=[A-Za-z0-9/])[.:!?\]}]$/, '').replace(/\/$/, '');
+      return rest === '' || PUBLIC_TANGLECLAW_PATHS.includes(rest);
     }
+  },
+  // Any address with a host, `//host.name` included. Which hosts belong to an
+  // install or a private document cannot be told by looking, so only the
+  // documented examples pass.
+  {
+    name: 'web-address',
+    pattern: /(?:\bhttps?:[\\/]+|\b[a-z][\w+.-]*:\/\/+|(?<![\w:\\/.])\/\/(?=[\w-]+\.[a-z]))(?![\\/\s"'`)]|$)[^\s\\/?#"'`<>()|]*/gi,
+    allow: isPublicWebAddress
   },
   // The address is the credential: whoever has it can post. A documented
   // placeholder (`/webhooks/<id>/<token>`) does not match.
@@ -192,7 +212,22 @@ function isAllowlistedIp(ip) {
  */
 function isPublicExampleHost(host) {
   const h = String(host).toLowerCase();
-  return PUBLIC_EXAMPLE_HOSTS.some((x) => h === x || h.endsWith(`.${x}`));
+  return /^[a-z0-9.-]+$/.test(h) && PUBLIC_EXAMPLE_HOSTS.some((x) => h === x || h.endsWith(`.${x}`));
+}
+
+/**
+ * Whether a web address, up to the end of its host and port, names a
+ * documented public example: {@link isPublicExampleHost}, or a loopback or
+ * documentation IP. An address with a user name in it never does.
+ * @param {string} address - Such as `https://docs.example.com:8443`
+ * @returns {boolean}
+ */
+function isPublicWebAddress(address) {
+  const authority = address.replace(/^[^\\/]*[\\/]+/, '');
+  if (/^\[::1\](?::\d+)?[.,;:!*_]*$/.test(authority)) return true;
+  // Marks after the address belong to the sentence around it.
+  const host = authority.replace(/[.,;:!*_~\]]+$/, '').replace(/:\d+$/, '');
+  return isPublicExampleHost(host) || isAllowlistedIp(host);
 }
 
 /**
@@ -229,9 +264,9 @@ function isStructuralAllowance(detector, match) {
 }
 
 /**
- * A pattern for each private project name, however its words are joined:
- * `Acme Portal` also finds `acme-portal` and `ACME_PORTAL`, and not
- * `acmeportals`. The product's own names are left out.
+ * A pattern for each private name, however its words are joined: `Acme Portal`
+ * also finds `acme-portal`, `ACME_PORTAL`, `acme.portal` and `AcmePortal`, and
+ * not `acmeportals`. The product's own names are left out.
  * @param {string[]} names
  * @returns {RegExp[]}
  * @throws {ExportRefused} `USAGE` when a name is not text, or holds no letter or digit
@@ -240,10 +275,10 @@ function privateNamePatterns(names) {
   if (!Array.isArray(names)) throw new ExportRefused('USAGE', 'the private names must be a JSON array of strings');
   const patterns = [];
   for (const name of names) {
-    const words = typeof name === 'string' ? name.split(/[\s_-]+/).filter(Boolean) : [];
+    const words = typeof name === 'string' ? name.replace(/([\p{Ll}\p{N}])(\p{Lu})/gu, '$1 $2').split(/[\s._-]+/).filter(Boolean) : [];
     if (!words.some((w) => /[\p{L}\p{N}]/u.test(w))) throw new ExportRefused('USAGE', `not a project name: ${JSON.stringify(name)}`);
-    if (PUBLIC_PROJECT_NAMES.includes(words.join('-').toLowerCase())) continue;
-    const joined = words.map((w) => w.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')).join('[\\s_-]+');
+    if (PUBLIC_PROJECT_NAMES.includes(words.join('').toLowerCase())) continue;
+    const joined = words.map((w) => w.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')).join('[\\s._-]*');
     patterns.push(new RegExp(`(?<![\\p{L}\\p{N}])${joined}(?![\\p{L}\\p{N}])`, 'giu'));
   }
   return patterns;
@@ -338,7 +373,7 @@ function _realFile(file, what) {
   try { st = fs.lstatSync(file); } catch { throw new ExportRefused('BAD_INPUT', `${what} is missing: ${file}`); }
   if (st.isSymbolicLink()) throw new ExportRefused('BAD_INPUT', `${what} is a symlink and is refused: ${file}`);
   if (!st.isFile()) throw new ExportRefused('BAD_INPUT', `${what} is not a file: ${file}`);
-  return fs.realpathSync(file);
+  return fs.realpathSync.native(file);
 }
 
 /**
@@ -361,15 +396,18 @@ function _inside(child, parent) {
  * @throws {ExportRefused} `BAD_INPUT`
  */
 function resolveInputs(root) {
-  const realRoot = fs.realpathSync(root);
+  const realRoot = fs.realpathSync.native(root);
   const helpDir = path.join(realRoot, HELP_DIR);
   let realHelpDir;
-  try { realHelpDir = fs.realpathSync(helpDir); } catch { throw new ExportRefused('BAD_INPUT', `${HELP_DIR} is missing under ${realRoot}`); }
+  try { realHelpDir = fs.realpathSync.native(helpDir); } catch { throw new ExportRefused('BAD_INPUT', `${HELP_DIR} is missing under ${realRoot}`); }
+  if (realHelpDir !== helpDir) throw new ExportRefused('BAD_INPUT', `${HELP_DIR} is a link to another folder and is refused: ${realHelpDir}`);
   const manifestFile = _realFile(path.join(realRoot, helpIndex.MANIFEST_PATH), 'the manual manifest');
   const manifest = productManual.readManualManifest(manifestFile);
   const pages = [];
   for (const page of manifest.pages) {
     if (!page.path.startsWith(`${HELP_DIR}/`)) continue;
+    if (!/^[a-z0-9-]+$/.test(page.id)) throw new ExportRefused('BAD_INPUT', `help page id may hold only a-z, 0-9 and "-": ${JSON.stringify(page.id)}`);
+    if (Object.values(helpIndex.VIRTUAL_PAGES).some((v) => v.id === page.id)) throw new ExportRefused('BAD_INPUT', `help page id belongs to a page made from the registry: ${page.id}`);
     const base = path.basename(page.path);
     if (page.path !== `${HELP_DIR}/${base}` || !/^[A-Za-z0-9][A-Za-z0-9._-]*\.md$/.test(base)) {
       throw new ExportRefused('BAD_INPUT', `help page path is not a plain file name under ${HELP_DIR}/: ${page.path}`);
@@ -433,14 +471,30 @@ function _videoFor(pageId, markdown, videos) {
 }
 
 /**
+ * Every text inside a JSON value: its strings, and the names of its fields.
+ * @param {*} value
+ * @returns {string[]}
+ */
+function _textsIn(value) {
+  if (typeof value === 'string') return [value];
+  if (!value || typeof value !== 'object') return [];
+  return Object.entries(value).flatMap(([key, inner]) => [...(Array.isArray(value) ? [] : [key]), ..._textsIn(inner)]);
+}
+
+/**
  * Build the whole bundle in memory. Nothing is written here, so a refusal
- * anywhere leaves no partial bundle behind.
+ * anywhere leaves no partial bundle behind. `privateNames` left out means
+ * nobody asked for that check; a list with nothing to look for is refused,
+ * because the export would pass as checked.
  * @param {{root: string, version: string, videos?: Record<string, string>, privateNames?: string[], stamp?: boolean}} options
  * @returns {{files: Record<string, string>, snapshot: object, leaks: never[]}} `files` maps bundle-relative path -> contents
- * @throws {ExportRefused} `LEAK`, `REGISTRY_SECRET_VALUE`, `BAD_VIDEO_URL`, `BAD_INPUT`
+ * @throws {ExportRefused} `LEAK`, `REGISTRY_SECRET_VALUE`, `BAD_VIDEO_URL`, `BAD_INPUT`, `USAGE`
  */
 function buildBundle(options) {
-  const privateNames = privateNamePatterns(options.privateNames || []);
+  const privateNames = options.privateNames === undefined ? [] : privateNamePatterns(options.privateNames);
+  if (options.privateNames !== undefined && privateNames.length === 0) {
+    throw new ExportRefused('USAGE', 'the private names hold nothing to look for; list this install\'s project, machine and account names, or use --no-private-names');
+  }
   const { manifest, helpManifest, pages, registry } = resolveInputs(options.root);
   const contents = {};
   for (const page of pages) contents[page.path] = fs.readFileSync(page.file, 'utf8');
@@ -488,19 +542,22 @@ function buildBundle(options) {
   for (const page of pages) files[pageFileName(page.id)] = contents[page.path];
   const rendered = helpIndex.renderRegistryPages(registry);
   for (const scope of helpIndex.SCOPES) files[pageFileName(helpIndex.VIRTUAL_PAGES[scope].id)] = rendered.contentsByPath[helpIndex.VIRTUAL_PAGES[scope].path];
-  files['manifest.json'] = `${JSON.stringify(outManifest, null, 2)}\n`;
-  files['settings-registry.json'] = `${JSON.stringify(sanitizedRegistry, null, 2)}\n`;
-  files['search-index.json'] = `${JSON.stringify(searchIndex, null, 2)}\n`;
-  const bundle = { schema: BUNDLE_SCHEMA, version: options.version, files: Object.keys(files).sort(), source: { manualManifestPages: manifest.pages.length, helpPages: pages.length, registryEntries: registry.entries.length } };
+  const json = { 'manifest.json': outManifest, 'settings-registry.json': sanitizedRegistry, 'search-index.json': searchIndex };
+  const bundle = { schema: BUNDLE_SCHEMA, version: options.version, files: [...Object.keys(files), ...Object.keys(json)].sort(), source: { manualManifestPages: manifest.pages.length, helpPages: pages.length, registryEntries: registry.entries.length } };
   if (options.stamp) bundle.generatedAt = new Date().toISOString();
-  files['bundle.json'] = `${JSON.stringify(bundle, null, 2)}\n`;
+  json['bundle.json'] = bundle;
+  for (const [file, value] of Object.entries(json)) files[file] = `${JSON.stringify(value, null, 2)}\n`;
 
   // Fail closed: every byte that would be published is checked, and one hit
-  // anywhere refuses the whole bundle.
-  const leaks = [];
+  // anywhere refuses the whole bundle. A JSON value is also checked before it
+  // is escaped: `\n` glues its `n` to the word after a line break.
+  const found = new Map();
   for (const [file, text] of Object.entries(files)) {
-    for (const hit of findLeaks(text, privateNames)) leaks.push({ file, ...hit });
+    for (const part of [text, ..._textsIn(json[file])]) {
+      for (const hit of findLeaks(part, privateNames)) found.set(JSON.stringify([file, hit.detector, hit.sample]), { file, ...hit });
+    }
   }
+  const leaks = [...found.values()];
   if (leaks.length > 0) {
     throw new ExportRefused('LEAK',
       `refusing to export: ${leaks.length} possible leak(s); fix the source document, this script never scrubs\n`
@@ -510,10 +567,11 @@ function buildBundle(options) {
 }
 
 /**
- * Resolve and vet the output directory. Refuses a target inside the
- * repository checkout, under `docs/` or `website/`, or on any path that
- * names `TangleClaw-Website`, unless `forceTmpTarget` is set and the target
- * is inside the OS temp directory.
+ * Resolve and vet the output directory. It must be missing or empty. Refuses a
+ * target inside the repository checkout, under `docs/` or `website/`, or on any
+ * path that names `TangleClaw-Website`, unless `forceTmpTarget` is set and the
+ * target is inside the OS temp directory. The comparison uses the names on disk
+ * (`realpathSync.native`): a Mac opens `DOCS` as `docs`.
  * @param {string|undefined} out - As given on the command line
  * @param {{root: string, forceTmpTarget?: boolean}} options
  * @returns {string} The absolute target
@@ -524,32 +582,37 @@ function resolveOutDir(out, options) {
   const target = path.resolve(out);
   // Realpath the nearest existing ancestor so a symlinked parent cannot hide the checkout.
   let probe = target;
-  while (!fs.existsSync(probe)) probe = path.dirname(probe);
-  const realProbe = fs.realpathSync(probe);
+  while (!fs.lstatSync(probe, { throwIfNoEntry: false })) probe = path.dirname(probe);
+  let realProbe;
+  try { realProbe = fs.realpathSync.native(probe); } catch { throw new ExportRefused('BAD_TARGET', `--out goes through a link to nowhere: ${probe}`); }
   const realTarget = path.join(realProbe, path.relative(probe, target));
-  const realRoot = fs.realpathSync(options.root);
-  const realTmp = fs.realpathSync(os.tmpdir());
+  const realRoot = fs.realpathSync.native(options.root);
+  const realTmp = fs.realpathSync.native(os.tmpdir());
   const inTmp = _inside(realTarget, realTmp);
   const namesWebsite = /(^|[\\/])TangleClaw-Website([\\/]|$)/i.test(realTarget) || /(^|[\\/])TangleClaw-Website([\\/]|$)/i.test(target);
   const insideRepo = _inside(realTarget, realRoot);
   const refusedWhy = insideRepo ? 'inside the repository checkout' : namesWebsite ? 'on a TangleClaw-Website path' : null;
-  if (refusedWhy) {
-    if (options.forceTmpTarget && inTmp) return realTarget;
+  if (refusedWhy && !(options.forceTmpTarget && inTmp)) {
     throw new ExportRefused('BAD_TARGET', `refusing to write ${refusedWhy}: ${target} (this script never publishes; export to a directory outside the checkout${options.forceTmpTarget ? '' : ', or use --force-tmp-target against a temp directory in tests'})`);
   }
-  if (fs.existsSync(realTarget) && !fs.statSync(realTarget).isDirectory()) throw new ExportRefused('BAD_TARGET', `--out is not a directory: ${target}`);
+  if (fs.existsSync(realTarget)) {
+    if (!fs.statSync(realTarget).isDirectory()) throw new ExportRefused('BAD_TARGET', `--out is not a directory: ${target}`);
+    if (fs.readdirSync(realTarget).length > 0) throw new ExportRefused('BAD_TARGET', `--out must be missing or empty, so that no page of an earlier export stays in it: ${target}`);
+  }
   return realTarget;
 }
 
 /**
- * Write a built bundle to disk, creating `pages/`.
+ * Write a built bundle to disk, creating `pages/`. Nothing that is already
+ * there is written over or followed.
  * @param {string} outDir - A vetted absolute directory
  * @param {Record<string, string>} files
  * @returns {string[]} The bundle-relative paths written, sorted
  */
 function writeBundle(outDir, files) {
-  fs.mkdirSync(path.join(outDir, 'pages'), { recursive: true });
-  for (const [rel, text] of Object.entries(files)) fs.writeFileSync(path.join(outDir, rel), text);
+  fs.mkdirSync(outDir, { recursive: true });
+  fs.mkdirSync(path.join(outDir, 'pages'));
+  for (const [rel, text] of Object.entries(files)) fs.writeFileSync(path.join(outDir, rel), text, { flag: 'wx' });
   return Object.keys(files).sort();
 }
 
@@ -593,7 +656,9 @@ function parseArgs(argv) {
 }
 
 /** The usage text. */
-const USAGE = 'usage: node scripts/export-public-help-kb.js --out <dir> (--private-names <json> | --no-private-names) [--root <repo>] [--version X.Y.Z] [--videos <json>] [--stamp] [--force-tmp-target]';
+const USAGE = 'usage: node scripts/export-public-help-kb.js --out <dir> (--private-names <json> | --no-private-names) [--root <repo>] [--version X.Y.Z] [--videos <json>] [--stamp] [--force-tmp-target]\n'
+  + '  --out must be missing or empty.\n'
+  + '  --private-names is a JSON array of this install\'s project names; put its machine and account names in it too.';
 
 /**
  * CLI entry.
@@ -612,9 +677,9 @@ function main(argv, io) {
   if (opts.help) { io.stdout(`${USAGE}\n`); return EXIT.OK; }
   try {
     if (Boolean(opts.privateNamesFile) === opts.noPrivateNames) {
-      throw new ExportRefused('USAGE', 'give --private-names <json>, a JSON array of this install\'s project names, so that a page naming one is refused; or --no-private-names to export without that check');
+      throw new ExportRefused('USAGE', 'give --private-names <json>, a JSON array of this install\'s project, machine and account names, so that a page naming one is refused; or --no-private-names to export without that check');
     }
-    const privateNames = opts.privateNamesFile ? JSON.parse(fs.readFileSync(path.resolve(opts.privateNamesFile), 'utf8')) : [];
+    const privateNames = opts.privateNamesFile ? JSON.parse(fs.readFileSync(path.resolve(opts.privateNamesFile), 'utf8')) : undefined;
     let videos;
     if (opts.videosFile) {
       const parsed = JSON.parse(fs.readFileSync(path.resolve(opts.videosFile), 'utf8'));
@@ -649,6 +714,7 @@ module.exports = {
   ExportRefused,
   isAllowlistedIp,
   isPublicExampleHost,
+  isPublicWebAddress,
   isStructuralAllowance,
   privateNamePatterns,
   findLeaks,
