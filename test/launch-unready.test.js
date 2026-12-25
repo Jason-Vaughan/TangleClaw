@@ -29,7 +29,9 @@ const projectConfig = require('../lib/project-config');
 const paneWriter = require('../lib/launch-pane-writer');
 const profileReconciler = require('../lib/profile-reconciler');
 const tmux = require('../lib/tmux');
-const { TRUST_DIALOG, COMPOSER, served } = require('./_startup-dialog-fixtures');
+const { TRUST_DIALOG, COMPOSER, WAKE, at, cursorOf, served } = require('./_startup-dialog-fixtures');
+const medusaWake = require('../lib/medusa-wake');
+const wakeTransports = require('../lib/wake-transports');
 
 const MINUTE = 60_000;
 
@@ -384,11 +386,13 @@ describe('unready-launch monitor (Train 21, car 21.5)', () => {
     const realTmux = Object.fromEntries(SEAMS.map((fn) => [fn, tmux[fn]]));
     const realRecheck = profileReconciler.recheckUnobservedModel;
     let typed;
+    let asked;
     let screen;
     let recordShows;
 
     beforeEach(() => {
       typed = [];
+      asked = [];
       screen = COMPOSER;
       recordShows = null;
       require('./helpers/background-tmux').throughStandIns();
@@ -397,13 +401,23 @@ describe('unready-launch monitor (Train 21, car 21.5)', () => {
       tmux.sendKeys = (name, text) => { typed.push({ name, text }); };
       profileReconciler.recheckUnobservedModel = () => ({ ok: false, observed: recordShows });
       // The real way in, with every check a line for a session meets there.
-      launchUnready._internal.inject = realSeams.inject;
+      launchUnready._internal.inject = (name, line, options) => {
+        asked.push([options.sessionId, options.launchSend === true ? 'launch' : 'ordinary']);
+        return realSeams.inject(name, line, options);
+      };
     });
 
     afterEach(() => {
       Object.assign(tmux, realTmux);
       profileReconciler.recheckUnobservedModel = realRecheck;
     });
+
+    /**
+     * How the nudge was sent to one session; a tick judges the other tests' sessions too.
+     * @param {{id: number}} session - The session
+     * @returns {string[]} 'ordinary' or 'launch' per attempt
+     */
+    const askedFor = (session) => asked.filter(([id]) => id === session.id).map(([, as]) => as);
 
     /**
      * A launch that asked for a model and whose verification ended without a yes.
@@ -431,6 +445,20 @@ describe('unready-launch monitor (Train 21, car 21.5)', () => {
       assert.equal(passed.length, 1);
       assert.equal(sessions.injectCommand('unready-unobserved', 'work', { sessionId: session.id }).code, 'MODEL_ADMISSION_HELD',
         'and other lines stay held until the model is seen');
+      assert.deepEqual(askedFor(session), ['ordinary', 'launch'], 'it is a launch send only because the ordinary one was held');
+      assert.equal(store.launchSequences.getByLaunchId(sequence.launchId).nudgeCount, 1);
+    });
+
+    it('gets no nudge when it began to read between the two asks', async () => {
+      const { session, sequence } = held('unready-moved-on', null);
+      const { inject } = launchUnready._internal;
+      launchUnready._internal.inject = async (name, line, options) => {
+        const answer = await inject(name, line, options);
+        if (options.sessionId === session.id && !options.launchSend) store.launchSequences.recordNudge(sequence.id);
+        return answer;
+      };
+      assert.equal(await verdictFor(sequence, 11 * MINUTE), 'pane-busy');
+      assert.deepEqual([typed, askedFor(session)], [[], ['ordinary', 'launch']]);
     });
 
     for (const [what, model] of [['another model', 'claude-sonnet-5'], ['the model it asked for, by a verification that still said no', OPUS]]) {
@@ -456,11 +484,52 @@ describe('unready-launch monitor (Train 21, car 21.5)', () => {
     });
 
     it('gets no nudge while a startup dialog is up', async () => {
-      const { sequence } = held('unready-dialog', null);
+      const { session, sequence } = held('unready-dialog', null);
       screen = TRUST_DIALOG;
       assert.equal(await verdictFor(sequence, 11 * MINUTE), 'inject-failed');
       assert.deepEqual(typed, []);
       assert.equal(store.launchSequences.getByLaunchId(sequence.launchId).nudgeCount, 0);
+      assert.deepEqual(askedFor(session), ['ordinary'], 'a refusal that is not the hold is not asked again');
+    });
+
+    // An ordinary send clears such text away, and the idle gate lets it through for that reason. A
+    // launch's own send is refused at any input line that is not empty, so it must not be the first try.
+    describe('a session without a hold whose input line holds text nobody typed', () => {
+      const HOLDS = {
+        'the terminal\'s own reply': '[?1;2c',
+        'a switchboard line that lost its Enter': wakeTransports.withNonce(
+          medusaWake._nudgeLineFor('/api/sessions/proj-a/medusa', 1, 'http://localhost:3102'), 'a1b2c3d4e5f6')
+      };
+
+      /**
+       * A Claude pane at rest whose input line holds this text, wrapped as Claude Code wraps it.
+       * @param {string} text - What the input line holds
+       * @returns {string[]} The rows, with the cursor stated for them
+       */
+      function holding(text) {
+        const rows = text.match(/.{1,60}/g).map((part, i) => `${i ? '  ' : '❯\u00a0'}${part}`);
+        const line = rows[rows.length - 1];
+        return at([...COMPOSER.slice(0, 5), ...rows, ...COMPOSER.slice(6)], { visible: true, x: line.length, y: 4 + rows.length, line });
+      }
+
+      for (const [what, text] of Object.entries(HOLDS)) {
+        it(`${what}: gets the nudge, once`, async () => {
+          const { project, session, sequence } = bindSequence(`unready-holds-${text.length}`);
+          screen = holding(text);
+          Object.assign(launchUnready._internal, {
+            wakeProfiles: () => ({ claude: WAKE }), assessIdle: realSeams.assessIdle,
+            capturePane: () => served(screen), cursorInfo: () => cursorOf(screen)
+          });
+          assert.match(sessions.injectCommand(project.name, 'work', { sessionId: session.id, launchSend: true }).error, /empty input line/,
+            'precondition: a launch send is refused here');
+          assert.equal(await verdictFor(sequence, 11 * MINUTE), 'pane-busy', 'one look is not yet rest');
+          assert.equal(await verdictFor(sequence, 11 * MINUTE), 'nudged');
+          assert.equal(await verdictFor(sequence, 12 * MINUTE), 'already-nudged');
+          assert.equal(typed.filter((t) => t.name === session.tmuxSession).length, 1);
+          assert.deepEqual(askedFor(session), ['ordinary']);
+          assert.equal(store.launchSequences.getByLaunchId(sequence.launchId).nudgeCount, 1);
+        });
+      }
     });
   });
 

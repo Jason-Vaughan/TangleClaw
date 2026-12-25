@@ -926,9 +926,11 @@ the bottom, and whether their words changed or only digits and symbols, as in a 
 never quotes a row.
 
 **The kickoff and the unready nudge may go in before the model is known.** A session whose model nobody
-has observed yet takes no ordinary line, and it shows its model only once it has had a turn. So these two
-are marked as the launch's own. They are still refused when the observed model is the wrong one, and at a
-startup dialog.
+has observed yet takes no ordinary line, and it shows its model only once it has had a turn. So the kickoff
+is marked as the launch's own line. The nudge is sent as an ordinary line first and is marked only when that
+hold refuses it: an ordinary line clears away text nobody typed, such as a terminal's own reply, while a
+launch's line is refused wherever the input line is not empty. Both are still refused once a model was
+observed that the launch did not verify, and at a startup dialog.
 
 **A hand-added `wake` block takes effect at the next restart.** Most of a profile is re-read on
 every request, but the wake table is built once per process and memoised — it compiles a regex per
