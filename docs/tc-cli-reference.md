@@ -39,6 +39,7 @@ This page lists every top-level verb `tc --help` shows, including the restricted
 | `candidate` | Submit a verified notice candidate to the Project Master. |
 | `bridge` | Let the authorized Project Master route operator messages and decide notice candidates. |
 | `ports`, `docs`, `rules`, `learnings` | Discover leases and project context. |
+| `history` | Search the project's recorded history across sessions, with lineage. |
 | `usage` | Multi-provider usage & quota window telemetry, and an operator's calibration of it. |
 | `model` | A governed model/engine switch for a live session. |
 
@@ -372,6 +373,14 @@ Only exit `0` means safe. Exit `3` means preserve; exit `4` means unknown. Neith
 | `tc capture <session-name> --lines <N>` | Same, with up to `N` lines (capped at 500 -- a bound dump cannot crash the capturing agent's own context window). |
 
 Scoped (#1774, Ruling A505-R3.1): permitted for Master, for a project session capturing its own project's pane, or for a project session holding an active `architect`/`project-manager` coordinator role capturing a different session's pane. A plain, non-coordinator session capturing another session's pane is refused (`403 CAPTURE_FORBIDDEN`) -- this was never meant to become a universal read. The server redacts secret-shaped substrings (bearer tokens, GitHub/Anthropic/OpenAI key patterns, the launch-id header) before the text leaves it, and logs a structured audit entry on every attempt, permitted or refused.
+
+## History search
+
+| Command | What it does |
+| --- | --- |
+| `tc history search '<query>' [--project <name>] [--since <iso>] [--limit <n>] [--include-superseded]` | Ranked full-text search across the project's recorded history: conversation events, wrapped transcripts (Claude, Codex, Grok, Antigravity, Aider), published handoffs, rules and learnings. Query words are OR-joined and ranked once by bm25, so the record matching more of them ranks first and one matching a single word still appears; a record one lineage hop from a top hit (a learning a decision cites, a rule derived from it) joins the list at half the hit's score, marked `via`. Every hit is secret-redacted and carries its lineage (superseded-by, supersedes, derived-from, mentions). Superseded and retired entries are hidden unless `--include-superseded`, and when shown rank after every current entry, however often they repeat the words. A query naming an entity the index never recorded (`#4036`, `rule 493`, `session 1924`, `learning 12`) abstains and says so instead of returning a fuzzy neighbour; one naming a known entity but asking something no record says about it abstains as `absent-attribute`. `--project <name>` reaches another project only when it shares a project group with yours or sits inside your verified Fleet Coordinator namespace; anything else is refused (`HISTORY_SCOPE_REFUSED`). |
+
+Scoped (#3700): your own project always; another project only when it shares a project group with yours or lies inside your verified Fleet Coordinator namespace. Any other name, known or not, is refused with `HISTORY_SCOPE_REFUSED`, and a caller with no verified launch binding with `HISTORY_CALLER_UNBOUND`. The first search indexes the project; later searches index only what changed. An abstention is an answer (exit `0`): `absent-entity` names the issue, PR, rule, session or learning number nothing recorded; `no-match`, `empty-query` and `unindexed` say the rest.
 
 ## Exit codes and failure posture
 
