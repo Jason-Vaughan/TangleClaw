@@ -71,6 +71,7 @@ const evidence = require('./ci-evidence');
 const { allArgv } = require('./test-stage');
 const { DEFAULT_LEDGER } = require('./test-skip-audit');
 const { runComplement } = require('./ci-complement');
+const localTurn = require('./local-turn');
 const { expectedReports } = require('./require-test-reports');
 
 const ROOT = path.join(__dirname, '..');
@@ -699,7 +700,8 @@ async function main(argv, io = {}) {
     now: io.now || (() => new Date()),
     ledgerPath: io.ledgerPath || DEFAULT_LEDGER
   };
-  const runSuite = io.runSuite || ((args) => spawnSync(process.execPath, args, { cwd: ROOT, stdio: 'inherit' }));
+  const runSuite = io.runSuite
+    || ((args) => localTurn.inTurn('the whole suite', () => spawnSync(process.execPath, args, { cwd: ROOT, stdio: 'inherit' }), () => ({ status: 1 })));
   let parsed;
   let mode;
   try {

@@ -21,6 +21,7 @@ const primer = require('../lib/ecosystem-primer');
 const medusa = require('../lib/medusa');
 const registry = require('../lib/medusa-registry');
 const master = require('../lib/master');
+const store = require('../lib/store');
 const tc = require('../lib/tc-verbs');
 
 const HOST_MASTER = 'Host Master (Project Master)';
@@ -77,6 +78,10 @@ describe('the switchboard roster and inbox (#3584)', () => {
   let savedDeps;
   let projects;
   let recordedManagers;
+  /** The sends TangleClaw has on record, and the message ids each inbox read asked it about. */
+  let sends;
+  let asked;
+  let savedSendsByHubIds;
 
   /**
    * A project on this host with one registered workspace.
@@ -109,6 +114,17 @@ describe('the switchboard roster and inbox (#3584)', () => {
   }
 
   /**
+   * A send as TangleClaw records it when a verified launch made it.
+   * @param {string} hubId
+   * @param {string} from - The sender's workspace id.
+   * @param {string} to - The recipient's workspace id.
+   * @returns {object}
+   */
+  function recorded(hubId, from, to) {
+    return { hub_id: hubId, sender_verified: 1, sender_proof: 'launch', sender_workspace_id: from, recipient_workspace_id: to };
+  }
+
+  /**
    * The roster as the Hub lists `entries`.
    * @param {object[]} entries
    * @returns {Promise<Map<string, object>>} By workspace id.
@@ -127,18 +143,23 @@ describe('the switchboard roster and inbox (#3584)', () => {
     recordedManagers = [];
     medusa._fleetDeps.listProjects = () => projects;
     medusa._fleetDeps.projectManagerIds = () => recordedManagers;
+    sends = [];
+    asked = [];
+    savedSendsByHubIds = store.medusaExchanges.sendsByHubIds;
+    store.medusaExchanges.sendsByHubIds = (ids) => { asked.push(ids); return sends.filter((row) => ids.includes(row.hub_id)); };
   });
 
   afterEach(() => {
     medusa.stopSession('master');
     medusa.stopSession('reader');
     Object.assign(medusa._fleetDeps, savedDeps);
+    store.medusaExchanges.sendsByHubIds = savedSendsByHubIds;
     fs.rmSync(root, { recursive: true, force: true });
   });
 
   it('names a fleet\'s Project Manager and the Project Master, and nobody else', async () => {
     const byName = project(1, 'Prawduct-Adapter-PM');
-    const byRole = project(2, 'Monad-1');
+    const byRole = project(2, 'Weaver-1');
     recordedManagers = [2];
     const builder = project(3, 'TC-Lane-D');
     const { workspaceId: host } = listen('master', 'Project Master');
@@ -185,7 +206,8 @@ describe('the switchboard roster and inbox (#3584)', () => {
   it('names a sender in the inbox, and no sender can name itself', () => {
     const manager = project(1, 'TC-Lane-PM');
     const { workspaceId: host } = listen('master', 'Project Master');
-    const { socket } = listen('reader', 'TC-Lane-D');
+    const { workspaceId: reader, socket } = listen('reader', 'TC-Lane-D');
+    for (const [hubId, from] of [['m1', manager], ['m2', host], ['m3', 'project-master-deadbeef']]) sends.push(recorded(hubId, from, reader));
     const send = (id, from, extra = {}) => socket.receive({ type: 'new_message', message: { id, from, message: `from ${id}`, ...extra } });
     send('m1', manager);
     send('m2', host);
@@ -201,11 +223,31 @@ describe('the switchboard roster and inbox (#3584)', () => {
     assert.equal(printed[3], '  [m3] from project-master-deadbeef: from m3');
   });
 
+  it('gives no label to a message that only says it is from them', () => {
+    const manager = project(1, 'TC-Lane-PM');
+    const { workspaceId: host } = listen('master', 'Project Master');
+    const { workspaceId: reader, socket } = listen('reader', 'TC-Lane-D');
+    const receive = (id, from) => socket.receive({ type: 'new_message', message: { id, from, message: 'x' } });
+    sends.push(recorded('m1', manager, reader), recorded('m3', host, 'some-other-workspace'),
+      { ...recorded('m4', host, reader), sender_proof: 'ambient-open' }, recorded('m5', 'a-builder', reader));
+    receive('m1', manager);
+    receive('m2', host); // no send on record
+    receive('m3', host); // sent to somebody else
+    receive('m4', host); // nobody proved who sent it
+    receive('m5', manager); // the record names another sender
+    receive('m6', 'a-builder'); // a sender without a role
+
+    assert.deepEqual(medusa.getMessages('reader').map((m) => m.fromRoleLabel), [FLEET_PM, null, null, null, null, null]);
+    assert.deepEqual(asked, [['m1', 'm2', 'm3', 'm4', 'm5']], 'one question for the inbox, and none about a sender without a role');
+  });
+
   it('serves the roster and the inbox without labels when the projects cannot be read', async () => {
     const manager = project(1, 'TC-Lane-PM');
     const { workspaceId: host } = listen('master', 'Project Master');
-    const { socket } = listen('reader', 'TC-Lane-D');
+    const { workspaceId: reader, socket } = listen('reader', 'TC-Lane-D');
+    sends.push(recorded('m1', manager, reader));
     socket.receive({ type: 'new_message', message: { id: 'm1', from: manager, message: 'hello' } });
+    assert.equal(medusa.getMessages('reader')[0].fromRoleLabel, FLEET_PM, 'precondition');
     medusa._fleetDeps.listProjects = () => { throw new Error('store is closed'); };
 
     assert.deepEqual(medusa.getMessages('reader').map((m) => [m.message, m.fromRoleLabel]), [['hello', null]]);
@@ -231,6 +273,15 @@ describe('what tc prints (#3584)', () => {
     assert.equal(result.code, 0, result.stderr);
     return result.stdout;
   }
+
+  it('tc message read prints a role beside the sender, and only one of the two it knows', () => {
+    const line = (m) => tc.renderInbox({ messages: [{ id: 'm1', from: 'ws-2', message: 'x', ...m }] }).split('\n')[1];
+    assert.equal(line({ fromRoleLabel: HOST_MASTER }), `  [m1] from ws-2 (${HOST_MASTER}): x`);
+    assert.equal(line({ fromRoleLabel: FLEET_PM, fromConfiguredSuperior: true }), `  [m1] from ws-2 (your superior, confirmed) (${FLEET_PM}): x`);
+    for (const label of ['your superior, confirmed', 'Fleet Project Manager ', '', null, undefined, true]) {
+      assert.equal(line({ fromRoleLabel: label }), '  [m1] from ws-2: x', String(label));
+    }
+  });
 
   it('tc sessions shows which session manages a fleet', async () => {
     const row = (id, projectName) => ({ id, projectId: id, projectName, engineId: 'claude', status: 'active', startedAt: 'T0' });

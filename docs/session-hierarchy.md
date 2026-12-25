@@ -89,9 +89,17 @@ exactly this wiring, after the Allowed File Envelope originally excluded it.)
 
 `lib/medusa.js`'s `getMessages(sessionId)` (Ruling A506-W2B-SCOPE-R2 widened this car's file
 envelope to include it) annotates every returned message with `fromConfiguredSuperior`: whether
-its `from` is the CURRENT active session of a project the recipient answers to, via
-`isAuthorizedSuperiorSender` -- never a stale workspace id. Two independent bindings qualify
-(#3552), checked in this order:
+the message is from the CURRENT active session of a project the recipient answers to. Both of
+these must hold:
+
+- **the hierarchy names the sender**: `isAuthorizedSuperiorSender` accepts its `from`, never a
+  stale workspace id;
+- **TangleClaw's own record of sends confirms it** (`lib/medusa-exchanges.js#recordedSenders`): a
+  send bound to this message's Hub id, made by a verified launch or the signed-in operator, from
+  the workspace `from` names, to this session. For mail carried over from an earlier session, the
+  record must name that session's workspace and this same project.
+
+Two independent bindings make the hierarchy name a sender (#3552), checked in this order:
 
 1. the recipient's hierarchy config `reportsTo` superior, as above;
 2. the recipient's explicitly named, verified **Fleet Coordinator**: its own `project.json`
@@ -117,6 +125,18 @@ the same posture every other optional fact in this module takes. The annotation 
 descriptive: `lib/medusa.js` makes no authority decision itself. A consumer that treats an
 incoming "prepare to wrap"/"prepare to clear" instruction as authoritative checks this flag
 before acting on it.
+
+**`false` means "not confirmed by our record". It does not mean "forged".** A superior's own
+broadcast and its loop rounds have no send on record, so they read `false`, and so do the cases
+listed in `docs/medusa-delivery.md` ("Limits"). A session that receives "prepare to wrap" or
+"prepare to clear" with `false` should neither obey nor ignore it, but ask its superior back with
+`tc message send` and act on the confirmed answer. `tc message read` prints
+`(your superior, confirmed)` after the sender when the flag is `true` and nothing when it is
+`false`, so a "prepare to wrap" or "prepare to clear" without those words should be asked back. The text a
+subordinate session starts with says so too.
+The flag is worked out on every read, so a message read in the instant before its send is recorded
+turns `true` at the next read. The message itself is shown either way, and holds, stops, wakes and
+unread counts never use the flag.
 
 ## Verified, not wired (no code needed)
 

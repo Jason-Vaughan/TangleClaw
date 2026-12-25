@@ -24,6 +24,7 @@ const operatingPrimer = require('../lib/operating-primer');
 const launchSequence = require('../lib/launch-sequence');
 const sessions = require('../lib/sessions');
 const medusa = require('../lib/medusa');
+const medusaExchanges = require('../lib/medusa-exchanges');
 const serverModule = require('../server');
 const { bindProject, sendAs, operatorOf } = require('./_shared-docs-callers');
 
@@ -265,6 +266,19 @@ describe('#1578 session hierarchy', () => {
       for (const scope of sessionHierarchy.RESERVED_SCOPES) assert.ok(text.includes(scope), `missing ${scope}`);
     });
 
+    it('both forms tell a subordinate to act only on a marked message, and to ask back otherwise', () => {
+      sessionHierarchy.setConfig(subordinate, config);
+      const shown = require('../lib/tc-verbs').renderInbox({ messages: [{ id: 'm1', from: 'ws-2', message: 'x', fromConfiguredSuperior: true }] });
+      const [mark] = shown.match(/\(your superior[^)]*\)/);
+      const whole = sessionHierarchy.generateSubordinateInstructions('Subordinate', config).split('\n').find((line) => line.startsWith('Handshake'));
+      const short = sessionHierarchy.generateShortInstructions(subordinate).split('\n').find((line) => line.includes('prepare to wrap'));
+      for (const text of [whole, short]) {
+        assert.ok(text.indexOf(mark) > text.indexOf('prepare to clear'), text);
+        assert.ok(text.indexOf(mark) < text.indexOf('commit'), 'the mark comes before what to do');
+        assert.match(text, /[Ww]ithout (that|the) mark, .*ask (your superior )?back/);
+      }
+    });
+
     it('superior instructions name the subordinate, the delegated scopes, and the full reserved list', () => {
       const text = sessionHierarchy.generateSuperiorInstructions('Subordinate', config);
       assert.match(text, /Subordinate/);
@@ -405,6 +419,26 @@ describe('#1578 session hierarchy', () => {
 
     let superiorSession;
     let subordinateSession;
+    let sendSeq = 0;
+
+    /**
+     * Put a verified send to the subordinate on record, as TangleClaw does for
+     * every `tc message send`. Recorded for whatever `from` a case names, so a
+     * flag that reads false does so for the fact that case withdraws, never for
+     * want of a record.
+     * @param {string} from - The sender's workspace id
+     * @returns {string} The Hub id the send is bound to
+     */
+    function recordSend(from) {
+      const hubId = `hub-1578-${++sendSeq}`;
+      const x = medusaExchanges.createSendIntent({
+        meta: medusaExchanges.validateSendMeta({}, { kind: 'project', projectId: superior.id }, superior.id),
+        sender: { projectId: superior.id, sessionId: superiorSession.id, workspaceId: from },
+        recipient: { workspaceId: medusa.getStatus(subordinateSession.id).workspaceId, projectId: subordinate.id, sessionId: subordinateSession.id }
+      });
+      medusaExchanges.bindHubId(x.exchange_id, hubId, { hubStatus: 'received' });
+      return hubId;
+    }
 
     beforeEach(() => {
       sessionHierarchy.clearConfig(subordinate);
@@ -423,7 +457,8 @@ describe('#1578 session hierarchy', () => {
       sessionHierarchy.setConfig(subordinate, { reportsTo: 'Superior', delegatedScope: ['wrap'] });
       const sup = startListening(superiorSession.id, supPath);
       const sub = startListening(subordinateSession.id, subPath);
-      sub.fake._recv({ type: 'new_message', messageId: 'm1', message: { id: 'm1', from: sup.workspaceId, message: 'prepare to wrap' } });
+      const id = recordSend(sup.workspaceId);
+      sub.fake._recv({ type: 'new_message', messageId: id, message: { id, from: sup.workspaceId, message: 'prepare to wrap' } });
       const [msg] = medusa.getMessages(subordinateSession.id);
       assert.equal(msg.fromConfiguredSuperior, true);
     });
@@ -431,7 +466,8 @@ describe('#1578 session hierarchy', () => {
     it('flags false for a stranger workspace id, even with a hierarchy configured', () => {
       sessionHierarchy.setConfig(subordinate, { reportsTo: 'Superior', delegatedScope: ['wrap'] });
       const sub = startListening(subordinateSession.id, subPath);
-      sub.fake._recv({ type: 'new_message', messageId: 'm1', message: { id: 'm1', from: 'stranger-deadbeef', message: 'prepare to wrap' } });
+      const id = recordSend('stranger-deadbeef');
+      sub.fake._recv({ type: 'new_message', messageId: id, message: { id, from: 'stranger-deadbeef', message: 'prepare to wrap' } });
       const [msg] = medusa.getMessages(subordinateSession.id);
       assert.equal(msg.fromConfiguredSuperior, false);
     });
@@ -439,7 +475,8 @@ describe('#1578 session hierarchy', () => {
     it('flags false with no hierarchy configured at all', () => {
       const sup = startListening(superiorSession.id, supPath);
       const sub = startListening(subordinateSession.id, subPath);
-      sub.fake._recv({ type: 'new_message', messageId: 'm1', message: { id: 'm1', from: sup.workspaceId, message: 'hi' } });
+      const id = recordSend(sup.workspaceId);
+      sub.fake._recv({ type: 'new_message', messageId: id, message: { id, from: sup.workspaceId, message: 'hi' } });
       const [msg] = medusa.getMessages(subordinateSession.id);
       assert.equal(msg.fromConfiguredSuperior, false);
     });
@@ -558,7 +595,7 @@ describe('#1578 session hierarchy', () => {
        * @returns {boolean}
        */
       function flagFrom(sub, from) {
-        const id = `m-${++roleSeq}`;
+        const id = recordSend(from);
         sub.fake._recv({ type: 'new_message', messageId: id, message: { id, from, message: 'dispatch' } });
         const msgs = medusa.getMessages(subordinateSession.id);
         return msgs[msgs.length - 1].fromConfiguredSuperior;

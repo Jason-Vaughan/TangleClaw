@@ -2023,12 +2023,19 @@ async function confirmDelete() {
 let killTarget = null;
 
 /**
- * What a kill asked for from the Fleet view brings with it (#3847), or null
- * for one from a Classic card. `kill` ends the session and says how it went;
- * `focusAfter` is the control to focus when the one that opened the dialog
- * has gone.
- * @type {{kill: (password?: string) => Promise<{ok: boolean, message?: string}>, focusAfter?: string}|null}
+ * What a kill asked for from the v6 view brings with it (#3847, #4182), or
+ * null for one from a Classic card.
+ * @typedef {object} KillRequest
+ * @property {(password: string|undefined, signal: AbortSignal) => Promise<{ok: boolean, message?: string}>} kill
+ *   Ends the session and says how it went. `signal` aborts it once the dialog
+ *   has stopped waiting, so that it cannot be sent after that.
+ * @property {string} [focusAfter] - The control to focus when the one that opened the dialog has gone.
+ * @property {boolean} [relaunch] - Whether the lane is started again afterwards, which the dialog says.
+ * @property {() => void} [onKilled] - The kill was answered in time and worked; the dialog has closed.
+ * @property {() => void} [onUnanswered] - No answer came in time.
  */
+
+/** @type {KillRequest|null} */
 let killRequest = null;
 
 /** True while a kill is on its way, so it is sent once and the dialog stays until it is answered. */
@@ -2042,10 +2049,7 @@ let killInFlight = false;
  */
 function focusConfirmDialog(modal) {
   modal._tcReturnFocus = document.activeElement || null;
-  const dialogEl = modal.querySelector('[role="dialog"]');
-  if (!dialogEl) return;
-  dialogEl.setAttribute('tabindex', '-1');
-  dialogEl.focus({ preventScroll: true });
+  holdConfirmFocus(modal);
 }
 
 /**
@@ -2066,10 +2070,107 @@ function returnConfirmFocus(modal, fallbackId) {
 }
 
 /**
+ * Keep the focus inside a confirmation dialog while its buttons are off
+ * (#4241): a button that is disabled drops it, and Escape and Tab then act on
+ * the page behind.
+ * @param {HTMLElement} modal
+ * @returns {void}
+ */
+function holdConfirmFocus(modal) {
+  const dialogEl = modal.querySelector('[role="dialog"]');
+  if (!dialogEl) return;
+  dialogEl.setAttribute('tabindex', '-1');
+  dialogEl.focus({ preventScroll: true });
+}
+
+/**
+ * Show in the open Kill or Wrap dialog why it was refused, and make it ready
+ * for another try: the password emptied, and the focus on it (#4241), or on
+ * the confirm button where none is asked for. Only the server knows whether
+ * one is needed, so a refusal over a password shows the field even where the
+ * page did not expect it.
+ * @param {'kill'|'wrap'} prefix - Which dialog.
+ * @param {string} message
+ * @returns {void}
+ */
+function showStopRefusal(prefix, message) {
+  const errorEl = document.getElementById(`${prefix}Error`);
+  errorEl.textContent = message;
+  errorEl.classList.remove('hidden');
+  const password = document.getElementById(`${prefix}Password`);
+  password.value = '';
+  const group = document.getElementById(`${prefix}PasswordGroup`);
+  if (/password/i.test(message)) group.classList.remove('hidden');
+  (group.classList.contains('hidden') ? document.getElementById(`${prefix}ConfirmBtn`) : password).focus();
+}
+
+/** How long a Kill or Wrap dialog waits for the server's answer (#4182). */
+const STOP_ANSWER_MS = 30000;
+
+/** What {@link answerInTime} gives when no answer came. */
+const NO_ANSWER = Symbol('no answer');
+
+/**
+ * Send a kill, or the start of a wrap, and wait a limited time for its answer
+ * (#4182). Giving up also aborts the request: one still queued in the browser
+ * must not reach the server later, when the lane may run a newer session.
+ * @param {(signal: AbortSignal) => Promise<*>} send
+ * @returns {Promise<*>} What `send` resolved to, or {@link NO_ANSWER}.
+ */
+async function answerInTime(send) {
+  const control = new AbortController();
+  let timer;
+  const limit = new Promise((resolve) => {
+    timer = setTimeout(() => {
+      resolve(NO_ANSWER);
+      control.abort();
+    }, STOP_ANSWER_MS);
+  });
+  try {
+    return await Promise.race([send(control.signal), limit]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Say in the open dialog that no answer came (#4182), and leave only Close.
+ * Trying again from here could end a session started since.
+ * @param {'kill'|'wrap'} prefix - Which dialog.
+ * @param {string} message
+ * @returns {void}
+ */
+function showNoAnswer(prefix, message) {
+  const errorEl = document.getElementById(`${prefix}Error`);
+  errorEl.textContent = message;
+  errorEl.classList.remove('hidden');
+  document.getElementById(`${prefix}Password`).value = '';
+  document.getElementById(`${prefix}PasswordGroup`).classList.add('hidden');
+  document.getElementById(`${prefix}ConfirmBtn`).classList.add('hidden');
+  const close = document.getElementById(`${prefix}CancelBtn`);
+  close.textContent = 'Close';
+  close.focus();
+}
+
+/**
+ * Give a Kill or Wrap dialog its two buttons back as it opens, after
+ * {@link showNoAnswer} may have taken one away.
+ * @param {'kill'|'wrap'} prefix - Which dialog.
+ * @param {string} label - The confirm button's text.
+ * @returns {void}
+ */
+function resetConfirmButtons(prefix, label) {
+  const confirm = document.getElementById(`${prefix}ConfirmBtn`);
+  confirm.classList.remove('hidden');
+  confirm.textContent = label;
+  document.getElementById(`${prefix}CancelBtn`).textContent = 'Cancel';
+}
+
+/**
  * Open the Kill confirmation.
  * @param {string} name - Project name.
- * @param {{kill: (password?: string) => Promise<{ok: boolean, message?: string}>, focusAfter?: string}} [request]
- *   - From the Fleet view (#3847): what to run instead of this page's own kill.
+ * @param {KillRequest} [request] - From the v6 view (#3847): what to run
+ *   instead of this page's own kill.
  */
 function openKill(name, request) {
   if (killInFlight) return;
@@ -2080,7 +2181,8 @@ function openKill(name, request) {
   const isWebui = proj && proj.session && proj.session.sessionMode === 'webui';
   const modeText = isWebui ? 'tears down the SSH tunnel' : 'terminates the tmux session';
   document.getElementById('killText').innerHTML =
-    `Kill the active session for <strong>${esc(name)}</strong>? This ${modeText} immediately${killRequest ? ', without a wrap' : ''}.`;
+    `Kill the active session for <strong>${esc(name)}</strong>? This ${modeText} immediately${killRequest ? ', without a wrap' : ''}.${killRequest && killRequest.relaunch ? ' A new session is then started.' : ''}`;
+  resetConfirmButtons('kill', killRequest && killRequest.relaunch ? 'Kill & Relaunch' : 'Kill');
   document.getElementById('killError').classList.add('hidden');
   document.getElementById('killPassword').value = '';
 
@@ -2094,41 +2196,50 @@ function openKill(name, request) {
   if (killRequest) focusConfirmDialog(modal);
 }
 
-/** Close the Kill confirmation, unless a kill it sent is still unanswered. */
+/** Close the Kill confirmation, unless it is still waiting for a kill's answer. */
 function closeKill() {
   if (killInFlight) return;
   const modal = document.getElementById('killModal');
   modal.classList.remove('open');
+  document.getElementById('killPassword').value = '';
   if (killRequest) returnConfirmFocus(modal, killRequest.focusAfter);
   killTarget = null;
   killRequest = null;
 }
 
 /**
- * Run the kill the Fleet view asked for (#3847). A refusal is shown here and
- * the dialog stays open, so a mistyped password can be corrected.
+ * Run the kill the v6 view asked for (#3847). A refusal is shown here and
+ * the dialog stays open, so a mistyped password can be corrected. Without an
+ * answer in time (#4182) it says that nothing is known, and can be closed.
  * @returns {Promise<void>}
  */
 async function confirmRequestedKill() {
   if (killInFlight) return;
+  const request = killRequest;
   const buttons = ['killConfirmBtn', 'killCancelBtn'].map((id) => document.getElementById(id));
-  const errorEl = document.getElementById('killError');
-  errorEl.classList.add('hidden');
+  document.getElementById('killError').classList.add('hidden');
   killInFlight = true;
+  holdConfirmFocus(document.getElementById('killModal'));
   buttons.forEach((b) => { b.disabled = true; });
   let out;
   try {
-    out = await killRequest.kill(document.getElementById('killPassword').value || undefined);
+    const password = document.getElementById('killPassword').value || undefined;
+    out = await answerInTime((signal) => request.kill(password, signal));
   } finally {
     killInFlight = false;
     buttons.forEach((b) => { b.disabled = false; });
   }
+  if (out === NO_ANSWER) {
+    showNoAnswer('kill', `No answer came. The session may or may not have ended.${request.relaunch ? ' No new one will be started.' : ''} Check the lane before you try again.`);
+    if (request.onUnanswered) request.onUnanswered();
+    return;
+  }
   if (!out || !out.ok) {
-    errorEl.textContent = (out && out.message) || 'Kill failed.';
-    errorEl.classList.remove('hidden');
+    showStopRefusal('kill', (out && out.message) || 'Kill failed.');
     return;
   }
   closeKill();
+  if (request.onKilled) request.onKilled();
 }
 
 /** Kill the session the open dialog names. */
@@ -2151,8 +2262,7 @@ async function confirmKill() {
 
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
-    document.getElementById('killError').textContent = data.error || 'Kill failed.';
-    document.getElementById('killError').classList.remove('hidden');
+    showStopRefusal('kill', data.error || 'Kill failed.');
     return;
   }
 
@@ -12606,7 +12716,7 @@ if (typeof window.tcCreateV6Shell === 'function') {
     onOpenFleetSettings(groupId, name) { openFleetSettings(groupId, name); },
     onRefreshChat() { v6Live.refresh(); },
     onOpenProjectSettings(projectName) { openSettings(projectName); },
-    // #3847: a Fleet view lane's Kill and Wrap ask in this page's own dialogs.
+    // #3847, #4182: Kill and Wrap in the Fleet view and the sidebar ask in this page's own dialogs.
     onConfirmKill(projectName, request) { openKill(projectName, request); },
     onConfirmWrap(projectName, hooks) { openWrapModal(projectName, hooks); },
     // #3153: the inline engine picker (chat control bar, sidebar and
