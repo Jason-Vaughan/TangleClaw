@@ -29,7 +29,7 @@ const wrapRunRegistry = require('../lib/wrap-run-registry');
 const medusa = require('../lib/medusa');
 const { handleRequest } = require('../server');
 const drawer = require('../public/wrap-drawer');
-const { liftDeclaration } = require('./helpers/lift');
+const { liftDeclaration, stopDialogSource } = require('./helpers/lift');
 
 const PUBLIC = path.join(__dirname, '..', 'public');
 const LANDING_SRC = fs.readFileSync(path.join(PUBLIC, 'landing.js'), 'utf8');
@@ -570,6 +570,7 @@ describe('dashboard wrap dialog: Keep the session running (#1558)', () => {
     vm.runInContext([
       escSrc,
       'let wrapTarget = null; let wrapInFlight = false; let wrapStrandedItems = null;',
+      stopDialogSource(),
       liftDeclaration(LANDING_SRC, 'function openWrapModal('),
       liftDeclaration(LANDING_SRC, 'function showWrapStranded('),
       liftDeclaration(LANDING_SRC, 'function syncWrapConfirmButton('),
