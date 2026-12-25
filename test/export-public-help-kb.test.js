@@ -442,6 +442,35 @@ describe('end to end over a synthetic repository', () => {
     for (const line of lines) assert.ok(files['pages/help-forms.md'].includes(line));
   });
 
+  it('lets a placeholder stand beside any credential name, and nothing else with it', () => {
+    const asJson = (text) => JSON.stringify(text);
+    const names = ['TOKEN', 'token', 'password', 'GITHUB_TOKEN', 'DB_PASSWORD', 'serviceToken'];
+    const placeholders = ['<your token>', '$TOKEN', '${TOKEN}', '"<your token>"', "'$TOKEN'", '`<your token>`'];
+    const after = ['', '.', '`', ' and restart.', ', then restart', '\nThen restart.', '\nor GITHUB_TOKEN=$TOKEN'];
+    for (const name of names) {
+      for (const separator of ['=', ': ']) {
+        for (const placeholder of placeholders) {
+          for (const end of after) {
+            const text = `Set ${name}${separator}${placeholder}${end}`;
+            for (const form of [text, asJson(text)]) assert.deepEqual(exporter.findLeaks(form), [], form);
+          }
+        }
+      }
+    }
+    const leaks = ['q8Zr71LmXw2', '.q8Zr71LmXw2', '-q8Zr71LmXw2', ' and password=q8Zr71LmXw2', '\nDB_PASSWORD=q8Zr71LmXw2', ', API_KEY="q8Zr71LmXw2"', ' or $TOKEN, secret: q8Zr71LmXw2'];
+    for (const name of names) {
+      for (const placeholder of placeholders) {
+        for (const end of leaks) {
+          const text = `Set ${name}=${placeholder}${end}`;
+          for (const form of [text, asJson(text)]) assert.notDeepEqual(exporter.findLeaks(form), [], form);
+        }
+      }
+    }
+    for (const text of ['TOKEN="<your token> q8Zr71LmXw2"', "password='$TOKEN q8Zr71LmXw2'", 'TOKEN="<your token>', 'password=$ecret123', 'TOKEN=<q8Zr71LmXw2>', 'TOKEN=<>', 'TOKEN=<your token']) {
+      for (const form of [text, asJson(text)]) assert.notDeepEqual(exporter.findLeaks(form), [], form);
+    }
+  });
+
   it('refuses private names that name nothing to look for', () => {
     const root = fixtureRepo();
     for (const privateNames of [[], ['TangleClaw', 'PortHub'], null, undefined]) {

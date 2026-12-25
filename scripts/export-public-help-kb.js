@@ -332,6 +332,33 @@ function isNamedNotShown(match) {
   return /tokens$/i.test(name) && /^[\d.,]+[km]?$/i.test(value);
 }
 
+/** `<your token>`, `$TOKEN` or `${TOKEN}`. Only capitals name a variable: `$ecret123` can be a password. */
+const PLACEHOLDER = '(?:<[A-Za-z][A-Za-z _-]*>|\\$[A-Z_][A-Z0-9_]*|\\$\\{[A-Z_][A-Z0-9_]*\\})';
+
+/**
+ * A credential's name, `:` or `=`, and a placeholder that is the whole value: a
+ * quote that opens before it closes right behind it, and only marks of the
+ * sentence stand between it and a space, a line break (`\n` in JSON text) or the end.
+ */
+const PLACEHOLDER_VALUE_RE = new RegExp(`^[^:=]*[:=][\\s*]*(?:(\\\\*["'\`])${PLACEHOLDER}\\1|${PLACEHOLDER})[\\\\"'\`*,;.)\\]}]*?(?=\\s|\\\\n|$)`);
+
+/** The scrubber's detectors for a credential's name with a value beside it. */
+const KEY_VALUE_DETECTORS = Object.freeze(f3.DETECTORS.filter((d) => ['key-value', 'key-value-quoted', 'key-value-unterminated'].includes(d.name)));
+
+/**
+ * Whether a match of {@link KEY_VALUE_DETECTORS} shows a placeholder and no
+ * credential. Such a match can run on to the end of the line, so what follows
+ * the placeholder is checked again by itself.
+ * @param {string} match
+ * @returns {boolean}
+ */
+function isPlaceholderShown(match) {
+  const shown = PLACEHOLDER_VALUE_RE.exec(match);
+  if (!shown) return false;
+  const rest = match.slice(shown[0].length);
+  return KEY_VALUE_DETECTORS.every((d) => [...rest.matchAll(d.pattern)].every((m) => isStructuralAllowance(d.name, m[0])));
+}
+
 /**
  * The documented structural allowances for the scrubber's credential-shape
  * detectors, each a fixed form this bundle emits by construction and that no
@@ -342,6 +369,8 @@ function isNamedNotShown(match) {
  *   field says WHETHER a setting is secret; it is never a secret.
  * - `key-value` on the fixed sentence `lib/help-index.js` renders for a
  *   secret entry, `Secret: the value is never shown, returned or logged`.
+ * - {@link KEY_VALUE_DETECTORS} on a placeholder (`GITHUB_TOKEN=<your token>`),
+ *   the form a guide should use: {@link isPlaceholderShown}.
  * - `bearer` on prose: `Bearer` / `bearer` followed by one plain lowercase
  *   word of fewer than 16 letters and no digits (`a bearer service token`).
  *   A real bearer credential is longer, mixed-case or carries digits and
@@ -351,6 +380,7 @@ function isNamedNotShown(match) {
  * @returns {boolean}
  */
 function isStructuralAllowance(detector, match) {
+  if (KEY_VALUE_DETECTORS.some((d) => d.name === detector) && isPlaceholderShown(match)) return true;
   if (detector === 'key-value' || detector === 'key-value-quoted') {
     if (/^"?secret"?\s*:\s*(?:true|false)\s*,?$/.test(match.trim())) return true;
     // The same fixed sentence as JSON text, where the detector's match runs
