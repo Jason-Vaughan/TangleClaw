@@ -1848,8 +1848,15 @@ route('POST', '/api/server/restart', async (req, res, _params, body) => {
     // An update can have begun since the 202 (#4207). Restart onto the finished
     // checkout; `force` is the way out if it never ends.
     while (!force && updateGate.isUpdating()) await updateGate.waitUntilFree();
-    if (updateBroke()) {
-      log.error('The scheduled restart was dropped: an update left the checkout in need of a manual recovery');
+    // That can have taken minutes, so what could refuse the request is asked
+    // once more. Nobody waits for the answer now; the log has it.
+    const wrapping = !force && wrapRunRegistry.anyRunning();
+    const held = controlGate.checkMutation({ surface: 'server-restart', subject: { kind: 'caller', caller: resolveControlCaller(req) } });
+    const reason = (updateBroke() && 'an update left the checkout in need of a manual recovery')
+      || (wrapping && `a session wrap is running for "${wrapping}"`)
+      || (held && held.message);
+    if (reason) {
+      log.error('The scheduled restart was dropped; ask for it again later', { reason });
       return;
     }
     // #2140 — execSync blocked the event loop for up to its own 5s timeout,
@@ -4836,7 +4843,7 @@ route('POST', '/api/update/pull', async (req, res) => {
     toSha: result.toSha,
     restartMechanism: serverInfo.detectRestartMechanism()
   });
-}, { waitsForUpdate: true });
+}, { waitsForUpdate: true, holdsUpdatesBack: true });
 
 // POST /api/tmux/mouse — set a session-level mouse value, or `unset: true`
 // to remove the override so the session inherits the global again (#579).
@@ -9114,7 +9121,8 @@ function _serveViewPage(res, file) {
  * that does: its settings and engine files, a session launch, a wrap. When the
  * project is the checkout this server runs from, they wait for an update
  * (#4207). A route missing here is still safe, only less polite: the launch,
- * the wrap and the engine files ask `lib/update-gate.js` themselves.
+ * the wrap, the engine files and the hook repair ask `lib/update-gate.js`
+ * themselves.
  */
 const CHECKOUT_WRITING_ROUTES = new Set([
   'PATCH /api/projects/:name',
@@ -9164,7 +9172,7 @@ function _updateInTheWay(matched, body) {
         + 'The update was not started; update again when the wrap has finished.';
     }
     if (updateGate.isAtWork()) {
-      return 'A change to the project TangleClaw itself runs from is still being made, for example a session launch or a model switch. '
+      return 'A change to the project TangleClaw itself runs from is still being made, for example a session launch, a model switch or a pull. '
         + 'The update was not started; update again when it has finished.';
     }
   }
@@ -9677,7 +9685,7 @@ async function handleRequest(req, res) {
           if (!binding) return;
         }
       } while (_updateInTheWay(matched, body));
-      if (_writesToInstall(matched)) workDone = updateGate.beginWork();
+      if (matched.options.holdsUpdatesBack || _writesToInstall(matched)) workDone = updateGate.beginWork();
       await matched.handler(req, res, matched.params, body);
     } catch (err) {
       if (err.status) {

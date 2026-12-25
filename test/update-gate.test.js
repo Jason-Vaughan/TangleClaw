@@ -14,9 +14,11 @@ const os = require('node:os');
 const path = require('node:path');
 
 const behindOrigin = require('../lib/behind-origin');
+const controlGate = require('../lib/control-gate');
 const deployDecisions = require('../lib/deploy-decisions');
 const engines = require('../lib/engines');
 const modelSwitch = require('../lib/model-switch');
+const projects = require('../lib/projects');
 const sessions = require('../lib/sessions');
 const serverInfo = require('../lib/server-info');
 const store = require('../lib/store');
@@ -170,6 +172,7 @@ describe('the update gate (#4207)', () => {
       try {
         for (const [args, held] of [['git checkout v9.9.9', true], ['/usr/bin/git fsmonitor--daemon run --detach', false], ['sleep 30', false]]) {
           runs = args;
+          await new Promise(setImmediate);
           assert.equal(gate.isUpdating(), held, args);
         }
       } finally {
@@ -435,8 +438,91 @@ describe('the update gate (#4207)', () => {
       await later();
       assert.equal(restarts.count(), 1);
     } finally {
+      if (finish) finish();
       updateRunner._internal.run = run;
       restarts.restore();
+    }
+  });
+
+  it('a restart that waited for an update asks again for a wrap and for a hold', async () => {
+    const restarts = stubRestart();
+    const { checkMutation } = controlGate;
+    let over = () => {};
+    const later = () => new Promise((resolve) => { setTimeout(resolve, 700); });
+    try {
+      for (const stop of ['wrap', 'hold']) {
+        assert.equal((await send('POST', '/api/server/restart', {})).status, 202);
+        over = gate.begin();
+        await later();
+        if (stop === 'wrap') wrapRunRegistry.begin('another', 1);
+        else controlGate.checkMutation = () => ({ status: 423, code: 'HELD', message: 'held meanwhile' });
+        over();
+        await later();
+        assert.equal(restarts.count(), 0, stop);
+        wrapRunRegistry._resetForTests();
+        controlGate.checkMutation = checkMutation;
+      }
+    } finally {
+      over();
+      controlGate.checkMutation = checkMutation;
+      restarts.restore();
+    }
+  });
+
+  it('an update waits for a pull that is running', async () => {
+    const { pullFastForward, isCheckEnabled } = behindOrigin;
+    const run = updateRunner._internal.run;
+    let finish;
+    let started = false;
+    behindOrigin.isCheckEnabled = () => true;
+    behindOrigin.pullFastForward = () => new Promise((resolve) => { finish = () => resolve({ ok: true, fromSha: 'a', toSha: 'b' }); });
+    updateRunner._internal.run = async (_opts, over) => { started = true; over(); return { ok: false, code: 'git-error', error: 'enough' }; };
+    try {
+      const pull = send('POST', '/api/update/pull', {});
+      await aMoment();
+      const update = send('POST', '/api/update/apply', {});
+      await aMoment();
+      assert.equal(started, false);
+      finish();
+      assert.equal((await pull).status, 200);
+      await update;
+      assert.equal(started, true);
+    } finally {
+      if (finish) finish();
+      Object.assign(behindOrigin, { pullFastForward, isCheckEnabled });
+      updateRunner._internal.run = run;
+    }
+  });
+
+  it('an update waits for a launch that was answered before it began', async () => {
+    const { launchSessionAsync } = sessions;
+    let launched;
+    sessions.launchSessionAsync = (name, _options, done) => {
+      launched = () => done({ error: 'far enough' });
+      return { accepted: true, status: 'starting', project: name };
+    };
+    try {
+      assert.equal((await send('POST', '/api/sessions/the-install', { async: true })).status, 202);
+      await aMoment();
+      assert.equal(gate.isAtWork(), true);
+      await launched();
+      assert.equal(gate.isAtWork(), false);
+    } finally {
+      sessions.launchSessionAsync = launchSessionAsync;
+    }
+  });
+
+  it('all who wait share one look at the holder', async () => {
+    const startedAt = gate._internal.startedAt;
+    fs.writeFileSync(lockFile(), JSON.stringify({ pid: 4711, startedAt: 'some time', group: false }));
+    let looks = 0;
+    gate._internal.startedAt = () => { looks++; return looks > 1 ? null : 'some time'; };
+    try {
+      const all = await Promise.all(Array.from({ length: 20 }, () => gate.waitUntilFree()));
+      assert.ok(all.every((one) => one.outcome === 'free' && one.waited));
+      assert.equal(looks, 2);
+    } finally {
+      gate._internal.startedAt = startedAt;
     }
   });
 
@@ -477,6 +563,7 @@ describe('the update gate (#4207)', () => {
       await later();
       assert.equal(restarts.count(), 1);
     } finally {
+      if (finish) finish();
       updateRunner._internal.run = run;
       restarts.restore();
     }
@@ -507,6 +594,27 @@ describe('the update gate (#4207)', () => {
         over();
       }
       assert.equal(engines.writeEngineConfig('claude', install, config, profile).written, true);
+    });
+
+    it('repairs no hooks there', async () => {
+      const settings = [install, elsewhere].map((dir) => path.join(dir, '.claude', 'settings.json'));
+      const orphan = JSON.stringify({ hooks: { Stop: [{ matcher: '', hooks: [{ type: 'command', command: 'python3 "$CLAUDE_PROJECT_DIR/tools/gone" stop' }] }] } });
+      for (const repair of [projects.repairOrphanHooks, projects.repairOrphanHooksAsync]) {
+        for (const file of settings) {
+          fs.mkdirSync(path.dirname(file), { recursive: true });
+          fs.writeFileSync(file, orphan);
+        }
+        const over = gate.begin();
+        try {
+          const result = await repair();
+          assert.deepEqual(result.errors, [{ name: 'the-install', error: gate.UPDATE_RUNNING_MESSAGE }]);
+          assert.deepEqual(result.repaired.map((r) => r.name), ['another']);
+          assert.equal(fs.readFileSync(settings[0], 'utf8'), orphan);
+        } finally {
+          over();
+        }
+        assert.deepEqual((await repair()).repaired.map((r) => r.name), ['the-install']);
+      }
     });
 
     it('starts no session there', () => {

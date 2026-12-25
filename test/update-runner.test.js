@@ -174,7 +174,7 @@ describe('an update beside a working server (#4207)', () => {
     assert.ok(writes > 10, `the server wrote ${writes} times during the update`);
     assert.equal(store.getDb().prepare('SELECT count(*) AS n FROM update_test WHERE n >= 0').get().n, writes, 'every write is in the live database');
 
-    assert.deepEqual([...modes].sort(), ['db 600', 'db-journal 600'], 'nobody else can read the copy, nor its journal, while it is made');
+    assert.deepEqual([...modes].sort(), ['db.partial 600', 'db.partial-journal 600'], 'nobody else can read the copy, nor its journal, while it is made');
     assert.deepEqual(backups(), [path.basename(result.dbBackup.path)], 'the copy is all that is left');
     assert.equal(fs.statSync(result.dbBackup.path).mode & 0o777, 0o600);
     assert.equal(crypto.createHash('sha256').update(fs.readFileSync(result.dbBackup.path)).digest('hex'), result.dbBackup.sha256);
@@ -300,6 +300,14 @@ describe('an update beside a working server (#4207)', () => {
     await until(() => backups().length === 0, 'the late copy to end and be removed');
   });
 
+  it('says what to do when the server\'s own Node is no longer there', async () => {
+    runner._internal.spawn = (_cmd, args, opts) => original.spawn(path.join(root, 'old-node'), args, opts);
+    const result = await runner.applyUpdate();
+    assert.equal(result.code, 'git-error');
+    assert.match(result.error, /nothing was changed\. Restart TangleClaw, then update again/);
+    assert.equal(gate.isUpdating(), false);
+  });
+
   it('claims nothing about the checkout after a line it could not read', async () => {
     const mumbles = path.join(root, 'mumbles.js');
     fs.writeFileSync(mumbles, `require('node:fs').writeSync(3, ${JSON.stringify('{"begun":{"fromSha\n')});`);
@@ -347,8 +355,14 @@ describe('an update beside a working server (#4207)', () => {
     const list = path.join(root, 'loaded.json');
     const probe = path.join(root, 'probe.js');
     fs.writeFileSync(probe, `process.on('exit', () => require('node:fs').writeFileSync(${JSON.stringify(list)}, JSON.stringify(Object.keys(require.cache))));`);
-    runner._internal.spawn = (cmd, args, opts) => original.spawn(cmd, ['--require', probe, ...args], opts);
+    let ended;
+    runner._internal.spawn = (cmd, args, opts) => {
+      const child = original.spawn(cmd, ['--require', probe, ...args], opts);
+      ended = new Promise((resolve) => { child.on('exit', resolve); });
+      return child;
+    };
     assert.equal((await runner.applyUpdate()).ok, true);
+    await ended;
     // Whatever it loads after the move throws, and is not on this list.
     const loaded = JSON.parse(fs.readFileSync(list, 'utf8')).map((file) => path.basename(file));
     const wanted = ['update-applier.js', 'update-checker.js'].flatMap((file) => [...fs.readFileSync(path.join(REPO, 'lib', file), 'utf8')
