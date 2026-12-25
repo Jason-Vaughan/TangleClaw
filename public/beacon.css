@@ -112,7 +112,7 @@
    an operator who has asked for less motion gets the notice without movement
    and it still goes away. A rule here that appeared to guarantee the fade would
    be worse than none: unreachable, and read as load-bearing. */
-.beacon-toast-version { color: var(--amber); font-weight: 600; }
+.beacon-toast-version { color: var(--warning); font-weight: 600; }
 .beacon-toast-version a {
   color: inherit;
   text-decoration: underline;

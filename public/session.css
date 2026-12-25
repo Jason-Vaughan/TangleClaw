@@ -376,7 +376,7 @@ html[data-tc-keyboard] body {
 /* ── Engine Status Pill States ── */
 .banner-engine.engine-pill-degraded {
   background: rgba(255, 167, 38, 0.2);
-  color: var(--amber);
+  color: var(--warning);
 }
 .banner-engine.engine-pill-partial_outage {
   background: rgba(255, 112, 67, 0.2);
@@ -911,7 +911,7 @@ html[data-tc-keyboard] body {
   background: rgba(255, 167, 38, 0.12);
   border-bottom: 1px solid rgba(255, 167, 38, 0.3);
   font-size: 14px;
-  color: var(--amber);
+  color: var(--warning);
   font-weight: 600;
 }
 .wrapping-indicator {
@@ -1707,7 +1707,7 @@ html[data-theme="light"] .tc-session-watermark img {
   color: var(--text-muted);
 }
 .shared-doc-lock.locked {
-  color: var(--amber);
+  color: var(--warning);
 }
 .shared-doc-path {
   font-size: 11px;
@@ -1773,7 +1773,7 @@ html[data-theme="light"] .tc-session-watermark img {
   background: var(--amber);
 }
 .sidecar-pill--quiet {
-  color: var(--amber);
+  color: var(--warning);
   background: rgba(255, 167, 38, 0.12);
 }
 .sidecar-pill--completed .sidecar-pill-dot {
@@ -1870,7 +1870,7 @@ html[data-theme="light"] .tc-session-watermark img {
   background: rgba(139, 195, 74, 0.12);
 }
 .openclaw-pill.pill-warn {
-  color: var(--amber);
+  color: var(--warning);
   background: rgba(255, 167, 38, 0.12);
 }
 .openclaw-pill.pill-alarm {
@@ -2013,7 +2013,7 @@ html[data-theme="light"] .tc-session-watermark img {
 }
 .sidecar-status-badge--quiet {
   background: rgba(255, 167, 38, 0.15);
-  color: var(--amber);
+  color: var(--warning);
 }
 .sidecar-status-badge--completed {
   background: rgba(255,255,255,0.06);
@@ -2045,7 +2045,7 @@ html[data-theme="light"] .tc-session-watermark img {
   padding: 2px 8px;
   border-radius: var(--radius-pill);
   background: rgba(255, 167, 38, 0.15);
-  color: var(--amber);
+  color: var(--warning);
 }
 .sidecar-flag--danger {
   background: rgba(239, 83, 80, 0.15);
@@ -2812,7 +2812,7 @@ html[data-theme="light"] .tc-session-watermark img {
 }
 .master-enforcement-degraded-why {
   margin-top: 6px;
-  color: var(--amber, #FFA726);
+  color: var(--warning);
   line-height: 1.45;
 }
 .master-access-grid {

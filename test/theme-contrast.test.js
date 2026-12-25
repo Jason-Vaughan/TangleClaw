@@ -155,6 +155,72 @@ describe('a semantic colour token is readable on its own theme\'s surfaces', () 
 });
 
 /*
+ * #4014: `--amber` is one value in every theme, and as text it is 1.8:1 on the
+ * light one. `--warning` is the same signal darkened there. A rule may keep
+ * `--amber` for its text only on a background it sets itself to a fixed colour,
+ * where `--warning` would be the unreadable one.
+ */
+describe('orange text is readable in every theme (#4014)', () => {
+  const ALL = ['style.css', 'session.css', 'shared-controls.css', 'beacon.css'];
+
+  /**
+   * Every innermost rule of a stylesheet that sets `color` to a given token.
+   * @param {string} sheet - File name under public/.
+   * @param {string} token - For example `--amber`.
+   * @returns {Array<{selector: string, body: string}>}
+   */
+  function textRules(sheet, token) {
+    const src = fs.readFileSync(path.join(PUB, sheet), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    const uses = new RegExp(`(?:^|[;\\s])color:\\s*var\\(${token}\\b`);
+    return [...src.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => uses.test(m[2]))
+      .map((m) => ({ selector: m[1].trim(), body: m[2] }));
+  }
+
+  /**
+   * An `rgba()` tint laid over an opaque surface.
+   * @param {string[]} tint - Red, green, blue and alpha, as text.
+   * @param {string} surface - `#rrggbb`.
+   * @returns {string} `#rrggbb`.
+   */
+  function over(tint, surface) {
+    const alpha = Number(tint[3]);
+    return '#' + (surface.slice(1).match(/../g)).map((pair, i) => Math.round(Number(tint[i]) * alpha + parseInt(pair, 16) * (1 - alpha))
+      .toString(16).padStart(2, '0')).join('');
+  }
+
+  it('uses --amber for text only on a fixed background it is readable on', () => {
+    const kept = ALL.flatMap((sheet) => textRules(sheet, '--amber'));
+    assert.deepEqual(kept.map((r) => r.selector).sort(), ['.orphan-banner-btn', '.toast .toast-action']);
+    for (const { selector, body } of kept) {
+      const bg = (body.match(/background:\s*(#[0-9a-f]{3,6})\s*;/i) || [])[1];
+      assert.ok(bg, `${selector} sets its own fixed background`);
+      assert.ok(contrast('#FFA726', bg) >= FLOOR, `${selector}: --amber on ${bg}`);
+      assert.ok(contrast('#7A4F00', bg) < FLOOR, `${selector}: the light theme's --warning would not be readable on ${bg}`);
+    }
+  });
+
+  it('keeps --warning text above the floor on the orange tints it sits on, in every theme', () => {
+    let tinted = 0;
+    for (const { selector, body } of ALL.flatMap((sheet) => textRules(sheet, '--warning'))) {
+      const tint = body.match(/background:\s*rgba\((\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\)/);
+      if (!tint) continue;
+      tinted += 1;
+      for (const sheet of SHEETS) {
+        const src = fs.readFileSync(path.join(PUB, sheet), 'utf8');
+        for (const theme of THEMES) {
+          const tokens = { ...themeTokens(src, ':root'), ...themeTokens(src, theme) };
+          for (const surface of SURFACES) {
+            const ratio = contrast(tokens['--warning'], over(tint.slice(1), tokens[surface]));
+            assert.ok(ratio >= FLOOR, `${selector} in ${theme} over ${surface}: ${ratio.toFixed(2)}:1`);
+          }
+        }
+      }
+    }
+    assert.ok(tinted >= 10, `read the tinted rules (found ${tinted})`);
+  });
+});
+
+/*
  * #3133: the official TangleClaw Dark Brand Palette, declared once in
  * `style.css`'s `:root` for the v6 shell's own dark-locked surfaces
  * (scrollbars, Under the Hood, the Sprint & Cars board, Waiting-On) —
