@@ -331,6 +331,7 @@
     "test/upstream-drift-workflow.test.js",
     "test/upstream-observer.test.js",
     "test/usage-scan-child.test.js",
+    "test/usage-windows-enterprise-adapters.test.js",
     "test/v6-a3-operating-profiles.test.js",
     "test/v6-b1-shell-01.test.js",
     "test/v6-b1-shell-02.test.js",
