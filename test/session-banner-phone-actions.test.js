@@ -274,3 +274,200 @@ describe('the session page reads its project from the URL, path or ?project= (#3
     assert.match(SESSION_JS, /const projectName = sessionProjectName\(\);/);
   });
 });
+
+/*
+ * #3858: on a phone the banner took three or four rows, and the terminal showed
+ * 44 of the 200 columns the server gives every session's tmux window. Both were
+ * measured in headless Chrome with a real ttyd and tmux; these tests run the
+ * page's own functions against a model of ttyd at 375x812 and pin the rules
+ * the one bar rests on.
+ */
+describe('#3858 one bar and a menu on a phone', () => {
+  const vm = require('node:vm');
+  const { liftDeclaration } = require('./helpers/lift');
+  const SESSION_JS = fs.readFileSync(path.join(PUBLIC, 'session.js'), 'utf8');
+  const css = SESSION_CSS.replace(/\/\*[\s\S]*?\*\//g, '');
+  const phone = /@media \(max-width: 640px\) \{([\s\S]*?)\n\}/.exec(css)[1];
+  const header = /<header class="banner" id="banner" data-phone-menu>[\s\S]*?<\/header>/.exec(SESSION_HTML)[0].replace(/<!--[\s\S]*?-->/g, '');
+
+  it('markup: only the essentials ask to stay in the bar, so a new control lands in the menu', () => {
+    const kept = [...header.matchAll(/<\w+[^>]*\bdata-keep\b[^>]*>/g)].map((m) => (/id="([^"]+)"/.exec(m[0]) || [])[1] || 'back');
+    assert.deepEqual(kept, ['back', 'bannerName', 'statusPill', 'sessionV6Link', 'terminalTextBtn', 'bannerMenuBtn', 'medusaLive']);
+    assert.match(phone, /\.banner\[data-phone-menu\]:not\(\.is-open\) \.banner-actions > :not\(\[data-keep\], \.banner-more-wrap\)/);
+    assert.match(phone, /\.banner\[data-phone-menu\]:not\(\.is-open\) \.banner-row > :not\(\[data-keep\], \.beacon-anchor\)/);
+  });
+
+  it('markup: new messages are announced while the menu is closed', () => {
+    const control = header.indexOf('id="medusaControl"');
+    const live = header.indexOf('id="medusaLive"');
+    const between = header.slice(control, live);
+    assert.ok(control > -1 && live > control);
+    assert.equal((between.match(/<span\b/g) || []).length, (between.match(/<\/span>/g) || []).length, 'the control is closed before the live region');
+  });
+
+  it('css: the open menu lies over the page, so it never resizes the terminal', () => {
+    assert.match(ruleBody(phone, '.banner[data-phone-menu].is-open'), /position: absolute/);
+    assert.match(phone, /body:has\(> \.banner\[data-phone-menu\]\.is-open\) \{ padding-top: var\(--phone-bar\); \}/);
+    assert.match(ruleBody(phone, '.banner[data-phone-menu]'), /height: var\(--phone-bar\)/);
+  });
+
+  it('css: a hidden banner button is hidden, and ☰ exists only on a phone', () => {
+    assert.match(css, /\.banner-btn\[hidden\] \{ display: none; \}/, '`.banner-btn` sets display, which beats the attribute');
+    assert.match(css.slice(0, css.indexOf('@media (max-width: 640px)')), /\.banner-menu-btn \{ display: none; \}/);
+    assert.match(phone, /\.banner-menu-btn \{ display: flex;/);
+  });
+
+  /**
+   * The real menu functions on a stand-in banner.
+   * @returns {{click: function(object): void, open: function(): boolean, expanded: function(): string}}
+   */
+  function menu() {
+    const classes = new Set();
+    let expanded = null;
+    const banner = {
+      classList: { toggle: (c, on) => (on ? classes.add(c) : classes.delete(c)), contains: (c) => classes.has(c) },
+      getBoundingClientRect: () => ({ bottom: 300 })
+    };
+    const ctx = { document: { getElementById: (id) => (id === 'banner' ? banner : { setAttribute: (k, v) => { expanded = v; } }) } };
+    vm.createContext(ctx);
+    for (const fn of ['setBannerMenu', 'onBannerMenuClick', 'clickHitsSelector']) vm.runInContext(liftDeclaration(SESSION_JS, `function ${fn}(`), ctx);
+    ctx.setBannerMenu(true);
+    return {
+      click: (e) => ctx.onBannerMenuClick({ currentTarget: banner, target: e.on || banner, clientY: e.y || 100, composedPath: () => [e.on || banner] }),
+      open: () => classes.has('is-open'),
+      expanded: () => expanded
+    };
+  }
+
+  /** An element that answers `matches` for a class list and an id, `:not(...)` included. */
+  function button(cls, id) {
+    return {
+      matches: (selector) => {
+        const [, nots, rest] = /^\.banner-btn:not\(([^)]*)\), \.([\w-]+)$/.exec(selector);
+        return (cls === 'banner-btn' && !nots.split(', ').includes(`#${id}`)) || cls === rest;
+      }
+    };
+  }
+
+  it('script: it closes on a tap below it and on a button that acts, and says so', () => {
+    for (const e of [{ y: 301 }, { on: button('banner-btn', 'peekBtn') }, { on: button('banner-btn', 'killBtn') }, { on: button('medusa-compose', 'medusaLoop') }]) {
+      const m = menu();
+      assert.deepEqual([m.open(), m.expanded()], [true, 'true']);
+      m.click(e);
+      assert.deepEqual([m.open(), m.expanded()], [false, 'false']);
+    }
+  });
+
+  it('script: it stays for a tap between the buttons, the chime, a pill, and its own button', () => {
+    for (const e of [{ y: 299 }, { on: button('banner-btn', 'chimeBtn') }, { on: button('banner-engine', 'bannerEngine') }, { on: button('banner-btn', 'bannerMenuBtn') }]) {
+      const m = menu();
+      m.click(e);
+      assert.equal(m.open(), true);
+    }
+  });
+});
+
+describe('#3858 the terminal shows whole lines on a phone', () => {
+  const vm = require('node:vm');
+  const { liftDeclaration } = require('./helpers/lift');
+  const SESSION_JS = fs.readFileSync(path.join(PUBLIC, 'session.js'), 'utf8');
+  const PADDING = 10;
+  const SCROLLBAR = 15;
+
+  /**
+   * The page's own layout functions on a model of ttyd: a cell is 0.6 x 1.18 of
+   * the font size, and `fit()` sets the columns and rows its box has room for.
+   * @param {{width: number, height: number, phone: boolean}} at - The frame's size.
+   * @returns {object} The page: `term`, `box`, `button`, `fits`, `layout`, `toggle`, `resize`.
+   */
+  function page(at) {
+    const size = { ...at };
+    const term = { cols: 80, rows: 24, options: { fontSize: 13 } };
+    const px = (v) => (v ? parseFloat(v) : Infinity);
+    const body = { style: {}, get clientWidth() { return size.width; } };
+    const box = {
+      style: {}, ownerDocument: { body },
+      get clientWidth() { return box.style.width ? px(box.style.width) : size.width; },
+      get clientHeight() { return Math.min(size.height, px(box.style.maxHeight)); }
+    };
+    const cell = () => ({ w: term.options.fontSize * 0.6, h: term.options.fontSize * 1.18 });
+    const fits = [];
+    term.fit = () => {
+      const cols = Math.floor((box.clientWidth - PADDING - SCROLLBAR) / cell().w);
+      const rows = Math.floor((box.clientHeight - PADDING) / cell().h);
+      if (cols === term.cols && rows === term.rows) return;
+      Object.assign(term, { cols, rows });
+      fits.push(`${cols}x${rows}`);
+    };
+    term.element = { parentElement: box, querySelector: () => ({ getBoundingClientRect: () => ({ width: term.cols * cell().w, height: term.rows * cell().h }) }) };
+    const button = { hidden: true, attrs: {}, setAttribute(k, v) { button.attrs[k] = v; } };
+    const saved = {};
+    const ctx = {
+      Math, String,
+      window: { matchMedia: () => ({ matches: size.phone }) },
+      document: { getElementById: () => button },
+      _sessionTerm: () => ctx.current, current: term,
+      loadSetting: (k, d) => (k in saved ? saved[k] : d), saveSetting: (k, v) => { saved[k] = v; }
+    };
+    vm.createContext(ctx);
+    const from = SESSION_JS.indexOf('const TERMINAL_COLS');
+    vm.runInContext(SESSION_JS.slice(from, SESSION_JS.indexOf('/**', from)), ctx);
+    for (const fn of ['smallTerminalFont', 'applyTerminalLayout', 'toggleTerminalText']) vm.runInContext(liftDeclaration(SESSION_JS, `function ${fn}(`), ctx);
+    term.fit(); // ttyd fits itself as it loads
+    fits.length = 0;
+    return { term, box, button, fits, ctx, layout: () => ctx.applyTerminalLayout(), toggle: () => ctx.toggleTerminalText(), resize: (to) => { Object.assign(size, to); ctx.applyTerminalLayout(); } };
+  }
+
+  it('375x812: all 200 columns at the normal text size, in one resize', () => {
+    const p = page({ width: 375, height: 647, phone: true });
+    assert.equal(p.term.cols, 44, 'premise: this is what a phone got');
+    p.layout();
+    assert.deepEqual([p.term.cols, p.term.options.fontSize, p.button.hidden], [200, 13, false]);
+    assert.equal(p.fits.length, 1, 'every resize reaches the tmux window other viewers share');
+    p.layout();
+    assert.equal(p.fits.length, 1, 'nothing changed, nothing resized');
+  });
+
+  it('smaller text is 8px upright, and small enough for whole lines on a phone held sideways', () => {
+    const p = page({ width: 375, height: 647, phone: true });
+    p.layout();
+    p.toggle();
+    assert.deepEqual([p.term.options.fontSize, p.button.attrs['aria-pressed']], [8, 'true']);
+    assert.ok(p.term.cols === 200 || p.term.cols === 201, `${p.term.cols}: what was left over beside 13px columns can hold one more at 8px`);
+    assert.equal(p.term.rows, 51, 'no taller than the window and its status line, or tmux fills up with dots');
+    p.resize({ width: 844, height: 219 });
+    assert.ok(p.term.cols === 200 || p.term.cols === 201);
+    assert.ok(p.term.options.fontSize >= 6.5 && p.box.clientWidth <= 844, `${p.term.options.fontSize}px, ${p.box.clientWidth}px wide`);
+    p.toggle();
+    assert.deepEqual([p.term.options.fontSize, p.button.attrs['aria-pressed']], [13, 'false']);
+  });
+
+  it('a wide page is left as ttyd lays it out, and is put back when a phone layout ends', () => {
+    const p = page({ width: 1280, height: 719, phone: false });
+    p.layout();
+    assert.deepEqual([p.fits.length, p.button.hidden, p.box.style.width], [0, true, undefined]);
+    const cols = p.term.cols;
+    p.resize({ width: 375, phone: true });
+    p.toggle();
+    p.resize({ width: 1280, phone: false });
+    assert.deepEqual([p.term.cols, p.term.options.fontSize, p.box.style.width, p.box.style.maxHeight, p.button.hidden], [cols, 13, '', '', true]);
+  });
+
+  it('does nothing without a terminal, as for a web-UI session', () => {
+    const p = page({ width: 375, height: 647, phone: true });
+    p.ctx.current = null;
+    assert.doesNotThrow(p.layout);
+    assert.equal(p.button.hidden, true);
+  });
+
+  it('the size is the one the server gives and restores every window to', () => {
+    const tmux = require('../lib/tmux');
+    const { ctx } = page({ width: 375, height: 647, phone: true });
+    assert.deepEqual(vm.runInContext('[TERMINAL_COLS, TERMINAL_ROWS]', ctx).join(), [tmux.DEFAULT_TMUX_COLS, tmux.DEFAULT_TMUX_ROWS + 1].join());
+  });
+
+  it('the page lays the terminal out when it is ready and when the page changes size', () => {
+    assert.match(liftDeclaration(SESSION_JS, 'function setupTerminal('), /\|\| 'dark', \(\) => applyTerminalLayout\(\)\);/);
+    assert.match(SESSION_JS, /window\.addEventListener\('resize', applyTerminalLayout\);/);
+  });
+});

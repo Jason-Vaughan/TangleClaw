@@ -1384,6 +1384,11 @@
    * are left to the browser (the single-touch guard runs before
    * preventDefault, so pinch-zoom is unaffected).
    *
+   * A terminal wider than its frame (the Classic page on a phone, #3858) is
+   * also panned sideways. Each drag then does one or the other, decided by its
+   * first few pixels: a sideways drag that also sent wheel events would put
+   * tmux into its history.
+   *
    * Idempotent per iframe document (each reload is a fresh document).
    *
    * @param {Window} win - The PARENT window (feature-detects touch support).
@@ -1408,14 +1413,19 @@
     style.textContent = '.xterm, .xterm-screen, .xterm-viewport { touch-action: none; }';
     doc.head.appendChild(style);
 
+    let lastTouchX = 0;
     let lastTouchY = 0;
     let scrollAccum = 0;
+    let axis = null; // which way this drag goes, once a wide terminal has to know
+    const AXIS_SLOP = 8; // px a finger moves before that is decided
     const LINE_HEIGHT = 18; // approximate xterm line height in px
 
     target.addEventListener('touchstart', (e) => {
       if (e.touches.length !== 1) return;
+      lastTouchX = e.touches[0].clientX;
       lastTouchY = e.touches[0].clientY;
       scrollAccum = 0;
+      axis = null;
     }, { passive: true });
 
     // NON-passive: preventDefault() keeps the browser's native pan from
@@ -1425,7 +1435,20 @@
       if (e.touches.length !== 1) return;
       e.preventDefault();
       const touch = e.touches[0];
+      const deltaX = lastTouchX - touch.clientX; // positive = pan right
       const deltaY = lastTouchY - touch.clientY; // positive = scroll down
+      const page = doc.body; // ttyd's page scrolls its body, not the document
+      if (page && page.scrollWidth > page.clientWidth) {
+        if (!axis) {
+          if (Math.max(Math.abs(deltaX), Math.abs(deltaY)) < AXIS_SLOP) return;
+          axis = Math.abs(deltaX) > Math.abs(deltaY) ? 'x' : 'y';
+        }
+        if (axis === 'x') {
+          page.scrollLeft += deltaX;
+          lastTouchX = touch.clientX;
+          return;
+        }
+      }
       lastTouchY = touch.clientY;
 
       // Emit synthetic wheel events in line-sized batches. Constructed in
@@ -2010,21 +2033,23 @@
    * @param {() => string} getTheme - Returns the operator theme key at wire
    *   time ('dark', 'light', 'high-contrast'); read lazily so config loaded
    *   after the call still wins.
+   * @param {() => void} [onReady] - Called after each load, once the terminal
+   *   exists and is wired (#3858).
    * @returns {boolean} true when the frame is wired (its listener registered now or earlier).
    */
-  function tcWireTerminalFrame(win, frame, getTheme) {
+  function tcWireTerminalFrame(win, frame, getTheme, onReady) {
     if (!win || !frame) return false;
     // #3729: every load of the frame — the first, and each later one a
     // reattach re-navigates it to — is a fresh window, so the whole stack
     // (theme, copy/paste, touch scroll, leave-alert guard) is applied anew
     // on each. One listener per frame however many times a surface re-wires
     // it; the most recent call's window and theme getter are the ones used.
-    frame._tcTerminalWiring = { win, getTheme };
+    frame._tcTerminalWiring = { win, getTheme, onReady };
     if (frame._tcTerminalWired) return true;
     frame._tcTerminalWired = true;
     frame.addEventListener('load', () => {
       const wiring = frame._tcTerminalWiring;
-      tcRunTerminalReadiness(wiring.win, frame, wiring.getTheme);
+      tcRunTerminalReadiness(wiring.win, frame, wiring.getTheme, wiring.onReady);
     });
     return true;
   }
@@ -2039,8 +2064,9 @@
    * @param {Window} win - The PARENT window (touch/platform detection + timers).
    * @param {HTMLIFrameElement} frame - The terminal iframe.
    * @param {() => string} getTheme - Returns the operator theme key, read now.
+   * @param {() => void} [onReady] - Called once the terminal is wired.
    */
-  function tcRunTerminalReadiness(win, frame, getTheme) {
+  function tcRunTerminalReadiness(win, frame, getTheme, onReady) {
     let attempts = 0;
     const tryApply = () => {
       let iframeWin;
@@ -2058,6 +2084,7 @@
             tcWireWindowsTerminalPaste(win, term, doc);
           }
           tcSuppressFrameLeaveAlert(iframeWin); // once more at the confirmed-ready point
+          if (onReady) onReady();
           return;
         }
       } catch (_) { /* not ready or cross-origin (webui) — retry below */ }

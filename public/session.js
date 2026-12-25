@@ -1115,6 +1115,30 @@ function onMoreMenuClick(e) {
 }
 
 /**
+ * Open or close the phone banner's ☰ menu (#3858). On a wider page the class
+ * has no effect: session.css reads it only at phone widths.
+ * @param {boolean} open
+ */
+function setBannerMenu(open) {
+  document.getElementById('banner').classList.toggle('is-open', open);
+  document.getElementById('bannerMenuBtn').setAttribute('aria-expanded', String(open));
+}
+
+/**
+ * Close the open ☰ menu once a click has done what it was opened for: a tap on
+ * the dimmed page below it, or on a button that acts or opens something of its
+ * own. The chime stays, to show its new state, and so do the pills and the
+ * Medusa control, whose popovers hang inside the menu.
+ * @param {MouseEvent} e - A click on the banner.
+ */
+function onBannerMenuClick(e) {
+  const banner = e.currentTarget;
+  if (!banner.classList.contains('is-open')) return;
+  const onBackdrop = e.target === banner && e.clientY > banner.getBoundingClientRect().bottom;
+  if (onBackdrop || clickHitsSelector(e, '.banner-btn:not(#bannerMenuBtn, #chimeBtn, #terminalTextBtn), .medusa-compose')) setBannerMenu(false);
+}
+
+/**
  * Show who is signed in as a banner pill (#1471). Asked of `/api/auth/me`, the
  * same question the settings Account group asks. Only an answer changes the
  * pill: with no session — an install with no login, or a session that ended —
@@ -3070,7 +3094,7 @@ function setupTerminal(iframeUrl) {
   // Shared readiness-retry pipeline (api-helper.js): theme + the #431 ⌥+drag
   // local-selection override + the #443 touch-scroll shim + #445 drag-copy.
   window.tcWireTerminalFrame(window, frame,
-    () => (sessionState.config && sessionState.config.theme) || 'dark');
+    () => (sessionState.config && sessionState.config.theme) || 'dark', () => applyTerminalLayout());
   requestAnimationFrame(() => {
     if (iframeUrl) {
       frame.src = iframeUrl;
@@ -3879,6 +3903,95 @@ const chimeControl = window.tcCreateChimeControl({
     saveSetting('chime', enabled);
   }
 });
+
+// ── The terminal on a phone (#3858) ──
+
+// The size the server gives every session's tmux window and restores it to
+// (lib/tmux.js DEFAULT_TMUX_COLS and _ROWS, plus tmux's status line): chat and
+// Peek read the pane at that width. tmux shows a smaller client only the part
+// around the cursor, and fills a taller one with dots.
+const TERMINAL_COLS = 200;
+const TERMINAL_ROWS = 51;
+const TERMINAL_PHONE_QUERY = '(max-width: 640px), (max-height: 500px) and (pointer: coarse)';
+// Below 6.5px the text stops being readable on a phone; 8px puts about 80
+// columns on a portrait screen.
+const TERMINAL_MIN_FONT = 6.5;
+const TERMINAL_SMALL_FONT = 8;
+// The font ttyd started with, the one set here, and what the terminal's box
+// needs beside its cells (padding, scrollbar, a part cell).
+const terminalLayout = { baseFont: null, font: null, spareWidth: 0, spareHeight: 0 };
+
+/**
+ * The "smaller text" size: small enough for whole lines where they are still
+ * readable that way (a phone held sideways), else a readable size to pan at.
+ * @param {number} fitting - The font size at which all columns fit the screen.
+ * @param {number} base - The terminal's own font size.
+ * @returns {number}
+ */
+function smallTerminalFont(fitting, base) {
+  return Math.min(base, fitting >= TERMINAL_MIN_FONT ? fitting : TERMINAL_SMALL_FONT);
+}
+
+/**
+ * Give the terminal all of the window's columns on a phone, so no line is cut:
+ * its box inside the ttyd page becomes as wide as they need, and the finger
+ * pans across it (`tcWireTerminalTouchScroll`). On a wider page the terminal is
+ * left, or put back, as ttyd lays it out. Runs when the terminal is ready, when
+ * the page changes size, and when the text size is switched. It fits once, at
+ * the end: every fit resizes the tmux client, and with it what others see.
+ */
+function applyTerminalLayout() {
+  const phone = window.matchMedia(TERMINAL_PHONE_QUERY).matches;
+  const term = _sessionTerm();
+  const button = document.getElementById('terminalTextBtn');
+  button.hidden = !phone || !term;
+  if (!term || !term.element || typeof term.fit !== 'function') return;
+  const box = term.element.parentElement;
+  const page = box.ownerDocument.body;
+  const screen = term.element.querySelector('.xterm-screen');
+  /** One cell's size at the current font. */
+  const cell = () => {
+    const { width, height } = screen.getBoundingClientRect();
+    return { width: width / term.cols, height: height / term.rows };
+  };
+  /** Set the font size, remembering that it was set here. */
+  const setFont = (size) => {
+    if (term.options.fontSize !== size) term.options.fontSize = size;
+    terminalLayout.font = size;
+  };
+
+  if (!box.style.width) {
+    if (!phone) return;
+    term.fit(); // still as ttyd lays it out: a no-op unless that has not happened yet
+    terminalLayout.spareWidth = box.clientWidth - term.cols * cell().width;
+    terminalLayout.spareHeight = box.clientHeight - term.rows * cell().height;
+  }
+  if (term.options.fontSize !== terminalLayout.font) terminalLayout.baseFont = term.options.fontSize;
+  setFont(terminalLayout.baseFont);
+  if (phone) {
+    const small = loadSetting('terminalSmallText', false);
+    button.setAttribute('aria-pressed', String(small));
+    const { baseFont, spareWidth, spareHeight } = terminalLayout;
+    if (small) {
+      const fitting = baseFont * (page.clientWidth - spareWidth) / (TERMINAL_COLS * cell().width);
+      setFont(smallTerminalFont(Math.floor(fitting * 10) / 10, baseFont));
+    }
+    box.style.width = `${Math.ceil(TERMINAL_COLS * cell().width + spareWidth)}px`;
+    box.style.maxHeight = `${Math.ceil(TERMINAL_ROWS * cell().height + spareHeight)}px`;
+    page.style.overflowX = 'auto'; // a mouse needs the scrollbar
+  } else {
+    box.style.width = box.style.maxHeight = page.style.overflowX = '';
+  }
+  term.fit();
+}
+
+/**
+ * Switch the phone terminal between its normal and its smaller text.
+ */
+function toggleTerminalText() {
+  saveSetting('terminalSmallText', !loadSetting('terminalSmallText', false));
+  applyTerminalLayout();
+}
 
 // ── Paste (#402) ──
 
@@ -8490,6 +8603,10 @@ function bindEvents() {
     // Pill details open from the keyboard (Enter/Space), so they must close
     // from it too (#104).
     closeBannerPopovers();
+    if ($('banner').classList.contains('is-open')) {
+      setBannerMenu(false);
+      $('bannerMenuBtn').focus();
+    }
     // The wrap popover closes without letting its run go, and focus returns to
     // the Wrap button that opens it again.
     const wrapDrawer = $('wrapDrawer');
@@ -8519,6 +8636,10 @@ function bindEvents() {
   $('keybarCtrl').addEventListener('click', toggleCtrlArmed);
   $('uploadBtn').addEventListener('click', openUploadModal);
   $('cmdBtn').addEventListener('click', toggleCommandBar);
+  $('bannerMenuBtn').addEventListener('click', () => setBannerMenu(!$('banner').classList.contains('is-open')));
+  $('banner').addEventListener('click', onBannerMenuClick);
+  $('terminalTextBtn').addEventListener('click', toggleTerminalText);
+  window.addEventListener('resize', applyTerminalLayout);
   $('moreBtn').addEventListener('click', toggleMoreMenu);
   $('moreMenu').addEventListener('click', onMoreMenuClick);
   $('peekBtn').addEventListener('click', openPeek);
