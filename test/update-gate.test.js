@@ -249,6 +249,13 @@ describe('the update gate (#4207)', () => {
       assert.equal(store.globalRules.load(), before);
     });
 
+    it('are told of a running wrap when forcing them would end it', async () => {
+      gate._internal.waitLimitMs = 0;
+      wrapRunRegistry.begin('another', 1, {});
+      assert.match((await send('POST', '/api/server/restart', {})).body.error, /being applied.* wrap is running too, for "another".*kill it/);
+      assert.doesNotMatch((await send('POST', '/api/update/pull', {})).body.error, /wrap/);
+    });
+
     it('go on when they have nothing to do with that checkout', async () => {
       gate._internal.waitLimitMs = 0;
       assert.equal((await send('PATCH', '/api/projects/another', { tags: ['x'] })).status, 200);
@@ -444,6 +451,24 @@ describe('the update gate (#4207)', () => {
     }
   });
 
+  it('a restart that had its answer waits also for an update that outlasts the limit for requests', async () => {
+    const restarts = stubRestart();
+    gate._internal.waitLimitMs = 50;
+    let over = () => {};
+    try {
+      assert.equal((await send('POST', '/api/server/restart', {})).status, 202);
+      over = gate.begin();
+      await new Promise((resolve) => { setTimeout(resolve, 1000); });
+      assert.equal(restarts.count(), 0, 'not in the middle of the update');
+      over();
+      await new Promise((resolve) => { setTimeout(resolve, 700); });
+      assert.equal(restarts.count(), 1);
+    } finally {
+      over();
+      restarts.restore();
+    }
+  });
+
   it('a restart that waited for an update asks again for a wrap and for a hold', async () => {
     const restarts = stubRestart();
     const { checkMutation } = controlGate;
@@ -509,6 +534,25 @@ describe('the update gate (#4207)', () => {
       assert.equal(gate.isAtWork(), false);
     } finally {
       sessions.launchSessionAsync = launchSessionAsync;
+    }
+  });
+
+  it('a launch that fails after its answer does not hold updates back for good', async () => {
+    const { launchSessionAsync, launchWebuiSession } = sessions;
+    let launched;
+    sessions.launchSessionAsync = (name, _options, done) => {
+      launched = () => done({ webui: true });
+      return { accepted: true, status: 'starting', project: name };
+    };
+    sessions.launchWebuiSession = () => { throw new Error('no web session'); };
+    try {
+      assert.equal((await send('POST', '/api/sessions/the-install', { async: true })).status, 202);
+      await aMoment();
+      assert.equal(gate.isAtWork(), true);
+      await assert.rejects(launched(), /no web session/);
+      assert.equal(gate.isAtWork(), false);
+    } finally {
+      Object.assign(sessions, { launchSessionAsync, launchWebuiSession });
     }
   });
 

@@ -1148,9 +1148,11 @@ project. Such a request waits up to two minutes and is then refused with
 "An update of TangleClaw is being applied". An update in turn waits for a wrap
 or another such change that is still running in TangleClaw's own checkout.
 
-A restart that waited is also refused when the update ended in the middle and
-left the checkout to be repaired by hand: the server that is running is the one
-that still works. Restart when the repair is done.
+A restart that waited is also refused when an update started with **Update now**
+ended in the middle and left the checkout to be repaired by hand: the server
+that is running is the one that still works. Restart when the repair is done. The
+server knows this only of an update it started itself and has watched to its end.
+After `scripts/apply-update.js`, read what the script printed before you restart.
 
 Before anything is moved, the update saves a checked copy of the database in
 `~/.tangleclaw/backups/`, readable by you only. It is as large as the database

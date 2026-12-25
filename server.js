@@ -1903,7 +1903,7 @@ route('POST', '/api/server/restart', async (req, res, _params, body) => {
       console.error('[server-restart] exec failed:', err.message, reason ? `— ${reason}` : '');
     });
   }, 300);
-}, { waitsForUpdate: (body) => !(body && body.force === true) });
+}, { waitsForUpdate: (body) => !(body && body.force === true), endsWraps: true });
 
 // The config routes are registered from their own module, at the position they
 // held; the setup credential decision and the ingress door reader the handlers
@@ -9217,10 +9217,14 @@ function _writesToInstall(matched) {
 function _updateInTheWay(matched, body) {
   const rule = matched.options.waitsForUpdate;
   const always = typeof rule === 'function' ? rule(body) : rule === true;
-  if ((always || _writesToInstall(matched)) && updateGate.isUpdating()) return updateGate.UPDATE_RUNNING_MESSAGE;
+  if ((always || _writesToInstall(matched)) && updateGate.isUpdating()) {
+    const wrapping = matched.options.endsWraps && wrapRunRegistry.anyRunning();
+    return updateGate.UPDATE_RUNNING_MESSAGE
+      + (wrapping ? ` A session wrap is running too, for "${wrapping}": a forced restart would kill it mid-pipeline.` : '');
+  }
   if (matched.options.waitsForInstallWrap) {
     // The other way round: a wrap that is writing to this checkout goes first.
-    const wrapping = store.projects.list().find((p) => updateGate.isInstallCheckout(p.path) && wrapRunRegistry.get(p.name).running);
+    const wrapping = store.projects.list().find((p) => wrapRunRegistry.get(p.name).running && updateGate.isInstallCheckout(p.path));
     if (wrapping) {
       return `A session wrap is running for "${wrapping.name}", the project TangleClaw itself runs from. `
         + 'The update was not started; update again when the wrap has finished.';

@@ -344,10 +344,11 @@ describe('an update beside a working server (#4207)', () => {
     for (const name of backups()) assert.match(name, /\.partial(-journal)?$/);
     assert.equal(git('rev-parse', 'HEAD'), startSha);
 
-    fs.writeFileSync(path.join(home, 'backups', 'kept.db'), 'not ours');
+    const earlier = 'tangleclaw-pre-update-1.0.0-2026-01-01T00-00-00-000Z.db';
+    fs.writeFileSync(path.join(home, 'backups', earlier), 'the way back to an earlier release');
     const result = await runner.applyUpdate();
     assert.equal(result.ok, true, JSON.stringify(result));
-    assert.deepEqual(backups().sort(), ['kept.db', path.basename(result.dbBackup.path)]);
+    assert.deepEqual(backups().sort(), [earlier, path.basename(result.dbBackup.path)]);
     assert.match(result.dbBackup.path, /\.db$/);
   });
 

@@ -639,6 +639,25 @@ describe('update-applier (UB #228/#229)', () => {
       assert.equal(r.reconcile[0].reason, 'backup-failed');
     });
 
+    it('leaves no file behind when the copy fails its check', () => {
+      const { backupDir } = applier._internal;
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-update-applier-backups-'));
+      applier._internal.backupDir = () => dir;
+      applier._internal.vacuumDb = (_src, dest) => fs.writeFileSync(dest, 'a damaged copy');
+      applier._internal.finishBackup = origFinishBackup;
+      try {
+        for (const rows of [['On tree page 2 cell 0'], []]) {
+          applier._internal.git = gitStub({ ...HAPPY });
+          applier._internal.integrityCheck = () => rows;
+          assert.equal(applier.applyUpdate().reconcile[0].reason, 'backup-failed');
+          assert.deepEqual(fs.readdirSync(dir), []);
+        }
+      } finally {
+        applier._internal.backupDir = backupDir;
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
     it('includes dbBackup path and sha256 in a successful result', () => {
       applier._internal.git = gitStub({ ...HAPPY });
       let capturedDest;
