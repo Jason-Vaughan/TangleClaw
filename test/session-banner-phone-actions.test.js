@@ -453,6 +453,24 @@ describe('#3858 the terminal shows whole lines on a phone', () => {
     assert.deepEqual([p.term.cols, p.term.options.fontSize, p.box.style.width, p.box.style.maxHeight, p.button.hidden], [cols, 13, '', '', true]);
   });
 
+  it('a desktop window with room for fewer than 120 columns gets all 200 too, until it is made wider (#4119)', () => {
+    const p = page({ width: 700, height: 719, phone: false });
+    p.layout();
+    assert.deepEqual([p.term.cols, p.term.options.fontSize, p.button.hidden], [200, 13, false]);
+    p.toggle();
+    assert.equal(p.term.options.fontSize, 8);
+    const at = (columns) => Math.ceil(columns * 13 * 0.6 + PADDING + SCROLLBAR);
+    p.resize({ width: at(119) });
+    assert.ok(p.term.cols >= 200 && !p.button.hidden, `${p.term.cols} columns: the server would widen a window of 119`);
+    p.resize({ width: at(121) }); // one more than needed: a part cell measured earlier counts as border
+    assert.deepEqual([p.term.cols, p.term.options.fontSize, p.box.style.width, p.button.hidden], [121, 13, '', true]);
+    p.resize({ width: at(119) });
+    assert.equal(p.button.hidden, false);
+    const wide = page({ width: at(120), height: 719, phone: false });
+    wide.layout();
+    assert.deepEqual([wide.term.cols, wide.button.hidden], [120, true]);
+  });
+
   it('does nothing without a terminal, as for a web-UI session', () => {
     const p = page({ width: 375, height: 647, phone: true });
     p.ctx.current = null;
@@ -463,7 +481,7 @@ describe('#3858 the terminal shows whole lines on a phone', () => {
   it('the size is the one the server gives and restores every window to', () => {
     const tmux = require('../lib/tmux');
     const { ctx } = page({ width: 375, height: 647, phone: true });
-    assert.deepEqual(vm.runInContext('[TERMINAL_COLS, TERMINAL_ROWS]', ctx).join(), [tmux.DEFAULT_TMUX_COLS, tmux.DEFAULT_TMUX_ROWS + 1].join());
+    assert.deepEqual(vm.runInContext('[TERMINAL_COLS, TERMINAL_ROWS, TERMINAL_MIN_COLS]', ctx).join(), [tmux.DEFAULT_TMUX_COLS, tmux.DEFAULT_TMUX_ROWS + 1, tmux.MIN_TMUX_COLS].join());
   });
 
   it('the page lays the terminal out when it is ready and when the page changes size', () => {

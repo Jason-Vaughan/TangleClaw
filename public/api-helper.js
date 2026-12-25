@@ -1475,6 +1475,32 @@
   }
 
   /**
+   * Let a sideways trackpad swipe, or the wheel with Shift held, move a terminal
+   * that is wider than its frame (#4119). tmux's mouse mode makes xterm cancel
+   * every wheel event, so the browser never moves the page by itself. This
+   * listens ahead of xterm, and leaves it every other wheel event.
+   *
+   * Idempotent per iframe document (each reload is a fresh document).
+   *
+   * @param {Document} doc - The terminal iframe's document (same-origin).
+   * @returns {void}
+   */
+  function tcWireTerminalWheelPan(doc) {
+    if (doc.tcWheelPanWired) return;
+    doc.tcWheelPanWired = true;
+    doc.addEventListener('wheel', (e) => {
+      const page = doc.body; // ttyd's page scrolls its body, not the document
+      const turned = e.shiftKey && !e.deltaX; // macOS turns Shift + wheel sideways itself
+      const across = turned ? e.deltaY : e.deltaX;
+      const along = turned ? 0 : e.deltaY;
+      if (Math.abs(across) <= Math.abs(along) || page.scrollWidth <= page.clientWidth) return;
+      e.preventDefault();
+      e.stopPropagation();
+      page.scrollLeft += across;
+    }, { capture: true, passive: false });
+  }
+
+  /**
    * Let `Ctrl+V` and OS-level voice dictation reach xterm's native paste on
    * Windows (#2458).
    *
@@ -2080,6 +2106,7 @@
           tcEnableLocalSelectionOverride(term, doc);
           if (doc) {
             tcWireTerminalTouchScroll(win, term, doc);
+            tcWireTerminalWheelPan(doc);
             tcWireTerminalDragCopy(win, term, doc);
             tcWireWindowsTerminalPaste(win, term, doc);
           }
@@ -4091,6 +4118,7 @@
   global.tcResolvePickerEngine = tcResolvePickerEngine;
   global.tcEnableLocalSelectionOverride = tcEnableLocalSelectionOverride;
   global.tcWireTerminalTouchScroll = tcWireTerminalTouchScroll;
+  global.tcWireTerminalWheelPan = tcWireTerminalWheelPan;
   global.tcWireTerminalDragCopy = tcWireTerminalDragCopy;
   global.tcWireWindowsTerminalPaste = tcWireWindowsTerminalPaste;
   global.tcWireTerminalFrame = tcWireTerminalFrame;

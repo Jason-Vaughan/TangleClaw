@@ -3901,7 +3901,7 @@ const chimeControl = window.tcCreateChimeControl({
   }
 });
 
-// ── The terminal on a phone (#3858) ──
+// ── The terminal on a phone or in a narrow window (#3858, #4119) ──
 
 // The size the server gives every session's tmux window and restores it to
 // (lib/tmux.js DEFAULT_TMUX_COLS and _ROWS, plus tmux's status line): chat and
@@ -3909,6 +3909,9 @@ const chimeControl = window.tcCreateChimeControl({
 // around the cursor, and fills a taller one with dots.
 const TERMINAL_COLS = 200;
 const TERMINAL_ROWS = 51;
+// The narrowest page the tmux window follows (lib/tmux.js MIN_TMUX_COLS). With
+// less room the server widens the window again, and the page would cut its lines.
+const TERMINAL_MIN_COLS = 120;
 const TERMINAL_PHONE_QUERY = '(max-width: 640px), (max-height: 500px) and (pointer: coarse)';
 // Below 6.5px the text stops being readable on a phone; 8px puts about 80
 // columns on a portrait screen.
@@ -3930,18 +3933,20 @@ function smallTerminalFont(fitting, base) {
 }
 
 /**
- * Give the terminal all of the window's columns on a phone, so no line is cut:
- * its box inside the ttyd page becomes as wide as they need, and the finger
- * pans across it (`tcWireTerminalTouchScroll`). On a wider page the terminal is
- * left, or put back, as ttyd lays it out. Runs when the terminal is ready, when
- * the page changes size, and when the text size is switched. It fits once, at
- * the end: every fit resizes the tmux client, and with it what others see.
+ * Give the terminal all of the window's columns on a phone or in a narrow
+ * window, so no line is cut: its box inside the ttyd page becomes as wide as
+ * they need, and a finger (`tcWireTerminalTouchScroll`), a trackpad
+ * (`tcWireTerminalWheelPan`) or the scrollbar moves across it. On a wider page
+ * the terminal is left, or put back, as ttyd lays it out. Runs when the terminal
+ * is ready, when the page changes size, and when the text size is switched.
+ * Every fit resizes the tmux client, and with it what others see, so there is
+ * one at the end, and one before it only while ttyd's own layout still stands.
  */
 function applyTerminalLayout() {
   const phone = window.matchMedia(TERMINAL_PHONE_QUERY).matches;
   const term = _sessionTerm();
   const button = document.getElementById('terminalTextBtn');
-  button.hidden = !phone || !term;
+  button.hidden = true;
   if (!term || !term.element || typeof term.fit !== 'function') return;
   const box = term.element.parentElement;
   const page = box.ownerDocument.body;
@@ -3958,17 +3963,18 @@ function applyTerminalLayout() {
   };
 
   if (!box.style.width) {
-    if (!phone) return;
     term.fit(); // still as ttyd lays it out: a no-op unless that has not happened yet
+    if (!phone && term.cols >= TERMINAL_MIN_COLS) return;
     terminalLayout.spareWidth = box.clientWidth - term.cols * cell().width;
     terminalLayout.spareHeight = box.clientHeight - term.rows * cell().height;
   }
   if (term.options.fontSize !== terminalLayout.font) terminalLayout.baseFont = term.options.fontSize;
   setFont(terminalLayout.baseFont);
-  if (phone) {
+  const { baseFont, spareWidth, spareHeight } = terminalLayout;
+  if (phone || page.clientWidth - spareWidth < TERMINAL_MIN_COLS * cell().width) {
     const small = loadSetting('terminalSmallText', false);
+    button.hidden = false;
     button.setAttribute('aria-pressed', String(small));
-    const { baseFont, spareWidth, spareHeight } = terminalLayout;
     if (small) {
       const fitting = baseFont * (page.clientWidth - spareWidth) / (TERMINAL_COLS * cell().width);
       setFont(smallTerminalFont(Math.floor(fitting * 10) / 10, baseFont));
@@ -3983,7 +3989,7 @@ function applyTerminalLayout() {
 }
 
 /**
- * Switch the phone terminal between its normal and its smaller text.
+ * Switch the terminal of a narrow page between its normal and its smaller text.
  */
 function toggleTerminalText() {
   saveSetting('terminalSmallText', !loadSetting('terminalSmallText', false));

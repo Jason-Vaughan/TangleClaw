@@ -638,6 +638,43 @@ describe('tmux', () => {
       }
     });
 
+    for (const [what, state, clients, expected] of [
+      ['a narrow window is widened', '60 latest', '60', 'resize-window'],
+      ['a pinned window follows its viewers again once all are wide enough (#4119)', '200 manual', '160\n120', 'set-option'],
+      ['a pinned window stays while one viewer is narrow', '200 manual', '160\n119', null],
+      ['a pinned window nobody looks at is let go', '200 manual', '', 'set-option'],
+      ['a window pinned at another width stays', '220 manual', '160', null],
+      ['a window that already follows its viewers is left alone', '200 latest', '160', null]
+    ]) {
+      it(`before the read: ${what}`, async () => {
+        const saved = tmux._async.execFile;
+        const changes = [];
+        const respond = (args) => {
+          if (args[0] === 'has-session') return '';
+          if (args.includes('#{window_width} #{window-size}')) return `${state}\n`;
+          if (args[0] === 'list-clients') return clients;
+          if (args[0] === 'resize-window' || args[0] === 'set-option') { changes.push(args); return ''; }
+          if (args.includes('#{alternate_on},#{pane_current_command}')) return '0,bash';
+          if (args[0] === 'capture-pane') return 'text';
+          throw new Error(`unexpected tmux args: ${JSON.stringify(args)}`);
+        };
+        tmux._async.execFile = (file, args, options, callback) => {
+          process.nextTick(() => {
+            try { callback(null, respond(args)); } catch (err) { callback(err); }
+          });
+        };
+        try {
+          assert.deepEqual((await tmux.capturePaneAsync('fake-session', { full: true, timeout: 5000 })).lines, ['text']);
+          assert.deepEqual(changes, {
+            'resize-window': [['resize-window', '-t', '=fake-session:', '-x', '200', '-y', '50']],
+            'set-option': [['set-option', '-w', '-u', '-t', '=fake-session:', 'window-size']]
+          }[expected] || []);
+        } finally {
+          tmux._async.execFile = saved;
+        }
+      });
+    }
+
     // Driven through `tmux._async.execFile` (the same seam
     // test/tmux-read-pane-async.test.js's readPaneAsync tests use), since
     // neither of these two shapes is reachable with a real session: a TCC
@@ -649,7 +686,7 @@ describe('tmux', () => {
       const saved = tmux._async.execFile;
       const respond = (args) => {
         if (args[0] === 'has-session') return '';
-        if (args.includes('#{window_width}')) return '200';
+        if (args.includes('#{window_width} #{window-size}')) return '200 latest';
         if (args.includes('#{alternate_on},#{pane_current_command}')) return '1,tmux'; // the proxy shape
         if (args[0] === '-L' && args.includes('#{alternate_on}')) return '0'; // the real session, not in alt screen
         if (args[0] === '-L' && args.includes('capture-pane')) return 'captured-on-tcc-socket';
@@ -674,7 +711,7 @@ describe('tmux', () => {
       let sawDismissKey = false;
       const respond = (args) => {
         if (args[0] === 'has-session') return '';
-        if (args.includes('#{window_width}')) return '200';
+        if (args.includes('#{window_width} #{window-size}')) return '200 latest';
         if (args.includes('#{alternate_on},#{pane_current_command}')) return '0,bash'; // not a proxy
         if (args[0] === 'send-keys') { sawDismissKey = args.includes('0'); return ''; }
         if (args[0] === 'capture-pane') {
@@ -711,7 +748,7 @@ describe('tmux', () => {
       const saved = tmux._async.execFile;
       const respond = (args) => {
         if (args[0] === 'has-session') return '';
-        if (args.includes('#{window_width}')) return '200';
+        if (args.includes('#{window_width} #{window-size}')) return '200 latest';
         if (args.includes('#{alternate_on},#{pane_current_command}')) return '0,bash';
         if (args[0] === 'capture-pane' && args.includes('-E')) {
           throw Object.assign(new Error('stdout maxBuffer length exceeded'),
@@ -739,7 +776,7 @@ describe('tmux', () => {
       const saved = tmux._async.execFile;
       const respond = (args) => {
         if (args[0] === 'has-session') return '';
-        if (args.includes('#{window_width}')) return '200';
+        if (args.includes('#{window_width} #{window-size}')) return '200 latest';
         if (args.includes('#{alternate_on},#{pane_current_command}')) return '0,bash';
         if (args[0] === 'capture-pane') {
           throw Object.assign(new Error('stdout maxBuffer length exceeded'),
@@ -772,7 +809,7 @@ describe('tmux', () => {
       const saved = tmux._async.execFile;
       const respond = (args) => {
         if (args[0] === 'has-session') return '';
-        if (args.includes('#{window_width}')) return '200';
+        if (args.includes('#{window_width} #{window-size}')) return '200 latest';
         if (args.includes('#{alternate_on},#{pane_current_command}')) return '0,bash';
         if (args[0] === 'capture-pane' && args.includes('-E')) {
           // The full capture overflows, triggering the tail-fallback retry.
@@ -978,7 +1015,7 @@ describe('tmux', () => {
   });
 
   describe('ensureMinWindowWidth (#3167)', () => {
-    const { execSync } = require('node:child_process');
+    const { execSync, execFileSync } = require('node:child_process');
     const dims = (name) => execSync(
       `tmux display-message -p -t ${name} '#{window_width}x#{window_height}'`,
       { encoding: 'utf8', timeout: 3000 }
@@ -1025,6 +1062,55 @@ describe('tmux', () => {
 
     it('is best-effort: never throws for a session that does not exist', () => {
       assert.doesNotThrow(() => tmux.ensureMinWindowWidth(uniqueSessionName('ensure-absent')));
+    });
+
+    /**
+     * Pin a session's window as this function does, attach a real viewer to it
+     * (a tmux client inside a second session), and let the function look again.
+     * @param {number|null} viewerCols - The viewer's width, or null for none.
+     * @param {string} pin - Size to pin the window at, as `<cols>x<rows>`.
+     * @returns {{before: string, after: string}} The window's `<cols>x<rows> <window-size>`
+     *   before it was pinned, and at the end.
+     */
+    function pinnedThenRead(viewerCols, pin = '200x50') {
+      const pinnedSession = uniqueSessionName('ensure-pinned');
+      const viewerSession = uniqueSessionName('ensure-viewer');
+      const ask = (format) => execSync(`tmux display-message -p -t ${pinnedSession} '${format}'`, { encoding: 'utf8', timeout: 3000 }).trim();
+      try {
+        tmux.createSession(pinnedSession, { command: 'exec bash' });
+        if (viewerCols) {
+          execFileSync('tmux', ['new-session', '-d', '-x', String(viewerCols), '-y', '40', '-s', viewerSession,
+            `env -u TMUX tmux attach -t '=${pinnedSession}:'`], { timeout: 3000 });
+          for (let i = 0; i < 100 && ask('#{window_width}') !== String(viewerCols); i++) execSync('sleep 0.05');
+          assert.equal(ask('#{window_width}'), String(viewerCols), 'premise: the viewer is attached and sizes the window');
+        }
+        const before = ask('#{window_width}x#{window_height} #{window-size}');
+        const [cols, rows] = pin.split('x');
+        execSync(`tmux resize-window -t ${pinnedSession} -x ${cols} -y ${rows}`);
+        assert.equal(ask('#{window_width} #{window-size}'), `${cols} manual`, 'premise: resizing also pins');
+        tmux.ensureMinWindowWidth(pinnedSession);
+        return { before, after: ask('#{window_width}x#{window_height} #{window-size}') };
+      } finally {
+        for (const name of [viewerSession, pinnedSession]) { try { tmux.killSession(name); } catch (_) {} }
+      }
+    }
+
+    it('lets the window follow a wide enough viewer again, so its lines wrap instead of being cut (#4119)', () => {
+      const { before, after } = pinnedThenRead(160);
+      assert.match(before, /^160x\d+ latest$/);
+      assert.equal(after, before);
+    });
+
+    it('keeps the width while a narrow viewer is attached', () => {
+      assert.equal(pinnedThenRead(60).after, '200x50 manual');
+    });
+
+    it('lets go of the window once nobody is left, without changing its size', () => {
+      assert.equal(pinnedThenRead(null).after, '200x50 latest');
+    });
+
+    it('leaves a window alone that was pinned at another width', () => {
+      assert.equal(pinnedThenRead(160, '220x50').after, '220x50 manual');
     });
   });
 
@@ -2357,7 +2443,10 @@ describe('tmux', () => {
       // TCC session's environment table before rebuilding the default proxy,
       // preserving only launch-identity variables. The source session is
       // exact-matched through `_target(name)` like every other read here.
-      assert.equal(targets.length, 43, `expected 43 -t sites in lib/tmux.js, found ${targets.length}`);
+      // 45 since #4119 added two to `ensureMinWindowWidth`: a `list-clients`
+      // reading how wide the viewers are, and a `set-option` that lets the
+      // window follow them again. Both go through `_target(sessionName)`.
+      assert.equal(targets.length, 45, `expected 45 -t sites in lib/tmux.js, found ${targets.length}`);
       for (const expr of targets) {
         assert.match(
           expr,

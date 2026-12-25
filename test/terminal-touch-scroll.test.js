@@ -30,7 +30,7 @@ const path = require('node:path');
 const { liftDeclaration } = require('./helpers/lift');
 
 require('../public/api-helper.js');
-const { tcWireTerminalTouchScroll } = globalThis;
+const { tcWireTerminalTouchScroll, tcWireTerminalWheelPan } = globalThis;
 
 const helper = fs.readFileSync(path.join(__dirname, '..', 'public', 'api-helper.js'), 'utf8');
 const sessionJs = fs.readFileSync(path.join(__dirname, '..', 'public', 'session.js'), 'utf8');
@@ -255,10 +255,58 @@ describe('tcWireTerminalTouchScroll (#443)', () => {
   });
 });
 
+describe('tcWireTerminalWheelPan: a terminal wider than its frame moves sideways (#4119)', () => {
+  /**
+   * @param {{room?: number}} [opts] - How far the page can move sideways.
+   * @returns {{turn: Function, body: object, regs: object[], doc: object}} `turn(e)`
+   *   sends one wheel event and says whether xterm still gets it.
+   */
+  function wide({ room = 1000 } = {}) {
+    const regs = [];
+    const body = { scrollLeft: 0, clientWidth: 700, scrollWidth: 700 + room };
+    const doc = { body, addEventListener(type, cb, opts) { regs.push({ type, cb, opts }); } };
+    tcWireTerminalWheelPan(doc);
+    const turn = (e) => {
+      const seen = { prevented: false, stopped: false };
+      regs[0].cb({ deltaX: 0, deltaY: 0, shiftKey: false, ...e, preventDefault() { seen.prevented = true; }, stopPropagation() { seen.stopped = true; } });
+      assert.equal(seen.prevented, seen.stopped);
+      return !seen.stopped;
+    };
+    return { turn, body, regs, doc };
+  }
+
+  it('a sideways swipe moves the page and never reaches xterm, which would cancel it', () => {
+    const { turn, body } = wide();
+    assert.equal(turn({ deltaX: 30, deltaY: 4 }), false);
+    assert.equal(turn({ deltaX: -10, deltaY: 4 }), false);
+    assert.equal(body.scrollLeft, 20);
+  });
+
+  it('Shift and the wheel do the same, whether or not the system turned the event sideways', () => {
+    const { turn, body } = wide();
+    assert.equal(turn({ deltaY: 30, shiftKey: true }), false);
+    assert.equal(turn({ deltaX: 12, shiftKey: true }), false);
+    assert.equal(body.scrollLeft, 42);
+  });
+
+  it('an ordinary wheel still scrolls the history, and so does every wheel where all columns fit', () => {
+    const { turn, body } = wide();
+    assert.equal(turn({ deltaX: 4, deltaY: 30 }), true);
+    assert.equal(wide({ room: 0 }).turn({ deltaX: 30 }), true);
+    assert.equal(body.scrollLeft, 0);
+  });
+
+  it('listens ahead of xterm, may cancel the event, and is wired once per document', () => {
+    const { regs, doc } = wide();
+    tcWireTerminalWheelPan(doc);
+    assert.deepEqual(regs.map((r) => [r.type, r.opts]), [['wheel', { capture: true, passive: false }]]);
+  });
+});
+
 describe('tcWireTerminalTouchScroll call sites (all surfaces delegate — no per-page duplicates)', () => {
   it('the shared frame pipeline wires the shim from the terminal readiness retry', () => {
     const pipeline = helper.slice(helper.indexOf('function tcWireTerminalFrame'));
-    assert.match(pipeline, /tcWireTerminalTouchScroll\(win, term, doc\);/);
+    assert.match(pipeline, /tcWireTerminalTouchScroll\(win, term, doc\);\s+tcWireTerminalWheelPan\(doc\);/);
   });
 
   it('both pages delegate their terminal frames to the shared pipeline, with no direct per-page shim call', () => {
