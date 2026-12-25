@@ -1532,6 +1532,46 @@ describe('_readClaudeActiveModel', () => {
       assert.equal(result, null);
     });
   });
+
+  describe('a message Claude Code wrote itself (#4056)', () => {
+    const startedAtMs = startedAtMsAgo(10000);
+    const at = (ms, row) => ({ cwd: '/project', timestamp: new Date(startedAtMs + ms).toISOString(), ...row });
+    const answer = (ms, model) => at(ms, { type: 'assistant', message: { model, stop_reason: 'end_turn', content: [{ type: 'text', text: 'Done.' }] } });
+    /** What Claude Code v2.1.283 records in place of an answer when a request fails. */
+    const failed = (ms) => at(ms, {
+      type: 'assistant', isApiErrorMessage: true, error: 'server_error',
+      message: { model: '<synthetic>', stop_reason: 'stop_sequence', content: [{ type: 'text', text: 'API Error' }] }
+    });
+    const activeModel = (rows) => {
+      writeTranscript('-project/session.jsonl', rows);
+      return reconciler._readClaudeActiveModel({ claudeHome: tmpHome, projectPath: '/project', startedAtMs });
+    };
+
+    it('leaves the model before it in effect, however many there are', () => {
+      assert.deepEqual(activeModel([answer(200, 'claude-opus-5-6'), failed(300), failed(400)]), { engine: 'claude', model: 'claude-opus-5-6' });
+    });
+
+    it('leaves an accepted /model switch in effect too', () => {
+      assert.deepEqual(activeModel([
+        answer(200, 'claude-opus-5-6'),
+        at(300, { type: 'user', uuid: 'ask', message: { content: '<command-name>/model</command-name>\n<command-args>claude-sonnet-5-6</command-args>' } }),
+        at(301, { type: 'user', uuid: 'told', parentUuid: 'ask', message: { content: '<local-command-stdout>Set model to `Sonnet 5.6`</local-command-stdout>' } }),
+        failed(400)
+      ]), { engine: 'claude', model: 'claude-sonnet-5-6' });
+    });
+
+    it('makes the check after a launch wait, not type /model, while no answer has named a model', async () => {
+      const { sent, tmux: fake } = fakeTmux();
+      reconciler.setDesiredProfile('r1', { engine: 'claude', model: 'claude-opus-5-6' });
+      const check = () => reconciler.reconcile('r1', 's', { tmux: fake, claudeHome: tmpHome, projectPath: '/project', startedAtMs, onlyMutateOnMismatch: true });
+
+      assert.equal(activeModel([failed(200)]), null, 'not known yet');
+      assert.equal((await check()).unobserved, true);
+      activeModel([failed(200), answer(300, 'claude-opus-5-6'), failed(400)]);
+      assert.equal((await check()).state, 'verified');
+      assert.deepEqual(sent, [], 'nothing was typed into the session');
+    });
+  });
 });
 
 describe('_observeViaTrustedSource', () => {
