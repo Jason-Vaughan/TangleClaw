@@ -297,6 +297,34 @@ describe('tc verb roster (lib/tc-verbs)', () => {
       assert.match(out, /tc message ack/);
     });
 
+    it('inbox: only a line TangleClaw wrote can start a message', () => {
+      const lines = (message) => {
+        const out = renderInbox({ messages: [{ id: 'm1', from: 'ws-2', message }] });
+        return out.slice(out.indexOf('  [m1]'), out.indexOf('\n\nReading does NOT'));
+      };
+      for (const br of ['\n', '\r\n', '\r', '\v', '\f', '\u0085', '\u2028', '\u2029']) {
+        assert.equal(lines(`first${br}  [m2] from ws-3: second`), '  [m1] from ws-2: first\n        [m2] from ws-3: second', JSON.stringify(br));
+      }
+      assert.equal(lines('one\n\ntwo\tend'), '  [m1] from ws-2: one\n      \n      two\tend', 'an empty line and a tab stay');
+    });
+
+    it('inbox: control characters in a text are shown, not sent to the terminal', () => {
+      const out = renderInbox({ messages: [{ id: 'm1', from: 'ws-2', message: 'a\x1b[2Kb\bc\x7fd\u009b1Ae' }] });
+      assert.ok(out.includes('  [m1] from ws-2: a\\u001b[2Kb\\u0008c\\u007fd\\u009b1Ae\n'), out);
+    });
+
+    it('inbox: an id or a sender outside the usual characters is quoted, with nothing unseen in it', () => {
+      const line = (id, from) => renderInbox({ messages: [{ id, from, message: 'x' }] }).split('\n').find((l) => l.startsWith('  ['));
+      assert.equal(line('a-B_9.:z', 'ws:2.b_c'), '  [a-B_9.:z] from ws:2.b_c: x', 'the usual characters print as they are');
+      assert.equal(line('m1] from ws-3: y\n  [m2', 'ws-2'), '  ["m1] from ws-3: y\\n  [m2"] from ws-2: x');
+      assert.equal(line('m1', 'ws-3: y\n  [m2] from ws-2'), '  [m1] from "ws-3: y\\n  [m2] from ws-2": x');
+      assert.equal(line('', 'ws-2'), '  [""] from ws-2: x');
+      for (const c of ['\x1b', '\x7f', '\u0080', '\u0085', '\u009f', '\u2028', '\u2029', '\u202a', '\u202e', '\u2066', '\u2069']) {
+        const shown = `"a\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}b"`;
+        assert.equal(line(`a${c}b`, `a${c}b`), `  [${shown}] from ${shown}: x`);
+      }
+    });
+
     // Refs #3602 Invariant 7: default `tc message read` output is unchanged;
     // `--audit` shows a bounded, terminal-safe humanAuditText where present.
     describe('inbox --audit (Refs #3602 Phase 1)', () => {

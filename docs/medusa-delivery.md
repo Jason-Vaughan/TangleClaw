@@ -559,7 +559,17 @@ never used.
   the mitigation.
 - **Cross-host exchanges are not supervised.** Normal mail to them is
   untracked, and protected priorities are refused.
-- **Nothing prunes these tables yet.** Retention is #1879.
+- **Some genuine senders cannot be confirmed.** `GET <base>/medusa/messages`
+  marks a message `fromConfiguredSuperior` only when a send on this host's own
+  record confirms it (`docs/session-hierarchy.md`). Besides broadcasts and loop
+  rounds, which make no exchange, three kinds of message read `false` and stay
+  so: one whose Hub answer was lost (`send_unknown`), because its exchange never
+  learned the Hub id; one still in the inbox after its exchange was removed as
+  history; and one sent from another host. `false` means "not confirmed by our
+  record", never "forged": ask the sender back.
+- **Finished exchanges are kept for a limited time**, by age and by count per
+  project (`EXCHANGE_RETENTION` in `lib/medusa-exchanges.js`). An exchange that
+  is still open is never removed.
 - **Retraction** is modelled (the `retracted` state and its guarded
   transition) but has no route yet; that is #1873.
 
