@@ -166,9 +166,12 @@ describe('lib/ecosystem-primer (#1122)', () => {
       // (#3716) joins for the identical reason: a companion/continuity
       // action, not everyday session work, and `tc --help`/`tc launch
       // --help` already surface it.
+      // `history` (#3700) joins them: a search a session reaches for when it
+      // has a question, surfaced by `tc --help`, `tc help --json` and the
+      // operating primer's manifest; the base budget is the Architect's.
       assert.deepEqual(
         verbsFor('unprimed', { switches: ['bridge-candidates'] }).map((v) => v.id),
-        ['help', 'chunk-boundary', 'queue', 'check', 'fleet', 'decision', 'merge-gate', 'roadmap', 'kaizen', 'usage', 'launch', 'model', 'wrap', 'capture']
+        ['help', 'chunk-boundary', 'queue', 'check', 'fleet', 'decision', 'merge-gate', 'roadmap', 'kaizen', 'history', 'usage', 'launch', 'model', 'wrap', 'capture']
       );
       assert.ok(!verbsFor('pane', { switches: ['bridge-candidates'] }).some((v) => v.id === 'queue'));
       // The line itself follows only the switches it is handed. With none it

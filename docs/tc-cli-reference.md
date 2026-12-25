@@ -39,6 +39,7 @@ This page lists every top-level verb `tc --help` shows, including the restricted
 | `candidate` | Submit a verified notice candidate to the Project Master. |
 | `bridge` | Let the authorized Project Master route operator messages and decide notice candidates. |
 | `ports`, `docs`, `rules`, `learnings` | Discover leases and project context. |
+| `history` | Search the project's recorded history across sessions, with lineage. |
 | `usage` | Multi-provider usage & quota window telemetry, and an operator's calibration of it. |
 | `model` | A governed model/engine switch for a live session. |
 
@@ -71,6 +72,7 @@ The important distinction is: **new or unattested launch = `tc start next`; alre
 | `tc docs` | Lists shared documents available through this pane's project groups, with this project's notice setting for each. The other `tc docs` forms are under [Shared documents](#shared-documents). |
 | `tc rules` | Lists this project's durable session rules and their review state. |
 | `tc learnings` | Lists the project's recorded cross-session learnings. |
+| `tc history search '<query>' [--project <name>] [--since <iso>] [--limit <n>] [--include-superseded]` | Ranked full-text search across the project's recorded history: conversation events, wrapped transcripts (Claude, Codex, Grok, Antigravity, Aider), published handoffs, rules and learnings. Every hit is secret-redacted and carries its lineage (superseded-by, supersedes, derived-from, mentions). Superseded and retired entries are hidden unless `--include-superseded`. A query naming an entity the index never recorded (`#4036`, `rule 493`, `session 1924`, `learning 12`) abstains and says so instead of returning a fuzzy neighbour. `--project <name>` reaches another project only when it shares a project group with yours or sits inside your verified Fleet Coordinator namespace; anything else is refused (`HISTORY_SCOPE_REFUSED`). |
 | `tc usage windows [--sprint-start <time>]` | Multi-provider usage & quota window telemetry: rolling 5-hour/weekly/monthly token windows per provider/model parsed from each engine's own local transcript log, the weekly reset schedule, and a recommended Builder model-tier policy. A model with no use since the earliest window began is not listed. While the server is still reading the logs, the answer is a partial one and says so. `--sprint-start` sets where the sprint window begins, at most 180 days back; without it that is the latest version tag. |
 | `tc usage calibrate --provider <id>` | Records an operator's percentage correction against a provider's own reported remaining headroom. |
 | `tc usage refresh [--provider <id>]` | Runs the automated CLI `/usage`/`/status` probe now (one provider, or all three — `claude -p "/usage"`, `agy -p "/usage"`, a disposable Codex utility session's own status row), and feeds a successful reading into the same calibration `windows`/`calibrate` already read (#3132). |
