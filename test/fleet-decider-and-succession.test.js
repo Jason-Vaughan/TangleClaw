@@ -289,6 +289,134 @@ describe('lib/fleet-succession.js — settings', () => {
   });
 });
 
+describe('a separate Chat Delegate chain (#3556)', () => {
+  const OP = { actor: 'op' };
+  /**
+   * A fleet of `n` with its first two seats as deciders, at revision 1.
+   * @param {object} t - The test, whose end closes the store.
+   * @param {number} n
+   * @returns {{groupId: string, ids: number[], patch: Function}} `patch` writes under the current revision.
+   */
+  function governed(t, n) {
+    freshStore();
+    t.after(cleanup);
+    const f = fleet(n);
+    const patch = (fields, deps) => succession.updateSettings(f.groupId, fields,
+      { ...OP, expectedRevision: (store.fleetGovernance.get(f.groupId) || { revision: 0 }).revision }, deps);
+    assert.equal(patch({ primaryDeciderId: f.ids[0], backupDeciderIds: [f.ids[1]] }).ok, true);
+    return { ...f, patch };
+  }
+
+  it('is off by default, and then the chat delegate is whoever holds the baton', (t) => {
+    const { groupId, ids, patch } = governed(t, 3);
+    const s = store.fleetGovernance.get(groupId);
+    assert.deepEqual([s.separateChatDelegate, s.primaryChatDelegateId, s.backupChatDelegateIds], [false, null, []]);
+    assert.deepEqual(succession.readChatDelegate(succession.readSettings(groupId)), { projectId: ids[0], source: 'decider', reason: null, stale: [] });
+    assert.equal(patch({ batonHolderId: ids[1] }).chatDelegate.projectId, ids[1], 'it follows the baton');
+  });
+
+  it('is saved with the rest under one revision and one audit row, survives a reopen, and never moves the baton', (t) => {
+    const { groupId, ids, patch } = governed(t, 4);
+    const res = patch({ separateChatDelegate: true, primaryChatDelegateId: ids[3], backupChatDelegateIds: [ids[2], ids[0]], fleetRules: ['r'] });
+    assert.equal(res.ok, true, JSON.stringify(res));
+    assert.equal(res.settings.revision, 2);
+    assert.equal(res.settings.batonHolderId, ids[0]);
+    assert.deepEqual(res.chatDelegate, { projectId: ids[3], source: 'chat-delegate', reason: null, stale: [] });
+    const rows = audit('fleet.governance_updated').map(detailOf).filter((d) => d.revision === 2);
+    assert.equal(rows.length, 1);
+    assert.deepEqual([rows[0].separateChatDelegate, rows[0].chatDelegateChain], [true, [ids[3], ids[2], ids[0]]]);
+    store.close();
+    store.init();
+    const s = store.fleetGovernance.get(groupId);
+    assert.deepEqual([s.separateChatDelegate, s.primaryChatDelegateId, s.backupChatDelegateIds, s.fleetRules], [true, ids[3], [ids[2], ids[0]], ['r']]);
+  });
+
+  it('a patch that does not name it, a baton move and switching it off all keep the stored chain', (t) => {
+    const { groupId, ids, patch } = governed(t, 3);
+    patch({ separateChatDelegate: true, primaryChatDelegateId: ids[2], failoverPolicy: 'auto-when-offline-or-rotating' });
+    patch({ fleetRules: ['r'] });
+    assert.equal(succession.advanceBaton(groupId, OP, { liveness: (id) => ({ live: id === ids[1], reason: 'offline' }) }).moved, true);
+    assert.deepEqual([store.fleetGovernance.get(groupId).separateChatDelegate, store.fleetGovernance.get(groupId).primaryChatDelegateId], [true, ids[2]]);
+    const off = patch({ separateChatDelegate: false });
+    assert.deepEqual([off.settings.primaryChatDelegateId, off.chatDelegate.source], [ids[2], 'decider']);
+    assert.equal(patch({ separateChatDelegate: true }).chatDelegate.projectId, ids[2], 'back on, with the seat it had');
+  });
+
+  it('refuses every invalid shape and writes nothing', (t) => {
+    const { groupId, ids, patch } = governed(t, 3);
+    const outsider = project('outsider');
+    const on = { separateChatDelegate: true };
+    for (const [fields, re] of [
+      [{ separateChatDelegate: 'yes' }, /separateChatDelegate must be true or false/],
+      [{ separateChatDelegate: null }, /separateChatDelegate must be true or false/],
+      [{ primaryChatDelegateId: 0 }, /primaryChatDelegateId must be a project id or null/],
+      [{ backupChatDelegateIds: ids }, /backupChatDelegateIds must be an array of at most 2/],
+      [{ backupChatDelegateIds: null }, /backupChatDelegateIds must be an array/],
+      [on, /needs a primary chat delegate/],
+      [{ ...on, backupChatDelegateIds: [ids[1]] }, /backups need a primary chat delegate first/],
+      [{ ...on, primaryChatDelegateId: ids[1], backupChatDelegateIds: [ids[1]] }, /must be distinct/],
+      [{ ...on, primaryChatDelegateId: outsider }, /chat delegates must be current members of the fleet/],
+      [{ ...on, primaryChatDelegateId: ids[2], primaryDeciderId: null, backupDeciderIds: [] }, /needs a primary decider/]
+    ]) {
+      const res = patch(fields);
+      assert.equal(res.code, 'INVALID_REQUEST', JSON.stringify(fields));
+      assert.match(res.errors.join('; '), re, JSON.stringify(fields));
+    }
+    assert.equal(store.fleetGovernance.get(groupId).revision, 1);
+  });
+
+  it('a chat delegate off the roster is reported and skipped, and blocks neither other changes nor switching it off', (t) => {
+    const { groupId, ids, patch } = governed(t, 4);
+    patch({ separateChatDelegate: true, primaryChatDelegateId: ids[2], backupChatDelegateIds: [ids[3]] });
+    store.projectGroups.removeMember(groupId, ids[2]);
+    const res = patch({ fleetRules: ['still fine'] });
+    assert.deepEqual(res.chatDelegate, { projectId: ids[3], source: 'chat-delegate', reason: 'primary-not-on-roster', stale: [ids[2]] });
+    assert.match(patch({ separateChatDelegate: true }).errors[0], /current members/);
+    assert.equal(patch({ separateChatDelegate: false }).ok, true);
+  });
+
+  it('deleting its projects empties the chain and the active Decider answers; deleting the fleet removes it', (t) => {
+    const { groupId, ids, patch } = governed(t, 3);
+    patch({ separateChatDelegate: true, primaryChatDelegateId: ids[2] });
+    store.getDb().prepare('DELETE FROM projects WHERE id = ?').run(ids[2]);
+    assert.deepEqual(succession.readChatDelegate(succession.readSettings(groupId)),
+      { projectId: ids[0], source: 'decider', reason: 'no-chat-delegate-on-roster', stale: [] });
+    store.getDb().prepare('DELETE FROM project_groups WHERE id = ?').run(groupId);
+    assert.equal(store.getDb().prepare('SELECT COUNT(*) AS n FROM fleet_chat_delegates').get().n, 0);
+  });
+
+  it('a failing audit rolls both chains back together', (t) => {
+    const { groupId, ids } = governed(t, 3);
+    const before = store.fleetGovernance.get(groupId);
+    assert.throws(() => store.fleetGovernance.write(groupId, { ...before, primaryDeciderId: ids[1], backupDeciderIds: [], separateChatDelegate: true, primaryChatDelegateId: ids[2] },
+      { expectedRevision: 1, updatedBy: 'op', audit: () => { throw new Error('audit down'); } }), /audit down/);
+    assert.deepEqual(store.fleetGovernance.get(groupId), before);
+  });
+
+  it('holding the chat gives no authority: only the baton holder is recognized', (t) => {
+    const { ids, patch } = governed(t, 3);
+    patch({ separateChatDelegate: true, primaryChatDelegateId: ids[2] });
+    assert.equal(provisioner.verifyBatonHolder(ids[0]).recognized.length, 1);
+    assert.throws(() => provisioner.verifyBatonHolder(ids[2]), { code: 'NOT_BATON_HOLDER' });
+  });
+
+  it('failover: manual stays with the primary; auto takes the first live seat in order and returns to the primary', () => {
+    const live = (...on) => (id) => (on.includes(id) ? { live: true, reason: null } : { live: false, reason: id === 9 ? 'rotating' : 'offline' });
+    const s = (over) => ({ ...succession.defaultSettings('g'), batonHolderId: 1, separateChatDelegate: true, primaryChatDelegateId: 7, backupChatDelegateIds: [8, 9], ...over });
+    const auto = { failoverPolicy: 'auto-when-offline-or-rotating' };
+    const who = (settings, members, liveness) => { const r = succession.resolveChatDelegate(settings, members, liveness); return [r.projectId, r.source, r.reason]; };
+    const all = [1, 7, 8, 9];
+    assert.deepEqual(who(s(), all, live(8)), [7, 'chat-delegate', null]);
+    assert.deepEqual(who(s(auto), all, live(8, 9)), [8, 'chat-delegate', 'primary-offline']);
+    assert.deepEqual(who(s({ ...auto, primaryChatDelegateId: 9, backupChatDelegateIds: [7] }), all, live(7)), [7, 'chat-delegate', 'primary-rotating']);
+    assert.deepEqual(who(s(auto), all, live(7, 8)), [7, 'chat-delegate', null]);
+    assert.deepEqual(who(s(auto), all, live(1)), [7, 'chat-delegate', 'no-live-chat-delegate']);
+    assert.deepEqual(who(s(auto), [1, 9], live(9)), [9, 'chat-delegate', 'primary-not-on-roster']);
+    assert.deepEqual(who(s(auto), [1], live(1)), [1, 'decider', 'no-chat-delegate-on-roster']);
+    assert.deepEqual(who(s({ batonHolderId: 5, separateChatDelegate: false }), all, live()), [null, 'decider', null], 'a holder off the roster is no one to talk to');
+  });
+});
+
 describe('lib/fleet-succession.js — succession', () => {
   const live = (...liveIds) => (id) => (liveIds.includes(id) ? { live: true, reason: null } : { live: false, reason: 'offline' });
   const settings = (over) => ({ ...succession.defaultSettings('g'), primaryDeciderId: 1, backupDeciderIds: [2, 3], batonHolderId: 1, ...over });
@@ -477,6 +605,11 @@ describe('lib/routes/v6-fleets.js — governance routes', () => {
     res = await call(r, 'GET', url);
     assert.deepEqual(res.body.chain, ids);
     assert.deepEqual(res.body.stale, []);
+    assert.deepEqual(res.body.chatDelegate, { projectId: ids[0], source: 'decider', reason: null, stale: [] });
+    res = await call(r, 'PATCH', url, { expectedRevision: 1, separateChatDelegate: true, primaryChatDelegateId: ids[2] });
+    assert.equal(res.body.chatDelegate.projectId, ids[2]);
+    res = await call(r, 'GET', url);
+    assert.deepEqual([res.body.settings.separateChatDelegate, res.body.chatDelegate.projectId], [true, ids[2]]);
     res = await call(r, 'GET', '/api/v6/fleets/no-such-fleet/settings');
     assert.equal(res.statusCode, 404);
     assert.equal(res.body.code, 'FLEET_NOT_FOUND');

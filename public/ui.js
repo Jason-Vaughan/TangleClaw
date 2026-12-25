@@ -3732,6 +3732,11 @@ function describeSeatSuccessionRole(projectId, read) {
   else role = settings.primaryDeciderId == null ? 'No decider named for this fleet' : 'Not in the decider chain';
   const parts = [role];
   if (settings.batonHolderId === projectId) parts.push('holds the baton now');
+  if (settings.separateChatDelegate) {
+    const slot = [settings.primaryChatDelegateId].concat(settings.backupChatDelegateIds || []).indexOf(projectId);
+    if (slot === 0) parts.push('Primary Chat Delegate');
+    else if (slot > 0) parts.push(`Chat Delegate Backup #${slot}`);
+  }
   if (Array.isArray(read && read.stale) && read.stale.includes(projectId)) parts.push('no longer on the roster');
   parts.push(policy);
   return parts.join(' · ');
@@ -3924,6 +3929,91 @@ function renderFleetChainPicker(id, label, selected, members, disabled) {
 }
 
 /**
+ * The chain section's heading and helper line, which differ once the Chat
+ * Delegate has a chain of its own (#3556).
+ * @param {boolean} separate
+ * @returns {{heading: string, hint: string}} Plain text.
+ */
+function fleetChainWords(separate) {
+  return separate
+    ? { heading: 'Decider Succession Chain', hint: 'The Decider holds the fleet\'s authority. Its Chat Delegate has a chain of its own, below.' }
+    : { heading: 'Decider & Chat Delegate Succession Chain', hint: 'By default, the active Decider is also your Fleet Chat Delegate and failover follows this chain.' };
+}
+
+/**
+ * Who the fleet's Chat Delegate is now, and why it is not the primary when it
+ * is not (#3556), from the saved settings.
+ * @param {object|null} now - `chatDelegate` of the settings read (`lib/fleet-succession.js#readChatDelegate`).
+ * @param {(id: number) => string} nameOf
+ * @returns {string} Plain text, empty when the read did not say.
+ */
+function describeFleetChatDelegate(now, nameOf) {
+  if (!now) return '';
+  if (now.projectId == null) return 'The fleet has no Chat Delegate now, because no one holds the baton.';
+  const why = {
+    'no-chat-delegate-on-roster': 'the active Decider, because no one in the Chat Delegate chain is on the roster',
+    'no-live-chat-delegate': 'no one in the Chat Delegate chain is online',
+    'primary-not-on-roster': 'the Primary Chat Delegate is no longer on the roster',
+    'primary-offline': 'the Primary Chat Delegate is offline',
+    'primary-rotating': 'the Primary Chat Delegate is being rotated',
+    'primary-unavailable': 'the Primary Chat Delegate is unavailable'
+  }[now.reason] || (now.source === 'decider' ? 'the active Decider' : '');
+  return `Chat Delegate now: ${nameOf(now.projectId)}${why ? ` (${why})` : ''}.`;
+}
+
+/**
+ * The "Separate Chat Delegate from Decider" switch and the chain it reveals
+ * (#3556). The chain is always drawn, so switching never repaints the panel.
+ * @param {object} model - From {@link buildFleetSettingsModel}.
+ * @param {(id: number) => string} nameOf
+ * @param {boolean} locked
+ * @returns {string} HTML.
+ */
+function renderFleetChatDelegate(model, nameOf, locked) {
+  const settings = model.read && model.read.settings ? model.read.settings : {};
+  const now = model.read ? model.read.chatDelegate : null;
+  const separate = settings.separateChatDelegate === true;
+  const backups = Array.isArray(settings.backupChatDelegateIds) ? settings.backupChatDelegateIds : [];
+  const slot = (id, label, value) => renderFleetChainPicker(id, label, value == null ? null : value, model.members, locked);
+  const stale = now && Array.isArray(now.stale) ? now.stale : [];
+  const said = describeFleetChatDelegate(now, nameOf);
+  return `
+      <label class="fleet-split-toggle" for="fleetSeparateChatDelegate">
+        <input type="checkbox" id="fleetSeparateChatDelegate" data-action="fleet-split-chat-delegate" aria-describedby="fleetSeparateChatHint"${separate ? ' checked' : ''}${locked ? ' disabled' : ''}>
+        <span>Separate Chat Delegate from Decider</span>
+      </label>
+      <div class="form-hint" id="fleetSeparateChatHint">For a front-desk seat that handles chat while the Decider keeps the authority.</div>
+      <div class="fleet-chat-chain" id="fleetChatChain" role="group" aria-labelledby="fleetChatChainHeading"${separate ? '' : ' hidden'}>
+        <h5 id="fleetChatChainHeading">Chat Delegate Succession Chain</h5>
+        <div class="form-hint">With automatic failover, this is the first seat here that is online, and the primary again once it is back. With manual failover it stays the primary. It gives a seat no authority over the fleet.</div>
+        <div class="fleet-chain-grid">
+          ${slot('fleetPrimaryChatDelegate', 'Primary Chat Delegate', settings.primaryChatDelegateId)}
+          ${slot('fleetChatBackup1', 'Chat Delegate Backup #1', backups[0])}
+          ${slot('fleetChatBackup2', 'Chat Delegate Backup #2', backups[1])}
+        </div>
+        ${stale.length ? `<div class="form-hint is-error" id="fleetStaleChatChain">No longer on the roster, so skipped: ${esc(stale.map(nameOf).join(', '))}.</div>` : ''}
+      </div>
+      ${said ? `<div class="form-hint" id="fleetChatDelegateNow">${esc(said)} Fleet chats do not use this yet: a fleet's chat still picks its own seat, its project manager first.</div>` : ''}`;
+}
+
+/**
+ * Show or hide the Chat Delegate chain to match its switch (#3556), without a
+ * repaint, so nothing picked elsewhere in the panel is lost.
+ * @returns {void}
+ */
+function syncFleetChatChain() {
+  const box = document.getElementById('fleetSeparateChatDelegate');
+  if (!box) return;
+  const words = fleetChainWords(box.checked);
+  const chain = document.getElementById('fleetChatChain');
+  const heading = document.getElementById('fleetChainHeading');
+  const hint = document.getElementById('fleetChainHint');
+  if (chain) chain.hidden = !box.checked;
+  if (heading) heading.textContent = words.heading;
+  if (hint) hint.textContent = words.hint;
+}
+
+/**
  * Render the whole Fleet Settings panel body from its model (#3463).
  * @param {object} model - From {@link buildFleetSettingsModel}.
  * @returns {string} HTML.
@@ -3935,6 +4025,7 @@ function renderFleetSettingsPanel(model) {
   const byId = new Map(model.members.map((m) => [m.id, m]));
   const nameOf = (id) => (byId.get(id) && byId.get(id).name) || `Project ${id}`;
   const stale = model.read && Array.isArray(model.read.stale) ? model.read.stale : [];
+  const words = fleetChainWords(settings.separateChatDelegate === true);
   const policyOpts = FLEET_FAILOVER_OPTIONS.map(([v, label]) =>
     `<option value="${v}"${v === (settings.failoverPolicy || 'manual') ? ' selected' : ''}>${esc(label)}</option>`).join('');
   const rosterRows = model.members.map((m) => {
@@ -3958,8 +4049,8 @@ function renderFleetSettingsPanel(model) {
   return `
     ${model.error ? `<div class="fleet-settings-error" role="alert">Fleet governance is unavailable: ${esc(model.error)}. Nothing here can be changed until it can be read.</div>` : ''}
     <section class="fleet-settings-section" aria-labelledby="fleetChainHeading">
-      <h4 id="fleetChainHeading">Decider &amp; Chat Delegate Succession Chain</h4>
-      <div class="form-hint">By default, the active Decider is also your Fleet Chat Delegate and failover follows this chain.</div>
+      <h4 id="fleetChainHeading">${esc(words.heading)}</h4>
+      <div class="form-hint" id="fleetChainHint">${esc(words.hint)}</div>
       <div class="fleet-chain-grid">
         ${renderFleetChainPicker('fleetPrimaryDecider', 'Primary Decider', settings.primaryDeciderId == null ? null : settings.primaryDeciderId, model.members, locked)}
         ${renderFleetChainPicker('fleetBackup1', 'Backup #1', backups[0] == null ? null : backups[0], model.members, locked)}
@@ -3970,12 +4061,11 @@ function renderFleetSettingsPanel(model) {
       <div class="form-group">
         <label class="form-label" for="fleetFailoverPolicy">Failover policy</label>
         <select class="form-select" id="fleetFailoverPolicy"${locked ? ' disabled' : ''}>${policyOpts}</select>
-      </div>
+      </div>${renderFleetChatDelegate(model, nameOf, locked)}
     </section>
     <section class="fleet-settings-section fleet-unavailable" aria-labelledby="fleetUnavailableHeading" id="fleetUnavailable">
       <h4 id="fleetUnavailableHeading">Not available with the current fleet API</h4>
       <ul class="form-hint">
-        <li><strong>Separate Chat Delegate chain.</strong> The fleet settings store one succession chain, so the Decider chain above is also the Chat Delegate chain.</li>
         <li><strong>Role groups</strong> (configure Builders, Reviewers and other groups at once) and their inherited rules. Configure seats individually or with the bulk apply below.</li>
       </ul>
     </section>
@@ -4012,10 +4102,12 @@ function renderFleetSettingsPanel(model) {
 }
 
 /**
- * Read the chain and policy the panel's controls show now, as a settings PATCH (#3463).
+ * Read the chains and policy the panel's controls show now, as a settings PATCH (#3463).
  * Empty slots are dropped from the backups; the server refuses duplicates
- * and non-members, so this does not second-guess it.
- * @returns {{primaryDeciderId: (number|null), backupDeciderIds: number[], failoverPolicy: string}}
+ * and non-members, so this does not second-guess it. The Chat Delegate chain is
+ * sent only while it is in use, so switching it off keeps the saved one (#3556).
+ * @returns {{primaryDeciderId: (number|null), backupDeciderIds: number[], failoverPolicy: string,
+ *   separateChatDelegate?: boolean, primaryChatDelegateId?: (number|null), backupChatDelegateIds?: number[]}}
  */
 function readFleetChainForm() {
   const num = (id) => {
@@ -4023,10 +4115,16 @@ function readFleetChainForm() {
     return el && el.value !== '' ? Number(el.value) : null;
   };
   const policyEl = document.getElementById('fleetFailoverPolicy');
+  const splitEl = document.getElementById('fleetSeparateChatDelegate');
   return {
     primaryDeciderId: num('fleetPrimaryDecider'),
     backupDeciderIds: [num('fleetBackup1'), num('fleetBackup2')].filter((v) => v !== null),
-    failoverPolicy: policyEl ? policyEl.value : 'manual'
+    failoverPolicy: policyEl ? policyEl.value : 'manual',
+    ...(splitEl ? { separateChatDelegate: splitEl.checked } : {}),
+    ...(splitEl && splitEl.checked ? {
+      primaryChatDelegateId: num('fleetPrimaryChatDelegate'),
+      backupChatDelegateIds: [num('fleetChatBackup1'), num('fleetChatBackup2')].filter((v) => v !== null)
+    } : {})
   };
 }
 
@@ -4059,6 +4157,30 @@ function paintFleetSettings() {
   // in flight, and after a failed read.
   const save = document.getElementById('fleetSettingsSaveBtn');
   if (save) save.disabled = Boolean(fleetSettingsState.saving || fleetSettingsState.error);
+}
+
+/** The panel's chain and policy pickers, whose unsaved choices a repaint must keep. */
+const FLEET_CHAIN_FIELDS = ['fleetPrimaryDecider', 'fleetBackup1', 'fleetBackup2', 'fleetFailoverPolicy',
+  'fleetPrimaryChatDelegate', 'fleetChatBackup1', 'fleetChatBackup2'];
+
+/**
+ * Repaint the open panel and put the unsaved chain picks back, slot for slot
+ * (#3463, #3556): neither editing the rules list, nor a refused save, may
+ * silently reset a chain the operator has changed but not yet saved.
+ * @returns {void}
+ */
+function repaintFleetSettingsKeepingChains() {
+  const kept = FLEET_CHAIN_FIELDS.map((id) => [id, document.getElementById(id)]).filter(([, el]) => el).map(([id, el]) => [id, el.value]);
+  const box = document.getElementById('fleetSeparateChatDelegate');
+  const split = box ? box.checked : null;
+  paintFleetSettings();
+  for (const [id, value] of kept) {
+    const el = document.getElementById(id);
+    if (el) el.value = value;
+  }
+  const again = document.getElementById('fleetSeparateChatDelegate');
+  if (again && split !== null) again.checked = split;
+  syncFleetChatChain();
 }
 
 /**
@@ -4141,7 +4263,7 @@ async function saveFleetSettings() {
   });
   st.saving = true;
   st.status = 'Saving…';
-  paintFleetSettings();
+  repaintFleetSettingsKeepingChains();
   const res = await fleetGovernanceWrite(`/api/v6/fleets/${encodeURIComponent(st.groupId)}/settings`, 'PATCH', patch);
   if (fleetSettingsState !== st) return;
   st.saving = false;
@@ -4150,7 +4272,7 @@ async function saveFleetSettings() {
     st.status = conflict
       ? 'Someone else changed this fleet since you opened it. Reopen Fleet Settings to see their change before saving yours.'
       : `Not saved: ${api.lastError || 'the save failed'}`;
-    paintFleetSettings();
+    repaintFleetSettingsKeepingChains();
     return;
   }
   st.read = Object.assign({}, st.read, res);
@@ -4171,11 +4293,11 @@ async function applyFleetBulkConfig() {
   const memberIds = Array.from(document.querySelectorAll('#fleetSettingsBody .fleet-roster-check'))
     .filter((el) => el.checked).map((el) => Number(el.getAttribute('data-member-id')));
   const config = readFleetBulkForm();
-  if (!memberIds.length) { st.status = 'Select at least one seat to configure.'; paintFleetSettings(); return; }
-  if (!Object.keys(config).length) { st.status = 'Fill in at least one field to apply.'; paintFleetSettings(); return; }
+  if (!memberIds.length) { st.status = 'Select at least one seat to configure.'; repaintFleetSettingsKeepingChains(); return; }
+  if (!Object.keys(config).length) { st.status = 'Fill in at least one field to apply.'; repaintFleetSettingsKeepingChains(); return; }
   st.saving = true;
   st.status = 'Applying…';
-  paintFleetSettings();
+  repaintFleetSettingsKeepingChains();
   const res = await fleetGovernanceWrite(`/api/v6/fleets/${encodeURIComponent(st.groupId)}/bulk-config`, 'POST', { config, memberIds });
   if (fleetSettingsState !== st) return;
   st.saving = false;
@@ -4187,7 +4309,7 @@ async function applyFleetBulkConfig() {
   } else {
     st.status = `Applied to ${memberIds.length} seat${memberIds.length === 1 ? '' : 's'}.`;
   }
-  paintFleetSettings();
+  repaintFleetSettingsKeepingChains();
   if (typeof loadProjects === 'function') loadProjects();
 }
 
@@ -4204,36 +4326,19 @@ function handleFleetSettingsEvent(e) {
   if (action === 'fleet-close') closeFleetSettings();
   else if (action === 'fleet-save') saveFleetSettings();
   else if (action === 'fleet-bulk-apply') applyFleetBulkConfig();
+  else if (action === 'fleet-split-chat-delegate') syncFleetChatChain();
   else if (action === 'fleet-add-rule' && st && !st.error) {
     const input = document.getElementById('fleetRuleInput');
     const text = input ? input.value.trim() : '';
     if (!text) return;
-    const chain = readFleetChainForm();
     st.rules.push(text);
     st.status = 'Rule added; Save Fleet Settings to keep it.';
-    paintFleetSettings();
-    _restoreFleetChainForm(chain);
+    repaintFleetSettingsKeepingChains();
   } else if (action === 'fleet-remove-rule' && st && !st.error) {
-    const chain = readFleetChainForm();
     st.rules.splice(Number(target.getAttribute('data-index')), 1);
     st.status = 'Rule removed; Save Fleet Settings to keep the change.';
-    paintFleetSettings();
-    _restoreFleetChainForm(chain);
+    repaintFleetSettingsKeepingChains();
   }
-}
-
-/**
- * Put unsaved chain picks back after a repaint (#3463): editing the rules
- * list must not silently reset a chain the operator has changed but not yet saved.
- * @param {{primaryDeciderId: (number|null), backupDeciderIds: number[], failoverPolicy: string}} chain
- * @returns {void}
- */
-function _restoreFleetChainForm(chain) {
-  const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v == null ? '' : String(v); };
-  set('fleetPrimaryDecider', chain.primaryDeciderId);
-  set('fleetBackup1', chain.backupDeciderIds[0]);
-  set('fleetBackup2', chain.backupDeciderIds[1]);
-  set('fleetFailoverPolicy', chain.failoverPolicy);
 }
 
 /**
