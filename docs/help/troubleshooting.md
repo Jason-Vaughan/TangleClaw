@@ -4,7 +4,7 @@ The refusals and stalls an operator meets most, and what each one means.
 
 ## Password prompts and refusals
 
-A destructive action asks for the delete password, when one is set. A `403 LOGIN_GATE_REQUIRED` means the install is open and the action grants authority, so it needs a signed-in operator: turn the login on, sign in, and send the request again. A `409 GATE_FALLBACK` means TangleClaw's login has stood down behind Caddy's password: fix the login, then run `node scripts/gate-fallback.js --undo` at a terminal on the machine. In both cases nothing was changed.
+A destructive action asks for the delete password, when one is set. A `403 LOGIN_GATE_REQUIRED` means the install is open and the action grants authority, so it needs a signed-in operator: turn the login on, sign in, and send the request again. A `409 GATE_FALLBACK` means TangleClaw's login has stood down behind Caddy's password. Fix the login, then run `node scripts/gate-fallback.js --undo` at a terminal on the machine. In both cases nothing was changed.
 
 ## Port conflicts
 
