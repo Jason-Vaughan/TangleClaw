@@ -24,13 +24,16 @@ const helper = require('../scripts/qa-browser-helper');
 
 let tmpDir;
 let statePath;
+const hostTmpdir = process.env.TMPDIR;
 
 beforeEach(() => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-qa-browser-helper-test-'));
   statePath = path.join(tmpDir, 'state.json');
+  process.env.TMPDIR = tmpDir; // the helper makes profile folders under os.tmpdir(): in here, they are removed with the rest (#3890)
 });
 
 afterEach(() => {
+  if (hostTmpdir === undefined) delete process.env.TMPDIR; else process.env.TMPDIR = hostTmpdir;
   fs.rmSync(tmpDir, { recursive: true, force: true });
 });
 
@@ -311,7 +314,7 @@ describe('launchChrome', () => {
     assert.equal(state.instances.length, 1);
     assert.equal(state.instances[0].port, 9222);
     assert.equal(state.instances[0].pid, 4242);
-    assert.ok(state.instances[0].userDataDir);
+    assert.equal(path.dirname(state.instances[0].userDataDir), tmpDir, 'made under os.tmpdir(), which is this test\'s own folder (#3890)');
     assert.equal(spawnCalls[0].bin, '/fake/chrome');
     assert.ok(spawnCalls[0].args.some((a) => a.startsWith('--remote-debugging-port=')));
   });
