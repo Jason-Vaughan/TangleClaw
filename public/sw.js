@@ -100,6 +100,10 @@ const STATIC_ASSETS = [
   // (#2886) -- precached here for offline coherence of '/', network-first
   // below (where it already was, pre-emptively).
   '/remote-ca-assist.js',
+  // fleet-balancer-ui.js (#3482) is a plain <script src> on index.html that
+  // ui.js opens inside the Fleet Settings panel. Dual-listed: precached here,
+  // network-first below, so the two never come from different releases.
+  '/fleet-balancer-ui.js',
   // v6-shell.js (#2981) is a plain <script src> on index.html, loaded
   // before ui.js so its window.tcCreateV6Shell is defined when ui.js's
   // own bottom-of-file hook (guarded) calls it. Dual-listed the same way
@@ -321,6 +325,8 @@ const NETWORK_FIRST_PATHS = new Set([
   // subagent-parallelization-ui.js -- see the matching comment in
   // STATIC_ASSETS above.
   '/subagent-parallelization-ui.js',
+  // fleet-balancer-ui.js -- see the matching comment in STATIC_ASSETS above.
+  '/fleet-balancer-ui.js',
   // v6-shell.js -- see the matching comment in STATIC_ASSETS above.
   '/v6-shell.js',
   // v6.css is the Reports copilot sheet. v6-shell.js injects it with a

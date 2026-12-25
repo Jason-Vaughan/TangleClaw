@@ -8332,3 +8332,151 @@ p.v6-history-secret {
 .v6-charter-section-body { overflow-wrap: anywhere; }
 .v6-charter-runtime-links { margin: 6px 0; padding-left: 20px; }
 .v6-charter-kaizen-dispositions { margin: 6px 0; padding-left: 20px; }
+
+/* ── Quota & Model Load Balancing (#3482) ──
+   The section public/fleet-balancer-ui.js draws in the Fleet Settings panel.
+   Nothing outside `.fleet-balancer` is styled here. */
+.fleet-balancer h5,
+.fleet-balancer h6 { margin: 0; font-size: 0.95em; }
+.fleet-balancer h5:focus { outline: none; }
+/* The page's scheme is dark, which draws an unticked box as a filled dark one. */
+[data-theme="light"] .fleet-balancer { color-scheme: light; }
+.fleet-balancer p { margin: 6px 0; }
+.fleet-balancer .form-hint { font-size: 12px; }
+.fleet-balancer-modes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+  gap: 8px;
+  margin: 10px 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.fleet-balancer-mode {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 1px solid var(--text-muted);
+  border-radius: var(--radius-btn);
+  cursor: pointer;
+}
+.fleet-balancer-mode .form-hint { display: block; }
+.fleet-balancer-mode.is-on,
+.fleet-balancer-chip.is-on { border-color: var(--primary-dark); box-shadow: inset 0 0 0 1px var(--primary-dark); }
+.fleet-balancer-banner {
+  margin: 10px 0;
+  padding: 8px 12px;
+  border: 1px solid var(--text-muted);
+  border-left: 4px solid var(--primary-dark);
+  border-radius: var(--radius-btn);
+}
+.fleet-balancer-banner ul,
+.fleet-balancer-problems { margin: 6px 0; padding-left: 18px; font-size: 0.9em; overflow-wrap: anywhere; }
+.fleet-balancer-banner summary { padding: 13px 0; line-height: 20px; cursor: pointer; }
+.fleet-balancer-lead { font-weight: 600; }
+.fleet-balancer-warnings { color: var(--warning); }
+.fleet-balancer-problems { color: var(--danger); }
+.fleet-balancer-actions,
+.fleet-balancer-pin,
+.fleet-balancer-chips,
+.fleet-balancer-new { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
+.fleet-balancer-main { border: 2px solid var(--primary-dark); }
+.fleet-balancer-chip {
+  min-height: 44px;
+  max-width: 100%;
+  padding: 4px 14px;
+  border: 1px solid var(--text-muted);
+  border-radius: 22px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.fleet-balancer-chip.is-on { font-weight: 600; }
+.fleet-balancer-count { color: var(--text-muted); }
+.fleet-balancer button:focus-visible,
+.fleet-balancer summary:focus-visible,
+.fleet-balancer .fleet-settings-status:focus-visible,
+.fleet-balancer input:focus-visible,
+.fleet-balancer select:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.fleet-balancer button:disabled { opacity: 0.55; cursor: default; }
+.fleet-balancer-new .form-input { flex: 1 1 160px; width: auto; min-width: 0; }
+.fleet-balancer-scope {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--elevated-bg);
+  border-radius: var(--radius-card);
+}
+.fleet-balancer-setting { margin-top: 14px; }
+.fleet-balancer-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-bottom: 4px; }
+.fleet-balancer-source { font-size: 12px; color: var(--text-muted); }
+.fleet-balancer-source.is-own { color: var(--text); font-weight: 600; }
+.fleet-balancer-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: 6px 8px;
+  align-items: center;
+  flex: 1 1 200px;
+  min-width: 0;
+}
+.fleet-balancer-check { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; font-size: 13px; cursor: pointer; }
+.fleet-balancer-check input,
+.fleet-balancer-mode input { flex: none; width: 18px; height: 18px; accent-color: var(--primary-dark); }
+.fleet-balancer-path { font-size: 13px; overflow-wrap: anywhere; }
+.fleet-balancer-chain,
+.fleet-balancer-seats { list-style: none; margin: 6px 0; padding: 0; }
+.fleet-balancer-target {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  border-top: 1px solid var(--elevated-bg);
+}
+.fleet-balancer-rank { min-width: 1.2em; font-weight: 600; }
+.fleet-balancer-order { display: flex; gap: 4px; }
+.fleet-balancer-order .btn { min-width: 44px; }
+.fleet-balancer-slider { margin: 6px 0; font-size: 13px; }
+.fleet-balancer-slider output { font-weight: 600; font-variant-numeric: tabular-nums; }
+.fleet-balancer-slider input { display: block; width: 100%; min-height: 32px; margin: 0; accent-color: var(--primary-dark); }
+.fleet-balancer-inline { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
+.fleet-balancer-inline .form-input { width: 96px; }
+.fleet-balancer-seats { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); gap: 6px; }
+.fleet-balancer-seat {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 100%;
+  min-height: 44px;
+  height: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--elevated-bg);
+  border-radius: var(--radius-btn);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.fleet-balancer-seat-name { font-weight: 600; }
+.fleet-balancer-note { font-size: 12px; }
+/* The answer to a click must be in view wherever in the section the click was. */
+.fleet-balancer .fleet-settings-status:not(:empty) {
+  position: sticky;
+  bottom: 0;
+  padding: 8px 10px;
+  background: var(--card-bg);
+  border: 1px solid var(--text-muted);
+  border-radius: var(--radius-btn);
+}
+.fleet-balancer .fleet-settings-status.is-error { border-color: var(--danger); }
+@media (max-width: 600px) {
+  .fleet-balancer-scope { padding: 8px; }
+  .fleet-balancer-actions .btn { flex: 1 1 auto; }
+}
