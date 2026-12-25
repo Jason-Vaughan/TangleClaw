@@ -9,6 +9,10 @@
   --primary: #8BC34A;
   --primary-bright: #9CCC65;
   --primary-dark: #558B2F;
+  /* Green for TEXT: --primary also fills backgrounds, dots and outlines, and
+     as text it is 2.1:1 on the Light theme's white card. Same value where the
+     background is dark, darker in the Light theme (#4096). */
+  --primary-text: #8BC34A;
   --chrome: #C0C0C0;
   --bg: #000000;
   --card-bg: #0D0D0D;
@@ -53,6 +57,7 @@
   --bg: #F5F5F5;
   --card-bg: #FFFFFF;
   --elevated-bg: #E0E0E0;
+  --primary-text: #2A5D15;  /* 7.9:1 on the white card, 5.6:1 on a green tint over the elevated grey */
   --text: #1A1A1A;
   /* #2862 (A503-R1): #666 measured 4.35:1 on --elevated-bg, below the 4.5:1
      floor. #5f5f5f clears it (4.84:1) and still clears --card-bg/--bg
@@ -75,6 +80,7 @@
   --text-muted: #BBBBBB;
   --primary: #A4D65E;
   --primary-bright: #B8E070;
+  --primary-text: #A4D65E;
   --danger: #FF6B6B;
 }
 
@@ -331,7 +337,7 @@ html[data-tc-keyboard] body {
   padding: 2px 8px;
   border-radius: var(--radius-pill);
   background: rgba(139, 195, 74, 0.15);
-  color: var(--primary);
+  color: var(--primary-text);
   white-space: nowrap;
 }
 .banner-engine[data-engine="codex"] {
@@ -1399,8 +1405,8 @@ html[data-theme="light"] .tc-session-watermark img {
   outline-offset: 2px;
 }
 .btn-primary {
-  border-color: var(--primary);
-  color: var(--primary);
+  border-color: var(--primary-text);
+  color: var(--primary-text);
 }
 .btn-primary:active {
   background: var(--primary-dark);
@@ -1595,7 +1601,7 @@ html[data-theme="light"] .tc-session-watermark img {
 }
 .upload-result-path {
   font-size: 13px;
-  color: var(--primary);
+  color: var(--primary-text);
   word-break: break-all;
   font-family: 'SF Mono', 'Menlo', monospace;
 }
@@ -1690,7 +1696,7 @@ html[data-theme="light"] .tc-session-watermark img {
 }
 .shared-doc-badge.inject {
   background: rgba(139, 195, 74, 0.15);
-  color: var(--primary);
+  color: var(--primary-text);
 }
 .shared-doc-meta {
   display: flex;
@@ -1766,7 +1772,7 @@ html[data-theme="light"] .tc-session-watermark img {
   animation: breathe 2s ease-in-out infinite;
 }
 .sidecar-pill--running {
-  color: var(--primary);
+  color: var(--primary-text);
   background: rgba(139, 195, 74, 0.12);
 }
 .sidecar-pill--quiet .sidecar-pill-dot {
@@ -1866,7 +1872,7 @@ html[data-theme="light"] .tc-session-watermark img {
   cursor: pointer;
 }
 .openclaw-pill.pill-ok {
-  color: var(--primary);
+  color: var(--primary-text);
   background: rgba(139, 195, 74, 0.12);
 }
 .openclaw-pill.pill-warn {
@@ -1963,8 +1969,8 @@ html[data-theme="light"] .tc-session-watermark img {
 }
 .sidecar-nav-btn:active { background: var(--elevated-bg); }
 .sidecar-nav-btn.active {
-  border-color: var(--primary);
-  color: var(--primary);
+  border-color: var(--primary-text);
+  color: var(--primary-text);
   background: rgba(139, 195, 74, 0.1);
 }
 .sidecar-nav-dot {
@@ -2009,7 +2015,7 @@ html[data-theme="light"] .tc-session-watermark img {
 }
 .sidecar-status-badge--running {
   background: rgba(139, 195, 74, 0.15);
-  color: var(--primary);
+  color: var(--primary-text);
 }
 .sidecar-status-badge--quiet {
   background: rgba(255, 167, 38, 0.15);
@@ -2282,7 +2288,7 @@ html[data-theme="light"] .tc-session-watermark img {
 }
 .wrap-step-remediation > summary {
   cursor: pointer;
-  color: var(--primary, #3b82f6);
+  color: var(--primary-text);
   font-weight: 600;
 }
 .wrap-step-remediation-body {
@@ -2393,6 +2399,17 @@ html[data-theme="light"] .tc-session-watermark img {
   background: transparent;
   color: #fbbf24;
   box-shadow: inset 0 0 0 1px #78350f99;
+}
+/* #4096: greens whose own rules are for a dark background. */
+[data-theme="light"] .v6-view-toggle {
+  border-color: var(--primary-text);
+  color: var(--primary-text);
+}
+[data-theme="light"] .wrap-drawer-status--success,
+[data-theme="light"] .wrap-step-handback-status--ready,
+[data-theme="light"] .wrap-step-status--done,
+[data-theme="light"] .wrap-step-status--reused {
+  color: var(--primary-text);
 }
 /* #1515 — "Reused" / "Will reuse": outlined rather than filled, so it reads as
    carried over from the halted attempt rather than as work this Retry did. */

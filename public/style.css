@@ -9,6 +9,10 @@
   --primary: #8BC34A;
   --primary-bright: #9CCC65;
   --primary-dark: #558B2F;
+  /* Green for TEXT: --primary also fills backgrounds, dots and outlines, and
+     as text it is 2.1:1 on the Light theme's white card. Same value where the
+     background is dark, darker in the Light theme (#4096). */
+  --primary-text: #8BC34A;
   --chrome: #C0C0C0;
   --bg: #000000;
   --card-bg: #0D0D0D;
@@ -69,6 +73,7 @@
   --bg: #F5F5F5;
   --card-bg: #FFFFFF;
   --elevated-bg: #E0E0E0;
+  --primary-text: #2A5D15;  /* 7.9:1 on the white card, 5.6:1 on a green tint over the elevated grey */
   --text: #1A1A1A;
   /* #1265: #666 measured 4.35:1 on --elevated-bg, below the 4.5:1 floor.
      #5f5f5f clears it (4.84:1) and still clears --card-bg/--bg (6.39:1, 5.86:1). */
@@ -89,6 +94,7 @@
   --text-muted: #BBBBBB;
   --primary: #A4D65E;
   --primary-bright: #B8E070;
+  --primary-text: #A4D65E;
   --danger: #FF6B6B;
 }
 
@@ -160,7 +166,7 @@ html[data-tc-keyboard] body {
 .dash-title {
   font-size: 14px;
   font-weight: 700;
-  color: var(--primary);
+  color: var(--primary-text);
   letter-spacing: 1px;
 }
 /* The version doubles as the "check for updates now" control (#716), so it is a
@@ -504,8 +510,8 @@ html[data-tc-keyboard] body {
   transition: border-color 0.15s, color 0.15s;
 }
 .dash-action:active, .dash-action.active {
-  border-color: var(--primary);
-  color: var(--primary);
+  border-color: var(--primary-text);
+  color: var(--primary-text);
 }
 .dash-gear {
   font-size: 14px;
@@ -514,10 +520,10 @@ html[data-tc-keyboard] body {
   padding: 2px 4px;
   color: var(--text-muted);
 }
-.dash-gear:active { color: var(--primary); }
+.dash-gear:active { color: var(--primary-text); }
 .dash-badge {
   background: rgba(139, 195, 74, 0.15);
-  color: var(--primary);
+  color: var(--primary-text);
   font-size: 10px;
   font-weight: 600;
   padding: 1px 5px;
@@ -637,7 +643,7 @@ html[data-tc-keyboard] body {
   user-select: none;
   min-height: 44px;
 }
-.port-group-toggle:active .port-group-name { color: var(--primary); }
+.port-group-toggle:active .port-group-name { color: var(--primary-text); }
 .port-group-toggle .arrow {
   display: inline-block;
   font-size: 10px;
@@ -667,7 +673,7 @@ html[data-tc-keyboard] body {
 .port-number {
   font-weight: 700;
   font-family: 'SF Mono', 'Menlo', monospace;
-  color: var(--primary);
+  color: var(--primary-text);
   min-width: 48px;
 }
 .port-project {
@@ -688,7 +694,7 @@ html[data-tc-keyboard] body {
 }
 .port-type-permanent {
   background: rgba(139, 195, 74, 0.15);
-  color: var(--primary);
+  color: var(--primary-text);
 }
 .port-type-ttl {
   background: rgba(255, 167, 38, 0.15);
@@ -745,7 +751,7 @@ html[data-tc-keyboard] body {
   user-select: none;
   min-height: 44px;
 }
-.group-item-toggle:active .group-item-name { color: var(--primary); }
+.group-item-toggle:active .group-item-name { color: var(--primary-text); }
 .group-item-toggle .arrow {
   display: inline-block;
   font-size: 10px;
@@ -1372,7 +1378,7 @@ body.master-popout-mode #masterPanelFullscreenBtn {
   user-select: none;
   min-height: 44px;
 }
-.oc-item-toggle:active .oc-item-name { color: var(--primary); }
+.oc-item-toggle:active .oc-item-name { color: var(--primary-text); }
 .oc-item-toggle .arrow {
   display: inline-block;
   font-size: 10px;
@@ -1590,7 +1596,7 @@ body.master-popout-mode #masterPanelFullscreenBtn {
   margin-top: 6px;
   text-align: right;
 }
-.rules-status-ok { color: var(--primary); }
+.rules-status-ok { color: var(--primary-text); }
 .rules-status-err { color: var(--danger); }
 
 /* The launch-isolation override switches (#2229). The checkbox stays in the
@@ -2003,7 +2009,7 @@ body.master-popout-mode #masterPanelFullscreenBtn {
   white-space: nowrap;
 }
 .count-num {
-  color: var(--primary);
+  color: var(--primary-text);
   font-weight: 700;
   font-size: 13px;
 }
@@ -2056,8 +2062,8 @@ body.master-popout-mode #masterPanelFullscreenBtn {
   outline-offset: 2px;
 }
 .btn-primary {
-  border-color: var(--primary);
-  color: var(--primary);
+  border-color: var(--primary-text);
+  color: var(--primary-text);
 }
 .btn-primary:active {
   background: var(--primary-dark);
@@ -2474,7 +2480,7 @@ body.master-popout-mode #masterPanelFullscreenBtn {
    row uses, because both are "this card is telling you something extra" rather
    than an error. */
 .detail-wrapping {
-  color: var(--primary);
+  color: var(--primary-text);
   font-weight: 600;
 }
 .status-dot-glyph {
@@ -2511,7 +2517,7 @@ body.master-popout-mode #masterPanelFullscreenBtn {
 }
 .badge-engine {
   background: rgba(139, 195, 74, 0.15);
-  color: var(--primary);
+  color: var(--primary-text);
   font-size: 9px;
 }
 /* ── Engine Status Dot ── */
@@ -2632,8 +2638,8 @@ body.master-popout-mode #masterPanelFullscreenBtn {
 }
 .btn-compact:active { background: var(--elevated-bg); }
 .btn-launch {
-  border-color: var(--primary);
-  color: var(--primary);
+  border-color: var(--primary-text);
+  color: var(--primary-text);
 }
 .btn-launch:active { background: var(--primary-dark); color: #fff; }
 /* #2124: both Launch and Open are real <a href> controls (so right-click
@@ -2856,9 +2862,9 @@ body.master-popout-mode #masterPanelFullscreenBtn {
 }
 .engine-pill {
   background: rgba(139, 195, 74, 0.15);
-  color: var(--primary);
+  color: var(--primary-text);
 }
-.status-green { background: rgba(139, 195, 74, 0.15); color: var(--primary); }
+.status-green { background: rgba(139, 195, 74, 0.15); color: var(--primary-text); }
 .status-blue { background: rgba(74, 158, 255, 0.15); color: var(--root-accent); }
 .status-yellow { background: rgba(255, 167, 38, 0.15); color: var(--warning); }
 .status-red { background: rgba(239, 83, 80, 0.15); color: var(--danger); }
@@ -2914,7 +2920,7 @@ body.master-popout-mode #masterPanelFullscreenBtn {
   border-radius: 4px;
 }
 .import-banner-item strong {
-  color: var(--primary);
+  color: var(--primary-text);
 }
 .import-banner-item .btn {
   margin-left: auto;
@@ -3287,7 +3293,7 @@ body.master-popout-mode #masterPanelFullscreenBtn {
   font-size: 10px;
   text-transform: uppercase;
   letter-spacing: 0.04em;
-  color: var(--primary);
+  color: var(--primary-text);
   margin-right: 6px;
 }
 /* The matched-substring highlight — the core search affordance. */
@@ -3709,14 +3715,14 @@ body.setup-active { overflow: hidden; }
 }
 .setup-engine-install-docs {
   font-size: 13px;
-  color: var(--primary);
+  color: var(--primary-text);
   /* 44px target — this is a link people tap, not only click. */
   display: inline-block;
   min-height: 44px;
   line-height: 44px;
 }
 .setup-engine-available {
-  color: var(--primary);
+  color: var(--primary-text);
   font-size: 16px;
   font-weight: 700;
   width: 20px;
@@ -3830,7 +3836,7 @@ body.setup-active { overflow: hidden; }
 }
 .setup-https-badge-ok {
   background: rgba(139, 195, 74, 0.15);
-  color: var(--primary);
+  color: var(--primary-text);
 }
 .setup-https-badge-warn {
   background: rgba(239, 83, 80, 0.15);
@@ -3884,7 +3890,7 @@ body.setup-active { overflow: hidden; }
   margin-bottom: 12px;
 }
 .setup-https-success {
-  color: var(--primary);
+  color: var(--primary-text);
   font-weight: 600;
   margin-bottom: 10px;
 }
@@ -3932,7 +3938,7 @@ body.setup-active { overflow: hidden; }
   margin-top: 10px;
 }
 .setup-https-confirmed-row {
-  color: var(--primary);
+  color: var(--primary-text);
   font-weight: 500;
   margin-top: 10px;
 }
@@ -3993,8 +3999,9 @@ body.setup-active { overflow: hidden; }
   cursor: pointer;
 }
 .next-toggle:hover { background: #202020; }
+[data-theme="light"] .next-toggle:hover { background: var(--card-bg); } /* #4096: its green text is dark in this theme */
 .next-toggle:hover .detail-label,
-.next-toggle:hover .next-chev { color: var(--primary); }
+.next-toggle:hover .next-chev { color: var(--primary-text); }
 .next-toggle:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
 .next-spacer { flex: 1; }
 /* Collapsed, the row says outright that it opens. A chevron alone was not
@@ -4018,8 +4025,8 @@ body.setup-active { overflow: hidden; }
   color: #9E9E9E;
   transition: transform 0.18s ease, color 0.18s ease;
 }
-.next-toggle[aria-expanded="true"] .next-chev { transform: rotate(180deg); color: var(--primary); }
-.next-toggle[aria-expanded="true"] .detail-label { color: var(--primary); }
+.next-toggle[aria-expanded="true"] .next-chev { transform: rotate(180deg); color: var(--primary-text); }
+.next-toggle[aria-expanded="true"] .detail-label { color: var(--primary-text); }
 
 .next-block {
   font-size: 12px;
@@ -4056,8 +4063,8 @@ body.setup-active { overflow: hidden; }
   transition: transform 0.18s ease, color 0.18s ease;
 }
 .project-card:hover { border-color: #333; }
-.project-card:hover .card-chev { color: var(--primary); }
-.project-card.is-open .card-chev { transform: rotate(180deg); color: var(--primary); }
+.project-card:hover .card-chev { color: var(--primary-text); }
+.project-card.is-open .card-chev { transform: rotate(180deg); color: var(--primary-text); }
 
 @media (prefers-reduced-motion: reduce) {
   .next-chev, .card-chev { transition: none; }
@@ -5205,6 +5212,33 @@ p.v6-history-secret {
 .v6-chat-toggle-under-hood[aria-pressed="true"] {
   border-color: var(--tc-venom-green, #9CF732);
   color: var(--tc-venom-green, #9CF732);
+}
+/* #4096: greens whose own rules are for a dark background, on the Light
+   theme's pale one. `.stat-green` is the header's CPU, memory and disk. */
+[data-theme="light"] .v6-view-toggle,
+[data-theme="light"] #v6ViewToggleBtn.is-active,
+[data-theme="light"] .v6-chat-toggle-under-hood[aria-pressed="true"],
+[data-theme="light"] .v6-chat-turn-status--processing,
+[data-theme="light"] .v6-uth-status--busy,
+[data-theme="light"] .v6-chat-pill.is-active,
+[data-theme="light"] .v6-member-ai-status.is-operational {
+  border-color: var(--primary-text);
+  color: var(--primary-text);
+}
+[data-theme="light"] #v6ChatHoodLiveIndicator,
+[data-theme="light"] .v6-chat-activity.is-busy::before,
+[data-theme="light"] .v6-chat-send-status.is-ok,
+[data-theme="light"] .v6-chat-context-pill.is-healthy,
+[data-theme="light"] .v6-overview-member.is-live .v6-overview-member-status,
+[data-theme="light"] .v6-shell-member-link.is-live,
+[data-theme="light"] .v6-shell-project.is-live,
+[data-theme="light"] .v6-shell-fleet.is-live,
+[data-theme="light"] .v6-medusa-hub-status.is-synced strong,
+[data-theme="light"] .v6-train-status.is-ok,
+[data-theme="light"] .v6-train-ok,
+[data-theme="light"] .oc-test-ok,
+[data-theme="light"] .stat-green {
+  color: var(--primary-text);
 }
 .v6-chat-to-delegate {
   text-decoration: none;
