@@ -25,7 +25,7 @@ const SESSION_HTML = fs.readFileSync(path.join(PUBLIC, 'session.html'), 'utf8');
 
 const helpers = loadApiHelperGlobals();
 const drawer = require('../public/wrap-drawer');
-const { liftDeclaration } = require('./helpers/lift');
+const { liftDeclaration, stopDialogSource } = require('./helpers/lift');
 
 const REMOTE = 'https://github.com/example/sandbox.git';
 const SHA = 'c'.repeat(40);
@@ -60,6 +60,7 @@ function makeElement(id) {
       contains: (c) => classes.has(c),
       toggle: (c, on) => (on === undefined ? (classes.has(c) ? classes.delete(c) : classes.add(c)) : (on ? classes.add(c) : classes.delete(c)))
     },
+    focus() {},
     appendChild(child) { child.parentNode = el; el.children.push(child); return child; },
     remove() { if (el.parentNode) el.parentNode.children = el.parentNode.children.filter((c) => c !== el); },
     /**
@@ -301,6 +302,7 @@ describe('dashboard: wrap anyway (#1540)', () => {
     vm.runInContext([
       escSrc,
       'let wrapTarget = null; let wrapInFlight = false;',
+      stopDialogSource(),
       liftDeclaration(LANDING_SRC, 'function openWrapModal('),
       'let wrapStrandedItems = null;',
       liftDeclaration(LANDING_SRC, 'function showWrapStranded('),

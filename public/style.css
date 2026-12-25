@@ -3113,6 +3113,8 @@ body.master-popout-mode #masterPanelFullscreenBtn {
   justify-content: flex-end;
 }
 .modal-actions .btn { min-width: 80px; }
+/* #4182: a refusal shown right above the buttons, and their focus ring, need room. */
+.form-error:not(.hidden) + .modal-actions { margin-top: 12px; }
 
 /* ── Launch Mode Picker ── */
 .launch-mode-list {
