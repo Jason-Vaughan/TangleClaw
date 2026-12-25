@@ -495,7 +495,9 @@ describe('listAllProjects listUnregistered cache + single-flight (#2948, server 
     const held = new Promise((resolve) => { release = resolve; });
     const scanner = stubListUnregistered(() => held.then(() => ({ unregistered: [], truncated: false })));
     const p1 = projects.listAllProjects();
-    const p2 = projects.listAllProjects();
+    // Other options, same folder scan: two calls with the same options share
+    // one list snapshot (#3515), and only one of them would get to the scan.
+    const p2 = projects.listAllProjects({ archived: true });
     for (let tick = 0; tick < 100 && scanner.calls() === 0; tick += 1) {
       await new Promise((resolve) => { setImmediate(resolve); });
     }
@@ -504,6 +506,9 @@ describe('listAllProjects listUnregistered cache + single-flight (#2948, server 
     assert.equal(callsWhileHeld, 1, 'two concurrent calls must share one in-flight scanner request');
     const [r1, r2] = await Promise.all([p1, p2]);
     assert.ok(Array.isArray(r1.projects) && Array.isArray(r2.projects));
+    // Scans run one at a time, so a second one would only start after the
+    // held one, and the count above cannot see it (#3976).
+    assert.equal(scanner.calls(), 1, 'no second scan may be waiting behind the first');
   });
 
   it('stale-while-revalidate: answers with the stale scan immediately, before a held background refresh completes (PRR-B R-Gate Round 1, #2948)', async () => {
