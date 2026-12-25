@@ -416,7 +416,9 @@ describe('view-only access over the wire (#3836)', () => {
       _setPublicDir(broken);
       try {
         // A page that is missing, a page that is a folder, a file nobody may read.
-        for (const [urlPath, code] of [['/', 'ENOENT'], ['/session/alpha', 'EISDIR'], ['/style.css', 'EACCES']]) {
+        for (const [urlPath, code, file] of [
+          ['/', 'ENOENT', 'index.html'], ['/session/alpha', 'EISDIR', 'session.html'], ['/style.css', 'EACCES', 'style.css']
+        ]) {
           lines.length = 0;
           const got = await ask0('GET', urlPath, cookie);
           assert.equal(got.status, 500, urlPath);
@@ -426,7 +428,8 @@ describe('view-only access over the wire (#3836)', () => {
           const logged = lines.filter((line) => line.includes(code));
           assert.equal(logged.length, 1, `${urlPath}: ${lines.join('')}`);
           assert.match(logged[0], /\[ERROR\]/);
-          assert.doesNotMatch(logged[0], /alpha/, 'the log names the file, not the address (#4228)');
+          assert.ok(logged[0].includes(` code=${code} file=${file} `), `the log names the file (#4228): ${logged[0]}`);
+          assert.doesNotMatch(logged[0], /alpha/, 'and not the address');
         }
         assert.equal((await ask0('GET', '/landing.js', cookie)).status, 403, 'a file that is not there is refused, as before');
       } finally {

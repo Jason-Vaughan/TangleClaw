@@ -9750,14 +9750,15 @@ async function _dispatchRequest(req, res, urlObj) {
   // Fail-closed auth-bypass parity guard (#473). Both gates — TangleClaw's and,
   // while it is emitted, Caddy's basic_auth — decide "bypass" against the
   // DECODED, path-cleaned target, while TC's router above parses the RAW target
-  // with `new URL` — so normalization variants (`//manifest.json`,
-  // `/api%2Fhealth`) are waved through unauthenticated yet miss their handler
-  // here. A real bypass path is already handled above (health via /api, the
-  // manifest file via serveStatic). Anything reaching this point whose canonical
-  // path is still a bypass path did NOT resolve to its handler, so serving the
-  // SPA shell would leak it unauthenticated (the #472 residual-risk #2 leak
-  // class). Refuse instead — never serve fallback content to a bypass-shaped
-  // request. Non-bypass GETs fall through to the SPA/wrapper routes unchanged.
+  // with `new URL` — so a normalization variant (`/api%2Fhealth`) is waved
+  // through unauthenticated yet misses its handler here. (One that starts with
+  // `//` never gets this far: `requestBoundary.readTarget` refuses it.) A real
+  // bypass path is already handled above (health via /api, the manifest file via
+  // serveStatic). Anything reaching this point whose canonical path is still a
+  // bypass path did NOT resolve to its handler, so serving the SPA shell would
+  // leak it unauthenticated (the #472 residual-risk #2 leak class). Refuse
+  // instead — never serve fallback content to a bypass-shaped request.
+  // Non-bypass GETs fall through to the SPA/wrapper routes unchanged.
   if (authGate.isGateBypassPath(req.url)) {
     log.warn('Auth-bypass path fell through without a handler — refusing (parity guard)', {
       method, path: pathname, canonical: caddy.caddyCanonicalPath(req.url)

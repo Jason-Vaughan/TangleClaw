@@ -508,6 +508,25 @@ describe('a request that cannot be served, over the wire (#4228)', { timeout: WI
       assert.equal(logged('A WebSocket upgrade failed and was closed').length, 2, 'one for each place');
     });
 
+    it('closes both ends in the same way on the two OpenClaw addresses', async (t) => {
+      const conn = store.openclawConnections.create({
+        name: 'boundary-test', host: 'gw.example', sshUser: 'u', sshKeyPath: '/k', localPort: upstream.address().port
+      });
+      store.projects.create({ name: 'boundary-claw', path: path.join(tmpDir, 'boundary-claw'), engine: `openclaw:${conn.id}` });
+      const clock = freshMinute(t);
+      const later = t.mock.method(authSession, 'stripOwnCookiesFromHeaders', () => { throw new Error(MARK); });
+      for (const [at, target] of [`/openclaw-direct/${conn.id}/ws`, '/openclaw/boundary-claw/ws'].entries()) {
+        const farEndClosed = new Promise((resolve) => {
+          upstream.once('connection', (socket) => socket.once('close', resolve));
+        });
+        assert.equal(await untilClosed(upgradeText(target)), '', target);
+        await farEndClosed;
+        assert.equal(later.mock.callCount(), at + 1, 'it got as far as the gateway');
+        assert.equal(logged('A WebSocket upgrade failed and was closed').length, at + 1, target);
+        clock.next();
+      }
+    });
+
     it('passes on unread what belongs to the program behind a proxy', async () => {
       const got = await ask('/terminal/a%zz?b=100%');
       assert.equal(got.status, 200);
