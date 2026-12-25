@@ -3039,6 +3039,21 @@ describe('api-sessions', () => {
       assert.equal(del.status, 403);
     });
 
+    it('tells a verified project what only the operator may do, naming Admin-Master (#4016)', async () => {
+      const bound = bindProject(store.projects.create({ name: 'caller-4016', path: fs.mkdtempSync(path.join(os.tmpdir(), 'tc-4016-')), engine: 'claude' }));
+      for (const [method, url, action] of [
+        ['POST', '/api/master/wrap', 'wrap and relaunch Admin-Master'],
+        ['POST', '/api/master/attachments', 'attach a photo or screenshot for Admin-Master'],
+        ['GET', '/api/master/attachments', "list Admin-Master's pending attachments"],
+        ['GET', '/api/master/attachments/x.png', 'preview a pending Admin-Master attachment'],
+        ['DELETE', '/api/master/attachments/x.png', 'delete a pending Admin-Master attachment']
+      ]) {
+        const res = await request(server, method, url, method === 'POST' ? {} : undefined, bound.headers);
+        assert.equal(res.status, 403, url);
+        assert.ok(res.body.error.includes(`Only the operator can ${action}`), res.body.error);
+      }
+    });
+
     it('rejects a missing filename or empty content before ever writing anything', async () => {
       const noFilename = await operatorRequest(server, 'POST', '/api/master/attachments', { content: TINY_PNG_BASE64 });
       assert.equal(noFilename.status, 400);

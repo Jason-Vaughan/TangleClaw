@@ -4,7 +4,7 @@
  * Telling a fleet's Project Manager from the host's Project Master (#3584).
  *
  * `TC-Lane-PM` manages one fleet. The Project Master (`project-master-<id>`)
- * is the one administrator above all fleets, and is also shown as `Admin-PM`.
+ * is the one administrator above all fleets, shown as `Admin-Master` and saved as `Admin-PM`.
  * Sessions read both as "the PM" and took one for the other. These tests cover
  * each place a reader meets the names: the text a session is launched with, the
  * switchboard's roster and inbox, what `tc` prints, and the Master's own texts.
@@ -40,13 +40,13 @@ describe('the text a session is launched with (#3584)', () => {
 
   afterEach(() => primer.setSwitchReader(() => []));
 
-  it('says in two lines which role each name means, and that Admin-PM is the exception', () => {
+  it('says in two lines which role each name means, and that Admin-PM is a saved name of the second', () => {
     const lines = primer.buildEcosystemPrimerSection(CTX).join('\n').split('\n');
     const at = lines.findIndex((line) => line.includes('`*-PM`'));
     assert.ok(at > 0, 'the section names the two roles');
     const [manager, host, next] = lines.slice(at, at + 3);
-    assert.match(manager, /^- \*\*`\*-PM` = a fleet's Project Manager\*\*, scoped to one fleet or repo \(not `Admin-PM`\)\.$/);
-    assert.match(host, /^ {2}\*\*`project-master-\*` = the Project Master\*\*, also `Admin-Master` or `Admin-PM`: /);
+    assert.match(manager, /^- \*\*`\*-PM` = a fleet's Project Manager\*\*, scoped to one fleet or repo\.$/);
+    assert.match(host, /^ {2}\*\*`project-master-\*` = the Project Master\*\*, also `Admin-Master` \(`Admin-PM` in saved records\): /);
     assert.match(host, /host-wide admin above all fleets, never shortened to `PM`\.$/);
     assert.match(next, /^- /, 'two lines, then the next fact');
   });
@@ -280,10 +280,10 @@ describe('the Project Master\'s own texts and older names (#3584)', () => {
     assert.equal(registry.mintId(master.MASTER_MEDUSA_NAME).replace(/[0-9a-f]{8}$/, ''), 'project-master-');
   });
 
-  it('a settings warning shows the new name with the one still on the page', () => {
+  it('a settings warning shows the new name alone, as the page does (#4016)', () => {
     const reset = { model: 'opus', effort: 'high', fromEngine: 'claude', toEngine: 'codex' };
-    assert.match(master.masterModelEffortResetWarning(reset), /^The model "opus" and effort "high" set for Admin-Master \(Admin-PM\) are reset to follow /);
-    assert.match(master.masterModelEffortResetWarning({ ...reset, effort: null }), /^The model "opus" set for Admin-Master \(Admin-PM\) is reset to follow /);
+    assert.match(master.masterModelEffortResetWarning(reset), /^The model "opus" and effort "high" set for Admin-Master are reset to follow /);
+    assert.match(master.masterModelEffortResetWarning({ ...reset, effort: null }), /^The model "opus" set for Admin-Master is reset to follow /);
   });
 
   it('the Master\'s generated instructions tell it its names, and that every other -PM is a fleet\'s', () => {
@@ -292,4 +292,16 @@ describe('the Project Master\'s own texts and older names (#3584)', () => {
     assert.ok(text.includes('Every other name ending in `-PM` is one fleet\'s Project Manager: a different session, for that fleet only.'));
     assert.ok(text.includes('Never shorten your own name to `PM`.'));
   });
+});
+
+describe('the old name of the fleet lead is not shown (#4016)', () => {
+  // Read as text on purpose: some of these texts show only after a failure. A
+  // comment may keep the old name, which saved records still use; code may not.
+  for (const file of ['server.js', 'lib/routes/sessions.js', 'lib/control-api.js', 'lib/control-state.js']) {
+    it(`${file} says Admin-Master, and Admin-PM in comments only`, () => {
+      const code = fs.readFileSync(path.join(__dirname, '..', file), 'utf8').split('\n').filter((line) => !/^\s*(\*|\/\/|\/\*)/.test(line));
+      assert.deepEqual(code.filter((line) => line.includes('Admin-PM')), []);
+      assert.ok(code.some((line) => /Admin-Master|ADMIN_FLEET_LEAD_LABEL/.test(line)), 'and the new name is there');
+    });
+  }
 });

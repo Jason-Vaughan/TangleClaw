@@ -19,6 +19,9 @@ const { makeDocument, withIdParsingInnerHTML } = require('./_mini-dom');
 const { liftDeclaration } = require('./helpers/lift');
 const loadApiHelperGlobals = require('./_api-helper-globals');
 
+/** @returns {string} The page's own prompt pattern, so a test cannot keep an old copy of it. */
+const promptPrefixLine = (js) => js.match(/^const MASTER_TERMINAL_PROMPT_PREFIX = .*$/m)[0];
+
 describe('Project Master pane — landing page (chunk G slice 2, #331)', () => {
   let html;
   let js;
@@ -290,7 +293,7 @@ describe('Project Master pane — landing page (chunk G slice 2, #331)', () => {
       assert.match(fn, /if \(state\.masterEnsuring\) return;/);
       assert.match(fn, /window\.confirm\(/);
       assert.match(fn, /api\('\/api\/master\/wrap', \{ method: 'POST' \}\)/);
-      assert.match(fn, /api\.lastError \|\| 'Failed to wrap and relaunch Admin-PM'/);
+      assert.match(fn, /api\.lastError \|\| 'Failed to wrap and relaunch Admin-Master'/);
       // Repaints the banner from fresh state after a successful wrap, rather
       // than assuming the critical reading cleared.
       assert.match(fn, /refreshMasterDot\(\);/);
@@ -520,7 +523,7 @@ describe('Project Master pane — landing page (chunk G slice 2, #331)', () => {
     it('addMasterChatWorkspace injects the stream, Under the Hood bar and composer', () => {
       assert.match(masterSection, /function addMasterChatWorkspace\(\)/);
       assert.match(masterSection, /workspace\.id = 'masterChatWorkspace'/);
-      assert.match(masterSection, /id="masterChatStream"[^>]*role="log"[^>]*aria-label="Admin-PM Conversation Stream"/);
+      assert.match(masterSection, /id="masterChatStream"[^>]*role="log"[^>]*aria-label="Admin-Master Conversation Stream"/);
       assert.match(masterSection, /id="masterUnderHoodToggle"[^>]*aria-expanded="false"[^>]*aria-controls="masterFrame"/);
       assert.match(masterSection, /id="masterChatComposer"/);
       assert.match(masterSection, /id="masterChatInput"/);
@@ -570,7 +573,7 @@ describe('Project Master pane — landing page (chunk G slice 2, #331)', () => {
       /** Built lazily (not at describe-registration time, before the outer before() hook has read `js`). */
       function partition(delta, turns) {
         return new Function(`
-          const MASTER_TERMINAL_PROMPT_PREFIX = /^(?:.*?(?:Admin-PM|tangleclaw-master)\\s*[:>$❯#]|[\\s>$❯#%]+)\\s*/i;
+          ${promptPrefixLine(js)}
           ${liftDeclaration(js, 'function isMasterTerminalEchoLine(')}
           ${liftDeclaration(js, 'function _partitionMasterTerminalDelta(')}
           return _partitionMasterTerminalDelta;
@@ -748,7 +751,7 @@ describe('Project Master pane — landing page (chunk G slice 2, #331)', () => {
           ${liftDeclaration(js, 'function _armMasterSettleTimer(')}
           ${liftDeclaration(js, 'function _armMasterNoReplyTimer(')}
           ${liftDeclaration(js, 'function _masterTerminalLineDelta(')}
-          const MASTER_TERMINAL_PROMPT_PREFIX = /^(?:.*?(?:Admin-PM|tangleclaw-master)\\s*[:>$❯›#]|[\\s>$❯›#%]+)\\s*/i;
+          ${promptPrefixLine(js)}
           ${liftDeclaration(js, 'function isMasterTerminalEchoLine(')}
           ${liftDeclaration(js, 'function _isMasterPromptLine(')}
           const MASTER_ENGINE_BUSY_SUBSTRINGS = ['esc to interrupt', 'esc to cancel'];
@@ -833,7 +836,7 @@ describe('Project Master pane — landing page (chunk G slice 2, #331)', () => {
         const assistantTurns = stream.childNodes.filter((li) => li.classList.contains('is-assistant'));
         assert.equal(assistantTurns.length, 1);
         assert.equal(assistantTurns[0].querySelector('.v6-conversation-content').text,
-          'Could not deliver that to Admin-PM (The Project Master is not running) — open Under the Hood and type it there directly.');
+          'Could not deliver that to Admin-Master (The Project Master is not running) — open Under the Hood and type it there directly.');
       });
 
       // #3218 R-Gate R4 BLOCKING 3 — a Set-based diff drops a genuinely new
@@ -853,18 +856,18 @@ describe('Project Master pane — landing page (chunk G slice 2, #331)', () => {
           'the new "OK" must render even though an older "OK" already sat in scrollback');
       });
 
-      it('e) a prompt-prefixed echo of the sent text is stripped; a later line is not mistaken for one', async () => {
+      for (const name of ['Admin-Master', 'Admin-PM']) it(`e) a prompt-prefixed echo of the sent text is stripped; a later line is not mistaken for one (${name})`, async () => {
         const term = makeFakeTerm(['$ ']);
         const { doc, sandbox } = mountChatWorkspace(term);
         doc.getElementById('masterChatInput').value = 'status?';
         await sandbox.sendMasterChatMessage();
-        term.setLines(['$ ', 'Admin-PM > status?', 'All systems green']);
+        term.setLines(['$ ', `${name} > status?`, 'All systems green']);
         term.fireWrite();
         const stream = doc.getElementById('masterChatStream');
         const assistantTurns = stream.childNodes.filter((li) => li.classList.contains('is-assistant'));
         assert.equal(assistantTurns.length, 1);
         assert.equal(assistantTurns[0].querySelector('.v6-conversation-content').text, 'All systems green',
-          'the echoed "Admin-PM > status?" prompt line must be stripped, leaving only the real reply');
+          'the echoed prompt line must be stripped, leaving only the real reply');
       });
 
       it('f) rapid/overlapping sends finalize turn 1 into its own bubble and attribute turn 2 to a separate one', async () => {
