@@ -178,6 +178,7 @@
     "test/plan-progress-card.test.js",
     "test/plan-train-card.test.js",
     "test/plan-viewer-branding.test.js",
+    "test/pm-vs-master-disambiguation.test.js",
     "test/product-manual-router.test.js",
     "test/product-manual.test.js",
     "test/project-authority-settings.test.js",
