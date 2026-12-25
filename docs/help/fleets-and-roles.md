@@ -16,7 +16,7 @@ Release-qualification receipts are signed by three independent roles: PRR-A, PRR
 
 ## Workload receipts and nudges
 
-Every lane reports its workload (`working`, `waiting-external`, `blocked`, `complete`) with a clearance; a coordinator reads the fleet's capacity from those receipts. A project's `workloadNudge` setting decides whether a lane whose report expired is nudged, and which coordinator is told after how long when the nudge goes unanswered. With no coordinator to tell, the operator is.
+Every lane reports its workload (`working`, `waiting-external`, `blocked`, `complete`) with a clearance; a coordinator reads the fleet's capacity from those receipts. A project's `workloadNudge` setting decides whether a lane whose report expired is nudged, and which coordinator is told after how long when the nudge goes unanswered. With no coordinator to tell, TangleClaw records that the operator is owed the news, and a notice goes out only while the Discord bridge is on.
 
 ## Utility seats and tags
 
