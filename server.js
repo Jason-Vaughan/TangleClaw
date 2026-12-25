@@ -15006,11 +15006,14 @@ if (require.main === module) {
   // for the parent harness dying without running its cleanup -- a SIGKILL'd
   // harness never reaches its `finally`, so this child is reparented to PID
   // 1 and would otherwise run forever against a since-removed TANGLECLAW_HOME.
+  // #3928: nor does anything else then stop the scratch tmux server, so a dead
+  // harness (this process has another parent) also starts the cleanup. A home
+  // that is gone while the harness lives is the harness's own to clean up after.
   const scratchParentPid = process.env.TANGLECLAW_SCRATCH_PARENT_PID
     ? Number(process.env.TANGLECLAW_SCRATCH_PARENT_PID)
     : null;
   if (Number.isSafeInteger(scratchParentPid) && scratchParentPid > 0) {
-    setInterval(() => {
+    const watchdog = setInterval(() => {
       let parentAlive = true;
       try {
         process.kill(scratchParentPid, 0);
@@ -15019,9 +15022,12 @@ if (require.main === module) {
       }
       const homeGone = Boolean(process.env.TANGLECLAW_HOME) && !fs.existsSync(process.env.TANGLECLAW_HOME);
       if (process.ppid === 1 || !parentAlive || homeGone) {
-        process.exit(1);
+        if (process.ppid === scratchParentPid) process.exit(1);
+        clearInterval(watchdog);
+        require('./lib/scratch-reaper').start(() => process.exit(1));
       }
-    }, 1000).unref();
+    }, 1000);
+    watchdog.unref();
   }
 }
 
