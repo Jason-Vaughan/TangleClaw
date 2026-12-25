@@ -3901,6 +3901,7 @@
     const liveSession = status !== 'offline';
     const live = chat.live || null;
     const liveTurns = live && Array.isArray(live.turns) ? live.turns : [];
+    const pending = pendingMarkup(chat.pending, chat.lastSent, chat.thumbs, chat.unfurls, liveTurns, v.events);
     let stream;
     let tail = '';
     if (v.error) {
@@ -3916,8 +3917,8 @@
       const parts = arrangeRecorded(v.events, liveTurns, chat.lastSent);
       stream = parts.head.length
         ? `<ol class="v6-conversation-stream" id="v6ChatRecorded">${recordedEventsMarkup(parts.head, name, chat.thumbs, chat.unfurls)}</ol>`
-        : (liveTurns.length || parts.tail.length ? '<ol class="v6-conversation-stream" id="v6ChatRecorded"></ol>'
-          : '<p class="v6-conversation-empty">No conversation events recorded for this session yet.</p>');
+        : (liveTurns.length || parts.tail.length || pending ? '<ol class="v6-conversation-stream" id="v6ChatRecorded"></ol>'
+          : '<p id="v6ChatEmpty" class="v6-conversation-empty">No conversation events recorded for this session yet.</p>');
       tail = recordedEventsMarkup(parts.tail, name, chat.thumbs, chat.unfurls);
     }
     // #3052: the replies the session's live output shows, after what is
@@ -3925,7 +3926,7 @@
     stream = `<div id="v6ChatStream" class="v6-chat-stream" tabindex="0">${stream}
       <ol id="v6ChatLive" class="v6-conversation-stream v6-chat-live-turns" aria-label="Live replies">${liveTurnsMarkup(liveTurns, name, chat.verbosity, chat.thumbs, chat.unfurls)}</ol>
       <ol id="v6ChatRecordedTail" class="v6-conversation-stream v6-chat-recorded-tail">${tail}</ol>
-      <ol id="v6ChatPending" class="v6-conversation-stream v6-chat-pending">${pendingMarkup(chat.pending, chat.lastSent, chat.thumbs, chat.unfurls, liveTurns, v.events)}</ol>
+      <ol id="v6ChatPending" class="v6-conversation-stream v6-chat-pending">${pending}</ol>
       <button type="button" id="v6ChatJumpLatest" class="v6-chat-jump-latest"${chat.streamPinned === false ? '' : ' hidden'}
         style="position:sticky;bottom:8px;left:100%;transform:translateX(-100%);z-index:5;white-space:nowrap;"
         aria-label="Jump to newest messages">↓ Newest</button>
@@ -4254,6 +4255,42 @@
    * reply, and it stays.
    */
   const CODEX_STATUS_BAR = /^[\w.-]+(?:\s+[\w.-]+)?\s\u00B7\s.*\bContext\s+\d+%\s+left\s*\u00B7\s*weekly\s+\d+%\s+left\b/i;
+
+  /**
+   * Codex's default status line (#4003), as its first words: the model with
+   * its reasoning level, then the working directory ("GPT-6.1-Sol default ·
+   * /path/to/project · Thread name"). Positional, like the bar above: it only
+   * names the footer under a typed draft.
+   */
+  const CODEX_DEFAULT_STATUS = /^[\w.-]+(?:\s+[\w.-]+){0,3}\s\u00B7\s[~/]/;
+
+  /** What Codex shows in its composer while nothing is typed (#3355). */
+  const CODEX_PLACEHOLDER = /^Ask Codex to do anything$/i;
+
+  /**
+   * Most rows Codex draws under its composer (#4003): the status line, which
+   * can take several rows, and the key hints share four at most.
+   */
+  const MAX_CODEX_FOOTER_ROWS = 4;
+
+  /**
+   * A row of nothing but braille dots (#4003). Before the first prompt Codex
+   * sprinkles them over the blank cells around its composer.
+   */
+  const CODEX_DOTS = /^[\u2800-\u28FF\s]+$/;
+
+  /**
+   * The title on Codex's start screen (#4003), on a row of its own or, before
+   * Codex 0.159, as the first row inside a box.
+   */
+  const CODEX_TITLE = /^(?:│\s*)?>_ OpenAI Codex \(v[^)]*\)\s*│?$/;
+
+  /**
+   * The rows Codex keeps between that title and the first message (#4003): the
+   * permissions and the getting-started list. They are known by their words
+   * only once the title itself has scrolled off.
+   */
+  const CODEX_START_ROW = /^(?:permissions: |To get started, describe a task\b|\/(?:init|status|permissions|model|review) - )/;
 
   /**
    * Claude Code's usage notice ("You've used 89% of your weekly limit ·
@@ -4673,7 +4710,8 @@
    *   `not-located`. Given, the boxed composer line at the bottom of the read is
    *   never a turn: `empty` makes it the CLI's suggestion, a `draft` whose text
    *   matches is kept as `composerDraft` (unsent), and anything else is dropped.
-   *   Omitted, that line reads as it always has.
+   *   Omitted, that line reads as it always has. Codex's composer is placed by
+   *   the footer under it instead, and is never a turn, given or omitted (#4003).
    * The switchboard's own traffic is kept apart (#3076): its wakes and every
    * `tc message send` the pane shows, in order, for Under the Hood. The
    * questions are every line the session has said since the operator last
@@ -4829,8 +4867,28 @@
       // eslint-disable-next-line no-control-regex
       return typeof row === 'string' ? row.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\s+$/, '') : '';
     };
+    /**
+     * As {@link drawnAt}, for finding Codex's composer: a row of nothing but
+     * {@link CODEX_DOTS} reads as blank too.
+     * @param {number} idx
+     * @returns {string}
+     */
+    const undottedAt = (idx) => (CODEX_DOTS.test(drawnAt(idx)) ? '' : drawnAt(idx));
+    /**
+     * The first row at or after `idx` that is drawn from the left edge.
+     * @param {number} idx
+     * @returns {number} Its index, or the read's length when there is none.
+     */
+    const nextEdge = (idx) => {
+      let at = idx;
+      while (at < linesArr.length && !/^\S/.test(undottedAt(at))) at++;
+      return at;
+    };
     // Codex's own prompt glyph at the left edge of a row.
     const CODEX_PROMPT_ROW = /^(?:│\s*)?›/;
+    // The first row of its composer: `!` takes the glyph's place while a shell
+    // command is typed (#4001, #4003).
+    const CODEX_COMPOSER_ROW = /^(?:(?:│\s*)?›|!)/;
     /**
      * Whether the Codex `›` row at `idx` is a prompt the operator has sent
      * (#3883, A1-R2). Codex draws three other rows with the same glyph, and
@@ -4838,16 +4896,14 @@
      * only where the row is drawn, never its words:
      * - A blank row is directly above it. Codex draws one above every sent
      *   prompt. The one-line copy of an earlier prompt that it pins to the
-     *   pane's top row while a long reply scrolls has no row above it, and
-     *   what is under that copy is the reply. The server trims the capture,
-     *   so a sent prompt with only blank rows left above it arrives on the
-     *   first row too, where position cannot tell it from that copy; it is
-     *   read as the copy.
+     *   pane's top row ({@link isPinnedCodexCopy}) has no row above it. A sent
+     *   prompt on the read's first row has none either, and fails this test
+     *   too (#4002).
      * - Another `›` row is below it, at the left edge. Codex keeps its
      *   composer at the bottom of the pane, or a dialog's menu in its place,
      *   so the last `›` row is unsent text or a menu option, and what is
      *   under it is the status bar or the rest of the menu.
-     * A row that fails either test reads as it did before #3883.
+     * A row that fails either test gets no structural boundary.
      * @param {number} idx
      * @returns {boolean}
      */
@@ -4857,6 +4913,30 @@
         if (CODEX_PROMPT_ROW.test(drawnAt(j))) return true;
       }
       return false;
+    };
+    /**
+     * Whether the Codex `›` row on the read's first row is the one-line copy of
+     * the last prompt that Codex pins to the pane's top row while a long reply
+     * scrolls (#4001). Codex pins it only once no row of the prompt itself is
+     * left on screen, so everything under the copy is the reply. It joins the
+     * prompt into one line and ends it with `…` only when the pane is too
+     * narrow for it, so in a wide pane most copies are whole. A sent prompt can
+     * be on the first row as well, because the server trims the blank rows
+     * above it. The blank rows tell the two apart: a reply leaves one before
+     * the next row at the left edge, and a sent prompt leaves two, because
+     * Codex draws one of its own under it. The next prompt and the composer
+     * bring one more, above themselves. (A proposed plan also ends in a blank
+     * row of its own, so a whole copy with the end of a plan under it still
+     * reads as sent.)
+     * @returns {boolean}
+     */
+    const isPinnedCodexCopy = () => {
+      if (/…$/.test(drawnAt(0))) return true;
+      const next = nextEdge(1);
+      let blank = 0;
+      while (next - 1 - blank > 0 && !drawnAt(next - 1 - blank)) blank++;
+      const row = drawnAt(next);
+      return blank < (CODEX_COMPOSER_ROW.test(row) || COMPOSER_RULE.test(row) ? 3 : 2);
     };
     /**
      * Whether the first non-blank row after `idx` is indented: a blank row
@@ -5110,6 +5190,87 @@
     // means there is no composer there, and LIVE_FOOTER_NOISE applies nowhere.
     const plainAt = (i) => String(linesArr[i] == null ? '' : linesArr[i]).replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').trim();
     const COMPOSER_RULE = /^[╭╮╰╯│─━┌┐└┘├┤═║╔╗╚╝\s]+$|^[─━═]{3,}/;
+    /**
+     * The unsent draft in a composer, when the server's reading names one and
+     * the pane shows it. The pane can show more than was typed (a dim
+     * completion after the typed text), never other text. Compared without
+     * whitespace, since a row can wrap mid-word.
+     * @param {string} text - The composer's text as the pane shows it.
+     * @returns {string|null}
+     */
+    const vouchedDraft = (text) => {
+      const flat = (t) => String(t).replace(/\s+/g, '');
+      const typed = composerReading && composerReading.state === 'draft' && typeof composerReading.text === 'string'
+        ? flat(composerReading.text) : '';
+      const shown = flat(text);
+      return typed && shown && (shown.startsWith(typed) || typed.startsWith(shown)) ? composerReading.text : null;
+    };
+    /**
+     * Codex's composer, placed by the footer under it (#4003). Codex keeps its
+     * status line and key hints at the very bottom of the pane, set apart from
+     * the composer by a blank row or the composer's lower rule. The nearest row
+     * above them at the left edge is the composer's: a `›` row, or a `!` row
+     * while a shell command is typed. A dialog takes the composer's place and
+     * draws a `›` menu of its own, so the row counts only when the composer is
+     * idle (empty, or showing its placeholder), sits between its rules, or has a
+     * known status line under it.
+     * @returns {{start: number, text: string}|null} The composer's first row and
+     *   its text in one line, or null when the read ends in anything else.
+     */
+    const locateCodexComposer = () => {
+      const isRule = (i) => COMPOSER_RULE.test(plainAt(i));
+      let last = linesArr.length - 1;
+      while (last >= 0 && !undottedAt(last)) last--;
+      let footer = last + 1;
+      while (footer > 0 && undottedAt(footer - 1) && !isRule(footer - 1)) footer--;
+      if (footer > last || last - footer >= MAX_CODEX_FOOTER_ROWS) return null;
+      let start = footer - 2;
+      while (start >= 0 && !/^\S/.test(undottedAt(start))) start--;
+      if (start < 0 || !CODEX_COMPOSER_ROW.test(drawnAt(start))) return null;
+      const text = linesArr.slice(start, footer - 1).map((_, i) => plainAt(start + i).replace(/^│|│$/g, '').trim())
+        .filter(Boolean).join(' ').replace(/^›\s*/, '');
+      const typed = text.replace(/[\u2800-\u28FF]/g, ' ').trim();
+      const idle = !typed || CODEX_PLACEHOLDER.test(typed);
+      const ruled = isRule(start - 1) && isRule(footer - 1);
+      const known = [CODEX_DEFAULT_STATUS, CODEX_STATUS_BAR].some((re) => re.test(plainAt(footer)));
+      return idle || ruled || known ? { start, text } : null;
+    };
+    const codexComposer = engine === 'codex' ? locateCodexComposer() : null;
+    if (codexComposer !== null) composerDraft = vouchedDraft(codexComposer.text);
+    /**
+     * Where the conversation starts under Codex's start screen (#4003). Codex
+     * draws its title once, above everything that is said, so a read that opens
+     * with it opens with chrome: the update notice's box if there is one, the
+     * title and the rows directly under it (the folder, the permissions), then
+     * tips, a greeting or a picture in braille dots, all of them indented. They
+     * end at the first row at the left edge. When that row is a menu, a dialog
+     * is open and the indented rows may be its question, so only the title's
+     * own rows are left out. Once the title has scrolled off, the rows left
+     * under it are chrome only when every one of them is known: the folder,
+     * which is then the read's first row and nothing but a path, and
+     * {@link CODEX_START_ROW}.
+     * @returns {number} The index of the first row to read.
+     */
+    const locateConversation = () => {
+      const pastBlank = (i) => { let at = i; while (at < linesArr.length && !drawnAt(at)) at++; return at; };
+      const pastBlock = (i) => { let at = i; while (drawnAt(at)) at++; return at; };
+      const isTitle = (i) => CODEX_TITLE.test(plainAt(plainAt(i).startsWith('╭') ? i + 1 : i));
+      let title = pastBlank(0);
+      if (plainAt(title).startsWith('╭') && !isTitle(title)) title = pastBlank(pastBlock(title));
+      if (!isTitle(title)) {
+        const edge = nextEdge(1);
+        const left = linesArr.slice(0, edge).map((_, i) => plainAt(i));
+        const isLeft = (t, i) => !t || CODEX_START_ROW.test(t) || (i === 0 && /^[~/]\S*$/.test(t));
+        return edge < linesArr.length && left.every(isLeft) ? edge : 0;
+      }
+      const below = pastBlock(title);
+      const edge = nextEdge(below);
+      const row = drawnAt(edge);
+      const isComposer = codexComposer !== null && codexComposer.start === edge;
+      const isMenu = CODEX_PROMPT_ROW.test(row) && !isComposer && !isSentCodexPrompt(edge);
+      return row && !isMenu ? edge : below;
+    };
+    const conversationFrom = engine === 'codex' ? locateConversation() : 0;
     // Chrome that may sit under a composer: blank lines, rules, status bars,
     // background task rows, footer hints.
     const isChromeAt = (i) => {
@@ -5159,7 +5320,7 @@
       let down = i + 1;
       while (down < linesArr.length && !plainAt(down)) down++;
       const boxed = up >= 0 && down < linesArr.length && COMPOSER_RULE.test(plainAt(up)) && COMPOSER_RULE.test(plainAt(down));
-      const composer = body !== null && (boxed || body === '' || /^Ask Codex to do anything$/i.test(body));
+      const composer = body !== null && (boxed || body === '' || CODEX_PLACEHOLDER.test(body));
       if (composer) lastPromptIdx = i;
       break;
     }
@@ -5187,10 +5348,17 @@
       }
     }
     linesArr.forEach((raw, idx) => {
-      if (typeof raw !== 'string') return;
+      if (typeof raw !== 'string' || idx < conversationFrom) return;
       // eslint-disable-next-line no-control-regex
       const line = raw.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\s+$/, '');
       const text = line.trim();
+      // #4003: from Codex's composer down, the pane holds unsent text and its
+      // footer, never a message, whatever they say. A draft left as the last
+      // turn would read as a message still waiting for its reply.
+      if (codexComposer !== null && idx >= codexComposer.start) {
+        if (LIVE_AT_REST_FOOTER_RE.test(text)) activity = null;
+        return;
+      }
       // A blank line decides nothing: tool output can hold blank lines, and
       // the next line's indent says whether it is still output (#3057).
       if (!text) {
@@ -5227,7 +5395,7 @@
       // reading of a line (an explicit "Suggested prompt:", a switchboard
       // notice, a wake's continuation), so unsent text that merely reads like
       // one of those is never taken for it.
-      if (composerBox && composerBox.text && !/^Ask Codex to do anything$/i.test(composerBox.text)
+      if (composerBox && composerBox.text && !CODEX_PLACEHOLDER.test(composerBox.text)
         && idx >= composerBox.start && idx <= composerBox.end) {
         if (idx !== composerBox.start) return;
         flush();
@@ -5243,13 +5411,8 @@
           const bare = (explicit ? explicit[1] : unhinted).trim();
           const tryMatch = /^Try\s+["'“](.+)["'”]$/i.exec(bare);
           suggestedPrompt = (tryMatch ? tryMatch[1] : bare).trim() || suggestedPrompt;
-        } else if (composerReading.state === 'draft' && typeof composerReading.text === 'string' && squash(composerReading.text)) {
-          // The box can show more than was typed (a dim completion after the
-          // typed text), never other text. Compared without whitespace, since
-          // a row can wrap mid-word.
-          const flat = (t) => String(t).replace(/\s+/g, '');
-          const typed = flat(composerReading.text);
-          if (flat(shown).startsWith(typed) || typed.startsWith(flat(shown))) composerDraft = composerReading.text;
+        } else {
+          composerDraft = vouchedDraft(shown);
         }
         return;
       }
@@ -5345,7 +5508,7 @@
           suggestedPrompt = hintedSuggestion || suggestedPrompt;
           return;
         }
-        if (said && !/^Ask Codex to do anything$/i.test(said)) {
+        if (said && !CODEX_PLACEHOLDER.test(said)) {
           activity = null;
           menuActive = false;
           answered = true;
@@ -5353,7 +5516,12 @@
           // #3883 (A1/A3): Codex AND its own `›` glyph, both required, and
           // only for a prompt already sent (A1-R2).
           codexPromptRows = engine === 'codex' && CODEX_PROMPT_ROW.test(text) && isSentCodexPrompt(idx);
+          // #4001: the copy of the last prompt that Codex pins to the top row.
+          // Cut short, it is matched with its recorded message by what is left.
+          const pinnedCopy = engine === 'codex' && idx === 0 && CODEX_PROMPT_ROW.test(text) && isPinnedCodexCopy();
           echo = recordedAs(said);
+          const cutCopy = pinnedCopy && !echo && said.endsWith('…');
+          if (cutCopy) echo = recordedAs(said.slice(0, -1));
           echoCut = Boolean(echo) && /\[Full prompt \(\d+ chars\) saved to: /.test(original(echo));
           // #3079 item 6: a recorded prompt keeps its place among the
           // replies, marked so the recorded copy is not drawn again.
@@ -5383,7 +5551,8 @@
           // #3883 (A1): the length gate does not apply to a sent Codex
           // prompt — an indented row directly under it can only be the
           // prompt, because Codex's replies start at column 0 with `• `.
-          if (!echo && (said.length >= WRAP_WIDTH_THRESHOLD || codexPromptRows)) {
+          // #4001: nor to the pinned copy, which never goes on below its row.
+          if (!echo && !pinnedCopy && (said.length >= WRAP_WIDTH_THRESHOLD || codexPromptRows)) {
             block = 'prompt';
             promptTurn = turn;
           }
@@ -5396,6 +5565,11 @@
               said.split('\n').forEach((l) => { const t = l.trim(); if (t) liveKnownLines.add(t); });
             }
           }
+          // #4001: a short row of the reply ("1") can also be found in the
+          // recorded prompt, so under a copy of the whole message, cut or not,
+          // no row is compared with it. A copy that matches only the start of a
+          // longer message may be that message itself, still drawn below.
+          if (cutCopy || (pinnedCopy && echo === squash(said))) echo = null;
         }
         return;
       }
@@ -16783,7 +16957,13 @@
       const parts = arrangeRecorded(view.events, liveTurns, chat.lastSent);
       paintIfChanged(doc.getElementById('v6ChatRecorded'), recordedEventsMarkup(parts.head, name, chat.thumbs, chat.unfurls));
       paintIfChanged(doc.getElementById('v6ChatRecordedTail'), recordedEventsMarkup(parts.tail, name, chat.thumbs, chat.unfurls));
-      paintIfChanged(doc.getElementById('v6ChatPending'), pendingMarkup(pendingSends.filter((p) => p.key === chatTargetKey()), chat.lastSent, chat.thumbs, chat.unfurls, liveTurns, view.events));
+      const pending = pendingMarkup(pendingSends.filter((p) => p.key === chatTargetKey()), chat.lastSent, chat.thumbs, chat.unfurls, liveTurns, view.events);
+      paintIfChanged(doc.getElementById('v6ChatPending'), pending);
+      // A chat first drawn with nothing in it says so. A new Codex chat is one,
+      // its start screen being no message (#4003). The line shows exactly when
+      // conversationViewMarkup would draw it, so it goes with the first message.
+      const empty = doc.getElementById('v6ChatEmpty');
+      if (empty) empty.hidden = Boolean(parts.head.length || parts.tail.length || liveTurns.length || pending);
       wireRichPreviews(); // #3107 (PRR-A R1 C1/C2): same reason as paintTucked's own call.
       // #3191: recorded/pending content grows #v6ChatStream — re-pin it
       // (and the peek group, harmlessly, if it also stayed pinned).
