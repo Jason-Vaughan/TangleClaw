@@ -49,7 +49,10 @@ and to groom "41 open backlog items".
 items are #1032–#1072. Running the migration again would create duplicate issues, and GitHub cannot
 delete an issue.
 
-Create a minimal file in the new checkout instead:
+TangleClaw writes the file below for you when it registers a checkout that has none, whether you attach
+or import the folder, pick it in the first-run setup, or a fleet setup clones it. It never changes a
+file that is already there, so an older checkout, or a clone you use without TangleClaw, still needs
+the file made by hand:
 
 ```yaml
 # .prawduct/project-state.yaml: per-checkout, gitignored, not a copy of another clone's.

@@ -896,6 +896,7 @@
     "test/project-heal-runtime-excludes.test.js",
     "test/project-heal.test.js",
     "test/project-map.test.js",
+    "test/project-prawduct-state.test.js",
     "test/project-recovery-mode-control.test.js",
     "test/project-recovery-state.test.js",
     "test/project-update-two-phase.test.js",
