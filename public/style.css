@@ -6550,6 +6550,9 @@ p.v6-history-secret {
   gap: 8px;
   opacity: 1;
   text-align: left;
+  /* The usage breakdown is placed from here, not from its meter (#4173): the
+     footer's right edge is the window's, the meter's can be mid-screen. */
+  position: relative;
 }
 .v6-shell-status-bar {
   display: flex;
@@ -6932,9 +6935,6 @@ p.v6-history-secret {
 /* #3085: the 3-engine usage meter in the footer status bar, and its
    breakdown. Green above 25% left, amber at 25% or less, red and pulsing
    at 5% or less (Contract A753-1). */
-.v6-usage-slot {
-  position: relative;
-}
 .v6-usage-meter {
   display: inline-flex;
   flex-wrap: wrap;
@@ -7110,9 +7110,8 @@ p.v6-history-secret {
 .v6-usage-popover {
   position: absolute;
   bottom: calc(100% + 6px);
-  /* #3270 (V6-026): #v6EngineUsageSlot sits near the right edge of the
-     footer, so anchoring this with `left: 0` forced the min-width box past
-     the right edge of the viewport -- anchor from the right instead. */
+  /* Lined up with the footer's right edge, which is the window's (#3270,
+     #4173). With `max-width` below, neither side can leave the screen. */
   right: 0;
   left: auto;
   z-index: 30;
@@ -7136,6 +7135,16 @@ p.v6-history-secret {
   max-height: min(88vh, 880px);
   overflow-y: auto;
 }
+/* #4173: the page area clips the breakdown at its top edge, under the header.
+   How much height that leaves changes when the header or the footer wraps, so
+   the page measures it (`fitUsageBreakdown` in public/v6-shell.js). The width
+   is fixed, because long reset times would otherwise stretch it. */
+@media (min-width: 761px) {
+  .v6-usage-popover {
+    width: 880px;
+    max-height: min(88vh, 880px, var(--v6-usage-room, 88vh));
+  }
+}
 /* #4160: on a phone the footer scrolls, and a scroller clips whatever is
    positioned inside it, so there the breakdown takes its place from the
    screen instead: full width, just above the footer strip. */
@@ -7155,15 +7164,37 @@ p.v6-history-secret {
 .v6-usage-popover[hidden] {
   display: none;
 }
+/* The readings and the "Set % left" inputs do not fit side by side on a phone
+   (#4160), nor in two cards side by side (#4173), so the inputs get a line of
+   their own under the readings. The table is one grid, so each heading stays
+   over its number whatever the numbers are. */
 .v6-usage-table {
-  border-collapse: collapse;
+  display: grid;
+  grid-template-columns: repeat(6, auto);
+  align-items: baseline;
   width: 100%;
+}
+.v6-usage-table thead,
+.v6-usage-table tbody,
+.v6-usage-table tr {
+  display: contents;
 }
 .v6-usage-table th,
 .v6-usage-table td {
-  padding: 2px 6px;
+  padding: 3px;
+  font-size: 0.9em;
   text-align: left;
   white-space: nowrap;
+}
+.v6-usage-table th:last-child {
+  display: none;
+}
+.v6-usage-table td:last-child {
+  grid-column: 1 / -1;
+}
+/* Once an engine has been read, its reset times stand under "Left". */
+.v6-usage-table .v6-usage-probe-reset {
+  white-space: normal;
 }
 .v6-usage-calibrate {
   display: inline-flex;
@@ -7171,38 +7202,10 @@ p.v6-history-secret {
   align-items: center;
 }
 .v6-usage-input {
-  width: 4.5em;
+  width: 7.5em;
 }
-/* #4160: a phone is too narrow for the readings and the "Set % left" inputs
-   side by side, so the inputs get a line of their own under the readings.
-   The table is one grid, so each heading stays over its number whatever the
-   numbers are. */
+/* A phone keeps its own size (#4160). */
 @media (max-width: 760px) {
-  .v6-usage-table {
-    display: grid;
-    grid-template-columns: repeat(6, auto);
-    align-items: baseline;
-  }
-  .v6-usage-table thead,
-  .v6-usage-table tbody,
-  .v6-usage-table tr {
-    display: contents;
-  }
-  .v6-usage-table th,
-  .v6-usage-table td {
-    padding: 3px;
-    font-size: 0.9em;
-  }
-  .v6-usage-table th:last-child {
-    display: none;
-  }
-  .v6-usage-table td:last-child {
-    grid-column: 1 / -1;
-  }
-  /* Once an engine has been read, its reset times stand under "Left". */
-  .v6-usage-table .v6-usage-probe-reset {
-    white-space: normal;
-  }
   .v6-usage-input {
     width: 6.5em;
   }
