@@ -128,6 +128,20 @@ button.tanglelens-node.is-spotlight:focus-visible {
   box-shadow: 0 0 0 3px #ffc857;
 }
 
+/* The picked row, before and after Spotlight lights it (#3893). Its outline is
+ * taken by focus and by the spotlight, and forced colours drop the amber, so the
+ * tick carries it. The second content keeps the tick from being read out. */
+button.tanglelens-bar[aria-pressed="true"] .tanglelens-bar-label,
+button.tanglelens-node[aria-pressed="true"] .tanglelens-bar-label {
+  color: #ffc857;
+}
+
+button.tanglelens-bar[aria-pressed="true"] .tanglelens-bar-label::before,
+button.tanglelens-node[aria-pressed="true"] .tanglelens-bar-label::before {
+  content: "✓\00a0";
+  content: "✓\00a0" / "";
+}
+
 .tanglelens-answer-card {
   display: grid;
   gap: 8px;

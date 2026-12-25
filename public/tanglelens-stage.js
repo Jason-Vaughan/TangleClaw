@@ -1559,6 +1559,7 @@
       renderCanvas(doc, canvas, viewOf(), mode === 'presenter' ? pickMetric : null);
       paintQa();
       if (mode !== 'presenter') return;
+      paintPick();
       const scene = current();
       notesNode.textContent = scene.notes || '';
       clear(cuesNode);
@@ -1621,6 +1622,19 @@
      */
     function pickMetric(chartId, key) {
       model.picked = { chartId: chartId, key: key };
+      paintPick();
+    }
+
+    /**
+     * Mark the row that Spotlight would light (#3893). It changes the rows in
+     * place, because drawing them again would drop the keyboard focus.
+     * @returns {void}
+     */
+    function paintPick() {
+      const key = pickOnChart() ? model.picked.key : null;
+      canvas.querySelector('.tanglelens-chart').querySelectorAll('button').forEach((row) => {
+        row.setAttribute('aria-pressed', String(row.getAttribute('data-key') === key));
+      });
     }
 
     /**
@@ -1647,9 +1661,7 @@
       const scene = current();
       const chart = scene.chart || {};
       const items = chart.kind === 'architecture' ? chart.nodes : chart.series;
-      const picked = model.picked && items.some((item) => String(item.key) === model.picked.key)
-        ? model.picked
-        : null;
+      const picked = pickOnChart() ? model.picked : null;
       const target = picked || (items[0] ? { chartId: chart.id, key: String(items[0].key) } : null);
       if (!target) return;
       if (!followingClock()) return;
