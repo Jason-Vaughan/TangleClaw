@@ -621,6 +621,7 @@ files = [
   "test/release-recommendation.test.js",
   "test/release-reviewer-roles.test.js",
   "test/remote-ca-plan-route.test.js",
+  "test/request-boundary.test.js",
   "test/reset-admin-store.test.js",
   "test/resource-leases.test.js",
   "test/route-reachability.test.js",
@@ -723,6 +724,7 @@ command = ["node", "--test", "--test-concurrency=1", "--require", "./test/helper
 one_file_per_process = true
 
 [suites.medium.areas]
+kernel = ["test/request*"]
 store = ["test/store*"]
 audit = ["test/eval*", "test/sidecar*"]
 wrap = ["test/wrap*"]
