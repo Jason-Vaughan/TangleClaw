@@ -7755,6 +7755,11 @@ function openGlobalSettings() {
     <div class="form-group" id="gsRecoveryCodesSection">
       <div class="form-hint">Checking your recovery codes…</div>
     </div>
+
+    <div class="gs-section-label">View-only access</div>
+    <div class="form-group" id="gsViewAccessSection">
+      <div class="form-hint">Checking who asks to look…</div>
+    </div>
     </section>
 
     <section class="gs-category-section" data-gs-category="bridge" aria-label="Bridge &amp; Notifications" hidden>
@@ -7891,6 +7896,7 @@ function openGlobalSettings() {
   _loadCredentialSection();
   _loadAccountSection();
   _loadRecoveryCodesSection();
+  window.tcCreateViewAccessPanel({ rootId: 'gsViewAccessSection', prefix: 'gsViewAccess', api, apiMutate, esc }).load();
   _loadEngineInventorySection();
   _loadGlobalDefaultsCard();
   _loadAdminFleetDefaultsCard();
