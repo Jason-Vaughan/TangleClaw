@@ -936,6 +936,7 @@
     "test/rule-id-display.test.js",
     "test/rule-receipt-redelivery-digest.test.js",
     "test/rule-receipt-redelivery.test.js",
+    "test/run-tests.test.js",
     "test/scratch-reaper.test.js",
     "test/secure-clipboard.test.js",
     "test/senders-off-server-thread.test.js",
