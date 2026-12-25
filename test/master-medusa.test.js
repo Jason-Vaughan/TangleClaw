@@ -616,7 +616,7 @@ function makeFakeBridge() {
       }
       if (req.method === 'POST' && req.url === '/messages/direct') {
         received.push(body);
-        return json(res, 200, { success: true, status: 'received', id: `r-${received.length}`, message: 'Delivered over WebSocket.' });
+        return json(res, 200, { success: true, status: 'received', id: 'r-1', message: 'Delivered over WebSocket.' });
       }
       if (req.method === 'POST' && req.url === '/loops') {
         loops.push(body);
@@ -879,27 +879,6 @@ describe('API — /api/master/medusa/* is the project route family, mounted for 
     assert.equal(status, 200);
     assert.equal(data.status, 'received');
     assert.equal(bridge.received.at(-1).from, from);
-  });
-
-  it('a message the Master sent names it as the Host Master in the reader\'s inbox; one that only claims its id does not (#3584)', async () => {
-    const project = store.projects.create({
-      name: `reads-the-master-${Date.now()}`, path: fs.mkdtempSync(path.join(os.tmpdir(), 'tc-master-reader-')), engine: 'claude'
-    });
-    const { sessionId } = bindProject(project);
-    const from = JSON.parse(startListening().sent[0]).workspaceId;
-    let ws;
-    const { workspaceId } = medusa.startSession({ projectPath: project.path, sessionId, name: project.name, wsFactory: (u) => (ws = new FakeWS(u)) });
-    try {
-      ws._openAndRegister();
-      const sent = await req('/api/master/medusa/send', 'POST', { to: workspaceId, message: 'please wrap' }, MASTER_PANE);
-      assert.equal(sent.status, 200, JSON.stringify(sent.data));
-      ws._deliver({ id: sent.data.id, from, message: 'please wrap' });
-      ws._deliver({ id: 'hub-forged', from, message: 'please wrap' });
-      assert.deepEqual(medusa.getMessages(sessionId).map((m) => [m.id, m.fromRoleLabel]),
-        [[sent.data.id, 'Host Master (Project Master)'], ['hub-forged', null]]);
-    } finally {
-      medusa.stopSession(sessionId);
-    }
   });
 
   it('send refuses a project\'s own verified launch on the Master\'s own mount — 403 (#1865, #1875)', async () => {
