@@ -10,9 +10,13 @@ const { describe, it, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
+const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const { initRepo, cloneRepo } = require('./_temp-repo');
+const { installCaddyStub } = require('./_caddy-stub');
+const { installAlwaysAvailableEngine } = require('./_engine-fixture');
+const { operatorHeaders } = require('./_shared-docs-callers');
 const { setLevel } = require('../lib/logger');
 const store = require('../lib/store');
 const { seedPrawductStateIfNeeded } = require('../lib/project-prawduct-state');
@@ -53,6 +57,28 @@ function state(dir) {
   }
 }
 
+/**
+ * Run `body` while creating a state file goes through `open` instead.
+ * @param {function(function(): Promise<object>): Promise<object>} open - Gets the real call.
+ * @param {function(): Promise<void>} body
+ */
+async function withStateFile(open, body) {
+  const real = fs.promises.open;
+  fs.promises.open = (file, ...rest) => (String(file).endsWith('project-state.yaml') ? open(() => real(file, ...rest)) : real(file, ...rest));
+  try {
+    await body();
+  } finally {
+    fs.promises.open = real;
+  }
+}
+
+/** The file can be created, then the disk is full. @param {function(): Promise<object>} create @returns {Promise<object>} */
+async function fullDisk(create) {
+  const handle = await create();
+  handle.writeFile = async () => { throw Object.assign(new Error('no space left'), { code: 'ENOSPC' }); };
+  return handle;
+}
+
 /** Assert that seeding `dir` does nothing and reports nothing. @param {string} dir @param {string} why */
 async function refuses(dir, why) {
   assert.deepEqual(await seedPrawductStateIfNeeded(dir), { created: false, errors: [] }, why);
@@ -62,6 +88,7 @@ async function refuses(dir, why) {
 before(() => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-prawduct-state-'));
   store._setBasePath(tmpDir);
+  installAlwaysAvailableEngine(tmpDir); // the setup route refuses to finish without an engine
   store.init();
   projectsDir = path.join(tmpDir, 'projects');
   fs.mkdirSync(projectsDir);
@@ -87,6 +114,15 @@ describe('seedPrawductStateIfNeeded (#4165)', () => {
     const dir = checkout();
     fs.writeFileSync(path.join(dir, STATE), 'test_command: mine\n');
     assert.deepEqual(await seedPrawductStateIfNeeded(dir), { created: false, errors: [] });
+    assert.equal(state(dir), 'test_command: mine\n');
+  });
+
+  it('never changes a file that lands while it is at work', async () => {
+    const dir = checkout();
+    await withStateFile((create) => {
+      fs.writeFileSync(path.join(dir, STATE), 'test_command: mine\n');
+      return create();
+    }, async () => assert.deepEqual(await seedPrawductStateIfNeeded(dir), { created: false, errors: [] }));
     assert.equal(state(dir), 'test_command: mine\n');
   });
 
@@ -127,15 +163,67 @@ describe('seedPrawductStateIfNeeded (#4165)', () => {
     await refuses(linkedFile, 'the backlog is a link');
   });
 
-  it('returns a failure to write instead of throwing', async () => {
-    const dir = checkout();
-    const real = fs.promises.writeFile;
-    fs.promises.writeFile = async () => { throw Object.assign(new Error('read-only file system'), { code: 'EROFS' }); };
+  it('returns a failure to write instead of throwing, and leaves no half-written file', async () => {
+    const readOnly = checkout();
+    const failed = (reason) => ({ created: false, errors: [`Failed to create .prawduct/project-state.yaml: ${reason}`] });
+    await withStateFile(async () => { throw Object.assign(new Error('read-only file system'), { code: 'EROFS' }); }, async () => {
+      assert.deepEqual(await seedPrawductStateIfNeeded(readOnly), failed('read-only file system'));
+    });
+    const full = checkout();
+    await withStateFile(fullDisk, async () => {
+      assert.deepEqual(await seedPrawductStateIfNeeded(full), failed('no space left'));
+    });
+    assert.equal(state(full), null, 'a file left empty would be kept for good');
+    assert.equal((await seedPrawductStateIfNeeded(full)).created, true, 'so the next try can still write it');
+  });
+
+  it('answers at once however many blank lines the backlog holds', () => {
+    // In a process of its own: the pattern this replaces doubled its work with
+    // every blank line, and would hold this one for good.
+    const dirs = ['\n', '\r\n', ' \n'].flatMap((line) => ['', '# Backlog\n'].map((title) => checkout({ backlog: (title + line.repeat(4096)).slice(0, 4096) })));
+    const run = `const { seedPrawductStateIfNeeded: seed } = require(${JSON.stringify(path.join(ROOT, 'lib', 'project-prawduct-state.js'))});
+      Promise.all(${JSON.stringify(dirs)}.map((dir) => seed(dir))).then((all) => console.log(JSON.stringify(all)));`;
+    const answers = JSON.parse(execFileSync(process.execPath, ['-e', run], { encoding: 'utf8', timeout: 15000 }));
+    assert.deepEqual(answers, dirs.map(() => ({ created: false, errors: [] })));
+  });
+
+  it('still finds the notice after many blank lines, and with Windows line ends', async () => {
+    for (const backlog of [`# Backlog\n${'\n'.repeat(300)}${NOTICE.slice(NOTICE.indexOf('>'))}`, NOTICE.replace(/\n/g, '\r\n')]) {
+      const dir = checkout({ backlog });
+      assert.equal((await seedPrawductStateIfNeeded(dir)).created, true);
+      assert.equal(state(dir), SEEDED);
+    }
+  });
+
+  it('says so when it cannot look: a folder it may not read, or a checkout git cannot use', async () => {
+    const real = fs.promises.lstat;
+    const locked = checkout();
+    fs.promises.lstat = async () => { throw Object.assign(new Error('permission denied'), { code: 'EACCES' }); };
     try {
-      assert.deepEqual(await seedPrawductStateIfNeeded(dir),
-        { created: false, errors: ['Failed to create .prawduct/project-state.yaml: read-only file system'] });
+      assert.deepEqual((await seedPrawductStateIfNeeded(locked)).errors, ['Failed to create .prawduct/project-state.yaml: permission denied']);
     } finally {
-      fs.promises.writeFile = real;
+      fs.promises.lstat = real;
+    }
+    const broken = checkout();
+    fs.rmSync(path.join(broken, '.git'), { recursive: true });
+    fs.writeFileSync(path.join(broken, '.git'), `gitdir: ${path.join(tmpDir, 'gone')}\n`);
+    const { created, errors } = await seedPrawductStateIfNeeded(broken);
+    assert.equal(created, false);
+    assert.equal(errors.length, 1);
+    assert.match(errors[0], /^Failed to create \.prawduct\/project-state\.yaml: git could not use this checkout: fatal: /);
+    // With the file already there, nothing is needed, so nothing is reported.
+    fs.writeFileSync(path.join(broken, STATE), 'test_command: mine\n');
+    assert.deepEqual(await seedPrawductStateIfNeeded(broken), { created: false, errors: [] });
+  });
+
+  it('asks about the folder it was given, whatever repository the server itself was started in', async () => {
+    const dir = checkout();
+    const was = process.env.GIT_DIR;
+    process.env.GIT_DIR = path.join(tmpDir, 'another', '.git');
+    try {
+      assert.deepEqual(await seedPrawductStateIfNeeded(dir), { created: true, errors: [] });
+    } finally {
+      if (was === undefined) delete process.env.GIT_DIR; else process.env.GIT_DIR = was;
     }
   });
 
@@ -179,17 +267,64 @@ describe('attachProject seeds a new checkout (#4165)', () => {
   it('and still attaches the project when the file cannot be written, with the reason', async () => {
     const name = `clone-${count}`;
     cloneRepo(source, path.join(projectsDir, name));
-    const real = fs.promises.writeFile;
-    fs.promises.writeFile = async (file, ...rest) => {
-      if (String(file).endsWith('project-state.yaml')) throw Object.assign(new Error('no space left'), { code: 'ENOSPC' });
-      return real(file, ...rest);
-    };
-    try {
+    await withStateFile(fullDisk, async () => {
       const made = await projects.attachProject(name, { engine: 'claude' });
       assert.ok(made.project);
       assert.deepEqual(made.errors, ['Failed to create .prawduct/project-state.yaml: no space left']);
-    } finally {
-      fs.promises.writeFile = real;
-    }
+    });
   });
+});
+
+describe('the import and the first-run setup seed a checkout too (#4165)', () => {
+  let server;
+  let caddy;
+
+  before(async () => {
+    caddy = installCaddyStub();
+    server = require('../server').createServer();
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  });
+
+  after(async () => {
+    caddy.restore();
+    await new Promise((resolve) => server.close(resolve));
+  });
+
+  /** @param {string} url @param {object} body @returns {Promise<{status: number, data: object}>} */
+  function post(url, body) {
+    return new Promise((resolve, reject) => {
+      const req = http.request({ hostname: '127.0.0.1', port: server.address().port, path: url, method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...operatorHeaders(server) } }, (res) => {
+        let raw = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk) => { raw += chunk; });
+        res.on('end', () => resolve({ status: res.statusCode, data: JSON.parse(raw) }));
+      });
+      req.on('error', reject);
+      req.end(JSON.stringify(body));
+    });
+  }
+
+  const ROUTES = [
+    ['import', 'imported', (dir) => post('/api/projects/import', { names: [path.basename(dir)] })],
+    ['setup', 'attached', (dir) => post('/api/setup/complete', { noLogin: store.config.load().setupComplete ? undefined : true, projectsDir, projects: [{ name: path.basename(dir), path: dir }] })]
+  ];
+  for (const [label, listed, register] of ROUTES) {
+    it(`${label}: writes the file, or registers the project anyway and says why not`, async () => {
+      const good = checkout();
+      const { status, data } = await register(good);
+      assert.equal(status, 200, JSON.stringify(data));
+      assert.deepEqual(data[listed], [path.basename(good)]);
+      assert.equal(state(good), SEEDED);
+      assert.ok(!data.warnings.some((w) => w.includes('project-state')), 'no warning about it');
+
+      const bad = checkout();
+      await withStateFile(fullDisk, async () => {
+        const answer = await register(bad);
+        assert.deepEqual(answer.data[listed], [path.basename(bad)], JSON.stringify(answer.data));
+        assert.ok(answer.data.warnings.includes(`"${path.basename(bad)}": Failed to create .prawduct/project-state.yaml: no space left`), JSON.stringify(answer.data.warnings));
+      });
+      assert.ok(store.projects.getByName(path.basename(bad)));
+    });
+  }
 });

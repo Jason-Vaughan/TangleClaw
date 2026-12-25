@@ -107,6 +107,7 @@ const engineModels = require('./lib/engine-models');
 const engineTabs = require('./lib/engine-tabs');
 const tmux = require('./lib/tmux');
 const projects = require('./lib/projects');
+const projectPrawductState = require('./lib/project-prawduct-state');
 const sessions = require('./lib/sessions');
 const launchSequence = require('./lib/launch-sequence');
 const launchRecoveryClear = require('./lib/launch-recovery-clear');
@@ -5643,7 +5644,7 @@ route('POST', '/api/projects', (req, res, _params, body) => {
 });
 
 // POST /api/projects/import — Register existing project directories
-route('POST', '/api/projects/import', (req, res, _params, body) => {
+route('POST', '/api/projects/import', async (req, res, _params, body) => {
   // Additive #3697: Admin-PM may import under its fleet-provisioning grant.
   const importAdmission = masterProvisioningOrOperatorCaller(req, res, 'import projects', 'project-import');
   if (!importAdmission.admitted) return;
@@ -5734,6 +5735,8 @@ route('POST', '/api/projects/import', (req, res, _params, body) => {
       }
 
       imported.push(name);
+      const seeded = await projectPrawductState.seedPrawductStateIfNeeded(projPath); // #4165
+      warnings.push(...seeded.errors.map((reason) => `"${name}": ${reason}`));
     } catch (err) {
       warnings.push(`Failed to import "${name}": ${err.message}`);
     }
