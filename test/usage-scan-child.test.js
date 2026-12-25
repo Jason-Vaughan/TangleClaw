@@ -447,6 +447,32 @@ describe('usage reader: a Claude reply written over several lines (#4227)', () =
   });
 });
 
+describe('usage reader: cached tokens in the total (#4233)', () => {
+  const when = new Date(NOW - HOUR).toISOString();
+  const starts = { fiveHour: NOW - 5 * HOUR, weekly: NOW - DAY, monthly: NOW - DAY, sprint: NOW - DAY };
+  /** One record of each engine as its own log has it: 90 cached tokens, 5 written. */
+  const logs = {
+    // These two count the cached tokens in their input, and their own total is input and output.
+    codex: { file: 'rollout.jsonl', total: 105, input: 100, text: { type: 'token_usage_record', timestamp: when, payload: { session_id: 's', usage: { input_tokens: 100, cached_input_tokens: 90, output_tokens: 5, total_tokens: 105 } } } },
+    grok: { file: 'cwd/s/usage.json', total: 105, input: 100, text: { turns: [{ endedAt: when, inputTokens: 100, cachedReadTokens: 90, outputTokens: 5, totalTokens: 105 }] } },
+    // These two leave them out of it.
+    claude: { file: 's.jsonl', total: 105, input: 10, text: { type: 'assistant', timestamp: when, message: { id: 'm1', usage: { input_tokens: 10, cache_read_input_tokens: 90, output_tokens: 5 } } } },
+    antigravity: { file: 's/.system_generated/logs/transcript.jsonl', total: 105, input: 10, text: { created_at: when, input_tokens: 10, cache_read_tokens: 90, output_tokens: 5 } }
+  };
+  for (const [provider, { file, total, input, text }] of Object.entries(logs)) {
+    it(`counts them once for ${provider}, in every window, and leaves the numbers per kind as they are`, () => {
+      fs.mkdirSync(path.dirname(at(file)), { recursive: true });
+      fs.writeFileSync(at(file), JSON.stringify(text));
+      const reader = createUsageReader();
+      reader.advance(provider, dir);
+      const { models, sessions } = sumUp(reader.records(provider), NOW, starts);
+      const { fiveHour, weekly, monthly, sprint } = models.unknown;
+      assert.deepEqual([fiveHour, weekly, monthly, sprint, sessions.s.unknown.weekly].map((w) => w.totalTokens), Array(5).fill(total));
+      assert.deepEqual([fiveHour.inputTokens, fiveHour.cacheReadInputTokens, fiveHour.outputTokens], [input, 90, 5]);
+    });
+  }
+});
+
 describe('usage reader: the sums', () => {
   const starts = { fiveHour: NOW - 5 * HOUR, weekly: NOW - 7 * DAY, monthly: NOW - 23 * DAY, sprint: NOW - 2 * DAY };
   const record = (agoMs, inputTokens, extra = {}) => ({

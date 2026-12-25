@@ -231,7 +231,8 @@ only `.prawduct/.test-evidence.json` and the evidence store's `test-run` facts, 
 to it would record a run the gate never saw against a tree it never checked. Nobody does that.
 
 It runs the complement, so it is a wide run: in a lane, do not start it while a full suite is
-running on the same host.
+running on the same host. The complement takes its turn with the other wide runs on the machine
+and says whom it waits for ([how](test-pyramid.md)). It can't see a plain `node --test` run.
 
 ### What it checks, in order
 
