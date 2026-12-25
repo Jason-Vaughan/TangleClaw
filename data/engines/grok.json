@@ -90,6 +90,13 @@
     "supportsConfigFile": true,
     "supportsCoAuthor": false,
     "supportsSubagentDispatch": true,
+    "reasoningModel": {
+      "default": true,
+      "evidence": {
+        "verifiedOn": "2026-11-28",
+        "source": "The `models` evidence above: the CLI's model list gives the one model offered here `supports_reasoning_effort: true`, defaulting to `high`."
+      }
+    },
     "supportsSilentPrime": false,
     "wake": {
       "busyMarker": "Ctrl+c:cancel",

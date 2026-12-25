@@ -211,6 +211,7 @@ cache, so an engine you have just installed is never refused.
 | `wake` | **read** | The live-probed pane signature that lets TangleClaw tell a busy pane from a resting one on this engine — see below |
 | `startupControl` | **read** | The native channel TangleClaw can fire the startup prompt through, with a receipt. Active only when it names a registered adapter — see below |
 | `privateTempRoot` | **read** | The variable, socket suffix and byte cap TangleClaw uses to hand the engine a private socket root instead of a shared `/tmp` — see below |
+| `reasoningModel` | **read** | Whether TangleClaw tells the Medusa Hub that a session on this engine runs a reasoning model, once its project has opted in to wire codecs — see below |
 | `awareness` | declared only | OpenClaw only. Its own `reason` text records why no context carrier can be placed on the remote side — a documented gap rather than an oversight |
 
 **"Declared only" means the flag describes the engine accurately and TangleClaw does nothing with
@@ -1949,6 +1950,26 @@ grows with use. To reclaim the space, stop every Claude session TangleClaw runs,
 clear it while sessions are running: their live sockets and scratchpads are inside it. When `XDG_RUNTIME_DIR` is set, Claude still puts its sockets there, because that
 variable ranks first. It is normally a safe per-user directory, and TangleClaw does not override it,
 because every other program in the pane reads it too.
+
+#### `reasoningModel`
+
+Read only for a project that has opted in to Medusa wire codecs (`medusaCodecs`, off by default; see
+[Medusa delivery](medusa-delivery.md#structured-messages-opt-in)). The Hub picks a different message
+format for a reasoning model, so TangleClaw tells it which kind a session has, once when the session
+registers and again with each structured message it sends.
+
+```json
+"reasoningModel": {
+  "default": true,
+  "models": { "some-small-model": false },
+  "evidence": { "verifiedOn": "2026-12-24", "source": "where this was read" }
+}
+```
+
+`models` is optional and names only the exceptions. The model looked up is the one the session was
+launched with or switched to; a session with no recorded choice gets `default`. An engine that declares
+nothing is unknown rather than "no": TangleClaw leaves the field out. Record where the answer
+was read in `evidence`, as for any other fact about an engine.
 
 ## Config File Generation
 

@@ -132,6 +132,13 @@
     "supportsConfigFile": true,
     "supportsCoAuthor": true,
     "supportsSubagentDispatch": true,
+    "reasoningModel": {
+      "default": true,
+      "evidence": {
+        "verifiedOn": "2026-12-24",
+        "source": "The installed CLI's own model list (client 0.180.0): each model it reports, the ones offered here included, names reasoning levels from `low` up and none without."
+      }
+    },
     "supportsSilentPrime": false,
     "wake": {
       "busyMarker": "esc to interrupt",

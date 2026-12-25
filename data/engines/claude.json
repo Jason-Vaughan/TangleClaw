@@ -137,6 +137,13 @@
     "supportsConfigFile": true,
     "supportsCoAuthor": true,
     "supportsSubagentDispatch": true,
+    "reasoningModel": {
+      "default": true,
+      "evidence": {
+        "verifiedOn": "2026-12-24",
+        "source": "The Claude API reference's thinking table (\"Thinking types by model\"): every model this profile offers thinks adaptively when a request says nothing about it."
+      }
+    },
     "supportsSilentPrime": true,
     "startupInjection": {
       "maxChars": 10000,

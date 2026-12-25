@@ -808,6 +808,20 @@ describe('projects — create/read/update/delete', () => {
       assert.equal(projectConfigModule.load(off.project.path).medusaWake, false);
     });
 
+    it('persists medusaCodecs, off until set, and refuses anything but a boolean', async () => {
+      assert.equal((await projects.getProject('new-project')).medusaCodecs, false);
+      const on = await projects.updateProject('new-project', { medusaCodecs: true });
+      assert.equal(on.project.medusaCodecs, true);
+      assert.equal(projectConfigModule.load(on.project.path).medusaCodecs, true);
+
+      const bad = await projects.updateProject('new-project', { medusaCodecs: 'yes' });
+      assert.deepEqual(bad.errors, ['medusaCodecs must be a boolean']);
+      assert.equal(projectConfigModule.load(on.project.path).medusaCodecs, true);
+
+      const off = await projects.updateProject('new-project', { medusaCodecs: false });
+      assert.equal(off.project.medusaCodecs, false);
+    });
+
     it('rejects a non-boolean medusaWake without mutating state', async () => {
       await projects.updateProject('new-project', { medusaWake: true });
       const bad = await projects.updateProject('new-project', { medusaWake: 'yes' });
