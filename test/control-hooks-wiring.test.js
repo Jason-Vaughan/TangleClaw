@@ -74,7 +74,7 @@ describe('workload-nudge: mid-session AskUserQuestion is its own verdict (#2826 
     return { ...l, receipt: reports(l, T0) };
   };
 
-  const verdict = (l, atMs = T0 + 31 * MIN) => nudge.tick(atMs)[l.sessionId];
+  const verdict = async (l, atMs = T0 + 31 * MIN) => (await nudge.tick(atMs))[l.sessionId];
 
   before(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-control-hooks-wiring-'));
@@ -120,39 +120,39 @@ describe('workload-nudge: mid-session AskUserQuestion is its own verdict (#2826 
     assert.ok(nudge.VERDICT_MEANINGS['mid-session-question'].length > 20);
   });
 
-  it('reads as mid-session-question, not the generic startup-dialog bucket, for Claude Code\'s own menu', () => {
+  it('reads as mid-session-question, not the generic startup-dialog bucket, for Claude Code\'s own menu', async () => {
     const l = expiredLane();
     injectResult = {
       ok: false, error: 'a mid-session menu is up',
       startupDialog: { code: startupDialog.ASK_USER_QUESTION, label: null, meaning: 'Claude Code\'s own menu' }
     };
-    assert.equal(verdict(l), 'mid-session-question');
+    assert.equal(await verdict(l), 'mid-session-question');
     assert.deepEqual(typed.length, 1, 'the send was attempted; the refusal is the pane writer\'s, not a gate before it');
   });
 
-  it('still reads as the generic startup-dialog verdict for a boot-time dialog, unaffected', () => {
+  it('still reads as the generic startup-dialog verdict for a boot-time dialog, unaffected', async () => {
     const l = expiredLane();
     injectResult = { ok: false, error: 'a trust dialog is up', startupDialog: { code: 'trust', label: 'Trust', meaning: 'm' } };
-    assert.equal(verdict(l), 'startup-dialog');
+    assert.equal(await verdict(l), 'startup-dialog');
   });
 
-  it('records no fact for either verdict: nothing was typed into the pane', () => {
+  it('records no fact for either verdict: nothing was typed into the pane', async () => {
     const l = expiredLane();
     injectResult = { ok: false, error: 'x', startupDialog: { code: startupDialog.ASK_USER_QUESTION } };
-    verdict(l);
+    await verdict(l);
     assert.deepEqual(store.workloadNudgeFacts.listForReceipt(l.receipt.receipt_id), []);
   });
 
-  it('is not in the deliberate set: it escalates on the same timer as startup-dialog, not silently forever', () => {
+  it('is not in the deliberate set: it escalates on the same timer as startup-dialog, not silently forever', async () => {
     assert.equal(nudge._coordinator !== undefined, true, 'sanity: the coordinator seam exists for escalation tests');
     // DELIBERATE is not exported, but its effect is observable: a lane recovers to
     // 'nudged' the instant the condition clears, the same as every escalating verdict
     // and unlike 'wrap-running'/'lane-held', which this module leaves alone on purpose.
     const l = expiredLane();
     injectResult = { ok: false, error: 'x', startupDialog: { code: startupDialog.ASK_USER_QUESTION } };
-    assert.equal(verdict(l), 'mid-session-question');
+    assert.equal(await verdict(l), 'mid-session-question');
     injectResult = { ok: true, error: null };
-    assert.equal(verdict(l), 'nudged', 'the lane is nudged the moment the pane clears, so the next tick is not permanently withheld');
+    assert.equal(await verdict(l), 'nudged', 'the lane is nudged the moment the pane clears, so the next tick is not permanently withheld');
   });
 
   it('every verdict in VERDICT_MEANINGS still declares a real sentence (no regression to the shared table)', () => {

@@ -352,7 +352,7 @@ describe('#1176 — rule-receipt-redelivery', () => {
       const session = makeSession(project, { tmuxSession: `tc-1176-${uid()}` });
       const delivery = writtenDelivery(session, project);
 
-      mock.method(tmux, 'sendKeys', () => {});
+      mock.method(tmux, 'sendKeysAsync', async () => {});
       try {
         const outcomes = await redelivery.checkAndRedeliver({
           now: pastGraceNow,
@@ -360,12 +360,51 @@ describe('#1176 — rule-receipt-redelivery', () => {
           getRules: () => [{ id: 1, content: 'a rule' }]
         });
         assert.equal(outcomes[0].status, 'redelivered');
-        assert.equal(tmux.sendKeys.mock.calls.length, 1);
-        assert.equal(tmux.sendKeys.mock.calls[0].arguments[0], session.tmuxSession);
-        assert.match(tmux.sendKeys.mock.calls[0].arguments[1], /a rule/);
+        assert.equal(tmux.sendKeysAsync.mock.calls.length, 1);
+        assert.equal(tmux.sendKeysAsync.mock.calls[0].arguments[0], session.tmuxSession);
+        assert.match(tmux.sendKeysAsync.mock.calls[0].arguments[1], /a rule/);
       } finally {
         mock.restoreAll();
       }
+    });
+
+    it('the default channel types nothing when the session ends while tmux is asked: a relaunch reuses the pane\'s name (#4139)', async () => {
+      const project = makeProject();
+      const session = makeSession(project, { tmuxSession: `tc-4139-${uid()}` });
+      const delivery = writtenDelivery(session, project);
+      const typed = [];
+      mock.method(tmux, 'sendKeysAsync', async (name, text, options) => {
+        store.sessions.kill(session.id, 'test');
+        options.check();
+        typed.push(text);
+      });
+      try {
+        await redelivery.checkAndRedeliver({ now: pastGraceNow, listCandidates: () => [{ delivery, session }], getRules: () => [{ id: 1, content: 'a rule' }] });
+        assert.equal(tmux.sendKeysAsync.mock.calls.length, 1);
+        assert.deepEqual(typed, []);
+      } finally {
+        mock.restoreAll();
+      }
+    });
+
+    it('waits, and spends no attempt, while other text is on its way into the pane (#4139)', async () => {
+      const project = makeProject();
+      const session = makeSession(project, { tmuxSession: `tc-4139-${uid()}` });
+      const delivery = writtenDelivery(session, project);
+      let calls = 0;
+      const check = () => redelivery.checkAndRedeliver({
+        now: pastGraceNow, listCandidates: () => [{ delivery, session }], getRules: () => [{ id: 1, content: 'a rule' }],
+        deliverViaOpenChannel: async () => { calls += 1; }
+      });
+      mock.method(tmux, 'sendUnderWay', (name) => name === session.tmuxSession);
+      try {
+        const [outcome] = await check();
+        assert.deepEqual([outcome.status, outcome.reason, outcome.attempts, calls], ['deferred', 'pane-being-typed-into', 0, 0]);
+      } finally {
+        mock.restoreAll();
+      }
+      const [outcome] = await check();
+      assert.deepEqual([outcome.status, calls], ['redelivered', 1]);
     });
 
     it('the default channel reports a failed attempt (never throws past checkAndRedeliver) when the session has no tmux pane', async () => {

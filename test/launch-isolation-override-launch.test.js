@@ -34,6 +34,9 @@ const { operatorHeaders, sendAs } = require('./_shared-docs-callers');
 
 require('./_tmux-guard').installTmuxGuard();
 
+// The product types without holding the thread; the stand-ins below are the blocking functions.
+require('./helpers/background-tmux').throughStandIns();
+
 const CODEX_BIN = '/opt/fake/bin/codex';
 const UNLISTED = '0.170.0';
 

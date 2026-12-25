@@ -267,9 +267,10 @@ held server used to guarantee is asked for instead:
   looks judge a pane at the same depth, so output that has scrolled away
   cannot refuse at the second look what the first one allowed (#4168).
 - **One such line per pane.** A second one is refused, and nothing of it is
-  typed. A send from elsewhere, such as the command bar, goes first: a line not
-  yet pasted is given up and tried again later, and one already pasted gets its
-  Enter before anything else is typed.
+  typed. Text somebody asked for, such as from the command bar, waits for the
+  line under way and follows it. A single key that TangleClaw sends itself goes
+  first: a line not yet pasted is given up and tried again later, and one
+  already pasted gets its Enter before the key.
 - **A session being typed into is not looked at**, and its verdict is recorded
   when the outcome is known. Requested looks take turns, one per session, with
   the server free to answer in between.
@@ -277,6 +278,26 @@ held server used to guarantee is asked for instead:
 
 The check whether a line was taken reads the pane in the background too. Only
 the recovery of a lost Enter still holds the server, for a few tmux commands.
+
+**Nor does anything else TangleClaw types (#4139):** the command bar, the
+Project Master's and the Advisor's, a launch's paste and kickoff, the unready,
+workload, pause and recovery nudges, the wrap's prompts and its hand-back, and
+the `/clear` and `/model` of a rotation or a reconciliation. The guards above
+hold for them, and two more:
+
+- **Text that was asked for goes in, in the order it was asked for.** It waits
+  for its turn in the pane, and starts over when a key takes the pane before its
+  paste. A key from the command bar waits the same way. A nudge does not wait:
+  its monitor looks at the pane again later.
+- **What the sender decided is asked again** together with the rest. A session
+  that has begun to read gets no kickoff, one that has attested or reported gets
+  no nudge, a lane that took up work is not cleared, and text for a session that
+  has ended is not typed into the next one in the same pane.
+
+A server that stops types nothing that still waits, and gives whoever sent the
+last line up to 5 seconds to record it. What still holds the server for a tmux
+command or two is a single key, and the look a kickoff or a nudge takes at a
+pane before it decides to type.
 
 **Something happening asks for a look (#2086).** The monitor does not wait
 for its timer when one of these is recorded for a session: mail arrives, its

@@ -17,16 +17,14 @@
  * No process is started: tmux and the panes are `helpers/pane-model.js`.
  */
 
-const { PaneModel, takeOverBlockingTmux } = require('./helpers/pane-model');
+const { PaneModel, takeOverBlockingTmux, askingFromOutside, rest, until } = require('./helpers/pane-model');
 const taken = takeOverBlockingTmux();
 
 const { describe, it, after, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const http = require('node:http');
 const path = require('node:path');
 const { performance } = require('node:perf_hooks');
-const { Worker } = require('node:worker_threads');
 const { setLevel } = require('../lib/logger');
 const { useThrowawayStore } = require('./_engine-store');
 
@@ -101,53 +99,6 @@ function mailFor(lanes) {
   });
   wake.start({ intervalMs: 3600000 });
   return { recorded };
-}
-
-/** Wait until `test` holds. @param {() => boolean} test - Condition @param {string} what - For the failure @returns {Promise<void>} */
-async function until(test, what) {
-  const end = Date.now() + 30000;
-  while (!test()) {
-    assert.ok(Date.now() < end, `waited 30 s for ${what}`);
-    await new Promise((resolve) => { setTimeout(resolve, 5); });
-  }
-}
-
-/** Let everything that is under way in the model come to rest. @param {number} [ms] - How long to give it @returns {Promise<void>} */
-const rest = (ms = 60) => new Promise((resolve) => { setTimeout(resolve, ms); });
-
-/**
- * Ask a server of this thread for a page every 10 ms, from a thread of its own,
- * so a held server shows as requests that wait.
- * @param {object} t - The test, at whose end both are closed, also when it fails
- * @returns {Promise<{stop: () => Promise<Array<{sent: number, answered: number}>>}>} Times on this thread's clock
- */
-async function askingFromOutside(t) {
-  const server = http.createServer((req, res) => { res.end('ok'); });
-  await new Promise((resolve) => { server.listen(0, '127.0.0.1', resolve); });
-  const worker = new Worker(`
-    const { parentPort, workerData } = require('node:worker_threads');
-    const http = require('node:http');
-    const { performance } = require('node:perf_hooks');
-    const now = () => performance.timeOrigin + performance.now();
-    const got = []; let stop = false; let open = 0;
-    const done = () => { if (stop && !open) parentPort.postMessage(got); };
-    const timer = setInterval(() => {
-      const sent = now(); open += 1;
-      http.get({ host: '127.0.0.1', port: workerData, agent: false }, (res) => {
-        res.resume(); res.on('end', () => { got.push({ sent, answered: now() }); open -= 1; done(); });
-      });
-    }, 10);
-    parentPort.once('message', () => { clearInterval(timer); stop = true; done(); });
-  `, { eval: true, workerData: server.address().port });
-  t.after(async () => { await worker.terminate(); server.closeAllConnections(); server.close(); });
-  return {
-    stop: async () => {
-      const answers = new Promise((resolve, reject) => { worker.once('message', resolve); worker.once('error', reject); });
-      worker.postMessage('stop');
-      const got = await answers;
-      return got.map((a) => ({ sent: a.sent - performance.timeOrigin, answered: a.answered - performance.timeOrigin }));
-    }
-  };
 }
 
 describe('a wake of many sessions at once (#4129)', () => {

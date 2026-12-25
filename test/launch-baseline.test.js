@@ -21,6 +21,9 @@ const store = require('../lib/store');
 const launchBaseline = require('../lib/launch-baseline');
 const { initRepo } = require('./_temp-repo');
 
+// The product types without holding the thread; the stand-ins below are the blocking functions.
+require('./helpers/background-tmux').throughStandIns();
+
 /**
  * The environment every git call in this file runs under, the
  * repository-making ones included, built fresh at each call.

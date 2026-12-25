@@ -95,9 +95,9 @@ describe('wrap handback watch (#1312)', () => {
     registry._resetForTests();
   });
 
-  it('sends the prompt with the completion instruction to the wrap\'s own session', () => {
+  it('sends the prompt with the completion instruction to the wrap\'s own session', async () => {
     settleBlockedRun('changelog-update');
-    const res = handback.start(PROJECT, { stepId: 'changelog-update', prompt: 'Write the entry.' });
+    const res = await handback.start(PROJECT, { stepId: 'changelog-update', prompt: 'Write the entry.' });
     assert.equal(res.ok, true);
     assert.equal(sent.length, 1);
     assert.equal(sent[0].options.sessionId, SESSION.id);
@@ -109,7 +109,7 @@ describe('wrap handback watch (#1312)', () => {
 
   it('is ready on the marker, and the echoed prompt alone never matches', async () => {
     settleBlockedRun('changelog-update');
-    handback.start(PROJECT, { stepId: 'changelog-update', prompt: 'Write the entry.' });
+    await handback.start(PROJECT, { stepId: 'changelog-update', prompt: 'Write the entry.' });
     pane = sent[0].text;
     const markerAt = clock + 20_000;
     // The pane keeps changing (a working TUI), so only the marker can finish it.
@@ -123,9 +123,9 @@ describe('wrap handback watch (#1312)', () => {
 
   it('an earlier handback\'s marker in the scrollback does not finish a new one', async () => {
     settleBlockedRun('changelog-update');
-    handback.start(PROJECT, { stepId: 'changelog-update', prompt: 'first' });
+    await handback.start(PROJECT, { stepId: 'changelog-update', prompt: 'first' });
     handback._internal.newNonce = () => 'ffff0000';
-    handback.start(PROJECT, { stepId: 'changelog-update', prompt: 'second' });
+    await handback.start(PROJECT, { stepId: 'changelog-update', prompt: 'second' });
     pane = () => `TCWRAP-DONE abcd1234\nstill going ${clock}`;
     await runUntil(() => clock > 1_000_000 + 30_000);
     assert.equal(current().state, 'working');
@@ -133,7 +133,7 @@ describe('wrap handback watch (#1312)', () => {
 
   it('a static pane turns `quiet` after the quiet window, not before, and the watch keeps going', async () => {
     settleBlockedRun('changelog-update');
-    const started = handback.start(PROJECT, { stepId: 'changelog-update', prompt: 'fix' });
+    const started = await handback.start(PROJECT, { stepId: 'changelog-update', prompt: 'fix' });
     const events = [];
     let ended = false;
     handback.subscribe(PROJECT, started.handbackId, { onEvent: (e) => events.push(e.state), onEnd: () => { ended = true; } });
@@ -151,7 +151,7 @@ describe('wrap handback watch (#1312)', () => {
 
   it('a quiet session that is answered and then prints its line is seen as ready (#1312 live check)', async () => {
     settleBlockedRun('changelog-update');
-    handback.start(PROJECT, { stepId: 'changelog-update', prompt: 'fix' });
+    await handback.start(PROJECT, { stepId: 'changelog-update', prompt: 'fix' });
     pane = 'Which option do you want?';
     await runUntil(() => current().state === 'quiet');
     // Long after the content step's maximum wait, the operator answers; the pane moves.
@@ -167,7 +167,7 @@ describe('wrap handback watch (#1312)', () => {
 
   it('a question nobody answers ends the watch as `quiet` at the cap', async () => {
     settleBlockedRun('changelog-update');
-    handback.start(PROJECT, { stepId: 'changelog-update', prompt: 'fix' });
+    await handback.start(PROJECT, { stepId: 'changelog-update', prompt: 'fix' });
     pane = 'Which option do you want?';
     await runUntil(() => current().finishedAt !== null, handback.QUIET_WATCH_CAP_MS + 60_000);
     const hb = current();
@@ -179,7 +179,7 @@ describe('wrap handback watch (#1312)', () => {
 
   it('a pane that keeps moving times out at the maximum wait', async () => {
     settleBlockedRun('changelog-update');
-    handback.start(PROJECT, { stepId: 'changelog-update', prompt: 'fix' });
+    await handback.start(PROJECT, { stepId: 'changelog-update', prompt: 'fix' });
     pane = () => `spinner ${clock}`;
     await runUntil(() => current().state !== 'working');
     const hb = current();
@@ -190,7 +190,7 @@ describe('wrap handback watch (#1312)', () => {
 
   it('a pane read that throws fails the watch, naming the read', async () => {
     settleBlockedRun('changelog-update');
-    handback.start(PROJECT, { stepId: 'changelog-update', prompt: 'fix' });
+    await handback.start(PROJECT, { stepId: 'changelog-update', prompt: 'fix' });
     handback._internal.readPaneTail = () => { throw new Error('no such session'); };
     await runUntil(() => current().state !== 'working');
     assert.equal(current().state, 'failed');
@@ -199,11 +199,11 @@ describe('wrap handback watch (#1312)', () => {
 
   it('a second handback supersedes the first and ends its stream', async () => {
     settleBlockedRun('changelog-update');
-    const first = handback.start(PROJECT, { stepId: 'changelog-update', prompt: 'first' });
+    const first = await handback.start(PROJECT, { stepId: 'changelog-update', prompt: 'first' });
     const events = [];
     let ended = false;
     handback.subscribe(PROJECT, first.handbackId, { onEvent: (e) => events.push(e.type), onEnd: () => { ended = true; } });
-    const second = handback.start(PROJECT, { stepId: 'changelog-update', prompt: 'second' });
+    const second = await handback.start(PROJECT, { stepId: 'changelog-update', prompt: 'second' });
     assert.equal(ended, true);
     assert.deepEqual(events, ['handback-done']);
     assert.equal(current().handbackId, second.handbackId);
@@ -212,7 +212,7 @@ describe('wrap handback watch (#1312)', () => {
 
   it('a new wrap run drops the handback, and its watch stops', async () => {
     const runId = settleBlockedRun('changelog-update');
-    const started = handback.start(PROJECT, { stepId: 'changelog-update', prompt: 'fix' });
+    const started = await handback.start(PROJECT, { stepId: 'changelog-update', prompt: 'fix' });
     let ended = false;
     handback.subscribe(PROJECT, started.handbackId, { onEvent() {}, onEnd: () => { ended = true; } });
     const next = registry.begin(PROJECT, SESSION.id);
@@ -223,74 +223,74 @@ describe('wrap handback watch (#1312)', () => {
     assert.equal(ended, true, 'the orphaned watch ended its stream');
   });
 
-  it('refuses a running, absent or unhalted run, a step that is not the blocker, and a needs-operator block', () => {
-    assert.equal(handback.start(PROJECT, { stepId: 'x', prompt: 'p' }).code, 'WRAP_NOT_SETTLED');
+  it('refuses a running, absent or unhalted run, a step that is not the blocker, and a needs-operator block', async () => {
+    assert.equal((await handback.start(PROJECT, { stepId: 'x', prompt: 'p' })).code, 'WRAP_NOT_SETTLED');
     const claim = registry.begin(PROJECT, SESSION.id);
-    assert.equal(handback.start(PROJECT, { stepId: 'x', prompt: 'p' }).code, 'WRAP_NOT_SETTLED');
+    assert.equal((await handback.start(PROJECT, { stepId: 'x', prompt: 'p' })).code, 'WRAP_NOT_SETTLED');
     registry.finish(PROJECT, claim.runId, { ok: true, pipelineResult: { ok: true, blockedAt: null, results: [] } });
-    assert.equal(handback.start(PROJECT, { stepId: 'x', prompt: 'p' }).code, 'WRAP_STEP_NOT_BLOCKED');
+    assert.equal((await handback.start(PROJECT, { stepId: 'x', prompt: 'p' })).code, 'WRAP_STEP_NOT_BLOCKED');
     settleBlockedRun('changelog-update');
-    assert.equal(handback.start(PROJECT, { stepId: 'memory-update', prompt: 'p' }).code, 'WRAP_STEP_NOT_BLOCKED');
+    assert.equal((await handback.start(PROJECT, { stepId: 'memory-update', prompt: 'p' })).code, 'WRAP_STEP_NOT_BLOCKED');
     settleBlockedRun('changelog-update', 'needs-operator');
-    const refused = handback.start(PROJECT, { stepId: 'changelog-update', prompt: 'p' });
+    const refused = await handback.start(PROJECT, { stepId: 'changelog-update', prompt: 'p' });
     assert.equal(refused.status, 409);
     assert.equal(refused.code, 'WRAP_STEP_NEEDS_OPERATOR');
     assert.equal(sent.length, 0, 'nothing was typed into the session');
   });
 
-  it('refuses a structural block a prompt cannot fix', () => {
+  it('refuses a structural block a prompt cannot fix', async () => {
     const claim = registry.begin(PROJECT, SESSION.id);
     registry.finish(PROJECT, claim.runId, {
       ok: false,
       pipelineResult: { ok: false, blockedAt: 'test', results: [{ stepId: 'test', kind: 'test', status: 'blocked', blockers: ['failed'] }] }
     });
-    const refused = handback.start(PROJECT, { stepId: 'test', prompt: 'fix the tests' });
+    const refused = await handback.start(PROJECT, { stepId: 'test', prompt: 'fix the tests' });
     assert.equal(refused.status, 409);
     assert.equal(refused.code, 'WRAP_STEP_NOT_RESOLVABLE');
     assert.equal(sent.length, 0);
   });
 
-  it('refuses an empty, multi-line or oversized prompt with 400', () => {
+  it('refuses an empty, multi-line or oversized prompt with 400', async () => {
     settleBlockedRun('changelog-update');
     for (const body of [{ stepId: 'changelog-update' }, { stepId: 'changelog-update', prompt: '  ' },
       { stepId: 'changelog-update', prompt: 'a\nb' }, { stepId: 'changelog-update', prompt: 'x'.repeat(handback.MAX_PROMPT_CHARS + 1) },
       { prompt: 'p' }]) {
-      assert.equal(handback.start(PROJECT, body).status, 400, JSON.stringify(body).slice(0, 60));
+      assert.equal((await handback.start(PROJECT, body)).status, 400, JSON.stringify(body).slice(0, 60));
     }
     assert.equal(sent.length, 0);
   });
 
-  it('a failed injection is refused and leaves no handback', () => {
+  it('a failed injection is refused and leaves no handback', async () => {
     settleBlockedRun('changelog-update');
     handback._internal.inject = () => ({ ok: false, error: 'tmux session "hb-pane" not found' });
-    const res = handback.start(PROJECT, { stepId: 'changelog-update', prompt: 'p' });
+    const res = await handback.start(PROJECT, { stepId: 'changelog-update', prompt: 'p' });
     assert.equal(res.status, 404);
     assert.equal(res.code, 'HANDBACK_NOT_SENT');
     assert.equal(current(), null);
   });
 
-  it('a held lane refuses the handback with the control gate\'s own answer and leaves no handback (#1861)', () => {
+  it('a held lane refuses the handback with the control gate\'s own answer and leaves no handback (#1861)', async () => {
     settleBlockedRun('changelog-update');
     handback._internal.inject = () => ({
       ok: false, error: 'CONTROL_HELD: held',
       controlRefusal: { status: 423, code: 'CONTROL_HELD', message: 'this lane is on HOLD', details: { assignmentId: 'asg_x' } }
     });
-    const res = handback.start(PROJECT, { stepId: 'changelog-update', prompt: 'p' });
+    const res = await handback.start(PROJECT, { stepId: 'changelog-update', prompt: 'p' });
     assert.equal(res.status, 423);
     assert.equal(res.code, 'CONTROL_HELD');
     assert.equal(current(), null);
   });
 
-  it('the prompt plus its completion instruction fits injectCommand\'s limit', () => {
+  it('the prompt plus its completion instruction fits injectCommand\'s limit', async () => {
     settleBlockedRun('changelog-update');
     handback._internal.newNonce = () => 'ffffffff';
-    handback.start(PROJECT, { stepId: 'changelog-update', prompt: 'x'.repeat(handback.MAX_PROMPT_CHARS) });
+    await handback.start(PROJECT, { stepId: 'changelog-update', prompt: 'x'.repeat(handback.MAX_PROMPT_CHARS) });
     assert.ok(sent[0].text.length <= 4096, `${sent[0].text.length} chars`);
   });
 
   it('a subscriber arriving after the watch ended gets both events and is told to close', async () => {
     settleBlockedRun('changelog-update');
-    const started = handback.start(PROJECT, { stepId: 'changelog-update', prompt: 'fix' });
+    const started = await handback.start(PROJECT, { stepId: 'changelog-update', prompt: 'fix' });
     pane = 'TCWRAP-DONE abcd1234';
     await runUntil(() => current().state !== 'working');
     const sub = handback.subscribe(PROJECT, started.handbackId, { onEvent() {}, onEnd() {} });

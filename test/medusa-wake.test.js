@@ -3854,11 +3854,11 @@ describe('medusa-wake — a /clear starts the pane\'s observations again (#3830)
   it('the command route reports a submitted /clear, and nothing else', async () => {
     const project = store.projects.create({ name: 'clear-3830', path: '/tmp/clear-3830', engine: 'codex' });
     const row = store.sessions.start({ projectId: project.id, engineId: 'codex', tmuxSession: 'tc-clear-3830' });
-    const real = { resolveAccess: access.resolveAccess, inject: sessionsLib.injectCommand, note: wake.noteContextCleared };
+    const real = { resolveAccess: access.resolveAccess, inject: sessionsLib.injectCommandAsync, note: wake.noteContextCleared };
     const cleared = [];
     let result = { ok: true, error: null };
     access.resolveAccess = () => ({ kind: access.KINDS.OPERATOR, projectId: null });
-    sessionsLib.injectCommand = () => result;
+    sessionsLib.injectCommandAsync = async () => result;
     wake.noteContextCleared = (id) => { cleared.push(id); };
     try {
       if (!kernel.matchRoute('POST', '/api/sessions/clear-3830/command')) {
@@ -3879,7 +3879,7 @@ describe('medusa-wake — a /clear starts the pane\'s observations again (#3830)
       assert.deepEqual(cleared, [row.id], 'typed text, an unsubmitted line and a refused send clear nothing');
     } finally {
       access.resolveAccess = real.resolveAccess;
-      sessionsLib.injectCommand = real.inject;
+      sessionsLib.injectCommandAsync = real.inject;
       wake.noteContextCleared = real.note;
     }
   });

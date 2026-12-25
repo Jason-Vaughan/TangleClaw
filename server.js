@@ -1388,15 +1388,15 @@ route('POST', '/api/master/kill', (req, res) => {
 // `iframe.contentWindow.term.paste(text + '\r')` hack sending `\r` inside
 // bracketed paste that a TUI reads as a newline, not Submit — never
 // independently verified against a live ttyd session. This reuses
-// `master.injectMasterCommand`'s own composer preflight + tmux send-keys +
+// `master.injectMasterCommandAsync`'s own composer preflight + tmux send-keys +
 // separate `Enter` delivery, the server-side pipeline `/api/sessions/:project/
 // command` already gives a project session (`lib/sessions.js#injectCommand`),
 // for a target that has no session row of its own to check admission against.
-route('POST', '/api/master/command', (req, res, _params, body) => {
+route('POST', '/api/master/command', async (req, res, _params, body) => {
   if (!operatorProjectCaller(req, res, 'type into the Project Master')) return;
   const command = body && typeof body.command === 'string' ? body.command : null;
   if (!command) return errorResponse(res, 400, 'command is required', 'BAD_REQUEST');
-  const result = master.injectMasterCommand(command, { enter: body.enter !== false });
+  const result = await master.injectMasterCommandAsync(command, { enter: body.enter !== false, queue: true });
   if (!result.ok) {
     const retryable = result.code === 'MASTER_PANE_BUSY' || result.code === 'MASTER_COMPOSER_OCCUPIED';
     const status = result.code === 'BAD_REQUEST' ? 400 : result.code === 'MASTER_NOT_RUNNING' ? 404 : retryable ? 409 : 500;
@@ -1523,11 +1523,11 @@ route('GET', '/api/advisor/peek', (req, res) => {
 
 // POST /api/advisor/send — type one chat message into the running Advisor
 // (#3470). The one sender the native chat uses; operator-only.
-route('POST', '/api/advisor/send', (req, res, _params, body) => {
+route('POST', '/api/advisor/send', async (req, res, _params, body) => {
   if (_refuseAdvisorSelfChat(req, res)) return;
   if (!operatorProjectCaller(req, res, 'send to the Advisor')) return;
   const text = body && typeof body === 'object' ? body.text : undefined;
-  const result = advisor.sendToAdvisor(text);
+  const result = await advisor.sendToAdvisor(text);
   if (!result.ok) {
     const status = result.code === 'BAD_REQUEST' ? 400 : result.code === 'ADVISOR_NOT_RUNNING' ? 409 : 503;
     return errorResponse(res, status, result.error, result.code);
@@ -7042,19 +7042,19 @@ medusa.setArrivalObserver(({ sessionKey, workspaceId, message }) => {
  * Register one control route.
  * @param {string} method - HTTP method
  * @param {string} pattern - Route pattern
- * @param {(req: object, params: object, body: object) => {status: number, body: object, notify: (object|null)}} fn - Handler
+ * @param {(req: object, params: object, body: object) => ({status: number, body: object, notify: (object|null)}|Promise<object>)} fn - Handler
  * @param {string|null} [gatedAction] - The coordinator epoch gate action this route is (#2032), or null
  * @param {object} [options] - The route's registration options, passed to `route`
  * @returns {void}
  */
 function controlRoute(method, pattern, fn, gatedAction = null, options) {
-  route(method, pattern, (req, res, params, body) => {
+  route(method, pattern, async (req, res, params, body) => {
     // #2032: a coordinator bound to a rotation epoch issues control only from
     // its bound replacement thread; while reconciling, only the ack.
     if (gatedAction && coordinatorGateRefused(req, res, _callerProjectId(req), gatedAction)) return;
     let out;
     try {
-      out = fn(req, params, body);
+      out = await fn(req, params, body);
     } catch (err) { // prawduct:allow prawduct/broad-except -- a control command that did not commit must never read as accepted: a ControlError keeps its own status, and anything else (the store threw) is the fail-closed 503
       if (err instanceof controlState.ControlError) {
         return errorResponse(res, err.status, err.message, err.code, err.details);
@@ -14947,7 +14947,11 @@ if (require.main === module) {
     // Shared-doc notices already on their way are given a bounded moment to
     // settle, so a planned restart does not leave them `interrupted`; one that
     // outlasts it is swept at the next boot, as a crash would leave it.
-    sharedDocRecord.drain(SHUTDOWN_NOTICE_DRAIN_MS).finally(() => {
+    // So is text being typed into a pane: whoever sent it still has to record it.
+    // Settled twice, because a send that was still looking at its pane the first
+    // time may have started to type since.
+    const settled = () => Promise.race([tmux.settleSends(), new Promise((resolve) => { setTimeout(resolve, SHUTDOWN_NOTICE_DRAIN_MS); })]);
+    Promise.allSettled([sharedDocRecord.drain(SHUTDOWN_NOTICE_DRAIN_MS), settled()]).then(settled).finally(() => {
       store.close();
       process.exit(0);
     });
