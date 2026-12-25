@@ -125,7 +125,8 @@ const EXPORT_DETECTORS = Object.freeze([
     name: 'tangleclaw-path',
     pattern: /\.tangleclaw\/[A-Za-z0-9._/-]*/g,
     allow: (m) => {
-      const rest = m.slice('.tangleclaw/'.length).replace(/\/$/, '');
+      // One full stop after a name ends the sentence, not the path.
+      const rest = m.slice('.tangleclaw/'.length).replace(/(?<=[A-Za-z0-9/])\.$/, '').replace(/\/$/, '');
       if (rest === '') return true;
       return PUBLIC_TANGLECLAW_PATHS.some((p) => rest === p || rest.startsWith(`${p}/`) || rest.startsWith(`${p}#`));
     }
@@ -389,7 +390,8 @@ function resolveInputs(root) {
 
 /**
  * The public form of one registry entry: metadata for every entry, and the
- * default only for an entry that is neither secret nor internal.
+ * default only for an entry that is neither secret nor internal. A setting the
+ * code stores no default for says `noDefault` instead.
  * @param {object} entry
  * @returns {object}
  * @throws {ExportRefused} `REGISTRY_SECRET_VALUE` when a guarded entry carries a value
@@ -408,7 +410,11 @@ function sanitizeRegistryEntry(entry) {
   if (entry.uiSurface) out.uiSurface = entry.uiSurface;
   if (entry.restart) out.restart = true;
   if (entry.exposure === 'internal') out.internalReason = entry.internalReason;
-  if (!guarded) out.default = entry.default;
+  if (entry.riskLevel) out.riskLevel = entry.riskLevel;
+  if (entry.configFile) out.configFile = entry.configFile;
+  if (entry.alsoWrittenBy) out.alsoWrittenBy = [...entry.alsoWrittenBy];
+  if (entry.noDefault) out.noDefault = true;
+  else if (!guarded) out.default = entry.default;
   return out;
 }
 
@@ -446,7 +452,10 @@ function buildBundle(options) {
     schema: registry.schema,
     description: registry.description || null,
     exposures: registry.exposures || null,
-    entries: registry.entries.map(sanitizeRegistryEntry)
+    riskLevels: registry.riskLevels || null,
+    entries: registry.entries.map(sanitizeRegistryEntry),
+    // `unusedModule` stays out: it names a source file, for the registry's own test.
+    exclusions: (registry.exclusions || []).map(({ key, scope, reason }) => ({ key, scope, reason }))
   };
   const pageFileName = (id) => `pages/${id}.md`;
   const outManifest = {

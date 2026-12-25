@@ -92,6 +92,9 @@ describe('allowlists and validators', () => {
     assert.ok(leaks('token=ghp_abcdefghijklmnopqrstuvwxyz0123').includes('github-token'));
     assert.ok(leaks('the database at .tangleclaw/tangleclaw.db').includes('tangleclaw-path'));
     assert.ok(leaks('read .tangleclaw/run/claude-tmp/x').includes('tangleclaw-path'));
+    assert.deepEqual(leaks('Set by hand in .tangleclaw/project.json. Plans are in .tangleclaw/plans/.'), [], 'a full stop ends the sentence, not the path');
+    assert.ok(leaks('Kept in .tangleclaw/tangleclaw.db.').includes('tangleclaw-path'));
+    assert.ok(leaks('Kept in .tangleclaw/project.json.bak.').includes('tangleclaw-path'));
     assert.ok(leaks('mail me at someone@corp.internal').includes('email'));
     assert.deepEqual(leaks('mail support@example.com'), []);
     assert.ok(leaks('host fe80::1ff:fe23:4567:890a').includes('ipv6'));
@@ -382,6 +385,14 @@ describe('this repository\'s own help KB exports cleanly', () => {
   let out;
   before(() => { out = path.join(tmp(), 'bundle'); });
   after(() => { fs.rmSync(path.dirname(out), { recursive: true, force: true }); });
+
+  it('exports every field of the registry, and leaves out only the source file an exclusion names', () => {
+    const { files } = exporter.buildBundle({ root: ROOT, version: '6.9.0' });
+    const expected = structuredClone(REAL_REGISTRY);
+    for (const exclusion of expected.exclusions) delete exclusion.unusedModule;
+    assert.deepEqual(JSON.parse(files['settings-registry.json']), expected);
+    assert.ok(expected.entries.some((e) => e.noDefault) && expected.entries.some((e) => e.configFile), 'the registry really has the newer fields');
+  });
 
   it('exports docs/help/*.md and the registry with zero leaks, and the bundle search index matches the in-product index for those pages', () => {
     const result = exporter.exportPublicHelpKb({ out, root: ROOT, version: '6.9.0' });
