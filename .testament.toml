@@ -65,6 +65,7 @@ files = [
   "test/ci-workflow-checkout-step.test.js",
   "test/ci-workflow.test.js",
   "test/clipboard-copy.test.js",
+  "test/config-write.test.js",
   "test/continuity.test.js",
   "test/control-auth.test.js",
   "test/control-docs.test.js",
@@ -462,6 +463,7 @@ system = ["test/logger*", "test/server-pauses*"]
 tc = ["test/tc*"]
 dashboard-ux = ["test/public*"]
 tooling = ["test/release-certification*", "test/soak*", "test/test-results*"]
+config = ["test/config*"]
 external-code-security = ["test/untrusted*"]
 fleet-views = ["test/fleet-workload*", "test/switchboard*"]
 fleet-sdlc-policy = ["test/fleet-sdlc*"]
@@ -833,6 +835,7 @@ files = [
   "test/codex-launch-modes.test.js",
   "test/codex-modern-version-compat.test.js",
   "test/condition-log.test.js",
+  "test/config-save-concurrency.test.js",
   "test/conflict-marker-scan.test.js",
   "test/contracts.test.js",
   "test/control-coordinator-self-hold-release.test.js",
@@ -1170,7 +1173,7 @@ checkouts = ["test/branch*", "test/checkout*", "test/git-budget*", "test/git.tes
 system = ["test/api-system*", "test/server-info*", "test/server-pauses*", "test/system*"]
 tc = ["test/tc*"]
 tooling = ["test/docs-parity*", "test/release-certification*", "test/roadmap*", "test/soak*"]
-config = ["test/api-config*"]
+config = ["test/api-config*", "test/config*"]
 fleet-provisioner = ["test/fleet-provisioner*"]
 sprint-tracking = ["test/native*"]
 v6 = ["test/v6*"]
