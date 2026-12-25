@@ -138,6 +138,41 @@ describe('the browser helper\'s view-only access (#3836)', () => {
     assert.equal(calls.at(-1).pathname, '/api/view-access/close');
   });
 
+  it('says what the page answered, instead of blaming the viewport, when the server refused it (#4197)', async () => {
+    /**
+     * Open a page for a mobile check, in a browser whose page reports this.
+     * @param {object} page - What the viewport check reads back
+     * @returns {Promise<object>}
+     */
+    const open = (page) => helper.openTarget(9222, 'https://host:8443/', { mobile: true }, {
+      path: path.join(tmpDir, 'state.json'),
+      fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ id: 'T1', webSocketDebuggerUrl: 'ws://page' }) }),
+      wsFactory: () => {
+        const on = { open: [], message: [], close: [], error: [] };
+        const tell = (message) => queueMicrotask(() => on.message.forEach((fn) => fn({ data: JSON.stringify(message) })));
+        queueMicrotask(() => on.open.forEach((fn) => fn()));
+        return {
+          addEventListener: (type, fn) => on[type].push(fn),
+          send: (raw) => {
+            const { id, method } = JSON.parse(raw);
+            tell({ id, result: method === 'Runtime.evaluate' ? { result: { value: JSON.stringify(page) } } : {} });
+            if (method === 'Page.navigate') tell({ method: 'Page.loadEventFired', params: {} });
+          },
+          close() {}
+        };
+      }
+    });
+    const plain = { w: 980, h: 2121, dpr: 2, touch: true, mq: false };
+    await assert.rejects(open({ ...plain, status: 401, text: 'This view-only session has ended.' }), {
+      code: 'QA_BROWSER_HELPER_PAGE_REFUSED',
+      message: 'The page was not shown. The server answered HTTP 401: "This view-only session has ended."'
+    });
+    for (const status of [200, 0, undefined]) {
+      await assert.rejects(open({ ...plain, status, text: 'x' }), { code: 'QA_BROWSER_HELPER_EMULATION_MISMATCH' }, String(status));
+    }
+    await open({ w: 375, h: 812, dpr: 2, touch: true, mq: true, status: 401, text: 'the login page, which has a viewport' });
+  });
+
   it('keeps projects and installs apart', () => {
     const at = (base, projectId) => viewAccess.secretPath({ base, projectId }, {});
     assert.equal(new Set([at('http://a', '1'), at('http://a', '2'), at('http://b', '1')]).size, 3);

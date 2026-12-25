@@ -219,6 +219,19 @@ describe('view-only access over the wire (#3836)', () => {
       assert.deepEqual(store.viewAccess.listOpen(), []);
     });
 
+    it('refuses a second request with the same secret, and keeps the first (#4196)', async () => {
+      const { id, secret } = await ask();
+      const again = { reason: 'again', secretHash: crypto.createHash('sha256').update(secret).digest('hex') };
+      for (const from of [asAlpha, asBeta]) {
+        const res = await sendAs(server, 'POST', '/api/view-access', again, from.headers);
+        assert.equal(res.status, 409, JSON.stringify(res.data));
+        assert.equal(res.data.code, 'VIEW_ACCESS_REPEATED');
+      }
+      assert.deepEqual(store.viewAccess.listOpen().map((r) => [r.id, r.reason]), [[id, 'check the page']]);
+      assert.equal((await approve(id)).status, 200);
+      assert.equal((await collect(secret)).status, 200, 'the first request still works');
+    });
+
     it('takes no request where no login is in force', async () => {
       authGate.resolveGateState = () => authGate.GATE_STATES.OPEN;
       const res = await sendAs(server, 'POST', '/api/view-access', { reason: 'x', secretHash: 'a'.repeat(64) }, asAlpha.headers);
@@ -244,6 +257,17 @@ describe('view-only access over the wire (#3836)', () => {
       const signedOut = await viewing();
       assert.equal((await sendAs(server, 'POST', '/api/auth/logout-everywhere', {}, operator)).status, 200);
       assert.equal(await works(signedOut.cookie), 401);
+    });
+
+    it('says on the login page how a browser with an ended session gets back to it (#4196)', async () => {
+      const { cookie } = await viewing();
+      await sendAs(server, 'POST', '/api/view-access/close', {}, asAlpha.headers);
+      const res = await look(cookie, '/login');
+      assert.equal(res.status, 401);
+      assert.match(res.data, /delete the cookie "tc_view" for this address/);
+      assert.equal(res.headers['set-cookie'], undefined, 'the server never takes the cookie away: without it a browser may count as the operator');
+      const without = await sendAs(server, 'GET', '/login', undefined, operatorHeaders(server));
+      assert.match(without.data, /<form/, 'and that is the way back');
     });
   });
 
