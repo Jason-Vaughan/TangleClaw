@@ -5,6 +5,8 @@
 // one knowledge base. Every check here runs against this repo's real files:
 // the registry, the live defaults in code, the registered routes, the manual
 // manifest, the help pages and the `data-tc-setting` controls under public/.
+// Whether the routes an entry names really save and return the setting is
+// tried in test/settings-registry-routes.test.js.
 
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
@@ -13,6 +15,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const store = require('../lib/store');
+const projects = require('../lib/projects');
 const projectConfig = require('../lib/project-config');
 const productManual = require('../lib/product-manual');
 const f1 = require('../lib/v6/f1-knowledge-base');
@@ -50,9 +53,9 @@ describe('the settings registry (docs/settings-registry.json)', () => {
   it('day one: every global and project default key has an entry whose default matches the live code, and no entry names a key the code lacks', () => {
     const { problems } = helpIndex.validateRegistry(registry, live);
     assert.deepEqual(problems, [], problems.join('\n'));
-    const globalKeys = registry.entries.filter((e) => e.scope === 'global').map((e) => e.key).sort();
+    const globalKeys = registry.entries.filter((e) => e.scope === 'global' && !e.noDefault).map((e) => e.key).sort();
     assert.deepEqual(globalKeys, Object.keys(store.DEFAULT_CONFIG).sort());
-    const projectKeys = registry.entries.filter((e) => e.scope === 'project').map((e) => e.key).sort();
+    const projectKeys = registry.entries.filter((e) => e.scope === 'project' && !e.noDefault).map((e) => e.key).sort();
     assert.deepEqual(projectKeys, Object.keys(projectConfig.DEFAULT_PROJECT_CONFIG).sort());
   });
 
@@ -63,37 +66,45 @@ describe('the settings registry (docs/settings-registry.json)', () => {
       assert.ok(helpIndex.RISK_LEVELS.includes(e.riskLevel), `${e.key} needs a riskLevel (safe | sensitive | destructive)`);
       if (e.exposure === 'internal') assert.ok(e.internalReason && e.internalReason.length > 10, `${e.key} needs an internalReason`);
       if (e.exposure === 'ui') assert.match(e.uiSurface, /^public\//, `${e.key} names its control's file`);
+      // Without a stored default the summary is the only place that can say what applies.
+      if (e.noDefault) assert.match(e.summary, /absent/, `${e.key} has no stored default: its summary says what happens while it is absent`);
     }
+    assert.deepEqual(Object.keys(registry.exposures).sort(), [...helpIndex.EXPOSURES].sort());
     const byExposure = Object.fromEntries(helpIndex.EXPOSURES.map((x) => [x, registry.entries.filter((e) => e.exposure === x).length]));
-    assert.ok(byExposure.ui > 0 && byExposure.api > 0 && byExposure.internal > 0, JSON.stringify(byExposure));
+    assert.ok(byExposure.ui > 0 && byExposure.api > 0 && byExposure.file > 0 && byExposure.internal > 0, JSON.stringify(byExposure));
     // The header's vocabulary is the module's, sentence for sentence present.
     assert.deepEqual(Object.keys(registry.riskLevels).sort(), [...helpIndex.RISK_LEVELS].sort());
     for (const level of helpIndex.RISK_LEVELS) assert.ok(registry.riskLevels[level].length > 20, level);
     // A credential, a listener, an ingress knob or a command the wrap runs is never 'safe'.
+    // Read once at start, and none of them opens a port: two timers and the log's level.
+    const readAtStart = ['updateCheckIntervalMs', 'modelStatusIntervalMs', 'logLevel'];
     for (const e of registry.entries) {
-      if (e.secret || e.restart || /Command$/.test(e.key) || /^(?:caddy|https|basicAuth|auth|serviceToken|bindAll)/.test(e.key)) {
+      if (e.secret || (e.restart && !readAtStart.includes(e.key)) || /Command$/.test(e.key) || /^(?:caddy|https|basicAuth|auth|serviceToken|bindAll)/.test(e.key)) {
         assert.notEqual(e.riskLevel, 'safe', `${e.scope}.${e.key} cannot be safe`);
       }
     }
   });
 
-  // The Integrator's finding on PR #3865: `portScannerIntervalMs` and
-  // `wrapKeepSessionRunning` were `api` ("no dashboard control today") while
-  // `public/ui.js` saved both from Settings controls, and the parity test
-  // accepted it because exposure was author-declared with no cross-check:
-  // the one control binding (`data-tc-setting`, below) is an attribute no
-  // control carries yet. This case holds the `api` claim to the code.
-  it('an api entry ("no dashboard control today") has no dashboard write of its key; each lookalike is named with its reason, and the reason is proven', () => {
-    const apiKeys = registry.entries.filter((e) => e.exposure === 'api').map((e) => e.key);
-    const writes = helpIndex.findDashboardWrites(apiKeys);
-    // A view-model field that shares a setting's name. Each row says why it is
-    // not a setting write, and the assertion after it proves that reason.
+  // Exposure is declared by whoever writes the entry, and both ways of getting
+  // it wrong have happened: settings with a control listed as having none, and
+  // settings no page offers listed as dashboard settings. These two cases hold
+  // both claims to the dashboard's own code.
+  it('a setting that is not ui has no dashboard write of its key; each lookalike is named with its reason, and the reason is proven', () => {
+    const uiKeys = new Set(registry.entries.filter((e) => e.exposure === 'ui').map((e) => e.key));
+    const others = [...new Set(registry.entries.filter((e) => e.exposure !== 'ui').map((e) => e.key))].filter((key) => !uiKeys.has(key));
+    const writes = helpIndex.findDashboardWrites(others);
+    // A write that is not a setting's control. Each row says why, and the
+    // assertions after it prove that reason.
     const lookalikes = {
-      ports: 'the landing page builds a display model for the lease-import banner with a ports field; the import itself (the dashboard\'s importLeaseProjects) posts {names} only, never ports.'
+      ports: 'the landing page keeps PortHub\'s leases and a display model for the lease-import banner under this name; the import itself (the dashboard\'s importLeaseProjects) posts {names} only, never ports.',
+      setupComplete: 'the setup wizard marks itself finished; its entry is internal and says so.'
     };
     const unexplained = writes.filter((w) => !lookalikes[w.key]);
-    assert.deepEqual(unexplained, [], `api entries written by a dashboard script (make them ui with their uiSurface, or name the lookalike with its reason):\n${unexplained.map((w) => `  ${w.file}:${w.line} ${w.key}: ${w.text}`).join('\n')}`);
+    assert.deepEqual(unexplained, [], `entries with no dashboard control that a dashboard script writes (make them ui with their uiSurface, or name the lookalike with its reason):\n${unexplained.map((w) => `  ${w.file}:${w.line} ${w.key}: ${w.text}`).join('\n')}`);
     for (const key of Object.keys(lookalikes)) assert.ok(writes.some((w) => w.key === key), `${key} is listed as a lookalike but no longer matches: drop the row`);
+    const setup = helpIndex.entryFor(registry, 'global', 'setupComplete');
+    assert.equal(setup.exposure, 'internal');
+    for (const w of writes.filter((x) => x.key === 'setupComplete')) assert.ok(setup.internalReason.includes(w.file), `${w.file} is the writer the entry names`);
     // The reason, run rather than read: the real importLeaseProjects, lifted
     // from the dashboard script, posts {names} and nothing about ports.
     const calls = [];
@@ -110,14 +121,16 @@ describe('the settings registry (docs/settings-registry.json)', () => {
     });
   });
 
-  it('the four entries the finding reclassified are ui, and each names as its uiSurface a file where the dashboard writes the key', () => {
-    const flipped = ['portScannerIntervalMs', 'wrapKeepSessionRunning', 'httpsCertPath', 'httpsKeyPath'];
-    const writes = helpIndex.findDashboardWrites(flipped);
-    for (const key of flipped) {
-      const e = registry.entries.find((x) => x.key === key);
-      assert.equal(e.exposure, 'ui', key);
-      assert.ok(writes.some((w) => w.key === key && w.file === e.uiSurface), `${e.uiSurface} writes ${key}: ${JSON.stringify(writes.filter((w) => w.key === key))}`);
-    }
+  it('a ui setting has a control in the file it names: that file writes its key, or calls a route of the setting\'s own', () => {
+    const settingsRoutes = ['/api/config', '/api/projects/:name'];
+    const ui = registry.entries.filter((e) => e.exposure === 'ui');
+    const writes = helpIndex.findDashboardWrites([...new Set(ui.map((e) => e.key))]);
+    const without = ui.filter((e) => {
+      const own = e.routes.filter((r) => !r.startsWith('GET ')).map((r) => r.split(' ')[1]).filter((p) => !settingsRoutes.includes(p));
+      return !writes.some((w) => w.key === e.key && w.file === e.uiSurface)
+        && !helpIndex.findDashboardCalls(own).some((c) => c.file === e.uiSurface);
+    });
+    assert.deepEqual(without.map((e) => `${e.scope}.${e.key} in ${e.uiSurface}`), [], 'listed as a dashboard setting, with no control in the file the entry names');
   });
 
   it('the dashboard-write scanner reads assignments and payload fields, skips comments, and reports where', () => {
@@ -125,11 +138,15 @@ describe('the settings registry (docs/settings-registry.json)', () => {
     fs.mkdirSync(path.join(dir, 'public'));
     fs.writeFileSync(path.join(dir, 'public', 'a.js'), [
       '// serverPort: 1 is a comment', ' * theme: also a comment', 'body.theme = pick();', "wizard['serverPort'] = 3102;",
-      '  peekMode: value,', 'if (a.theme === b) {}', 'const x = { nested: { ttydPort: 1 } };', 'label: "serverPort:"'
+      '  peekMode: value,', 'if (a.theme === b) {}', 'const x = { nested: { ttydPort: 1 } };', 'label: "serverPort:"',
+      "await apiMutate('/api/config', 'PATCH', { master: patch, chimeMuted });", '    { activePlan: filename }',
+      "if (config.master) apiMutate('/api/x', 'POST', {});", "// apiMutate('/api/auth/add-login')", "apiMutate('/api/auth/add-login', 'POST', {});"
     ].join('\n'));
-    const found = helpIndex.findDashboardWrites(['serverPort', 'theme', 'peekMode', 'ttydPort'], path.join(dir, 'public'));
-    assert.deepEqual(found.map((w) => [w.key, w.line]), [['theme', 3], ['serverPort', 4], ['peekMode', 5]]);
+    const keys = ['serverPort', 'theme', 'peekMode', 'ttydPort', 'master', 'chimeMuted', 'activePlan'];
+    const found = helpIndex.findDashboardWrites(keys, path.join(dir, 'public'));
+    assert.deepEqual(found.map((w) => [w.key, w.line]), [['theme', 3], ['serverPort', 4], ['peekMode', 5], ['master', 9], ['chimeMuted', 9], ['activePlan', 10]]);
     assert.equal(found[0].file, 'public/a.js');
+    assert.deepEqual(helpIndex.findDashboardCalls(['/api/auth/add-login', '/api/auth'], path.join(dir, 'public')).map((c) => [c.path, c.file, c.line]), [['/api/auth/add-login', 'public/a.js', 13]]);
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
@@ -187,8 +204,109 @@ describe('the settings registry (docs/settings-registry.json)', () => {
     for (const needle of ['schema', 'key must be an identifier', 'scope must be', 'title', 'summary', 'exposure', 'riskLevel must be one of safe, sensitive, destructive', 'secret must be', 'routes must be', 'help must be', 'uiSurface', 'internalReason', 'metadata only']) {
       assert.ok(problems.some((p) => p.includes(needle)), `expected a problem mentioning "${needle}" in:\n${problems.join('\n')}`);
     }
+    // One fault at a time on an entry that is otherwise right: each is refused, and nothing else is.
+    const fileEntry = {
+      key: 'byHand', scope: 'project', title: 'By hand', summary: 'Off while absent.', type: 'boolean', exposure: 'file',
+      configFile: '.tangleclaw/project.json', secret: false, riskLevel: 'safe', routes: [], help: 'help-settings#project-settings', noDefault: true
+    };
+    const problemsOf = (change, top = {}) => helpIndex.validateRegistry({ schema: helpIndex.REGISTRY_SCHEMA, entries: [{ ...fileEntry, ...change }], ...top }).problems;
+    assert.deepEqual(problemsOf({}), []);
+    assert.deepEqual(problemsOf({ alsoWrittenBy: ['the importer'], routes: ['GET /api/projects/:name'] }), []);
+    for (const [change, needle] of [
+      [{ routes: ['PATCH /api/projects/:name'] }, 'may only be GET routes'],
+      [{ configFile: 'config.json' }, 'must name its configFile'],
+      [{ configFile: undefined }, 'must name its configFile'],
+      [{ exposure: 'api', routes: ['PATCH /api/projects/:name'] }, 'has a configFile but is not file'],
+      [{ exposure: 'api', configFile: undefined }, 'routes must be a non-empty array'],
+      [{ alsoWrittenBy: [] }, 'alsoWrittenBy must be'],
+      [{ default: false }, 'one or the other'],
+      [{ noDefault: undefined }, 'or noDefault: true'],
+      [{ noDefault: 'yes' }, 'noDefault must be true'],
+      [{ type: 'null' }, 'type must be'],
+      [{ noDefault: undefined, default: null }, 'but its default is null'],
+      [{ noDefault: undefined, default: 'off' }, 'but its default is "off"']
+    ]) {
+      const got = problemsOf(change);
+      assert.ok(got.length === 1 && got[0].includes(needle), `${JSON.stringify(change)} -> ${JSON.stringify(got)}`);
+    }
+    for (const [exclusions, needle] of [
+      ['name', 'must be an array'],
+      [[{ key: 'name', scope: 'project' }], 'reason must say why'],
+      [[{ key: 'name', scope: 'fleet', reason: 'Not one.' }], 'scope must be'],
+      [[{ key: 'byHand', scope: 'project', reason: 'Not one.' }], 'is also an entry']
+    ]) {
+      const got = problemsOf({}, { exclusions });
+      assert.ok(got.length === 1 && got[0].includes(needle), `${JSON.stringify(exclusions)} -> ${JSON.stringify(got)}`);
+    }
+    const against = (change, projectDefaults) => helpIndex.validateRegistry({ schema: helpIndex.REGISTRY_SCHEMA, entries: [{ ...fileEntry, ...change }] }, { projectDefaults }).problems;
+    assert.deepEqual(against({}, {}), []);
+    assert.match(against({}, { byHand: false }).join(), /says noDefault but the code has one/);
+    assert.match(against({ noDefault: undefined, default: false }, {}).join(), /the code has no such default/);
     assert.throws(() => helpIndex.loadRegistry(path.join(ROOT, 'docs/manual-manifest.json')), helpIndex.HelpIndexError);
     assert.throws(() => helpIndex.loadRegistry('/no/such/registry.json'), helpIndex.HelpIndexError);
+  });
+});
+
+describe('what counts as a setting (A690-LA-R1-3)', () => {
+  /** Whether a name is an entry or a named exclusion of its scope. */
+  const accounted = (scope, key) => Boolean(helpIndex.entryFor(registry, scope, key))
+    || registry.exclusions.some((x) => x.scope === scope && x.key === key);
+
+  it('every field the two settings PATCH routes take has an entry, or an exclusion with its reason', () => {
+    const configSource = fs.readFileSync(path.join(ROOT, 'lib/routes/config.js'), 'utf8');
+    const list = /const allowedFields = \[([\s\S]*?)\];/.exec(configSource);
+    assert.ok(list, 'lib/routes/config.js still lists what it takes in allowedFields');
+    const globalFields = [...list[1].replace(/\/\/[^\n]*/g, '').matchAll(/'([A-Za-z]+)'/g)].map((m) => m[1]);
+    const updates = fs.readFileSync(path.join(ROOT, 'lib/projects.js'), 'utf8').matchAll(/\bupdates\.([A-Za-z]+)\b/g);
+    const projectFields = [...new Set([
+      ...projects._PROJECT_UPDATE_VALIDATORS.flatMap((v) => v.keys), ...[...updates].map((m) => m[1])
+    ])];
+    // An empty or short list would pass below without having looked.
+    assert.ok(globalFields.length >= 30 && globalFields.includes('theme') && globalFields.includes('medusaWatchdog'), globalFields.join(', '));
+    assert.ok(projectFields.length >= 25 && projectFields.includes('engine') && projectFields.includes('medusaEnabled'), projectFields.join(', '));
+    const missing = [...globalFields.filter((k) => !accounted('global', k)).map((k) => `global.${k}`),
+      ...projectFields.filter((k) => !accounted('project', k)).map((k) => `project.${k}`)];
+    assert.deepEqual(missing, [], 'fields a settings PATCH takes that the registry does not know');
+  });
+
+  it('the settings tables in docs/configuration-reference.md and the registry agree: every row is accounted for, and every setting made by hand has a row', () => {
+    const rows = { global: new Set(), project: new Set() };
+    const tables = {
+      '## Global Configuration (`config.json`)': 'global', '### Ingress and login gate': 'global',
+      '## Per-Project Configuration (`project.json`)': 'project'
+    };
+    const seen = new Set();
+    let scope = null;
+    for (const line of fs.readFileSync(path.join(ROOT, 'docs/configuration-reference.md'), 'utf8').split('\n')) {
+      if (/^#{1,6} /.test(line)) { scope = tables[line.trim()] || null; if (scope) seen.add(line.trim()); continue; }
+      // `master.apiTokenEnabled` and `rules.core` are fields of one setting.
+      const m = scope && /^\| `([A-Za-z]+)(?:\.[A-Za-z.]+)?` \|/.exec(line);
+      if (m) rows[scope].add(m[1]);
+    }
+    assert.deepEqual([...seen].sort(), Object.keys(tables).sort(), 'the reference still has the three settings tables');
+    const unknown = Object.entries(rows).flatMap(([s, keys]) => [...keys].filter((k) => !accounted(s, k)).map((k) => `${s}.${k}`));
+    assert.deepEqual(unknown, [], 'settings the reference documents that the registry does not know');
+    const undocumented = registry.entries.filter((e) => e.exposure === 'file' && !rows[e.scope].has(e.key)).map((e) => `${e.scope}.${e.key}`);
+    assert.deepEqual(undocumented, [], 'settings made by hand in a file, with no row that says how');
+  });
+
+  it('an exclusion that says nothing loads the module behind it is right: no product code does', () => {
+    const files = ['server.js'];
+    for (const dir of ['lib', 'scripts']) {
+      for (const f of fs.readdirSync(path.join(ROOT, dir), { recursive: true })) if (/\.js$/.test(f)) files.push(path.join(dir, f));
+    }
+    const sources = files.map((file) => ({ file, source: fs.readFileSync(path.join(ROOT, file), 'utf8') }));
+    const unused = registry.exclusions.filter((x) => x.unusedModule);
+    assert.ok(unused.length > 0);
+    for (const x of unused) {
+      const own = sources.find((s) => s.file === x.unusedModule);
+      assert.ok(own && new RegExp(`\\b${x.key}\\b`).test(own.source), `${x.unusedModule} reads ${x.key}`);
+      const name = path.basename(x.unusedModule, '.js');
+      const users = sources.filter((s) => new RegExp(`require\\(['"][^'"]*/${name}(?:\\.js)?['"]\\)`).test(s.source)).map((s) => s.file);
+      assert.deepEqual(users, [], `${x.key} works now: give it an entry in place of the exclusion`);
+      const readers = sources.filter((s) => s.file !== x.unusedModule && new RegExp(`\\.${x.key}\\b`).test(s.source)).map((s) => s.file);
+      assert.deepEqual(readers, [], `${x.key} is read elsewhere: give it an entry in place of the exclusion`);
+    }
   });
 });
 
@@ -236,6 +354,15 @@ describe('the help index is a thin layer over the one knowledge base (A690-LA R1
     assert.match(section.section.text, /Default: `"claude"`/);
     const perKey = built.snapshot.sections.filter((s) => s.pageId.startsWith('settings-registry-') && s.anchor !== s.pageId);
     assert.ok(perKey.length >= registry.entries.length);
+    // A setting made by hand names its file and offers no route; one with no stored default invents none.
+    const textOf = (citation) => helpIndex.helpSection(built.kb, citation, { audience: 'human' }).section.text;
+    const byHand = textOf('settings-registry-project#test-command-testcommand');
+    assert.match(byHand, /set it by hand in `\.tangleclaw\/project\.json`; no settings PATCH accepts it/);
+    assert.match(byHand, /Routes: none returns or saves it/);
+    assert.doesNotMatch(byHand, /PATCH \/api/);
+    assert.match(textOf('settings-registry-global#update-check-interval-updatecheckintervalms'), /Default: none is stored/);
+    assert.match(textOf('settings-registry-global#canonical-tailnet-host-caddytailnethost'), /Also written by: .*generate-cert/);
+    assert.match(textOf('settings-registry-project#engine-engine'), /type string\|null/);
   });
 
   it('searchHelp, helpFor and helpSection answer byte-for-byte what f1 answers: nothing is re-ranked, re-ordered, truncated or merged', () => {

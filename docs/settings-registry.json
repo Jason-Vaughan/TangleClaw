@@ -1,9 +1,10 @@
 {
   "schema": "tc.settings-registry/v1",
-  "description": "The single source of truth for every operator-facing setting: scope, exposure, risk level, routes, live default and help page. lib/help-index.js renders it into the knowledge base; test/settings-api-and-help-parity.test.js holds every default to the code.",
+  "description": "The single source of truth for every operator-facing setting: scope, exposure, risk level, routes, live default and help page. lib/help-index.js renders it into the knowledge base; test/settings-api-and-help-parity.test.js holds every default to the code and tries every claim about a route on the real routes. A setting the code stores no default for says noDefault, and its summary says what happens while it is absent. A name that looks like a setting and is not one is in exclusions, with the reason.",
   "exposures": {
     "ui": "set from a dashboard control named by uiSurface",
     "api": "set through the listed routes only; no dashboard control today",
+    "file": "set by hand in the file configFile names (config.json, or the project's .tangleclaw/project.json); no settings PATCH accepts it",
     "internal": "written by TangleClaw itself; metadata only, never a value"
   },
   "riskLevels": {
@@ -68,7 +69,7 @@
       "scope": "global",
       "title": "Default model",
       "summary": "Model id new sessions launch with when the project and the launch name none; null lets the engine choose.",
-      "type": "null",
+      "type": "string|null",
       "exposure": "ui",
       "secret": false,
       "riskLevel": "safe",
@@ -85,7 +86,7 @@
       "scope": "global",
       "title": "Default effort",
       "summary": "Reasoning-effort setting new sessions launch with where the engine supports one; null lets the engine choose.",
-      "type": "null",
+      "type": "string|null",
       "exposure": "ui",
       "secret": false,
       "riskLevel": "safe",
@@ -111,7 +112,7 @@
         "PATCH /api/config"
       ],
       "help": "help-fleets-and-roles#the-project-master",
-      "uiSurface": "public/ui.js",
+      "uiSurface": "public/api-helper.js",
       "default": {
         "accessLevel": "read-only",
         "engine": null,
@@ -144,16 +145,16 @@
       "scope": "global",
       "title": "Delete password",
       "summary": "Password required for destructive operations (killing sessions, deleting projects). Stored as a scrypt hash; never returned by any API.",
-      "type": "null",
+      "type": "string|null",
       "exposure": "ui",
       "secret": true,
       "riskLevel": "sensitive",
       "routes": [
-        "GET /api/config",
-        "PATCH /api/config"
+        "PATCH /api/config",
+        "POST /api/setup/complete"
       ],
       "help": "help-troubleshooting#password-prompts-and-refusals",
-      "uiSurface": "public/ui.js"
+      "uiSurface": "public/setup.js"
     },
     {
       "key": "quickCommands",
@@ -161,7 +162,7 @@
       "title": "Global quick commands",
       "summary": "The quick command buttons every session page offers, as {label, command} pairs.",
       "type": "array",
-      "exposure": "ui",
+      "exposure": "api",
       "secret": false,
       "riskLevel": "safe",
       "routes": [
@@ -169,7 +170,6 @@
         "PATCH /api/config"
       ],
       "help": "help-settings#global-settings",
-      "uiSurface": "public/ui.js",
       "default": [
         {
           "label": "git status",
@@ -216,7 +216,7 @@
         "PATCH /api/config"
       ],
       "help": "help-settings#global-settings",
-      "uiSurface": "public/ui.js",
+      "uiSurface": "public/setup.js",
       "default": true
     },
     {
@@ -375,7 +375,7 @@
       "scope": "global",
       "title": "HTTPS certificate path",
       "summary": "PEM certificate file for the server's own HTTPS listener.",
-      "type": "null",
+      "type": "string|null",
       "exposure": "ui",
       "secret": false,
       "riskLevel": "sensitive",
@@ -392,7 +392,7 @@
       "scope": "global",
       "title": "HTTPS key path",
       "summary": "PEM private-key file for the server's own HTTPS listener. A path, not the key itself.",
-      "type": "null",
+      "type": "string|null",
       "exposure": "ui",
       "secret": false,
       "riskLevel": "sensitive",
@@ -410,7 +410,7 @@
       "title": "Ingress mode",
       "summary": "direct: TangleClaw serves its own port. caddy: Caddy fronts it, owns TLS and the operator's front door (caddyHttpsPort).",
       "type": "string",
-      "exposure": "ui",
+      "exposure": "api",
       "secret": false,
       "riskLevel": "sensitive",
       "routes": [
@@ -418,7 +418,6 @@
         "PATCH /api/config"
       ],
       "help": "help-settings#https-and-remote-access",
-      "uiSurface": "public/setup.js",
       "default": "direct"
     },
     {
@@ -444,8 +443,8 @@
       "scope": "global",
       "title": "Public domain",
       "summary": "Public hostname for an ACME (Let's Encrypt) site on 443/80 in caddy mode. Also the first choice for links TangleClaw builds for a remote operator.",
-      "type": "null",
-      "exposure": "ui",
+      "type": "string|null",
+      "exposure": "api",
       "secret": false,
       "riskLevel": "sensitive",
       "routes": [
@@ -453,7 +452,6 @@
         "PATCH /api/config"
       ],
       "help": "help-settings#https-and-remote-access",
-      "uiSurface": "public/setup.js",
       "default": null
     },
     {
@@ -462,7 +460,7 @@
       "title": "Caddy HTTPS port",
       "summary": "The port Caddy serves HTTPS on: the operator's front door in caddy mode.",
       "type": "number",
-      "exposure": "ui",
+      "exposure": "api",
       "secret": false,
       "riskLevel": "sensitive",
       "routes": [
@@ -470,7 +468,6 @@
         "PATCH /api/config"
       ],
       "help": "help-settings#https-and-remote-access",
-      "uiSurface": "public/setup.js",
       "default": 8443
     },
     {
@@ -500,7 +497,7 @@
       "riskLevel": "sensitive",
       "routes": [
         "GET /api/config",
-        "PATCH /api/config"
+        "POST /api/auth/add-login"
       ],
       "help": "help-settings#login-and-operator-proof",
       "uiSurface": "public/ui.js",
@@ -511,48 +508,47 @@
       "scope": "global",
       "title": "Admin username",
       "summary": "The admin account name behind the gate.",
-      "type": "null",
+      "type": "string|null",
       "exposure": "internal",
       "secret": false,
       "riskLevel": "sensitive",
       "routes": [
         "GET /api/config",
-        "PATCH /api/config"
+        "POST /api/auth/credential"
       ],
       "help": "help-settings#global-settings",
-      "internalReason": "Read-only from the API; changed only by deploy/reset-admin.js, since renaming re-hashes the matched line."
+      "internalReason": "Written together with the password hash by setup, by POST /api/auth/credential and by scripts/reset-admin.js, because Caddy's login pairs the two; never changed on its own."
     },
     {
       "key": "basicAuthHash",
       "scope": "global",
       "title": "Admin password hash",
       "summary": "bcrypt hash of the admin password.",
-      "type": "null",
+      "type": "string|null",
       "exposure": "internal",
       "secret": true,
       "riskLevel": "sensitive",
       "routes": [
-        "GET /api/config",
-        "PATCH /api/config"
+        "POST /api/auth/credential"
       ],
       "help": "help-settings#global-settings",
-      "internalReason": "Never returned by any API and never logged; written by the password-setting routes and reset-admin.js."
+      "internalReason": "Never returned by any API and never logged; written by setup, by POST /api/auth/credential and by scripts/reset-admin.js."
     },
     {
       "key": "loginOptOutAt",
       "scope": "global",
-      "title": "Login opt-out time",
-      "summary": "When the operator last declined to turn the login on.",
-      "type": "null",
+      "title": "No-login choice time",
+      "summary": "When the operator chose to finish setup without a login; cleared once a login is on.",
+      "type": "string|null",
       "exposure": "internal",
       "secret": false,
       "riskLevel": "sensitive",
       "routes": [
         "GET /api/config",
-        "PATCH /api/config"
+        "POST /api/setup/complete"
       ],
       "help": "help-settings#global-settings",
-      "internalReason": "Written by the dashboard's no-login notice when the operator dismisses it; a record, not a setting."
+      "internalReason": "Written by POST /api/setup/complete when setup is finished without a login; a record, not a setting."
     },
     {
       "key": "caddyRemoteHttp",
@@ -560,12 +556,15 @@
       "title": "Caddy remote HTTP site",
       "summary": "Emit an additional gated plain-HTTP catch-all site in caddy mode, for hosts that cannot trust the local certificate.",
       "type": "boolean",
-      "exposure": "api",
+      "exposure": "file",
+      "configFile": "config.json",
+      "alsoWrittenBy": [
+        "adopted from a live Caddyfile that already has it, when setup or the ingress cutover reads that file (lib/caddy.js)"
+      ],
       "secret": false,
       "riskLevel": "sensitive",
       "routes": [
-        "GET /api/config",
-        "PATCH /api/config"
+        "GET /api/config"
       ],
       "help": "help-settings#https-and-remote-access",
       "default": false
@@ -575,16 +574,19 @@
       "scope": "global",
       "title": "Canonical tailnet host",
       "summary": "The tailnet FQDN Caddy serves an additional gated HTTPS site for; the name the certificate and served-Host allowlist carry, and the one TangleClaw builds remote links from.",
-      "type": "null",
-      "exposure": "ui",
+      "type": "string|null",
+      "exposure": "file",
+      "configFile": "config.json",
+      "alsoWrittenBy": [
+        "adopted from a live Caddyfile that already has it, when setup or the ingress cutover reads that file (lib/caddy.js)",
+        "POST /api/setup/generate-cert with reconcileTailnet, which moves it to the tailnet name this machine answers to now"
+      ],
       "secret": false,
       "riskLevel": "sensitive",
       "routes": [
-        "GET /api/config",
-        "PATCH /api/config"
+        "GET /api/config"
       ],
       "help": "help-settings#https-and-remote-access",
-      "uiSurface": "public/setup.js",
       "default": null
     },
     {
@@ -592,13 +594,16 @@
       "scope": "global",
       "title": "Caddy access log path",
       "summary": "Absolute path for an access log on every generated Caddy site that proxies to TangleClaw.",
-      "type": "null",
-      "exposure": "api",
+      "type": "string|null",
+      "exposure": "file",
+      "configFile": "config.json",
+      "alsoWrittenBy": [
+        "adopted from a live Caddyfile that already has it, when setup or the ingress cutover reads that file (lib/caddy.js)"
+      ],
       "secret": false,
       "riskLevel": "sensitive",
       "routes": [
-        "GET /api/config",
-        "PATCH /api/config"
+        "GET /api/config"
       ],
       "help": "help-settings#https-and-remote-access",
       "default": null
@@ -625,13 +630,13 @@
       "scope": "global",
       "title": "Service token",
       "summary": "The fleet service token itself.",
-      "type": "null",
+      "type": "string|null",
       "exposure": "internal",
       "secret": true,
       "riskLevel": "sensitive",
       "routes": [
-        "GET /api/config",
-        "PATCH /api/config"
+        "GET /api/service-token",
+        "POST /api/service-token/rotate"
       ],
       "help": "help-settings#global-settings",
       "internalReason": "Minted and rotated by POST /api/service-token/rotate and read through GET /api/service-token by a verified caller; never a value an operator types into config."
@@ -654,11 +659,160 @@
       "default": true
     },
     {
+      "key": "tailscaleMode",
+      "scope": "global",
+      "title": "Advertise a Tailscale hostname",
+      "summary": "Whether TangleClaw resolves this machine's tailnet hostname and offers it as an address. It never changes who can connect or how TLS is terminated. Off while absent.",
+      "type": "boolean",
+      "exposure": "ui",
+      "secret": false,
+      "riskLevel": "safe",
+      "routes": [
+        "GET /api/config",
+        "PATCH /api/config"
+      ],
+      "help": "help-settings#https-and-remote-access",
+      "uiSurface": "public/ui.js",
+      "noDefault": true
+    },
+    {
+      "key": "advisor",
+      "scope": "global",
+      "title": "Advisor settings",
+      "summary": "The Advisor's engine, model, reasoning effort and whether it starts by itself. While absent the Advisor uses an installed engine with that engine's own model and does not start by itself. A change applies at its next launch.",
+      "type": "object",
+      "exposure": "ui",
+      "secret": false,
+      "riskLevel": "sensitive",
+      "routes": [
+        "GET /api/config", "GET /api/advisor/settings",
+        "POST /api/advisor/settings"
+      ],
+      "help": "help-advisor-and-discord#the-advisor",
+      "uiSurface": "public/ui.js",
+      "noDefault": true
+    },
+    {
+      "key": "wrapDisabled",
+      "scope": "global",
+      "title": "Wraps switched off",
+      "summary": "An emergency switch: while true, starting any wrap is refused with WRAP_DISABLED. Wraps run while it is absent or false.",
+      "type": "boolean",
+      "exposure": "api",
+      "secret": false,
+      "riskLevel": "safe",
+      "routes": [
+        "GET /api/config",
+        "PATCH /api/config"
+      ],
+      "help": "help-continuity#wrapping-a-session",
+      "noDefault": true
+    },
+    {
+      "key": "medusaWatchdog",
+      "scope": "global",
+      "title": "Switchboard delivery watchdog",
+      "summary": "When an undelivered switchboard message is sent again and when it escalates. A save merges over what is stored. The built-in limits apply while it is absent.",
+      "type": "object",
+      "exposure": "api",
+      "secret": false,
+      "riskLevel": "safe",
+      "routes": [
+        "GET /api/config",
+        "PATCH /api/config"
+      ],
+      "help": "help-advisor-and-discord#switchboard-messages",
+      "noDefault": true
+    },
+    {
+      "key": "updateCheckIntervalMs",
+      "scope": "global",
+      "title": "Update check interval",
+      "summary": "How often a running server looks for a new release, in milliseconds. While absent it is 30 minutes; a value under 60000, or one that is not a number, is ignored with a logged warning.",
+      "type": "number",
+      "exposure": "file",
+      "configFile": "config.json",
+      "secret": false,
+      "riskLevel": "safe",
+      "routes": [
+        "GET /api/config"
+      ],
+      "help": "help-settings#global-settings",
+      "restart": true,
+      "noDefault": true
+    },
+    {
+      "key": "modelStatusIntervalMs",
+      "scope": "global",
+      "title": "Provider status interval",
+      "summary": "How often TangleClaw checks the model providers' status pages, in milliseconds. While absent it is 2 minutes.",
+      "type": "number",
+      "exposure": "file",
+      "configFile": "config.json",
+      "secret": false,
+      "riskLevel": "safe",
+      "routes": [
+        "GET /api/config"
+      ],
+      "help": "help-models-and-quota#when-a-model-is-unavailable",
+      "restart": true,
+      "noDefault": true
+    },
+    {
+      "key": "logLevel",
+      "scope": "global",
+      "title": "Log level",
+      "summary": "The least serious message the server log keeps: debug, info, warn or error, and no other word. The TANGLECLAW_LOG_LEVEL environment variable wins over it, and info applies while it is absent.",
+      "type": "string",
+      "exposure": "file",
+      "configFile": "config.json",
+      "secret": false,
+      "riskLevel": "safe",
+      "routes": [
+        "GET /api/config"
+      ],
+      "help": "help-settings#global-settings",
+      "restart": true,
+      "noDefault": true
+    },
+    {
+      "key": "checkWatch",
+      "scope": "global",
+      "title": "CI result recipients",
+      "summary": "Which projects' sessions are told when a watched pull request's checks pass or fail: coordinatorProject and architectProject, each a project name. Nobody is told while it is absent.",
+      "type": "object",
+      "exposure": "file",
+      "configFile": "config.json",
+      "secret": false,
+      "riskLevel": "safe",
+      "routes": [
+        "GET /api/config"
+      ],
+      "help": "help-fleets-and-roles#fleet-coordinators",
+      "noDefault": true
+    },
+    {
+      "key": "machineClientRequiresServiceToken",
+      "scope": "global",
+      "title": "Service token for local programs",
+      "summary": "While true, a program on this machine needs a valid service token to pass the login gate, and serviceTokenEnabled has to be on. While absent, a local program that is not a browser passes without one.",
+      "type": "boolean",
+      "exposure": "file",
+      "configFile": "config.json",
+      "secret": false,
+      "riskLevel": "sensitive",
+      "routes": [
+        "GET /api/config"
+      ],
+      "help": "help-settings#login-and-operator-proof",
+      "noDefault": true
+    },
+    {
       "key": "engine",
       "scope": "project",
       "title": "Engine",
       "summary": "The engine this project launches with; null follows the global default engine.",
-      "type": "null",
+      "type": "string|null",
       "exposure": "ui",
       "secret": false,
       "riskLevel": "safe",
@@ -708,7 +862,7 @@
       "key": "acceptFolderTrust",
       "scope": "project",
       "title": "Accept folder trust",
-      "summary": "Opt in to answering an engine's folder-trust dialog during launch, using the engine profile's declared keys only after the dialog is positively observed.",
+      "summary": "Whether TangleClaw answers an engine's folder-trust dialog during launch, using the engine profile's declared keys only after the dialog is positively observed. Off when nothing set it; a project created in TangleClaw starts with it on, and an attached repository keeps it off.",
       "type": "boolean",
       "exposure": "ui",
       "secret": false,
@@ -742,8 +896,8 @@
       "key": "releaseMode",
       "scope": "project",
       "title": "Release mode",
-      "summary": "Whether a wrap may cut a release: off (never), agent (when release readiness is ready), operator (only when the operator asks). null falls back to versionBumpEnabled.",
-      "type": "null",
+      "summary": "Whether a wrap may cut a release: off (never), agent (when release readiness is ready), operator (only when the operator asks). While nobody has chosen (null) it follows versionBumpEnabled. A save takes one of the three words.",
+      "type": "string|null",
       "exposure": "ui",
       "secret": false,
       "riskLevel": "sensitive",
@@ -776,7 +930,7 @@
       "scope": "project",
       "title": "Version file path",
       "summary": "Explicit version file relative to the project root; null probes version.json, then package.json, then pyproject.toml.",
-      "type": "null",
+      "type": "string|null",
       "exposure": "ui",
       "secret": false,
       "riskLevel": "safe",
@@ -794,23 +948,20 @@
       "title": "Wrap opens a PR",
       "summary": "After an auto-branched wrap commit, push and open a PR back to the original branch.",
       "type": "boolean",
-      "exposure": "ui",
+      "exposure": "file",
+      "configFile": ".tangleclaw/project.json",
       "secret": false,
       "riskLevel": "sensitive",
-      "routes": [
-        "GET /api/projects/:name",
-        "PATCH /api/projects/:name"
-      ],
+      "routes": [],
       "help": "help-settings#project-settings",
-      "uiSurface": "public/ui.js",
       "default": true
     },
     {
       "key": "wrapKeepSessionRunning",
       "scope": "project",
       "title": "Keep the session after a wrap",
-      "summary": "What a completed wrap does to the session when the caller did not say: true keeps it running, false ends it, null keeps the current behaviour.",
-      "type": "null",
+      "summary": "What a completed wrap does to the session when the caller did not say: true keeps it running, false ends it. While nobody has chosen (null) the wrap ends it. A save takes true or false only.",
+      "type": "boolean|null",
       "exposure": "ui",
       "secret": false,
       "riskLevel": "safe",
@@ -827,7 +978,7 @@
       "scope": "project",
       "title": "Wrap summary sections",
       "summary": "Which continuity wrap-summary sections render; null means all of them.",
-      "type": "null",
+      "type": "array|null",
       "exposure": "ui",
       "secret": false,
       "riskLevel": "safe",
@@ -845,7 +996,7 @@
       "title": "Wrap step overrides",
       "summary": "Per-step wrap overrides keyed by step id (enabled, blocker, prompt, coveragePaths). {} runs the full shipped pipeline.",
       "type": "object",
-      "exposure": "ui",
+      "exposure": "api",
       "secret": false,
       "riskLevel": "safe",
       "routes": [
@@ -853,7 +1004,6 @@
         "PATCH /api/projects/:name"
       ],
       "help": "help-continuity#wrapping-a-session",
-      "uiSurface": "public/ui.js",
       "default": {}
     },
     {
@@ -861,7 +1011,7 @@
       "scope": "project",
       "title": "Provenance watermark",
       "summary": "An opt-in provenance comment at the top of the private files TangleClaw generates for the project.",
-      "type": "null",
+      "type": "object|null",
       "exposure": "ui",
       "secret": false,
       "riskLevel": "safe",
@@ -912,14 +1062,12 @@
       "scope": "project",
       "title": "Orchestration key reference",
       "summary": "The name of a stored credential reference an orchestration profile uses; a reference, never the credential.",
-      "type": "null",
-      "exposure": "api",
+      "type": "string|null",
+      "exposure": "file",
+      "configFile": ".tangleclaw/project.json",
       "secret": false,
       "riskLevel": "sensitive",
-      "routes": [
-        "GET /api/projects/:name",
-        "PATCH /api/projects/:name"
-      ],
+      "routes": [],
       "help": "help-settings#project-settings",
       "default": null
     },
@@ -933,7 +1081,6 @@
       "secret": false,
       "riskLevel": "safe",
       "routes": [
-        "GET /api/projects/:name",
         "PATCH /api/projects/:name"
       ],
       "help": "help-settings#project-settings",
@@ -960,16 +1107,14 @@
     {
       "key": "ports",
       "scope": "project",
-      "title": "Registered ports",
-      "summary": "Port assignments this project registered through PortHub, keyed by service name.",
+      "title": "Ports block",
+      "summary": "An empty block every project file carries. Nothing reads it: the ports a project holds are leases in PortHub (GET /api/ports).",
       "type": "object",
-      "exposure": "api",
+      "exposure": "file",
+      "configFile": ".tangleclaw/project.json",
       "secret": false,
       "riskLevel": "safe",
-      "routes": [
-        "GET /api/projects/:name",
-        "PATCH /api/projects/:name"
-      ],
+      "routes": [],
       "help": "help-troubleshooting#port-conflicts",
       "default": {}
     },
@@ -977,17 +1122,15 @@
       "key": "quickCommands",
       "scope": "project",
       "title": "Project quick commands",
-      "summary": "Project-specific quick command buttons, shown beside the global ones.",
+      "summary": "Quick command buttons for this project, as {label, command} pairs. They are saved, but no page shows them yet: session pages show the global ones.",
       "type": "array",
-      "exposure": "ui",
+      "exposure": "api",
       "secret": false,
       "riskLevel": "safe",
       "routes": [
-        "GET /api/projects/:name",
         "PATCH /api/projects/:name"
       ],
       "help": "help-settings#project-settings",
-      "uiSurface": "public/ui.js",
       "default": []
     },
     {
@@ -1011,13 +1154,12 @@
       "key": "evalAuditMode",
       "scope": "project",
       "title": "Eval audit mode",
-      "summary": "The session-quality judge: whether it runs, which judge model, sampling cadence, cost cap per session and retention.",
+      "summary": "The session-quality judge: whether it runs, which judge model, sampling cadence, cost cap per session and retention. A save takes enabled only; the rest is changed by hand in .tangleclaw/project.json.",
       "type": "object",
       "exposure": "ui",
       "secret": false,
       "riskLevel": "sensitive",
       "routes": [
-        "GET /api/projects/:name",
         "PATCH /api/projects/:name"
       ],
       "help": "help-models-and-quota#eval-audit-mode-and-its-cost",
@@ -1049,16 +1191,13 @@
       "scope": "project",
       "title": "Test command",
       "summary": "The command a wrap runs as the project's test suite; null skips the step.",
-      "type": "null",
-      "exposure": "ui",
+      "type": "string|null",
+      "exposure": "file",
+      "configFile": ".tangleclaw/project.json",
       "secret": false,
       "riskLevel": "sensitive",
-      "routes": [
-        "GET /api/projects/:name",
-        "PATCH /api/projects/:name"
-      ],
+      "routes": [],
       "help": "help-settings#project-settings",
-      "uiSurface": "public/ui.js",
       "default": null
     },
     {
@@ -1066,16 +1205,13 @@
       "scope": "project",
       "title": "Lint command",
       "summary": "The command a wrap runs as the project's linter; null skips the step.",
-      "type": "null",
-      "exposure": "ui",
+      "type": "string|null",
+      "exposure": "file",
+      "configFile": ".tangleclaw/project.json",
       "secret": false,
       "riskLevel": "sensitive",
-      "routes": [
-        "GET /api/projects/:name",
-        "PATCH /api/projects/:name"
-      ],
+      "routes": [],
       "help": "help-settings#project-settings",
-      "uiSurface": "public/ui.js",
       "default": null
     },
     {
@@ -1088,7 +1224,6 @@
       "secret": false,
       "riskLevel": "safe",
       "routes": [
-        "GET /api/projects/:name",
         "PATCH /api/projects/:name"
       ],
       "help": "help-continuity#launch-primes-and-handoffs",
@@ -1104,16 +1239,13 @@
       "scope": "project",
       "title": "Release prepare command",
       "summary": "A command the wrap runs when it cuts a release, for files the release needs besides the version file and CHANGELOG.md.",
-      "type": "null",
-      "exposure": "ui",
+      "type": "string|null",
+      "exposure": "file",
+      "configFile": ".tangleclaw/project.json",
       "secret": false,
       "riskLevel": "sensitive",
-      "routes": [
-        "GET /api/projects/:name",
-        "PATCH /api/projects/:name"
-      ],
+      "routes": [],
       "help": "help-settings#project-settings",
-      "uiSurface": "public/ui.js",
       "default": null
     },
     {
@@ -1121,16 +1253,14 @@
       "scope": "project",
       "title": "Workload nudge",
       "summary": "Whether a session whose workload report expired is nudged, with what text, which coordinator is told, and after how many minutes it escalates.",
-      "type": "null",
-      "exposure": "ui",
+      "type": "object|null",
+      "exposure": "api",
       "secret": false,
       "riskLevel": "safe",
       "routes": [
-        "GET /api/projects/:name",
         "PATCH /api/projects/:name"
       ],
       "help": "help-fleets-and-roles#workload-receipts-and-nudges",
-      "uiSurface": "public/ui.js",
       "default": null
     },
     {
@@ -1138,16 +1268,13 @@
       "scope": "project",
       "title": "Lifecycle policy",
       "summary": "A coordinator's governed-refresh cadence: role refresh interval, the low-context threshold, and the longest deferral allowed.",
-      "type": "null",
-      "exposure": "ui",
+      "type": "object|null",
+      "exposure": "file",
+      "configFile": ".tangleclaw/project.json",
       "secret": false,
       "riskLevel": "safe",
-      "routes": [
-        "GET /api/projects/:name",
-        "PATCH /api/projects/:name"
-      ],
+      "routes": [],
       "help": "help-continuity#governed-refresh-and-rotation",
-      "uiSurface": "public/ui.js",
       "default": null
     },
     {
@@ -1155,14 +1282,12 @@
       "scope": "project",
       "title": "Reply guidance",
       "summary": "Extra guidance rendered into the project's switchboard reply instructions.",
-      "type": "null",
-      "exposure": "api",
+      "type": "string|null",
+      "exposure": "file",
+      "configFile": ".tangleclaw/project.json",
       "secret": false,
       "riskLevel": "safe",
-      "routes": [
-        "GET /api/projects/:name",
-        "PATCH /api/projects/:name"
-      ],
+      "routes": [],
       "help": "help-advisor-and-discord#switchboard-messages",
       "default": null
     },
@@ -1172,15 +1297,12 @@
       "title": "Suppress non-actionable wakes",
       "summary": "Do not wake an idle session for switchboard messages that need no action.",
       "type": "boolean",
-      "exposure": "ui",
+      "exposure": "file",
+      "configFile": ".tangleclaw/project.json",
       "secret": false,
       "riskLevel": "safe",
-      "routes": [
-        "GET /api/projects/:name",
-        "PATCH /api/projects/:name"
-      ],
+      "routes": [],
       "help": "help-advisor-and-discord#switchboard-messages",
-      "uiSurface": "public/ui.js",
       "default": false
     },
     {
@@ -1188,12 +1310,11 @@
       "scope": "project",
       "title": "Decision authority policy",
       "summary": "The authority class a decision request falls back to when it names none (human, architect, pm, role-based, autonomous-within-lease). Every class still answers through the Operator or a server-verified release lease.",
-      "type": "null",
+      "type": "string|null",
       "exposure": "api",
       "secret": false,
       "riskLevel": "sensitive",
       "routes": [
-        "GET /api/projects/:name",
         "PATCH /api/projects/:name"
       ],
       "help": "help-advisor-and-discord#waiting-on-you-decisions",
@@ -1215,6 +1336,190 @@
       "help": "help-fleets-and-roles#fleet-coordinators",
       "uiSurface": "public/fleet-coordinator-ui.js",
       "default": false
+    },
+    {
+      "key": "model",
+      "scope": "project",
+      "title": "Model",
+      "summary": "The model id this project launches with. It is cleared when the engine changes. While absent, or null, the global default model applies.",
+      "type": "string|null",
+      "exposure": "ui",
+      "secret": false,
+      "riskLevel": "safe",
+      "routes": [
+        "GET /api/projects/:name",
+        "PATCH /api/projects/:name"
+      ],
+      "help": "help-models-and-quota#choosing-a-model",
+      "uiSurface": "public/ui.js",
+      "noDefault": true
+    },
+    {
+      "key": "effort",
+      "scope": "project",
+      "title": "Reasoning effort",
+      "summary": "The reasoning effort this project launches with, for an engine that has the choice. It is cleared when the engine changes. While absent, or null, the global default effort applies.",
+      "type": "string|null",
+      "exposure": "ui",
+      "secret": false,
+      "riskLevel": "safe",
+      "routes": [
+        "GET /api/projects/:name",
+        "PATCH /api/projects/:name"
+      ],
+      "help": "help-models-and-quota#choosing-a-model",
+      "uiSurface": "public/ui.js",
+      "noDefault": true
+    },
+    {
+      "key": "medusaEnabled",
+      "scope": "project",
+      "title": "Join the switchboard",
+      "summary": "Whether this project's sessions join the Medusa switchboard when they start. Off while absent.",
+      "type": "boolean",
+      "exposure": "ui",
+      "secret": false,
+      "riskLevel": "safe",
+      "routes": [
+        "GET /api/projects/:name",
+        "PATCH /api/projects/:name"
+      ],
+      "help": "help-advisor-and-discord#switchboard-messages",
+      "uiSurface": "public/ui.js",
+      "noDefault": true
+    },
+    {
+      "key": "medusaWake",
+      "scope": "project",
+      "title": "Wake on messages",
+      "summary": "Whether an idle session is woken when a switchboard message arrives. Off while absent.",
+      "type": "boolean",
+      "exposure": "ui",
+      "secret": false,
+      "riskLevel": "safe",
+      "routes": [
+        "GET /api/projects/:name",
+        "PATCH /api/projects/:name"
+      ],
+      "help": "help-troubleshooting#a-session-that-will-not-wake",
+      "uiSurface": "public/ui.js",
+      "noDefault": true
+    },
+    {
+      "key": "subagentParallelizationEnabled",
+      "scope": "project",
+      "title": "Allow sub-agents",
+      "summary": "Whether a session of this project may split its work among sub-agents, on an engine that has them. That spends their turns as well. Not allowed while absent.",
+      "type": "boolean",
+      "exposure": "ui",
+      "secret": false,
+      "riskLevel": "sensitive",
+      "routes": [
+        "GET /api/projects/:name",
+        "PATCH /api/projects/:name"
+      ],
+      "help": "help-settings#project-settings",
+      "uiSurface": "public/ui.js",
+      "noDefault": true
+    },
+    {
+      "key": "activePlan",
+      "scope": "project",
+      "title": "Active plan",
+      "summary": "The plan file a wrap updates, as a file name in the project's plans directory. The wrap clears it once that plan is done or gone. While absent, or null, the wrap looks for the plan itself and asks when it finds more than one.",
+      "type": "string|null",
+      "exposure": "ui",
+      "secret": false,
+      "riskLevel": "safe",
+      "routes": [
+        "PATCH /api/projects/:name"
+      ],
+      "help": "help-continuity#wrapping-a-session",
+      "uiSurface": "public/session.js",
+      "noDefault": true
+    },
+    {
+      "key": "wrapMergeMethod",
+      "scope": "project",
+      "title": "Wrap merge method",
+      "summary": "How a wrap's own pull request is merged: squash, merge or rebase. While absent the project's Prawduct merge strategy applies, then squash.",
+      "type": "string",
+      "exposure": "file",
+      "configFile": ".tangleclaw/project.json",
+      "secret": false,
+      "riskLevel": "safe",
+      "routes": [],
+      "help": "help-continuity#wrapping-a-session",
+      "noDefault": true
+    },
+    {
+      "key": "startupAnnounceEnabled",
+      "scope": "project",
+      "title": "Announce new sessions",
+      "summary": "Whether a session that starts is announced to the project's other live sessions over the switchboard. While absent it is announced only when the TANGLECLAW_STARTUP_ANNOUNCE_ENABLED environment variable is on.",
+      "type": "boolean",
+      "exposure": "file",
+      "configFile": ".tangleclaw/project.json",
+      "secret": false,
+      "riskLevel": "safe",
+      "routes": [],
+      "help": "help-advisor-and-discord#switchboard-messages",
+      "noDefault": true
+    },
+    {
+      "key": "repoFootprint",
+      "scope": "project",
+      "title": "Repository footprint",
+      "summary": "hands-off: TangleClaw never creates or changes a file git tracks in this project; its guide goes into an untracked file and a wrap only records. While absent, or with any other word, TangleClaw maintains its files as usual.",
+      "type": "string",
+      "exposure": "file",
+      "configFile": ".tangleclaw/project.json",
+      "secret": false,
+      "riskLevel": "safe",
+      "routes": [],
+      "help": "help-settings#project-settings",
+      "noDefault": true
+    }
+  ],
+  "exclusions": [
+    {
+      "key": "name",
+      "scope": "project",
+      "reason": "The project's own name. PATCH /api/projects/:name takes it to rename the project; it is not stored as a setting."
+    },
+    {
+      "key": "confirmBypassHidden",
+      "scope": "project",
+      "reason": "A confirmation sent with one save, for hiding the launch mode picker while the default mode skips permission prompts. Never stored."
+    },
+    {
+      "key": "confirmOrphanRisk",
+      "scope": "project",
+      "reason": "A confirmation sent with one save, for a rename that could leave a running session behind. Never stored."
+    },
+    {
+      "key": "escalationExternalAlert",
+      "scope": "global",
+      "reason": "No part of the running product loads the module that reads it, so setting it changes nothing.",
+      "unusedModule": "lib/medusa-escalation-watchdog.js"
+    },
+    {
+      "key": "releaseAutomationEnabled",
+      "scope": "project",
+      "reason": "No part of the running product loads the module that reads it, so setting it changes nothing.",
+      "unusedModule": "lib/release-automation.js"
+    },
+    {
+      "key": "fleetSdlcPolicy",
+      "scope": "project",
+      "reason": "No part of the running product loads the module that reads it, so setting it changes nothing.",
+      "unusedModule": "lib/fleet-sdlc-policy.js"
+    },
+    {
+      "key": "engineFallbackChain",
+      "scope": "project",
+      "reason": "No part of the running product loads the module that reads it, so setting it changes nothing.",
+      "unusedModule": "lib/engine-fallback-chain.js"
     }
   ]
 }

@@ -1009,6 +1009,7 @@ files = [
   "test/sessions-wrap.test.js",
   "test/sessionstart-prime-claude-hook.test.js",
   "test/setting-disposition.test.js",
+  "test/settings-registry-routes.test.js",
   "test/setup-credential-uniformity.test.js",
   "test/setup-ingress-state-endpoint.test.js",
   "test/setup-provisioning.test.js",
