@@ -110,6 +110,58 @@ Who may claim what:
 
 From a pane: `tc message send --priority blocking --reason awaiting-ruling <workspace-id> <text…>`.
 
+## Structured messages (opt-in)
+
+A send can carry a small JSON object, the canonical message, beside or
+instead of its text (#3602). The Hub encodes it in a compact wire format and
+adds one readable line, the audit text. TangleClaw checks and addresses the
+message; it never encodes, decodes or picks a format.
+
+**It is off by default.** Turn it on for one project with
+`medusaCodecs: true` in its settings, or for the whole server with
+`TANGLECLAW_MEDUSA_CODECS=1`. While it is off, a send that names a codec,
+profile or canonical message is refused with `400 MEDUSA_CODECS_DISABLED`,
+nothing is recorded and nothing reaches the Hub. A request cannot turn it on.
+Plain messages are the same either way.
+
+```bash
+tc message send --codec auto --canonical-json '{"kind":"task.ack","id":"t-1","status":"accepted"}' <workspace-id>
+```
+
+- **Kinds.** Every message needs a `kind`. The usual ones are `task.assign`,
+  `task.ack`, `review.findings`, `state.update`, `decision.verdict` and
+  `audit.conflict`; any other is the Hub's to accept or refuse.
+  `review.findings` and `decision.verdict` need a `verdict`: `PASS`, `ACCEPT`,
+  `HOLD`, `REJECT`, `APPROVED` or `DEFERRED`, and a `HOLD` also needs a finding
+  or a `summary`. An `audit.conflict` with `findings` needs them as a list.
+- **Addresses.** Leave `from` and `to` out and TangleClaw fills them in. One
+  that disagrees with the sender or the recipient is refused, not corrected.
+- **Text.** With no text of its own, the message goes out with one readable
+  line made from its fields, so a peer that reads plain text misses nothing.
+- **Limits.** 16 KB, 6 levels deep, 64 keys an object, 256 entries a list and
+  4,096 characters a string. A refusal names the limit, never the contents.
+  An encoded copy over 256 KB is dropped on arrival and the text still
+  arrives; only thousands of tiny values in one message come near that.
+- **Retries.** The same message is always written the same way, whatever order
+  its keys came in, and `auto` is sent as `auto`. A repeated `requestId` is
+  refused here before the Hub sees it. A refused structured send is
+  never sent again as plain text.
+- **What it cannot do.** A structured message is a claim by its sender. It
+  never changes a session, clears a hold or authorizes anything.
+
+**Reading one.** `tc message read` shows the message's text, as always.
+`tc message read --audit` shows the Hub's audit text where there is one and the
+plain text where there is not.
+
+**What the Hub is told.** When a session of an opted-in project connects,
+TangleClaw first registers it with the formats it can be sent and, where
+its engine declares one, whether its model is a reasoning model
+([engine guide](engine-guide.md#reasoningmodel)). The session's
+directory is not sent. If the Hub does not answer or refuses, the session
+connects all the same. The Hub refuses these facts for a workspace that first
+connected without them, so after the setting is turned on, sending works at
+once and the registration follows with the project's next session.
+
 ## Reading, acknowledging, replying, closing
 
 - `GET <base>/medusa/messages` records `read` for the messages it returns,

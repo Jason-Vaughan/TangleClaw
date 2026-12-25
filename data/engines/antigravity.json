@@ -113,6 +113,13 @@
     "supportsConfigFile": true,
     "supportsCoAuthor": false,
     "supportsSubagentDispatch": true,
+    "reasoningModel": {
+      "default": true,
+      "evidence": {
+        "verifiedOn": "2026-12-01",
+        "source": "The `effort` block above: `agy --help` describes `--effort` as reasoning effort for the session, whichever model is selected, and offers no level that turns it off."
+      }
+    },
     "wake": {
       "busyMarker": "esc to cancel",
       "promptPattern": "^\\s*>\\s*$",
