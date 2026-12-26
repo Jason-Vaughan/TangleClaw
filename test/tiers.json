@@ -995,6 +995,7 @@
     "test/startup-dialog-blocker-send.test.js",
     "test/startup-dialog-blocker-store.test.js",
     "test/startup-dialog-boot-watch.test.js",
+    "test/startup-dialog-grok.test.js",
     "test/startup-dialog-session-writer.test.js",
     "test/startup-prompt-api.test.js",
     "test/stranded-check.test.js",
