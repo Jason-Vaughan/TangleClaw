@@ -20,6 +20,7 @@ setLevel('error');
 
 const store = require('../lib/store');
 const continuity = require('../lib/continuity');
+const ecosystemPrimer = require('../lib/ecosystem-primer');
 
 describe('launch step contents (car 21.2)', () => {
   let tmpDir;
@@ -195,6 +196,12 @@ describe('launch step contents (car 21.2)', () => {
     const steps = render();
     const all = Object.values(steps).join('\n');
     assert.ok(!all.includes('## TangleClaw Ecosystem'), 'the ecosystem primer is pointer-shaped and not served here');
+  });
+
+  it('the governance step still tells a fleet\'s Project Manager from Admin-PM (#3584)', () => {
+    const { governance } = render();
+    assert.ok(governance.includes(`\n## Admin-PM and the Project Managers\n${ecosystemPrimer.pmVsMasterLines().join('\n')}\n`),
+      'a lane\'s prime sheds the ecosystem section, so the step is where a lane reads these lines');
   });
 
   it('the pushed prime names the sequence only when the launch has one', () => {
