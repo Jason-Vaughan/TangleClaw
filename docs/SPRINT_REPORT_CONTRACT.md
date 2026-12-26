@@ -246,6 +246,40 @@ Sprint Exit certify against (`setup_and_roadmap_sync`). It fails when an open `v
 no roadmap release, an issue is placed twice in the roadmap, the roadmap sync status is missing or
 not `ok`, or a report directory is unlinked.
 
+## What the Reports tab reads
+
+The Reports tab of a fleet or project (`GET /api/sprint-reports/current?projectId=<id>`) reads its own
+sources and never another fleet's.
+
+**The list** holds the project's `docs/releases/v*.md` and every report in the fleet's shared
+`sprint-reports/` folder: each one the hub page links, whatever the order of a link's attributes or
+the markup inside it, and each `vX.Y.Z` folder with an `index.html` that the hub does not link
+(`listHubReports(hubHtml, reportDirs)`). So it is complete even when the project's checkout has not
+pulled `main`. A report links to the GitHub Pages site of the repository that the fleet's
+`roadmap2-data.json` names, and to nothing when it names none.
+
+**The sprint** at the top is the first of these that is known:
+
+1. the current wave run, or the car table of `LANE_QUEUE.md`
+2. the version in the title of `LANE_QUEUE.md`: `# Active Sprint: v6.8.26, ...` or `# Current Sprint: ...`
+3. the newest version among the report folders, the roadmap's releases marked `shipped` or `released`,
+   and the project's own releases
+
+**The numbers** are counted from the sprint's cars. Where no car is on record they come from what
+states them (`lib/v6/sprint-report-sources.js#recordedHeroKpis`), and a number that nothing states is
+a dash, not a zero:
+
+| Number | Source |
+|---|---|
+| Issues closed | `completion.state_c_verified_closed_issues` of the report's `#tc-canonical-metrics`, else the closed issues of the release in the live GitHub feed, when the feed is of the roadmap's own repository |
+| Builder PRs | `diff.feature_prs` of the same block |
+| Waves | the release's trains in `roadmap2-data.json` |
+| Net LOC | `diff.net_repo_insertions` minus `diff.net_repo_deletions` |
+| Release commit | the version's git tag |
+
+A sprint older than the running platform is marked as a historical report. One that is newer is in
+progress and is not marked.
+
 ## CLI
 
 ```

@@ -4,6 +4,25 @@ All notable changes to TangleClaw are documented in this file.
 
 ## [Unreleased]
 
+## [6.8.28] - 2026-12-26
+
+Known limits, and what to do before and after installing: [the v6.8.28 release document](https://github.com/Jason-Vaughan/TangleClaw/blob/v6.8.28/docs/releases/v6.8.28.md).
+
+### Fixed
+- Creating a project as the Project Master and changing its settings now follow the same list of fields (plus name, git and model when creating).
+- Starting a Codex session holds up the server for about half a second, where it used to be up to a second and sometimes more: while TangleClaw waits for Codex, other pages and requests are answered. The project can be killed meanwhile, also from the box about a crashed engine, which stops the start; Restart and Swap in that box say that a session is already starting. If its settings, rules or permissions change in that moment, the start is refused with what changed, and can be repeated. Rotations, model switches, hand-offs, launches through the operator bridge, and Restart and Swap in that box still start Codex the old way (#4150).
+- After a Codex update, other pages and requests are also answered while TangleClaw checks whether it supports the new version. A start of Codex in the old way during this check is refused and can be repeated half a minute later; after Restart or Swap the old session has ended by then (#4150).
+- If TangleClaw stops while Codex is starting, the next start of TangleClaw ends the Codex server that was left behind (#4150).
+- The log says how long the parts of a Codex start took, and a `Server paused` line names the part of the engine's start that held the server (#4150).
+- The support scrubber recognises more of the forms in which passwords and tokens are written, also when a text of several lines arrives as one log entry per line (#4252).
+- The Fleet **Reports** tab lists every report in the fleet's shared `sprint-reports/` folder, also when the selected project has not pulled the newest release. Before, it stopped at that project's own last release. The top of the tab names the sprint that is running, else the newest one that has a report or is marked as shipped, with the numbers on record; it said "Version unknown" with zeros when the lane queue had no car table. A number that is not known shows a dash. A sprint newer than the running platform is no longer called a historical report. Titles and versions in the list no longer run together, and reports link to the fleet's own repository. A request that names only a fleet or a group no longer lists this install's own release notes as that fleet's (#4310).
+- A wrap that is blocked or fails no longer looks like a lane at rest. The lane says "wrap blocked" with the step in the sidebar, on the Overview, above its chat and in `tc sessions` until it is answered, and **Resolve wrap** opens the report with its choices. **Keep working without a wrap** ends it without committing or undoing anything. A report the session made before a wrap, or while a wrap ran that then stopped, no longer counts as current until TangleClaw restarts, which also ends the sign. Files attached in the chat are ignored by git from the start of a wrap, so a wrap does not stop to ask about them, except in a project that is a folder inside a larger repository, and except files there that are already committed (#4312).
+- A fleet's or project's Sprint & Cars board shows live issues only for the repository its own roadmap names. A fleet with no `roadmap2-data.json`, or one that names no repository, showed the host install's own GitHub issues and pull requests as its cars; it now shows an empty board that says why, and the summary bar keeps a gap between the stage counts (#4330). The page's own "Live status (GitHub)" section follows the same rule: it is drawn only under a board whose feed it is, so a checkout whose roadmap names another repository no longer sees this install's issues there either. A request naming only a fleet or group with no shared folder no longer reads this install's own lane queue, roadmap sync status or shipped releases as that fleet's (#4342).
+
+### Internal
+- The guides, the feature list and the release index name a known issue of v6.8.27: with Codex's standard settings, a Codex 0.180.0 session in the launch mode Interactive starts by itself in a trusted folder but cannot reach TangleClaw, because its sandbox has no network access. The release document had said that nothing has to be set for Codex (#4344).
+- The test of a held server no longer fails on a machine with slow disk syncs. It started its server without the options that make a test's database quick, so the server needed longer than the 15 seconds it is given (#4349).
+
 ## [6.8.27] - 2026-12-26
 
 Known limits, and what to do before and after installing: [the v6.8.27 release document](https://github.com/Jason-Vaughan/TangleClaw/blob/v6.8.27/docs/releases/v6.8.27.md).

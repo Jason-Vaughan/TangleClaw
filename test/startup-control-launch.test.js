@@ -15,6 +15,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { spawn } = require('node:child_process');
 const { setLevel } = require('../lib/logger');
 
 setLevel('error');
@@ -1214,6 +1215,35 @@ describe('startupControl at launch and teardown (codex)', () => {
       assert.ok(open && open.adapterState.pid !== firstPid, 'a new channel is open for the new session');
     } finally {
       tmux.probeSession = real.probe;
+    }
+  });
+});
+
+describe('a server left starting by a TangleClaw that is gone (#4150)', () => {
+  it('is found in the machine\'s own process list by its socket path, and ended', async () => {
+    const { RUN_DIRNAME, STARTING_SUFFIX, _psList } = codex._internal;
+    const prevBase = store._getBasePath();
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-sc-left-'));
+    store.close();
+    store._setBasePath(tempDir);
+    store.init();
+    const socketPath = path.join(tempDir, RUN_DIRNAME, '0123456789abcdef.sock');
+    const record = `${socketPath}${STARTING_SUFFIX}`;
+    fs.mkdirSync(path.dirname(socketPath), { recursive: true });
+    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)', 'app-server', '--listen', `unix://${socketPath}`], { detached: true, stdio: 'ignore' });
+    const ended = new Promise((resolve) => { child.on('exit', (code, signal) => resolve(signal)); });
+    try {
+      assert.ok(_psList().some((p) => p.pid === child.pid && p.pgid === child.pid && p.command.includes(socketPath)));
+      const gone = { pid: 2 ** 22 + 1, birth: 'long ago' };
+      fs.writeFileSync(record, JSON.stringify({ socketPath, enginePath: process.execPath, server: gone }));
+      assert.deepEqual(codex.sweepStarting(), { found: 1, ended: 1, left: 0 });
+      assert.equal(await ended, 'SIGTERM');
+      assert.equal(fs.existsSync(record), false);
+    } finally {
+      child.kill('SIGKILL');
+      store.close();
+      store._setBasePath(prevBase);
+      fs.rmSync(tempDir, { recursive: true, force: true });
     }
   });
 });
