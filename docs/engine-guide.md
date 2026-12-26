@@ -895,7 +895,10 @@ a longer mark there, and what such a session does between turns has not been mea
 mode in the status row is `never` for 0.178.0. For 0.180.0 it is `never`, `Ask for approval`,
 `Approve for me` or `untrusted`: in Interactive mode the word follows the folder's entry in Codex's
 config (none, trusted, untrusted), and `approvals_reviewer = "auto_review"` draws `Approve for me`
-as well (#4317). A status row with any other word is held as `pane_not_ready`, and the reason names
+as well (#4317). A recognised row does not mean that the session can reach TangleClaw: in a trusted
+folder, with Codex's standard settings, Interactive runs in the `workspace-write` sandbox with
+`network_access` false, so `tc start next` ends with `API_UNREACHABLE_FROM_CONTEXT` and the launch does not become READY. The
+profile declares `sandboxBlocksLoopback` for Full Auto only so far (#4344). A status row with any other word is held as `pane_not_ready`, and the reason names
 that row, without the account's shares.
 
 An entry may hold nothing but `footerPattern`, `borderPattern`, `statusPatterns`, `efforts`,

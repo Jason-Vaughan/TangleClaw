@@ -41,6 +41,33 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 <!-- Older entries live in .prawduct/change-log-archive/YYYY-MM.md, moved there verbatim by `prawduct-hook archive-change-log`. -->
 
+## 2026-12-26 — v6.8.27 is live, exit records
+
+<!-- prawduct: type=docs | scope=release-v6827 -->
+
+- Published at 12:48Z; the server restarted at 12:48:34Z and answers since 12:48:37Z on
+  `c4a53ecb68c6a7dcf9115d136547c432384660e1`, the merge of #4333.
+- The measured hour, 13:00Z to 14:00Z, had no pause and no server error (16,235 answers of the server, 13,211 of the
+  proxy), with two or more Builders at work in 80 % of the readings and ten local test runs. The first project list after the restart
+  came after 3.5 s; it took 14.9 s on v6.8.26.
+- Two limits were not met. A Codex session in the launch mode Interactive gets its start text by itself, but its sandbox
+  has no network access, so it cannot reach TangleClaw and does not become ready (#4344). The usage totals took 4.8 s once
+  and 1.2 s once in a browser on another device, although the server needed at most 41 ms: the answer is 367 KB and goes
+  out uncompressed (#4350).
+- Met: hands-free starts on Codex 0.180.0 in the launch mode Bypass, Grok 1.0.116 and Claude, each woken by a message.
+- One hour without a pause does not show that the pauses are gone; #4150 and #4238 stay open.
+- The release text, the release document, the guides and the feature list now name the Interactive limit. The release
+  document had said that nothing has to be set for Codex.
+
+## 2026-12-26 — v6.8.27 release cut, W-REL
+
+<!-- prawduct: type=chore | scope=release-v6827 -->
+
+- Compiled 4 changelog fragments, bumped `version.json` to 6.8.27, and wrote the release records.
+- The known-issue line of v6.8.26 above the release list is gone: this release carries the fix (#4317).
+- The release document names what is still open: pauses of about a second at the start of a Codex session (#4150),
+  pauses under load (#4238), and a slow project list that was seen once and is not explained (#4327).
+
 ## 2026-12-26 — Bound the registered list's cold start and report the first walk as pending, v6.8.27 W1 PR #4326
 
 <!-- prawduct: type=fix | scope=project-list-cold-start-4319 -->
