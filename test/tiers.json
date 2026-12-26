@@ -814,6 +814,7 @@
     "test/eval-audit-reachable.test.js",
     "test/exec-timeout.test.js",
     "test/exec.test.js",
+    "test/export-public-help-kb.test.js",
     "test/feature-index.test.js",
     "test/fleet-coordinator-sibling-reconfigure.test.js",
     "test/fleet-governance-routes-mount.test.js",
