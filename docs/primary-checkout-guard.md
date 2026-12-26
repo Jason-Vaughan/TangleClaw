@@ -228,7 +228,7 @@ field names alone is not enough — only a transcript file that genuinely exists
 present before it will run at all. It also checks
 whether the TRACKED, shared `.claude/settings.json` declares its own `PreToolUse` entry for one of
 this guard's two exact matchers (`'Bash'` or the write matcher) that is not this guard's own — this
-repo's own contract says that file carries no `hooks` block at all, so any such entry is already
+repo's own contract says that file carries one `SessionStart` hook and no other, so any such entry is already
 anomalous by that contract, whatever wrote it, and `sharedSettingsHookConflicts` names it. (This one
 check is still deliberately narrow: an EXACT matcher collision, not a reproduction of general overlap
 between two *different* matcher patterns, which is a harder problem than this check claims to solve.)
@@ -249,9 +249,10 @@ telemetry does not add a third way to stand the guard down.
 ## Installing it
 
 The guard **script** is tracked; its **wiring** is machine-local, and that split is forced twice
-over. The tracked `.claude/settings.json` carries no `hooks` block by contract — TangleClaw's own
-sync writes absolute-path hooks, and a committed hooks block once stranded a wrap PR with
-auto-merge armed (#1022/#1275); `test/repo-governance-reference.test.js` asserts it. Independently,
+over. The tracked `.claude/settings.json` carries no machine-local hook by contract: TangleClaw's own
+sync writes absolute-path hooks, and committing them once stranded a wrap PR with auto-merge armed
+(#1022/#1275). Its one hook is Prawduct's start warning, which names no checkout (#4366);
+`test/repo-governance-reference.test.js` asserts both. Independently,
 "this checkout is the running install" is a fact about *one machine*, not about the repository: a
 committed P2 would refuse `public/**` edits in a contributor's clone, where nothing is served at
 all.
