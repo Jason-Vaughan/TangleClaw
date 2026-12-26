@@ -30,6 +30,17 @@ describe('tcV6ConversationViewMarkup — chat (#3047)', () => {
     assert.match(html, /<h2 class="v6-detail-title">TC-Lane<\/h2>/);
   });
 
+  it('says above the messages that its own wrap stopped, with the way to its report (#4312)', () => {
+    const rows = (wrapBlocked) => ({ knownProjects: [
+      { id: 10, name: 'TC-Lane-A', session: { active: true, wrapBlocked: { runId: 'other', step: 'x', failed: false } } },
+      { id: 12, name: 'TC-Lane-PM', session: { active: true, wrapping: false, wrapBlocked } }] });
+    const html = G.tcV6ConversationViewMarkup(base(rows({ runId: 'r1', step: 'changelog-update', failed: false })));
+    assert.match(html, /The wrap stopped at changelog-update and needs an answer\. The session is still running\./);
+    assert.match(html, /id="v6ChatResolveWrap"[^>]*href="\/session\/TC-Lane-PM\?wrap=r1"/);
+    assert.ok(html.indexOf('v6ChatWrapStop') < html.indexOf('v6ChatStream'), 'above the messages');
+    assert.doesNotMatch(G.tcV6ConversationViewMarkup(base(rows(null))), /v6ChatWrapStop/, 'another lane\'s stopped wrap is not this one\'s');
+  });
+
   it('offers every member as the delegate, the current one selected', () => {
     const html = G.tcV6ConversationViewMarkup(base());
     assert.match(html, /<select id="v6ChatDelegate"[^>]*data-action="change-project-delegate"/);

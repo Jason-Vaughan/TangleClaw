@@ -28,8 +28,10 @@ const vm = require('node:vm');
 const tmux = require('../lib/tmux');
 const serverInfo = require('../lib/server-info');
 const { liftDeclaration } = require('./helpers/lift');
+const { makeDocument } = require('./_mini-dom');
 
 const SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'landing.js'), 'utf8');
+const SESSION_SRC = fs.readFileSync(path.join(__dirname, '..', 'public', 'session.js'), 'utf8');
 const BEACON_SRC = fs.readFileSync(
   path.join(__dirname, '..', 'public', 'update-beacon.js'), 'utf8');
 
@@ -333,6 +335,7 @@ describe('#744 the dashboard stops advertising a version it is not running', () 
       'restartBtn', 'staleServerRestartBtn']);
     let updateChecks = 0;
     let unknownBanners = 0;
+    const noted = [];
     const state = { restartMechanism: null, serverStartedAt: null, ...seed };
     const ctx = vm.createContext({
       document: dom.document,
@@ -344,6 +347,7 @@ describe('#744 the dashboard stops advertising a version it is not running', () 
       _versionLabelHeld: false,
       _lastRenderedVersion: null,
       loadUpdateStatus: async () => { updateChecks++; },
+      noteServerVersion: (v) => { noted.push(v); },
       renderAuthUser: () => {},
       renderAuthStatus: () => {},
       renderBindNotice: () => {},
@@ -366,8 +370,18 @@ describe('#744 the dashboard stops advertising a version it is not running', () 
       liftDeclaration(SRC, 'function renderRunningVersion('),
       liftDeclaration(SRC, 'function hideStaleServerBanner('), 'loadServerInfo();'].join('\n');
     await vm.runInContext(src, ctx);
-    return { els: dom.els, state, updateChecks, unknownBanners: () => unknownBanners };
+    return { els: dom.els, state, updateChecks, noted, unknownBanners: () => unknownBanners };
   }
+
+  it('hands every version it is told to the reload banner, except one from before a restart it has seen (#4242)', async () => {
+    const at = '2026-12-25T10:00:00.000Z';
+    const seen = async (payload) => { const r = await runServerInfo(payload, { serverStartedAt: at }); return [r.noted, r.els.version.textContent]; };
+    assert.deepEqual(await seen({ runningVersion: '6.8.26', startedAt: at }), [['6.8.26'], 'v6.8.26']);
+    assert.deepEqual(await seen({ runningVersion: '6.8.27', startedAt: '2026-12-25T10:05:00.000Z' }), [['6.8.27'], 'v6.8.27']);
+    // Another tab's answer may be 90 seconds old, from the process before this page's own first read.
+    assert.deepEqual(await seen({ runningVersion: '6.8.25', startedAt: '2026-12-25T09:00:00.000Z' }), [[], '']);
+    assert.deepEqual(await seen({ startedAt: at }), [[], '']);
+  });
 
   it('tracks the running version on every poll, not just at page load', async () => {
     const { els } = await runServerInfo({ runningVersion: '4.35.0', startedAt: 'T1' });
@@ -885,6 +899,7 @@ describe('#716 update checks happen when they matter', () => {
     };
     const ctx = vm.createContext({
       document: { getElementById: () => el },
+      noteServerVersion: () => {},
       _versionLabelHeld: false,
       _lastRenderedVersion: null
     });
@@ -898,5 +913,100 @@ describe('#716 update checks happen when they matter', () => {
     vm.runInContext('renderRunningVersion("4.38.0");', ctx);
     assert.equal(writes, 1, 'a real change still lands');
     assert.equal(el._text, 'v4.38.0');
+  });
+});
+
+describe('#4242 a page left open across an update offers a reload, and never reloads by itself', () => {
+  /**
+   * One page's own `noteServerVersion` over a mini DOM.
+   * @param {'landing'|'session'} page
+   * @returns {{note: function(*): void, banner: function(): object|null, button: function(): object, reloads: function(): number}}
+   */
+  function mountPage(page) {
+    const { doc } = makeDocument([]);
+    const find = (el, id) => (el.id === id ? el : el.childNodes.reduce((hit, c) => hit || find(c, id), null));
+    doc.getElementById = (id) => find(doc.body, id);
+    doc.body.insertBefore = (el) => doc.body.appendChild(el);
+    const add = (id, tag, parent) => { const el = doc.createElement(tag); el.id = id; parent.appendChild(el); return el; };
+    if (page === 'landing') {
+      const banner = add('reloadPageBanner', 'div', doc.body);
+      banner.classList.add('hidden');
+      add('reloadPageBannerText', 'span', banner);
+      add('reloadPageBtn', 'button', banner);
+    } else {
+      add('launchBlockerBanner', 'div', doc.body);
+    }
+    let reloads = 0;
+    const win = { location: { reload: () => { reloads++; } } };
+    const note = page === 'landing'
+      ? new Function('document', 'window', `let _pageVersion = null;\n${liftDeclaration(SRC, 'function noteServerVersion(')}\nreturn noteServerVersion;`)(doc, win)
+      : new Function('document', 'window', `let _pageVersion = null;\n${liftDeclaration(SESSION_SRC, 'function noteServerVersion(')}\nreturn noteServerVersion;`)(doc, win);
+    const banner = () => doc.getElementById('reloadPageBanner');
+    return { note, banner, button: () => banner().querySelector('button'), reloads: () => reloads };
+  }
+  const shown = (page) => Boolean(page.banner()) && !page.banner().classList.contains('hidden');
+
+  for (const name of ['landing', 'session']) {
+    it(`${name}: shows the banner while the server's version differs from the first one seen`, () => {
+      const page = mountPage(name);
+      const words = () => page.banner().querySelector('span').textContent.trim();
+      for (const v of [null, undefined, '', '6.8.25', '6.8.25', null]) { page.note(v); assert.equal(shown(page), false, `after ${v}`); }
+      page.note('6.8.26');
+      assert.equal(shown(page), true);
+      assert.equal(words(), 'TangleClaw is now v6.8.26, but this page still runs v6.8.25. Reload it to update.');
+      page.note(undefined);
+      assert.equal(shown(page), true, 'a failed answer says nothing about the version');
+      page.note('6.8.27');
+      assert.match(words(), /now v6\.8\.27, but this page still runs v6\.8\.25/);
+      page.note('6.8.25');
+      assert.equal(shown(page), false, 'the server went back to the page\'s own version');
+      page.note('6.8.26');
+      assert.equal(shown(page), true);
+    });
+
+    it(`${name}: only the button reloads the page`, () => {
+      const page = mountPage(name);
+      ['6.8.25', '6.8.26', '6.8.27'].forEach(page.note);
+      assert.equal(page.reloads(), 0);
+      const btn = page.button();
+      if (btn.onclick) btn.onclick(); else btn.dispatch('click');
+      assert.equal(page.reloads(), 1);
+    });
+  }
+
+  it('session: the page\'s own update check brings the banner up', async () => {
+    const page = mountPage('session');
+    let running = '6.8.25';
+    const asked = [];
+    // Only the route the page is meant to ask knows the running version.
+    const apiMutate = async (url, method) => { asked.push(`${method} ${url}`); return url === '/api/update/check' ? { currentVersion: running } : null; };
+    const check = new Function('api', 'apiMutate', 'updateBeacon', 'noteServerVersion', 'window',
+      `let _lastUpdateCheckAt = 0, _updateIntervalMs = 0; const UPDATE_CHECK_INTERVAL_MS = 2, UPDATE_RETRY_INTERVAL_MS = 1;
+      ${liftDeclaration(SESSION_SRC, 'async function loadUpdateStatus(')}\nreturn loadUpdateStatus;`
+    )(async () => null, apiMutate, { render() {} }, page.note, { tcIsUpdateAnswer: () => true });
+    await check();
+    await check();
+    assert.equal(shown(page), false, 'the same version twice');
+    running = '6.8.26';
+    await check();
+    assert.equal(shown(page), true, asked.join(', '));
+    assert.equal(page.button().className, 'btn btn-small', 'the 44px button');
+  });
+
+  it('the banner is in the dashboard page outside both views, and starts hidden', () => {
+    const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+    const places = ['</header>', '<div id="reloadPageBanner" class="orphan-banner hidden" role="status">', 'id="reloadPageBannerText"',
+      'id="reloadPageBtn">Reload</button>', '<div class="main-scroll">'].map((part) => html.indexOf(part));
+    assert.ok(!places.includes(-1), String(places));
+    assert.deepEqual(places, [...places].sort((x, y) => x - y), 'between the header and the part a view can hide');
+  });
+
+  it('the version the page opens with is the first one seen', async () => {
+    const noted = [];
+    const version = {};
+    const load = new Function('api', 'document', 'noteServerVersion', `${liftDeclaration(SRC, 'async function loadVersion(')}\nreturn loadVersion;`);
+    await load(async () => ({ version: '6.8.25' }), { getElementById: () => version }, (v) => noted.push(v))();
+    await load(async () => null, { getElementById: () => version }, (v) => noted.push(v))();
+    assert.deepEqual([noted, version.textContent], [['6.8.25'], 'v6.8.25']);
   });
 });

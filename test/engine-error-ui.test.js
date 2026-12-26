@@ -188,6 +188,12 @@ describe('#1633 R2 Fix 4 — project card startup readiness badge', () => {
     );
   });
 
+  it('says that the model is not verified, and how to clear it, without naming a model (#4240)', () => {
+    const html = load()({ session: { startupReadiness: { state: 'needs-attention', blocker: 'model-unverified', readyAt: '2026-12-05T00:00:00.000Z' } } });
+    assert.match(html, />Model not verified</);
+    assert.match(html, /title="Model not verified\. Nothing is typed into this session until it is: open the session and press Re-verify\. If another model is running, relaunch it\."/);
+  });
+
   it('renders nothing once ready, or with no reading at all', () => {
     const badge = load();
     assert.equal(badge({ session: { startupReadiness: { state: 'ready' } } }), '');

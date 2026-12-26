@@ -533,4 +533,104 @@ describe('a request that cannot be served, over the wire (#4228)', { timeout: WI
       assert.deepEqual(seen, ['/a%zz?b=100%']);
     });
   });
+
+  describe('an answer from a program behind a proxy that breaks off (#4248)', () => {
+    /** The three proxied addresses, what each logs, and what each says while it still can. */
+    const PROXIED = [
+      { name: 'the terminal', cut: 'ttyd answer cut off', failed: 'ttyd proxy error', text: 'Terminal service unavailable' },
+      { name: 'OpenClaw directly', cut: 'OpenClaw gateway answer cut off', failed: 'OpenClaw direct proxy error', text: 'OpenClaw service unavailable' },
+      { name: 'OpenClaw by project', cut: 'OpenClaw gateway answer cut off', failed: 'OpenClaw proxy error', text: 'OpenClaw service unavailable' }
+    ];
+    const PAGE = 'Content-Type: text/html\r\n';
+    let behind;
+    let answer;
+    let far;
+
+    before(async () => {
+      behind = net.createServer((socket) => {
+        far.push(socket);
+        socket.on('error', () => {});
+        socket.once('data', () => answer(socket));
+      });
+      far = [];
+      await new Promise((resolve) => { behind.listen(0, '127.0.0.1', resolve); });
+      const cfg = store.config.load();
+      cfg.ttydPort = behind.address().port;
+      store.config.save(cfg);
+      const conn = store.openclawConnections.create({
+        name: 'cut-off-test', host: 'gw.example', sshUser: 'u', sshKeyPath: '/k', localPort: behind.address().port
+      });
+      store.projects.create({ name: 'cut-off-claw', path: path.join(tmpDir, 'cut-off-claw'), engine: `openclaw:${conn.id}` });
+      for (const [at, address] of ['/terminal/x', `/openclaw-direct/${conn.id}/x`, '/openclaw/cut-off-claw/x'].entries()) PROXIED[at].address = address;
+    });
+
+    beforeEach(() => { lines.length = 0; far = []; });
+
+    after(async () => {
+      for (const socket of far) socket.destroy();
+      await new Promise((resolve) => { behind.close(resolve); });
+    });
+
+    it('ends the answer to the browser and says so once', async () => {
+      for (const { name, address, cut } of PROXIED) {
+        lines.length = 0;
+        answer = (socket) => socket.end('HTTP/1.1 200 OK\r\nContent-Type: text/css\r\nContent-Length: 99\r\n\r\nhalf');
+        const got = await ask(address);
+        assert.equal(got.status, 200, name);
+        assert.equal(got.body, 'half', name);
+        assert.equal(logged(cut).length, 1, name);
+        assert.equal(lines.filter((line) => /WARN|ERROR/.test(line)).length, 1, `${name}: ${lines}`);
+      }
+    });
+
+    it('answers 502 when there is no answer, or none that can be sent on', async () => {
+      for (const { name, address, cut, failed, text } of PROXIED) {
+        lines.length = 0;
+        answer = (socket) => socket.end();
+        let got = await ask(address);
+        assert.equal(got.status, 502, name);
+        assert.deepEqual(JSON.parse(got.body), { error: text, code: 'BAD_GATEWAY' }, name);
+        assert.equal(logged(failed).length, 1, name);
+        answer = (socket) => socket.end('HTTP/1.1 099 Odd\r\nContent-Length: 0\r\n\r\n');
+        got = await ask(address);
+        assert.equal(got.status, 502, name);
+        assert.equal(JSON.parse(got.body).code, 'BAD_GATEWAY', name);
+        assert.equal(logged(cut).length, 1, name);
+      }
+    });
+
+    it('ends an OpenClaw page that is too large to rewrite in the same way', async () => {
+      const part = Buffer.alloc(3 * 1024 * 1024, 'p');
+      for (const { name, address } of PROXIED.slice(1)) {
+        lines.length = 0;
+        answer = (socket) => { socket.write(`HTTP/1.1 200 OK\r\n${PAGE}Content-Length: ${part.length + 9}\r\n\r\n`); socket.end(part); };
+        const got = await ask(address);
+        assert.equal(got.status, 200, name);
+        assert.ok(got.body.length > 0 && /^p+$/.test(got.body), name);
+        const [large, cutOff, ...more] = logged('OpenClaw Control UI page not rewritten');
+        assert.match(large, /sent unmodified/, name);
+        assert.match(cutOff, /page cut off/, name);
+        assert.deepEqual(more, [], name);
+      }
+    });
+
+    it('lets go of the program behind it when the browser leaves, and blames nobody', async () => {
+      const cases = [...PROXIED.map((p) => ({ ...p, type: '' })), ...PROXIED.slice(1).map((p) => ({ ...p, type: PAGE }))];
+      for (const { name, address, type } of cases) {
+        lines.length = 0;
+        const released = new Promise((resolve) => {
+          answer = (socket) => {
+            socket.once('close', resolve);
+            // A page is held back until it is whole, so the browser sees nothing of it.
+            socket.write(`HTTP/1.1 200 OK\r\n${type}Content-Length: 99\r\n\r\nhalf`, () => { if (type) browser.destroy(); });
+          };
+        });
+        const browser = net.connect(port, '127.0.0.1', () => browser.write(requestText(address)));
+        browser.on('error', () => {});
+        browser.once('data', () => browser.destroy());
+        await released;
+        assert.deepEqual(lines.filter((line) => /WARN|ERROR/.test(line)), [], `${name} ${type}`);
+      }
+    });
+  });
 });

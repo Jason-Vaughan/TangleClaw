@@ -155,6 +155,16 @@ describe('tc finalize (#2027)', () => {
     assert.doesNotMatch(out.stderr, /Nothing was changed/);
   });
 
+  it('success names the commits it did not count as work, and says nothing about them when there are none (#4260)', async () => {
+    const post = { ok: true, alreadyFinalized: false, mode: 'coordinator', session: { id: 77, status: 'wrapped' }, publication: null, sameChangeInTrunk: [] };
+    const argv = ['--project', 'P', '--session', '77', '--reason', 'x'];
+    const none = await verb.run(fakeCtx(argv, { post }).ctx);
+    assert.equal(none.stdout, 'Session 77 of "P" finalized (coordinator); status wrapped.\n');
+    post.sameChangeInTrunk = [{ where: 'branch keep/a', commit: 'a'.repeat(40), reason: 'same change already in the trunk' }, { where: 'tag kept', commit: 'b'.repeat(40), reason: 'same change already in the trunk' }];
+    const out = await verb.run(fakeCtx(argv, { post }).ctx);
+    assert.equal(out.stdout, `${none.stdout}Not counted as work, same change already in the trunk (nothing was deleted):\n  branch keep/a: ${'a'.repeat(40)}\n  tag kept: ${'b'.repeat(40)}\n`);
+  });
+
   it('success names the published handoff', async () => {
     const { ctx } = fakeCtx(['--reason', 'x'], {
       post: { ok: true, alreadyFinalized: false, mode: 'self', session: { id: 1220, status: 'wrapped' }, publication: { id: 'pub_1', state: 'published' } }

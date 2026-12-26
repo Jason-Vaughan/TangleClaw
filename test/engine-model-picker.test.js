@@ -284,6 +284,17 @@ describe('#2188 engine-model-picker — lib/engines.js ENGINE_EFFORT attachment'
     assert.equal(codex.effort.perModel, true);
   });
 
+  it('reads Grok\'s levels from its own list for each model, and has its fixed ones while no model is chosen (#4265)', () => {
+    const grok = engines.resolveProfile('grok');
+    const entry = (id, ...levels) => ({ [id]: { info: { id, name: id, reasoning_efforts: levels.map((value) => ({ value })) } } });
+    const list = JSON.stringify({ fetched_at: new Date().toISOString(), models: { ...entry('grok-4.7', 'xhigh', 'high'), ...entry('grok-4.5', 'high') } });
+    const deps = { readFile: () => list, env: {}, homedir: () => '/h' };
+    const levels = (id) => models.offeredEffortsWithAvailability(grok, id, deps).levels.map((level) => level.id);
+    assert.deepEqual([levels('grok-4.7'), levels('grok-4.5'), levels(null)], [['xhigh', 'high'], ['high'], ['low', 'medium', 'high', 'xhigh']]);
+    assert.equal(models.checkEffortSelection(grok, 'grok-4.5', 'xhigh', deps).ok, false);
+    assert.equal(models.checkEffortSelection(grok, null, 'xhigh', deps).ok, true);
+  });
+
   it('attaches nothing to antigravity via ENGINE_EFFORT — its effort block lives directly on the profile instead (#3440)', () => {
     // #3440: lib/engines.js is a sibling lane's owned file for this engine
     // (Architect/Arc ruling), so antigravity's `effort` block was added
@@ -724,6 +735,211 @@ describe('#3214 Project Settings — path-health badge (R-Gate R5 BLOCKING 1)', 
     const { liftBody } = require('./helpers/lift');
     const openSettingsBody = liftBody(uiSrc, 'function openSettings(');
     assert.match(openSettingsBody, /id="settingsPathHealthBadge"[^<]*>\$\{pathHealthBadgeHtml\(project\)\}/);
+  });
+});
+
+describe('the model list on the pages (#4265)', () => {
+  require('../public/api-helper.js');
+  const { tcBuildModelOptions, tcModelSourceText, tcShowModelSource } = globalThis;
+  const { liftDeclaration } = require('./helpers/lift');
+  const { makeDocument } = require('./_mini-dom');
+  const PAGE = fs.readFileSync(path.join(__dirname, '..', 'public', 'ui.js'), 'utf8');
+  const esc = (str) => String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+  const answer = { models: [
+    { id: 'gpt-6', label: 'GPT 6', available: true },
+    { id: 'gpt-5', label: 'GPT 5', available: false, reason: 'hidden' }
+  ] };
+
+  it('offers what can be chosen, and the engine\'s own default first', () => {
+    assert.equal(tcBuildModelOptions(answer, 'gpt-6', esc), '<option value="">(engine default)</option>'
+      + '<option value="gpt-6" selected>GPT 6</option>'
+      + '<option value="gpt-5" disabled title="hidden">GPT 5 (unavailable)</option>');
+  });
+
+  it('can name "no model" as the page does, or leave it out where a model must be chosen', () => {
+    assert.match(tcBuildModelOptions(answer, null, esc, 'None'), /^<option value="">None<\/option><option value="gpt-6">/);
+    assert.match(tcBuildModelOptions(answer, null, esc, null), /^<option value="gpt-6">/);
+  });
+
+  it('keeps a stored model selected, and never disabled, whether the list marks it or no longer has it', () => {
+    assert.match(tcBuildModelOptions(answer, 'gpt-5', esc), /<option value="gpt-5" selected title="hidden">GPT 5 \(not offered now\)<\/option>/);
+    for (const list of [answer, { models: [] }, null, undefined, { error: 'down' }]) {
+      assert.match(tcBuildModelOptions(list, 'gpt-4', esc), /<option value="gpt-4" selected>gpt-4 \(not offered now\)<\/option>$/);
+    }
+  });
+
+  it('adds nothing when no model is stored', () => {
+    for (const none of [null, undefined, '']) assert.equal(tcBuildModelOptions({ models: [] }, none, esc), '<option value="">(engine default)</option>');
+  });
+
+  it('writes a label and an id as text', () => {
+    const html = tcBuildModelOptions({ models: [{ id: 'a"b', label: '<b>', available: true }] }, 'c"d', esc);
+    assert.doesNotMatch(html, /<b>|value="a"b"|value="c"d"/);
+  });
+
+  it('says where the list comes from, how old it is and why a newer one is missing', () => {
+    const readAt = '2026-12-26T00:00:00.000Z';
+    const when = new Date(readAt).toLocaleString();
+    const text = (source) => tcModelSourceText({ source: { engine: 'Codex', kind: 'cli', updated: 'refresh', readAt, cliVersion: null, reason: null, ...source } });
+    assert.equal(text({}), `Read from Codex, list of ${when}.`);
+    assert.equal(text({ updated: 'cli-start', cliVersion: '0.180.0' }), `Read from Codex 0.180.0, list of ${when}. Codex renews it when it starts.`);
+    assert.equal(text({ reason: 'it failed' }), `Read from Codex, list of ${when}. Not renewed since: it failed.`);
+    assert.equal(text({ kind: 'bundled', readAt: null, reason: 'the list is gone' }),
+      'The list is gone. These models come with TangleClaw and are not confirmed.');
+    assert.equal(text({ kind: 'bundled', updated: 'release', readAt: null }), 'This list comes with TangleClaw.');
+    assert.equal(tcModelSourceText({ models: [] }), '');
+    assert.equal(tcModelSourceText(null), '');
+  });
+
+  describe('the lines under a picker', () => {
+    const fromCli = (models, over = {}) => ({ state: 'ok', models, source: { engine: 'Codex', kind: 'cli', updated: 'cli-start', readAt: '2026-12-26T00:00:00.000Z', cliVersion: null, reason: null, ...over } });
+    const hidden = { id: 'gpt-5', label: 'GPT 5', available: false, reason: 'The installed Codex CLI no longer shows this model and names "gpt-6" as its successor.', stays: true };
+    const offered = { id: 'gpt-6', label: 'GPT 6', available: true, reason: null };
+    let page;
+    beforeEach(() => { page = makeDocument(['pick', 'pickSource']); });
+
+    /** Show the lines under a picker that has `chosen`, and hand back its parts. */
+    const show = (list, chosen, opts = {}) => {
+      page.ids.pick.value = chosen;
+      page.ids.pickSource.childNodes.length = 0; // a browser empties it with `textContent`
+      tcShowModelSource(page.ids.pick, page.ids.pickSource, list, { options: (newer) => tcBuildModelOptions(newer, page.ids.pick.value, esc), read: async () => null, ...opts });
+      const [why, from, button] = page.ids.pickSource.childNodes;
+      return { why, from, button, press: async () => { button.dispatch('click'); await new Promise(setImmediate); } };
+    };
+
+    it('say why the chosen model is not offered now, and stop saying it when another is chosen', () => {
+      const { why, from } = show(fromCli([offered, hidden]), 'gpt-5');
+      assert.equal(why.textContent, `GPT 5 is not offered now. ${hidden.reason} What already uses it goes on with it.`);
+      assert.equal(why.hidden, false);
+      assert.match(from.textContent, /^Read from Codex, list of /);
+      page.ids.pick.value = 'gpt-6';
+      page.ids.pick.dispatch('change');
+      assert.deepEqual([why.hidden, why.textContent], [true, '']);
+    });
+
+    it('say it of a stored model that the CLI lists and no picker offers', () => {
+      const list = { ...fromCli([offered]), leftOut: [hidden] };
+      assert.equal(show(list, 'gpt-5').why.textContent, `GPT 5 is not offered now. ${hidden.reason} What already uses it goes on with it.`);
+      assert.equal(show({ ...list, leftOut: [{ ...hidden, reason: 'It has been retired.', stays: false }] }, 'gpt-5').why.textContent, 'GPT 5 is not offered now. It has been retired.');
+      assert.match(tcBuildModelOptions(list, 'gpt-5', esc), /<option value="gpt-5" selected title="The installed [^>]*>GPT 5 \(not offered now\)<\/option>$/);
+      assert.doesNotMatch(tcBuildModelOptions(list, 'gpt-6', esc), /gpt-5/);
+    });
+
+    it('say it of a model the list no longer has, but not a second time when no list could be read', () => {
+      assert.equal(show(fromCli([offered]), 'gpt-4').why.textContent, 'gpt-4 is not offered now. It is not in this list.');
+      const { why, from } = show(fromCli([{ ...offered, available: false, reason: 'Cannot be confirmed: gone.' }], { kind: 'bundled', readAt: null, reason: 'gone' }), 'gpt-6');
+      assert.equal(why.hidden, true);
+      assert.match(from.textContent, /^Gone\. These models come with TangleClaw/);
+      const stays = show(fromCli([{ ...offered, available: false, reason: 'Cannot be confirmed: gone.', stays: true }], { kind: 'bundled', readAt: null, reason: 'gone' }), 'gpt-6');
+      assert.equal(stays.why.textContent, 'GPT 6 cannot be confirmed now. What already uses it goes on with it.');
+      assert.equal(show(fromCli([offered]), '').why.hidden, true);
+    });
+
+    it('read the list again on Refresh, once at a time, and keep what is chosen', async () => {
+      let answers;
+      let asked = 0;
+      let told = 0;
+      const { why, from, button, press } = show(fromCli([hidden]), 'gpt-5', {
+        read: () => { asked += 1; return new Promise((resolve) => { answers = resolve; }); }, onNew: () => { told += 1; } });
+      assert.equal(button.textContent, 'Refresh');
+      assert.equal(button.getAttribute('aria-label'), 'Refresh the model list of Codex');
+      await press();
+      await press();
+      assert.equal(asked, 1);
+      assert.equal(button.disabled, false, 'a disabled button would lose the keyboard focus');
+      assert.equal(from.textContent, 'Reading the list…');
+      answers(fromCli([offered, { ...hidden, available: true, reason: null }], { cliVersion: '0.181.0' }));
+      await new Promise(setImmediate);
+      assert.match(page.ids.pick.innerHTML, /<option value="gpt-6">GPT 6<\/option><option value="gpt-5" selected>GPT 5<\/option>/);
+      assert.equal(why.hidden, true);
+      assert.match(from.textContent, /^Read from Codex 0\.181\.0, /);
+      assert.equal(told, 1);
+    });
+
+    it('leave the shown list standing when it could not be read again', async () => {
+      page.ids.pick.innerHTML = 'as it was';
+      const { from, press } = show(fromCli([offered]), 'gpt-6', { onNew: () => assert.fail('nothing is new') });
+      await press();
+      assert.equal(page.ids.pick.innerHTML, 'as it was');
+      assert.match(from.textContent, /^Read from Codex, .* It could not be read again just now\.$/);
+    });
+
+    it('change nothing when the form was closed or drawn anew while the list was read', async () => {
+      const { from, press } = show(fromCli([offered]), 'gpt-6', { read: async () => fromCli([]), onNew: () => assert.fail('the picker is gone') });
+      page.ids.pick.isConnected = false;
+      page.ids.pick.innerHTML = 'as it was';
+      await press();
+      assert.equal(page.ids.pick.innerHTML, 'as it was');
+      assert.equal(from.textContent, 'Reading the list…');
+    });
+
+    it('offer no Refresh for a list that comes with TangleClaw, and nothing at all without a list', () => {
+      const own = show(fromCli([offered], { kind: 'bundled', updated: 'release', readAt: null }), 'gpt-6');
+      assert.equal(own.from.textContent, 'This list comes with TangleClaw.');
+      assert.equal(own.button, undefined);
+      page.ids.pickSource.childNodes.length = 0;
+      for (const none of [null, { state: 'invalid', models: [], errors: ['x'] }]) tcShowModelSource(page.ids.pick, page.ids.pickSource, none, {});
+      tcShowModelSource(null, page.ids.pickSource, fromCli([offered]), {});
+      tcShowModelSource(page.ids.pick, null, fromCli([offered]), {});
+      assert.equal(page.ids.pickSource.childNodes.length, 0);
+    });
+  });
+
+  describe('what a save sends', () => {
+    /** What a default card sends, given its controls by value and what is stored. */
+    const sent = (controls, stored) => new Function('document', `${liftDeclaration(PAGE, 'function _changedModelAndEffort(')}\nreturn _changedModelAndEffort;`)(
+      { getElementById: (id) => (id in controls ? { value: controls[id] } : null) })('card', stored);
+    const stored = { model: 'gpt-5', effort: 'high' };
+
+    it('is nothing that was left as it is, so an unconfirmed model blocks no other setting', () => {
+      assert.deepEqual(sent({ cardModel: 'gpt-5', cardEffort: 'high' }, stored), {});
+      assert.deepEqual(sent({ cardModel: 'gpt-5' }, stored), {}, 'the levels of a model are unknown while its list is');
+      assert.deepEqual(sent({}, stored), {}, 'no control is no choice');
+      assert.deepEqual(sent({ cardModel: '', cardEffort: '' }, { model: null, effort: undefined }), {});
+    });
+
+    it('is what was changed, and the effort chosen for another model is cleared with it', () => {
+      assert.deepEqual(sent({ cardModel: 'gpt-5', cardEffort: 'low' }, stored), { effort: 'low' });
+      assert.deepEqual(sent({ cardModel: 'gpt-6', cardEffort: 'high' }, stored), { model: 'gpt-6' });
+      assert.deepEqual(sent({ cardModel: 'gpt-6' }, stored), { model: 'gpt-6', effort: null });
+      assert.deepEqual(sent({ cardModel: '' }, stored), { model: null, effort: null });
+    });
+
+    it('is measured against what the last save stored, on the Advisor card', async () => {
+      const nodes = Object.fromEntries(['gsAdvisorQuickConfigCard', 'gsAdvisorModelPresetSaveBtn', 'gsAdvisorModelPresetHint', 'gsAdvisorModel', 'gsAdvisorEffort']
+        .map((id) => [id, { value: '', addEventListener(type, fn) { this[type] = fn; } }]));
+      const bodies = [];
+      let answer = { ok: true };
+      const api = Object.assign(async (url) => (url.endsWith('/settings') ? { engine: 'codex', model: 'gpt-5', effort: 'high' } : { exists: true }), { lastError: 'refused' });
+      const load = new Function('document', 'api', 'apiMutate', 'esc', '_renderModelEffortPicker',
+        `${liftDeclaration(PAGE, 'function _changedModelAndEffort(')}\n${liftDeclaration(PAGE, 'async function _loadAdvisorQuickConfigCard(')}\nreturn _loadAdvisorQuickConfigCard;`)(
+        { getElementById: (id) => nodes[id] || null }, api, async (_url, _method, body) => { bodies.push(body); return answer; }, esc, async () => {});
+      await load();
+      const save = async (model, effort) => { nodes.gsAdvisorModel.value = model; nodes.gsAdvisorEffort.value = effort; await nodes.gsAdvisorModelPresetSaveBtn.click(); };
+      await save('gpt-5', 'high');
+      await save('gpt-6', 'low');
+      await save('gpt-5', 'high');
+      answer = null;
+      await save('gpt-6', 'high');
+      await save('gpt-6', 'high');
+      assert.deepEqual(bodies, [{}, { model: 'gpt-6', effort: 'low' }, { model: 'gpt-5', effort: 'high' }, { model: 'gpt-6' }, { model: 'gpt-6' }]);
+    });
+
+    it('is no model at all when there was no list to choose from', async () => {
+      const container = { innerHTML: '' };
+      const lift = ['const modelEffortRenderGeneration', 'function _claimModelEffortGeneration(', 'function _modelEffortStillCurrent(', 'function _modelsNotShownHtml(',
+        'async function renderModelEffortPicker(', 'async function _renderModelEffortPicker('].map((name) => liftDeclaration(PAGE, name)).join('\n');
+      for (const [answered, reason] of [[null, 'the server is away'], [{ state: 'invalid', errors: ['no "flag"'], models: [] }, 'no &quot;flag&quot;']]) {
+        const api = Object.assign(async () => answered, { lastError: 'the server is away' });
+        const pickers = new Function('document', 'api', 'esc', `const ENGINES_API_BASE = '';\n${lift}\nreturn [renderModelEffortPicker, _renderModelEffortPicker];`)(
+          { getElementById: (id) => (id === 'box' ? container : null) }, api, esc);
+        for (const draw of [() => pickers[0]('codex', 'gpt-5', 'high', { containerId: 'box' }), () => pickers[1]('box', 'card', 'codex', 'gpt-5', 'high')]) {
+          container.innerHTML = '';
+          await draw();
+          assert.equal(container.innerHTML, `<div class="form-hint form-hint--caveat">The models cannot be shown (${reason}). What is stored stays as it is.</div>`);
+        }
+      }
+    });
   });
 });
 

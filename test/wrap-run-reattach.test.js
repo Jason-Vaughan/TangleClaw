@@ -44,8 +44,8 @@ describe('wrap-run reattach wiring (#583)', () => {
 
     it('initSession restores the wrap run on load without blocking init on it', () => {
       const body = liftBody(sessionSrc, 'async function initSession()');
-      assert.ok(body.includes('restoreWrapRunOnLoad()'), 'init picks up a running or remembered run');
-      assert.ok(!body.includes('await restoreWrapRunOnLoad()'), 'and does not wait on a multi-minute wrap');
+      assert.ok(body.includes('restoreWrapRunOnLoad(linkedRunId)'), 'init picks up a running, remembered or linked run');
+      assert.ok(!body.includes('await restoreWrapRunOnLoad('), 'and does not wait on a multi-minute wrap');
     });
   });
 

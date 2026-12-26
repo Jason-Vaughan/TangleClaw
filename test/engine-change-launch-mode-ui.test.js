@@ -251,6 +251,8 @@ describe('#2189 — the settings modal and an engine change', () => {
         document: { getElementById: (id) => els[id] || null },
         state: { projects: [project], engines: ENGINE_IDS.map(profile) },
         settingsTarget: project.name,
+        settingsRow: project,
+        WRAP_SECTION_NAMES: [],
         async _submitSettings(body) { sent.push(body); },
         tcSettingDisposition: () => ({ applies: false }),
         tcLaunchModePatch: helpers.tcLaunchModePatch,
@@ -261,7 +263,7 @@ describe('#2189 — the settings modal and an engine change', () => {
         openBypassHiddenModal() { assert.fail('no confirmation is expected for a reset to the default mode'); }
       };
       vm.createContext(ctx);
-      vm.runInContext(`${functionSource(ui, 'async function doSaveSettings(')}; ${aiderCardSaveSource(ui)}; this.run = doSaveSettings;`, ctx);
+      vm.runInContext(`${functionSource(ui, 'async function doSaveSettings(')}; ${functionSource(ui, 'function dropUnchangedSettings(')}; ${aiderCardSaveSource(ui)}; this.run = doSaveSettings;`, ctx);
       await ctx.run();
       assert.equal(sent.length, 1, 'the save must have been submitted');
       return JSON.parse(JSON.stringify(sent[0]));
@@ -336,6 +338,8 @@ describe('#2189 — the settings modal and an engine change', () => {
         // same shape `state.engines` ships in production.
         state: { projects: [project], engines: [] },
         settingsTarget: project.name,
+        settingsRow: project,
+        WRAP_SECTION_NAMES: [],
         async _submitSettings() { assert.fail('must route through the confirmation, not submit directly'); },
         tcSettingDisposition: () => ({ applies: false }),
         tcLaunchModePatch: helpers.tcLaunchModePatch,
@@ -350,7 +354,7 @@ describe('#2189 — the settings modal and an engine change', () => {
         }
       };
       vm.createContext(ctx);
-      vm.runInContext(`${functionSource(ui, 'async function doSaveSettings(')}; ${aiderCardSaveSource(ui)}; this.run = doSaveSettings;`, ctx);
+      vm.runInContext(`${functionSource(ui, 'async function doSaveSettings(')}; ${functionSource(ui, 'function dropUnchangedSettings(')}; ${aiderCardSaveSource(ui)}; this.run = doSaveSettings;`, ctx);
       await ctx.run();
       assert.equal(confirmed, true, 'the eyes-open guard must fire for a connection-backed engine too');
     });

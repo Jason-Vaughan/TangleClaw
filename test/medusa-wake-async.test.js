@@ -662,6 +662,19 @@ describe('async pane reads — two observations must be a tick apart (#2086)', (
     });
   });
 
+  it('a model hold that begins while the nudge is on its way is named as the hold, not as a failed nudge (#4240)', async () => {
+    const session = matrix.makeSession(1, 'idle-mail');
+    await withFleet([session], {}, async (world) => {
+      wake._internal.injectCommand = () => {
+        world.injected.push({ sessionId: 1, at: world.clockMs });
+        return Promise.resolve({ ok: false, error: 'held from admission', code: 'MODEL_ADMISSION_HELD', modelAdmission: 'model-unverified' });
+      };
+      for (let i = 0; i < 3; i++) await tickAndSettle(world);
+      assert.equal(nudged(world, 1), 1, 'tried once, and not again while the hold stands');
+      assert.equal(wake.peerReachability(session.status.workspaceId).reason, 'startup-model-unverified');
+    });
+  });
+
   it('the least gap is under the tick interval and well over a pause in output', () => {
     assert.ok(wake.MIN_OBSERVATION_GAP_MS < matrix.INTERVAL_MS);
     assert.ok(wake.MIN_OBSERVATION_GAP_MS >= 0.5 * matrix.INTERVAL_MS);

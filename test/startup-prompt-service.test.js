@@ -69,6 +69,7 @@ function deps(over = {}) {
     logActivity: () => {},
     acceptWaitMs: 50,
     getEngine: (id) => ({ id, capabilities: {} }),
+    openChannel: () => null,
     groupsForProject: (pid) => ({ 1: [{ id: 'g1' }], 2: [{ id: 'g1' }], 3: [{ id: 'g9' }], 4: [{ id: 'g1' }] })[pid] || [],
     adapters: {},
     _fires: fires,
@@ -338,6 +339,33 @@ describe('startup prompt service: fire', () => {
     assert.equal(d.prompts.activeFire(100), null);
   });
 
+  it('a session that runs an admitted version is fired at after another was installed, and the other way round is refused (#4274)', async () => {
+    let fired = 0;
+    const evidence = { verifiedOn: null, source: 's' };
+    const block = { adapter: 'fake', channel: 'c', readiness: 'r', receipt: 'x', blockers: 'b', verifiedVersions: ['1.0.0'] };
+    block.evidence = Object.fromEntries(Object.keys(block).map((k) => [k, evidence]));
+    /** A service whose session runs one version on a host that has another. */
+    const world = (running, installed) => deps({
+      getEngine: (id) => ({ id, capabilities: { startupControl: block } }),
+      openChannel: (id) => (id === 10 ? { engineId: 'codex', adapter: 'fake', running } : null),
+      adapters: { fake: {
+        installedVersion: () => installed,
+        recordedVersion: (channel) => channel.running,
+        fire: (input) => {
+          fired += 1;
+          const row = input.onUpdate({ outcome: 'blocked', reasonCode: 'pane_not_ready', reason: 'reached the adapter' });
+          return { accepted: Promise.resolve(row), settled: Promise.resolve(row) };
+        }
+      } }
+    });
+    const allowed = world('1.0.0', '2.0.0');
+    await svc.fire(req(OPERATOR), allowed);
+    assert.deepEqual([fired, allowed._fires[0].reason], [1, 'reached the adapter']);
+    const refused = world('2.0.0', '1.0.0');
+    await svc.fire(req(OPERATOR), refused);
+    assert.deepEqual([fired, refused._fires[0].outcome, refused._fires[0].reasonCode], [1, 'unsupported', 'version_unverified']);
+  });
+
   it('a positive pane gate reaches the adapter, and a gate result from anyone but the launch caller is ignored', async () => {
     let adapterCalls = 0;
     const adapter = {
@@ -359,6 +387,15 @@ describe('startup prompt service: fire', () => {
     const op = await svc.fire(req(OPERATOR, { paneGate: { ready: false, reason: 'spoofed' } }), d);
     assert.equal(op.status, 200, 'the operator\'s fire has no pane gate; the field is the launch caller\'s alone');
     assert.equal(adapterCalls, 2);
+
+    // A person's fire goes out after a turn that was stopped in the pane, with the recovery's own row on top (#4317).
+    d = deps({ adapters: { fake: adapter }, getEngine: (id) => ({ id, capabilities: { startupControl: block } }) });
+    d._fires.push(
+      { id: 90, idempotencyKey: 'launch-100-r1', sequenceId: 100, promptRevision: 1, outcome: 'interrupted', reasonCode: 'turn_interrupted', sessionId: 10 },
+      { id: 91, idempotencyKey: 'launch-100-waiting-1-0a-end', sequenceId: 100, promptRevision: 1, outcome: 'blocked', reasonCode: 'turn_interrupted', sessionId: 10 }
+    );
+    assert.equal((await svc.fire(req(OPERATOR), d)).status, 200);
+    assert.equal(adapterCalls, 3);
   });
 
   describe('what the adapter is given for a folder with no trust entry (#2186)', () => {
@@ -587,6 +624,19 @@ describe('startup prompt service: fire', () => {
     assert.equal(r.status, 200);
     assert.equal(r.body.fire.outcome, 'failed');
     assert.equal(r.body.fire.reasonCode, 'channel_lost');
+  });
+
+  it('an indeterminate fire is reconciled on the version its session runs, whatever is installed now (#4274)', async () => {
+    let reconciled = 0;
+    const d = supportedDeps(() => { throw new Error('should not fire'); });
+    Object.assign(d.adapters.fake, {
+      installedVersion: () => '9.9.9', recordedVersion: () => '1',
+      reconcile: () => { reconciled += 1; return Promise.resolve(); }
+    });
+    d.openChannel = () => ({ engineId: 'codex', adapter: 'fake' });
+    d._fires.push({ id: 1, idempotencyKey: 'old-key-00000001', projectId: 1, sessionId: 10, sequenceId: 100, promptRevision: 1, outcome: 'indeterminate', reasonCode: 'send_unconfirmed', engineThreadId: 'T', payloadDigest: 'x'.repeat(64) });
+    await svc.fire(req(OPERATOR), d);
+    assert.equal(reconciled, 1);
   });
 
   it('an indeterminate fire is reconciled before a new fire is decided, and stays in the way until it settles', async () => {
@@ -968,7 +1018,7 @@ describe('startup prompt service: the launch gate, its sentence and the automati
         busyMarker: wake.busyMarker,
         decorativeRe: new RegExp(wake.decorativePattern)
       };
-      const statusRe = require('../lib/startup-control-codex')._internal._statusRowPattern('gpt-5.6-sol', '0.178.0');
+      const statusRe = require('../lib/startup-control-codex')._internal._statusRowPattern('gpt-5.6-sol', codexProfile.capabilities.wake.restRows['0.178.0']);
       const shape = {
         paneId: '%7', paneServer: 'tcc-authorized', engineProfile: codexProfile, wakeProfile,
         headerRe: new RegExp(codexProfile.capabilities.wake.headerPattern),
@@ -1076,6 +1126,38 @@ describe('startup prompt service: the launch gate, its sentence and the automati
       } finally {
         Object.assign(launchBootstrap._internal, REAL);
         launchBootstrap.reset();
+      }
+    });
+  });
+
+  it('a gate that names its own blocker has that reason code on the row, and nothing is sent (#4317)', async () => {
+    const { r, row, w } = await settle({ ready: false, proof: 'adapter', reasonCode: 'trust_required', whole: 'The folder is not trusted.' });
+    assert.deepEqual([r.status, row.outcome, row.reasonCode, row.reason, w.fires.length], [409, 'blocked', 'trust_required', 'The folder is not trusted.', 0]);
+  });
+
+  describe('sendBlocker: what would refuse a fire, asked without one (#4317)', () => {
+    const LAUNCH = { sessionId: 10, sequenceId: 100 };
+
+    it('hands the adapter what a fire hands it, and gives its blocker on; no row is written and nothing is sent', async () => {
+      const asked = [];
+      let found = { reasonCode: 'auth_required', reason: 'Codex is signed out', extra: 1 };
+      const w = world({ adapterDeps: { pollMs: 1 } }, { sendBlocker: async (...args) => { asked.push(args); return found; } });
+      assert.deepEqual(await svc.sendBlocker(LAUNCH, w.d), { reasonCode: 'auth_required', reason: 'Codex is signed out' });
+      found = null;
+      assert.equal(await svc.sendBlocker(LAUNCH, w.d), null);
+      const [input, adapterDeps] = asked[0];
+      assert.equal(input.session, SESSION);
+      assert.equal(input.sequenceId, 100);
+      assert.equal(typeof input.trustException.witness, 'function');
+      assert.ok(Array.isArray(input.trustException.absentOn));
+      assert.deepEqual(adapterDeps, { pollMs: 1 });
+      assert.deepEqual([w.fires.length, w.d._fires.length], [0, 0]);
+    });
+
+    it('an adapter without the read, a session that is gone and a read that fails block nothing: the fire checks for itself', async () => {
+      const boom = () => { throw new Error('gone'); };
+      for (const w of [world(), world({ getSession: () => null }, { sendBlocker: boom }), world({ getSession: boom }), world({}, { sendBlocker: boom }), world({}, { sendBlocker: async () => ({}) })]) {
+        assert.equal(await svc.sendBlocker(LAUNCH, w.d), null);
       }
     });
   });
