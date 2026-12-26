@@ -27,6 +27,7 @@
         { "anchor": "the-landing-page", "heading": "The Landing Page", "summary": "The dashboard: health panel, banners, project cards." },
         { "anchor": "sessions", "heading": "Sessions", "summary": "Launching and working in a session: the wrapper, terminal, command bar." },
         { "anchor": "project-groups-and-shared-documents", "heading": "Project Groups and Shared Documents" },
+        { "anchor": "tanglelens-questions-about-sprint-reports", "heading": "TangleLens: Questions About Sprint Reports", "summary": "Which reports TangleLens reads, and what its badges mean." },
         { "anchor": "discord-operator-bridge", "heading": "Discord operator bridge" },
         { "anchor": "mobile-tips", "heading": "Mobile Tips" },
         { "anchor": "troubleshooting", "heading": "Troubleshooting" }

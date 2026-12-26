@@ -191,7 +191,9 @@ That line also says what the server was doing, for example
   that the server had nothing to do because its process or the computer stood still, and `unknown`
   that the pause could not be matched to its work.
 - `step` is there when most of the pause was the launch of a session: the step that took longest.
-  Time that a launch spends waiting for its engine without holding up the server belongs to no step.
+  `check before the launch` is the check that runs first, which looks at the folder, tmux, the engine
+  and its login. Time that a launch spends waiting for an answer without holding up the server
+  belongs to no step.
 - `databaseMs` is how long the server waited for its database, and `databaseCall` the kind of the
   longest call: `begin`, `commit`, `read`, `write` or `other`. A long `begin` points to another
   program that has the database locked. A long `commit` is either the disk or another program that
@@ -1021,6 +1023,52 @@ Every plan or design doc a session writes to `<project>/.tangleclaw/plans/<name>
   - Times are in Pacific time (PDT/PST), never UTC. Each card says when it was last refreshed and gives both windows' names and dates.
   - If no scorecard has been published, or it cannot be read or is malformed, the card says so and shows no numbers. If it is past its refresh deadline, the numbers are shown under a **Stale** warning. Nothing publishes the scorecard yet, so until a later release adds that, both cards say that no scorecard has been published.
 - Table cells never break a word, so issue numbers like `#1234` stay on one line; a wide table scrolls sideways instead.
+
+## TangleLens: Questions About Sprint Reports
+
+TangleLens answers questions from TangleClaw's own sprint reports and shows where each answer stands.
+You reach it in two places:
+
+- the **Kaizen** tab, with **Explore with AI** and **Present with AI**
+- the presenter window, where **Open audience questions** gives an audience a code to ask with
+
+### Which Reports It Reads
+
+It reads only reports that are already public: the newest 12 on
+`https://jason-vaughan.github.io/TangleClaw/reports/`. It asks that site without any login data, so it
+can read there only what everybody can read. Reports in your project folders and in the shared report
+folder are never read, because an audience needs no account.
+
+- **When they load.** When you open the TangleLens panel in the Kaizen tab or the presenter window, but
+  by itself at most once in ten minutes. **Load reports** in the presenter window loads them at once.
+  Only a signed-in operator can start a loading. An audience question or the live-demo token never does,
+  and nothing is fetched before you use TangleLens.
+- **What the line in the presenter window says.** Which reports are in use and when they were read, or
+  why there are none.
+- **Without a network.** A copy is kept in `~/.tangleclaw/tanglelens/reports/`. If the site does not
+  answer, that copy stays in use, and the line says so and gives its date.
+- **A report that is no longer public.** It leaves the answers and the folder at the next loading: when its
+  own page is gone, or when the site's list of reports no longer names it among the newest 12. This
+  happens only while at least one other report can be read.
+- **If the list names reports, but none can be read.** The site is probably publishing just then. The copy
+  stays as it is, and the line says so and gives its date. Press **Load reports** again a little later.
+- **If the list itself is missing or empty.** No report leaves for that reason. Each kept report is asked
+  for at its own address, and the line says that the list could not be read. If the whole site is away, the
+  copy stays in use, with its date in the line. If the site was taken down for good, delete the folder and
+  restart TangleClaw: the reports are also held in memory, so deleting the folder alone is not enough.
+- **Files you put into that folder.** They are never used: each report is checked against the list and
+  the checksum of what was fetched.
+
+### What the Badges Mean
+
+| Badge | Meaning |
+|---|---|
+| **verified** | One passage of the report holds every word and number of the question. Only common words such as "the" and "were" are left out. If the question names a version, the passage stands in the report of that version. |
+| **inferred** | The report has related passages, but not one that holds the whole question. |
+| **unverified** | The report has no passage for the question. |
+
+**verified** does not mean that the answer is true, or that the answer to your question is yes. It says
+where the words stand. Open the source under the answer and read the passage before you rely on it.
 
 ## Discord operator bridge
 

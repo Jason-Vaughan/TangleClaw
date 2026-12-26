@@ -1,8 +1,10 @@
 # Release notes
 
-Known issue in v6.8.27 and v6.8.28: with Codex's standard settings, a Codex 0.180.0 session in the launch mode Interactive cannot reach TangleClaw from a folder that Codex trusts. It gets its start text by itself, but Codex's sandbox gives it no network access, so its launch does not become ready. Sessions in the launch mode Bypass are not affected ([#4344](https://github.com/Jason-Vaughan/TangleClaw/issues/4344)).
+Known issue since v6.8.27: in the launch modes Interactive and Full Auto, Codex's sandbox gives the commands of a Codex 0.180.0 session no network access, with Codex's standard settings. So a start can wait for an approval or not become ready, and a message can stay unread. Since v6.8.29 TangleClaw names the sandbox as the cause; it does not open it ([#4344](https://github.com/Jason-Vaughan/TangleClaw/issues/4344), [#4367](https://github.com/Jason-Vaughan/TangleClaw/issues/4367)). Sessions in the launch mode Bypass are not affected.
 
 ## Current release
+
+- [v6.8.29 — TangleLens Answers From the Published Reports, "Verified" Means One Passage Holds the Whole Question, and One Table for All Releases](v6.8.29.md)
 
 - [v6.8.28 — A Fleet's Board and Reports Show Only Its Own Work, a Stopped Wrap Stays Visible, and Shorter Pauses When Codex Starts](v6.8.28.md)
 

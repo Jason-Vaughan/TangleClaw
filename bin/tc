@@ -200,8 +200,17 @@ async function main() {
       // nothing answered at all and a host-context check is the right next
       // step either way.
       const timedOut = err.name === 'TimeoutError';
+      // #4344: a server that is down refuses a connection (ECONNREFUSED). EPERM
+      // comes from this side: the system did not let the process connect.
+      const causes = [err.cause, ...(err.cause?.errors || [])];
+      const blocked = causes.some((cause) => cause?.code === 'EPERM');
       const unreachable = new Error(
-        timedOut
+        blocked
+          ? (`the connection to the TangleClaw API at ${url} was blocked before it reached the server (EPERM), `
+            + 'most likely by the engine\'s sandbox. That says nothing about the server. Run the `tc` command '
+            + 'alone, not joined with other commands, and use the engine\'s own approval question if it has one. '
+            + 'If it stays blocked, say that the API was unreachable from here, and stop')
+          : timedOut
           ? (`the TangleClaw API at ${url} timed out from this execution context `
             + `(${err.cause?.message || err.message}). A timeout is not proof of an outage: the server may still `
             + 'have the request and be working on it, or a managed sandbox may be slow to reach loopback. '
