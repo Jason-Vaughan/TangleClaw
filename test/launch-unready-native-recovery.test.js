@@ -156,6 +156,20 @@ describe('native startup-control recovery (#3581)', () => {
     assert.deepEqual(retryKickoffCalls.filter((id) => id === session.id), [session.id, session.id]);
   });
 
+  it('the monitor asks the recovery that looks first, not the retry a person asks for (#4317)', () => {
+    const bootstrap = require('../lib/launch-bootstrap');
+    const { recoverUnready, retryKickoff } = bootstrap;
+    const asked = [];
+    bootstrap.recoverUnready = (id) => { asked.push(id); return 'look-scheduled'; };
+    bootstrap.retryKickoff = () => { throw new Error('a person\'s retry is not the monitor\'s'); };
+    try {
+      assert.equal(realSeams.retryKickoff(42), 'look-scheduled');
+      assert.deepEqual(asked, [42]);
+    } finally {
+      Object.assign(bootstrap, { recoverUnready, retryKickoff });
+    }
+  });
+
   it('never reaches assessPaneIdle, capturePane, or inject for a native sequence -- confirmed by throwing stubs, not merely by absence of a call list', async () => {
     const { sequence } = bindNativeSequence('native-recovery-no-legacy-chain');
     // If this reaches capturePane/inject/assessIdle, the throwing stub fails

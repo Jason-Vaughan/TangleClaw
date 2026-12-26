@@ -5932,6 +5932,25 @@ const MASTER_PROVISIONING_PATCH_ALLOWLIST = Object.freeze([
   'engine', 'medusaEnabled', 'medusaWake', 'tags', 'defaultLaunchMode', 'showLaunchModePicker'
 ]);
 
+/**
+ * The refusal for a caller that changes a project it does not own, when the
+ * change needs a confirmation that only the operator can give (#4316). It is
+ * asked before the request is validated, so that such a caller is never told
+ * to send `confirmBypassHidden`, which it may not send. A request that sends it
+ * all the same gets this answer only where it names a launch mode and the
+ * confirmation is what is missing; any other is refused for its field.
+ * @param {object} project - The target's row.
+ * @param {object} body - The PATCH body.
+ * @param {ReadonlyArray<string>} allowlist - The fields this caller may change.
+ * @returns {string|null}
+ */
+function _operatorConfirmationRefusal(project, body, allowlist) {
+  const { confirmBypassHidden, ...asked } = body;
+  if (confirmBypassHidden !== undefined && asked.defaultLaunchMode === undefined) return null;
+  if (!Object.keys(asked).every((k) => allowlist.includes(k))) return null;
+  return projects.hiddenLaunchModeRefusal(project, asked);
+}
+
 route('PATCH', '/api/projects/:name', async (req, res, params, body) => {
   // A project's own session may change its settings; only the operator may
   // change another project's, rename one (#1752), choose its launch recovery
@@ -6019,11 +6038,18 @@ route('PATCH', '/api/projects/:name', async (req, res, params, body) => {
     // capability-specific code for a request that could never have
     // qualified in the first place.
     const masterPatchBodyKeys = body && typeof body === 'object' && !Array.isArray(body) ? Object.keys(body) : [];
+    const masterConfirmationRefusal = access.kind === sharedDocsAccess.KINDS.MASTER && targetProject
+      && masterPatchBodyKeys.length > 0
+      ? _operatorConfirmationRefusal(targetProject, body, MASTER_PROVISIONING_PATCH_ALLOWLIST) : null;
     const masterPatchWithinAllowlist = access.kind === sharedDocsAccess.KINDS.MASTER && targetProject
       && masterPatchBodyKeys.length > 0
-      && masterPatchBodyKeys.every((k) => MASTER_PROVISIONING_PATCH_ALLOWLIST.includes(k));
+      && (Boolean(masterConfirmationRefusal)
+        || masterPatchBodyKeys.every((k) => MASTER_PROVISIONING_PATCH_ALLOWLIST.includes(k)));
     if (coordinatorOrDelegate) {
       const bodyKeys = body && typeof body === 'object' && !Array.isArray(body) ? Object.keys(body) : [];
+      const confirmationRefusal = bodyKeys.length > 0
+        ? _operatorConfirmationRefusal(targetProject, body, COORDINATOR_RECONFIGURE_ALLOWLIST) : null;
+      if (confirmationRefusal) return errorResponse(res, 403, confirmationRefusal, 'OPERATOR_ONLY');
       const withinCoordinatorAllowlist = bodyKeys.length > 0
         && bodyKeys.every((k) => COORDINATOR_RECONFIGURE_ALLOWLIST.includes(k));
       if (!withinCoordinatorAllowlist) {
@@ -6046,6 +6072,7 @@ route('PATCH', '/api/projects/:name', async (req, res, params, body) => {
         log.warn('Admin-PM fleet-provisioning PATCH refused', { project: params.name, code: verdict.code, status: verdict.status });
         return errorResponse(res, verdict.status, _masterProvisioningRefusalMessage('change a project\'s settings', verdict), verdict.code);
       }
+      if (masterConfirmationRefusal) return errorResponse(res, 403, masterConfirmationRefusal, 'OPERATOR_ONLY');
       admitted = targetProject;
       masterProvisioning = true;
       masterProvisioningGeneration = verdict.generation;
