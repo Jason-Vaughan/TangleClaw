@@ -291,6 +291,7 @@ files = [
   "test/sprint-wave-stage-pill.test.js",
   "test/sprint-wave-ui-roadmap-feed.test.js",
   "test/ssh-target-safety.test.js",
+  "test/staged-write.test.js",
   "test/startup-control.test.js",
   "test/startup-dialog-mid-session.test.js",
   "test/startup-prompt-editor.test.js",
@@ -458,7 +459,7 @@ one_file_per_process = true
 
 [suites.small.areas]
 audit = ["test/audit*", "test/scorecard-cache*", "test/scorecard-producer*"]
-wrap = ["test/changelog*", "test/release-readiness*", "test/wrap*"]
+wrap = ["test/changelog*", "test/release-readiness*", "test/staged*", "test/wrap*"]
 openclaw = ["test/openclaw*", "test/remote-output*", "test/tunnel*"]
 bridge = ["test/bridge*", "test/escalation*"]
 medusa = ["test/medusa*"]
@@ -883,6 +884,7 @@ files = [
   "test/engine-launch-flags.test.js",
   "test/engine-model-picker.test.js",
   "test/engine-models-antigravity-and-migrations.test.js",
+  "test/engine-models-routes.test.js",
   "test/engine-models.test.js",
   "test/engine-switch-retires-config.test.js",
   "test/engine-wake-profiles.test.js",

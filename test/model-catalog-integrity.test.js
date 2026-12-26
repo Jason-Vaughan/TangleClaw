@@ -240,6 +240,13 @@ describe('findRosterDrift', () => {
     assert.deepEqual(retired.map((f) => f.id), ['grok-3-sunset']);
   });
 
+  it('says a cache is not valid JSON without quoting it: a key stands beside each model (#4265)', () => {
+    const deps = { readFileSync: () => '{"api_key": "sk-marked-secret" oops' };
+    for (const read of [audit.readCodexCache(deps), audit.readGrokCache(deps)]) {
+      assert.deepEqual(read, { unavailable: true, reason: 'could not read models_cache.json: not valid JSON' });
+    }
+  });
+
   it('never reports RETIRED from a probe that could not run', (t) => {
     const repoDir = tmpDir(t);
     writeProfile(repoDir, 'codex', { models: { offered: ['gpt-5.6-sol'] } });

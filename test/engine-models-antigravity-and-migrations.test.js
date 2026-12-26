@@ -24,7 +24,7 @@
  * verified live and what remains an open question (launch-time coverage).
  */
 
-const { describe, it, beforeEach, afterEach } = require('node:test');
+const { describe, it, beforeEach, afterEach, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -61,6 +61,16 @@ beforeEach(() => {
 function startedAtMsAgo(offsetMs) {
   const ts = Date.now() - offsetMs;
   return ts % 1000 === 0 ? ts + 1 : ts;
+}
+
+const savedDirs = [];
+after(() => { for (const dir of savedDirs) fs.rmSync(dir, { recursive: true, force: true }); });
+
+/** A new folder for a test's own files. @returns {string} */
+function savedDir() {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-agy-list-'));
+  savedDirs.push(dir);
+  return dir;
 }
 
 /** The real tab-separated `agy models` output format, built from a list of `[id, label]` pairs. */
@@ -135,10 +145,16 @@ describe('readAgyModelsCli / asyncRoster — the live Antigravity roster reader 
     assert.equal(calls, 2);
   });
 
-  it('roster() (the sync entry point) refuses an async-only source instead of throwing', () => {
-    const read = models.roster(PROFILE);
-    assert.equal(read.unavailable, true);
-    assert.match(read.reason, /asyncRoster/);
+  it('roster() (the sync entry point) runs nothing: it answers with the last list, or says there is none yet', async () => {
+    const ran = [];
+    const deps = { runAgyModels: async (args) => { ran.push(args); return agyModelsStdout([['gemini-4-neon-high', 'Neon']]); } };
+    const none = models.roster(PROFILE, deps);
+    assert.equal(none.unavailable, true);
+    assert.match(none.reason, /has not been read yet/);
+    assert.equal(ran.length, 0);
+    await models.asyncRoster(PROFILE, deps);
+    assert.deepEqual(models.roster(PROFILE, deps).models, [{ id: 'gemini-4-neon-high', label: 'Neon' }]);
+    assert.equal(ran.length, 1);
   });
 
   it('asyncRoster() refuses a sync-only source instead of spawning anything', async () => {
@@ -153,7 +169,7 @@ describe('readAgyModelsCli / asyncRoster — the live Antigravity roster reader 
   });
 
   it('reads the REAL installed agy CLI end to end when no runAgyModels seam is given (this machine)', async () => {
-    const read = await models.asyncRoster(PROFILE, { forceRefresh: true });
+    const read = await models.asyncRoster(PROFILE, { forceRefresh: true, savedList: path.join(savedDir(), 'agy-model-list.json') });
     // Only asserted if agy is actually installed here — the same honest,
     // environment-dependent posture `_observeViaTrustedSource`'s own tests
     // take for a real tmux/engine binary.
@@ -188,11 +204,11 @@ describe('offeredWithAvailabilityAsync / checkSelectionAsync (#3440)', () => {
     assert.equal(result.code, 'MODEL_UNAVAILABLE');
   });
 
-  it('checkSelectionAsync refuses MODEL_NOT_OFFERED before ever touching the roster', async () => {
-    let called = false;
-    const result = await models.checkSelectionAsync(PROFILE, 'not-offered-id', { runAgyModels: async () => { called = true; return ''; } });
+  it('checkSelectionAsync refuses a model that neither the CLI nor the bundled list names, and a retired one before the CLI ever runs (#4265)', async () => {
+    assert.equal((await models.checkSelectionAsync(PROFILE, 'not-offered-id', { runAgyModels: run })).code, 'MODEL_NOT_OFFERED');
+    const retired = { ...PROFILE, migrations: { 'gemini-3-old': { replaceWith: 'gemini-4-neon-high' } } };
+    const result = await models.checkSelectionAsync(retired, 'gemini-3-old', { runAgyModels: () => assert.fail('no need to run the CLI') });
     assert.equal(result.code, 'MODEL_NOT_OFFERED');
-    assert.equal(called, false, 'an unoffered id must be refused before the subprocess ever runs');
   });
 
   it('checkSelectionAsync refuses ROSTER_UNAVAILABLE when the CLI fails', async () => {
@@ -242,6 +258,158 @@ describe('offeredWithAvailabilityAsync / checkSelectionAsync (#3440)', () => {
     const second = await models.offeredWithAvailabilityAsync(PROFILE, { runAgyModels: run });
     assert.equal(second.models.find((m) => m.id === 'gemini-4-neon-high').available, true, 'display stays on the cached roster inside the TTL window');
     assert.equal(calls, 1, 'listing must not re-shell out to the CLI on every render');
+  });
+});
+
+describe('the last list agy gave (#4265)', () => {
+  const PROFILE = {
+    id: 'antigravity', name: 'Antigravity',
+    models: { flag: '--model', offered: ['gemini-4-neon-high'], roster: { source: 'agy-models-cli', maxAgeHours: 168 } }
+  };
+  const HOUR = 3600 * 1000;
+  let clock;
+  let runs;
+  let answer; // what the next run prints, or an Error it fails with
+  let deps;
+
+  beforeEach(() => {
+    clock = Date.parse('2026-12-26T00:00:00Z');
+    runs = 0;
+    answer = agyModelsStdout([['gemini-4-neon-high', 'Neon'], ['gemini-5-brand-new', 'New']]);
+    deps = {
+      now: () => clock,
+      savedList: path.join(savedDir(), 'agy-model-list.json'),
+      runAgyModels: async () => {
+        runs += 1;
+        await new Promise((resolve) => setImmediate(resolve));
+        if (answer instanceof Error) throw answer;
+        return answer;
+      }
+    };
+  });
+
+  const restart = () => models._internals._clearAgyModelsCache();
+  const settled = () => new Promise((resolve) => setTimeout(resolve, 20));
+  const poll = (id) => models.checkSelectionAsync(PROFILE, id, { ...deps, display: true });
+
+  it('is kept across a restart, for its owner alone, so a model that is not bundled can be launched at once', async () => {
+    await models.offeredWithAvailabilityAsync(PROFILE, deps);
+    assert.equal(fs.statSync(deps.savedList).mode & 0o777, 0o600);
+    assert.deepEqual(fs.readdirSync(path.dirname(deps.savedList)), ['agy-model-list.json'], 'and nothing half written beside it');
+    restart();
+    assert.deepEqual(models.checkSelection(PROFILE, 'gemini-5-brand-new', deps), { ok: true });
+    assert.equal(models.checkSelection(PROFILE, 'gemini-9', deps).code, 'MODEL_NOT_OFFERED');
+    assert.equal(runs, 1, 'the launch started no process');
+    clock += 169 * HOUR;
+    assert.equal(models.checkSelection(PROFILE, 'gemini-5-brand-new', { ...deps, newChoice: true }).code, 'ROSTER_UNAVAILABLE', 'a week later it is too old for a new choice');
+    const stored = models.checkSelection(PROFILE, 'gemini-5-brand-new', deps);
+    assert.deepEqual([stored.ok, /only confirmed by an old list/.test(stored.note)], [true, true]);
+    assert.equal(models.checkSelection(PROFILE, 'gemini-9', deps).code, 'MODEL_NOT_OFFERED');
+  });
+
+  it('counts as absent when the saved file is damaged, foreign or holds something else', async () => {
+    await models.asyncRoster(PROFILE, deps);
+    const good = JSON.parse(fs.readFileSync(deps.savedList, 'utf8'));
+    const bad = ['', '{', 'null', '[]', { ...good, models: 'x' }, { ...good, models: [] }, { ...good, models: [{ id: '--flag' }] }, { ...good, readAt: 'soon' }, { ...good, command: 'other models' }];
+    for (const content of bad) {
+      fs.writeFileSync(deps.savedList, typeof content === 'string' ? content : JSON.stringify(content));
+      restart();
+      assert.equal(models.checkSelection(PROFILE, 'gemini-4-neon-high', deps).code, 'ROSTER_UNAVAILABLE', JSON.stringify(content));
+    }
+    fs.writeFileSync(deps.savedList, JSON.stringify({ ...good, models: [{ id: 'gemini-4-neon-high', label: 'two\nlines' }, { id: '../x' }] }));
+    restart();
+    assert.deepEqual(models.roster(PROFILE, deps).models, [{ id: 'gemini-4-neon-high', label: 'two lines' }], 'what is left is checked like the CLI\'s output');
+  });
+
+  it('is only passed by for a bundled model while there is none yet: that one is checked after the launch', () => {
+    for (const [id, passes] of [['gemini-4-neon-high', true], ['gemini-5-brand-new', false]]) {
+      assert.equal(models.checkSelection(PROFILE, id, deps).code, 'ROSTER_UNAVAILABLE');
+      assert.equal(models.needsAsyncConfirmation(PROFILE, id), passes);
+    }
+  });
+
+  it('is what a hundred polls get, without waiting; the first one has it read, once', async () => {
+    const first = await Promise.all(Array.from({ length: 100 }, () => poll('gemini-4-neon-high')));
+    assert.ok(first.every((result) => result.code === 'ROSTER_UNAVAILABLE'));
+    await settled();
+    assert.equal(runs, 1);
+    assert.deepEqual(await poll('gemini-5-brand-new'), { ok: true });
+    clock += 23 * HOUR;
+    await poll('gemini-4-neon-high');
+    await settled();
+    assert.equal(runs, 1, 'a list of the same day is good enough for a poll');
+    clock += 2 * HOUR;
+    assert.deepEqual(await poll('gemini-4-neon-high'), { ok: true });
+    await settled();
+    assert.equal(runs, 2);
+  });
+
+  it('is not asked for again at once when that failed', async () => {
+    answer = new Error('no network');
+    await poll('gemini-4-neon-high');
+    await settled();
+    assert.match((await poll('gemini-4-neon-high')).reason, /no network/);
+    clock += 4 * 60 * 1000;
+    await poll('gemini-4-neon-high');
+    await settled();
+    assert.equal(runs, 1);
+    clock += 60 * 1000;
+    await poll('gemini-4-neon-high');
+    await settled();
+    assert.equal(runs, 2);
+  });
+
+  it('is read anew when the installed CLI is another build', async () => {
+    const bin = savedDir();
+    const agy = path.join(bin, 'agy');
+    /** Install an agy that lists this model. */
+    const install = (id) => fs.writeFileSync(agy, `#!/bin/sh\nprintf '${id}\\tLabel\\n'\n`, { mode: 0o755 });
+    const real = { now: deps.now, savedList: deps.savedList, env: { PATH: bin } };
+    const byPath = { ...PROFILE, models: { ...PROFILE.models, roster: { ...PROFILE.models.roster, command: agy } } };
+    install('gemini-4-neon-high');
+    await models.offeredWithAvailabilityAsync(byPath, real);
+    clock += 10 * 60 * 1000;
+    const again = () => models.checkSelectionAsync(byPath, 'gemini-5-after-update', { ...real, display: true });
+    assert.equal((await again()).code, 'MODEL_NOT_OFFERED');
+    install('gemini-5-after-update');
+    await again();
+    for (let i = 0; i < 100 && !(await again()).ok; i += 1) await settled();
+    assert.deepEqual(await again(), { ok: true });
+  });
+
+  it('is read once for everybody who presses Refresh at the same time, and not again within seconds', async () => {
+    const all = await Promise.all(Array.from({ length: 5 }, () => models.refreshModels(PROFILE, deps)));
+    assert.equal(runs, 1);
+    assert.ok(all.every((result) => result.source.kind === 'cli' && result.models.length === 2));
+    clock += models._internals.REFRESH_MIN_INTERVAL_MS - 1;
+    await models.refreshModels(PROFILE, deps);
+    assert.equal(runs, 1);
+    clock += 1;
+    await models.refreshModels(PROFILE, deps);
+    assert.equal(runs, 2);
+  });
+
+  it('stands when a Refresh fails, and the page is told', async () => {
+    await models.refreshModels(PROFILE, deps);
+    const readAt = new Date(clock).toISOString();
+    answer = new Error('no network');
+    clock += HOUR;
+    const after = await models.refreshModels(PROFILE, deps);
+    assert.deepEqual(after.models.map((m) => [m.id, m.available]), [['gemini-4-neon-high', true], ['gemini-5-brand-new', true]]);
+    assert.deepEqual(after.source, { engine: 'Antigravity', kind: 'cli', updated: 'refresh', readAt, cliVersion: null,
+      reason: 'the installed Antigravity CLI\'s model list could not be read: it failed (no network)' });
+    assert.deepEqual(models.checkSelection(PROFILE, 'gemini-5-brand-new', deps), { ok: true });
+  });
+
+  it('says why the real command gave none, without what it printed', async () => {
+    const bin = savedDir();
+    const agy = path.join(bin, 'agy');
+    const roster = { ...PROFILE.models.roster, command: agy };
+    const reason = async () => (await models.refreshModels({ ...PROFILE, models: { ...PROFILE.models, roster } }, { ...deps, runAgyModels: undefined })).source.reason;
+    assert.match(await reason(), /could not be read: the CLI is not installed$/);
+    fs.writeFileSync(agy, '#!/bin/sh\necho marked-secret >&2\nexit 3\n', { mode: 0o755 });
+    clock += HOUR;
+    assert.match(await reason(), /could not be read: it failed \(3\)$/);
   });
 });
 
