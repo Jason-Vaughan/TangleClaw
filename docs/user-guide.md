@@ -1488,6 +1488,12 @@ record and either clears the hold or finds a different model. A session the engi
 on a different model is never let through this way: relaunch it on the model you want. Messages from
 other sessions keep waiting for the hold to clear.
 
+A session can also be held after its launch is finished, when the engine is seen running another model.
+Its project card then says "Model not verified", and the tooltip says how to clear it. While the hold
+stands, no wake nudge is tried (`startup-model-unverified`). The check is repeated after 10 seconds, 30
+seconds and then once a minute, so waiting mail is announced within about a minute of the hold clearing.
+A hold that lasts 10 minutes is written to the server log once (#4240).
+
 TangleClaw looks for the model in at most the newest 4 MB of the engine's own session record. If the
 engine wrote more than that since it last named its model, the model counts as not seen until the
 engine names it again, which it does as it takes its next turn.

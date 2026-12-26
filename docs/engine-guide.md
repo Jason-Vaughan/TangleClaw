@@ -1159,7 +1159,9 @@ profile names an adapter that can observe it (`declaresObserver`; today, Codex):
 - A server that reports another version than the session was launched on holds as
   `engine-version-mismatch` (#4274). It does not clear by itself, so the sender is told the class
   `configuration` and the next action `relaunch-recipient`. A version that could not be read stays
-  `engine-thread-unknown`. An upgrade of the installed engine alone holds nothing.
+  `engine-thread-unknown`. An upgrade of the installed engine alone holds nothing. While it stands, the
+  server is asked again after 10 seconds, 30 seconds and then once a minute (`STANDING_HOLD_MS`), not on
+  every tick (#4240).
 - With **no** channel (a session launched before channels existed, or whose server did not start or
   has closed), the nudge holds as `engine-channel-absent`. Relaunching restores wakes.
 - A Project Master on such an engine holds as `master-engine-unobserved`. The Master has no project
@@ -1169,7 +1171,8 @@ profile names an adapter that can observe it (`declaresObserver`; today, Codex):
 - A session held as `engine-thread-unknown`, with mail waiting, for 10 minutes (`WAKE_STALL_ALERT_MS`) is
   reported (#1978). One warning is logged per episode, and `/api/server-info` carries
   `medusaWakeStalls` (the count, plus the oldest session's project, age and adapter reason) as
-  read-only evidence. No dashboard UI renders it. The alert is derived from the wake verdict, so it clears as soon as
+  read-only evidence. `startup-model-unverified` and `engine-version-mismatch` are reported the same way after
+  the same 10 minutes (#4240). No dashboard UI renders it. The alert is derived from the wake verdict, so it clears as soon as
   the engine answers, the mail is read or the session ends. It never types into the pane or sends a
   message.
 

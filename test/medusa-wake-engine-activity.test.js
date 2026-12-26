@@ -1028,6 +1028,81 @@ describe('medusa-wake — a prolonged engine-thread-unknown alerts the operator 
   });
 });
 
+describe('medusa-wake — a server on another version than its launch is asked at growing steps (#4240)', () => {
+  let saved;
+  beforeEach(() => {
+    saved = { ...wake._internal };
+    wake.stop();
+  });
+  afterEach(() => {
+    wake.stop();
+    Object.assign(wake._internal, saved);
+  });
+
+  const MISMATCH = { channel: 'present', state: 'unknown', reasonCode: 'version-mismatch' };
+  const IDLE = { channel: 'present', state: 'idle', reasonCode: 'thread-idle' };
+
+  /**
+   * Install a world, noting when its engine is asked.
+   * @param {object} [overrides] - World overrides.
+   * @returns {object} The world.
+   */
+  function askedWorld(overrides) {
+    const world = installWorld({ activity: MISMATCH, askedAt: [], ...overrides });
+    const observe = wake._internal.observeActivity;
+    wake._internal.observeActivity = (target) => { world.askedAt.push(world.clock - 1_000_000); return observe(target); };
+    return world;
+  }
+
+  /**
+   * The hold's verdict on each of the next ticks.
+   * @param {number} n - Tick count.
+   * @returns {Promise<string[]>}
+   */
+  async function verdictsOver(n) {
+    const seen = [];
+    for (let i = 0; i < n; i++) { await ticks(1); seen.push(wake.verdictFor(1).reason); }
+    return seen;
+  }
+
+  it('leaves the engine alone for longer each time, and says the same thing throughout', async () => {
+    const world = askedWorld();
+    await ticks(2);
+    const seen = await verdictsOver(58);
+    assert.deepEqual([...new Set(seen)], ['engine-version-mismatch'], 'waiting for an answer is not a different answer');
+    assert.equal(world.injected.length, 0);
+    // One question starts the hold, one more goes out on the tick its answer is read, then one per step.
+    const gaps = world.askedAt.slice(2).map((t, i) => t - world.askedAt[i + 1]);
+    assert.ok(world.askedAt.length <= 12, `asked ${world.askedAt.length} times in five minutes`);
+    assert.ok(gaps.filter((g) => g >= 60_000).length >= 2, JSON.stringify(gaps));
+  });
+
+  it('is woken once the server answers for the version it was launched on', async () => {
+    const world = askedWorld();
+    await ticks(40);
+    world.activity = IDLE;
+    await ticks(12 + TICKS_TO_NUDGE + 1);
+    assert.equal(world.injected.length, 1);
+  });
+
+  it('a question nobody answers does not keep the hold: after one more step it is unknown again', async () => {
+    const world = askedWorld();
+    await ticks(4);
+    world.activity = () => new Promise(() => {});
+    const seen = await verdictsOver(30);
+    assert.equal(seen[0], 'engine-version-mismatch');
+    assert.equal(seen[seen.length - 1], 'engine-thread-unknown');
+  });
+
+  it('is reported to the operator after ten minutes', async () => {
+    askedWorld();
+    await ticks(2 + (wake.WAKE_STALL_ALERT_MS - 60_000) / INTERVAL_MS);
+    assert.equal(wake.wakeStallSummary(), null);
+    await ticks(24);
+    assert.equal(wake.wakeStallSummary().oldest.reasonCode, 'engine-version-mismatch');
+  });
+});
+
 describe('medusa-wake — a prolonged nudged edge alerts the operator (#3586)', () => {
   let saved;
   beforeEach(() => {
