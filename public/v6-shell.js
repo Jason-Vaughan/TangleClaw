@@ -1990,9 +1990,11 @@
    */
   function reportKpisMarkup(report) {
     if (!report || typeof report !== 'object') return '<p class="v6-workspace-empty">No report for the current sprint yet.</p>';
+    // #4310: with no version there is no sprint the numbers could be about.
+    if (!report.version) return `${reportFreshnessMarkup(report)}<p class="v6-workspace-empty">No sprint is on record here yet.</p>`;
     const kpis = report.heroKpis && typeof report.heroKpis === 'object' ? report.heroKpis : {};
     const triggered = (Array.isArray(report.guardrailLedger) ? report.guardrailLedger : []).filter((g) => g && g.triggered);
-    return `${reportFreshnessMarkup(report)}<p class="v6-workspace-item-stage">Version ${escapeHtml(report.version || 'unknown')}</p>
+    return `${reportFreshnessMarkup(report)}<p class="v6-workspace-item-stage">Version ${escapeHtml(report.version)}</p>
         <dl class="v6-workspace-kpis">${WORKSPACE_KPI_LABELS.map(([key, label]) => {
           const v = kpis[key];
           return `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(v === null || v === undefined ? '—' : v)}</dd></div>`;
