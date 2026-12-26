@@ -41,6 +41,15 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 <!-- Older entries live in .prawduct/change-log-archive/YYYY-MM.md, moved there verbatim by `prawduct-hook archive-change-log`. -->
 
+## 2026-12-26 — v6.8.26 release cut, W-REL
+
+<!-- prawduct: type=chore | scope=release-v6826 -->
+
+- Compiled 25 changelog fragments, bumped `version.json` to 6.8.26, and wrote the release records.
+- The release document says that open windows need a reload, that a project with the retired `gpt-5.6-sol` stored is
+  refused at its launch, and that a fleet's seats get engine, model, effort and launch mode from Fleet Settings.
+- It also names what is still open: server pauses are now named but not shorter (#4238, #4150).
+
 ## 2026-12-26 — Never show or save settings that were not read, v6.8.26 W2 PR #4304
 
 <!-- prawduct: type=fix | scope=unread-settings-4300 -->

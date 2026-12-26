@@ -2,6 +2,8 @@
 
 ## Current release
 
+- [v6.8.26 — Codex 0.180.0 and Grok 1.0.116 Start by Themselves, Model Lists From the Installed Engines, and Named Pauses](v6.8.26.md)
+
 - [v6.8.25 — A Password for Every Stop in the Sidebar, Corrected Usage Totals, and Clear Answers for Unreadable Pages](v6.8.25.md)
 
 - [v6.8.24 — A Server That Types Without Stopping, Launches That Always Begin, and Phone Layouts](v6.8.24.md)
