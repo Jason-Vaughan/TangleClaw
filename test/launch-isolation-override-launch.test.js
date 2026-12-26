@@ -126,6 +126,7 @@ describe('a launch under the operator\'s launch-isolation override (#2229)', () 
       if (output === null) throw new Error('spawn codex ENOENT');
       return output;
     };
+    codex._seams.execFile = (bin, args, opts, answer) => setImmediate(() => (output === null ? answer(new Error('spawn codex ENOENT')) : answer(null, output)));
     codex._internal._version.version = null;
     codex._internal._unanswered.clear();
   }

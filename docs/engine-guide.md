@@ -1934,6 +1934,23 @@ adapter; an adapter with no use for any of them ignores it); and `reconcile({ses
 transition an adapter reports goes through the store's transition map, so no adapter can move a fire
 backwards or out of a terminal outcome.
 
+**Optionally, `probeForLaunchAwaiting`, `prepareLaunchAwaiting` and `isolateLaunchAwaiting`** (#4150): the
+same three launch steps with the same arguments and answers, for a launch that does not hold the server's
+thread. Each returns a promise once it had to wait, or its answer directly when it did not. A launch from the
+launch route uses them where they exist and the plain ones where they do not; a launch inside a rotation, a
+model switch, a hand-off or a utility seat always uses the plain ones, because its caller needs the answer in
+the same piece of work. `prepareLaunchAwaiting` is also given `stopped()`: once it answers true, the adapter
+ends what it started and returns `{ok: false}`. `stop()` must end every server that no channel row names yet.
+
+A launch that waited looks again before it creates a pane. The project must have no session, no new HOLD and
+no STOP, the caller must still be allowed to launch it, and everything the launch read before the wait and uses
+after it must be unchanged: `_launchInputs` in `lib/sessions.js` lists what that is, and what is left out and
+why. Otherwise the server just started is ended and the launch is refused.
+
+The Codex adapter writes `<socket>.starting.json` in `run/startup-control/` before it starts a server and
+removes it once the channel row names that server, or the server is ended. `start()` ends the servers of
+records that a TangleClaw which is gone left behind.
+
 **Optionally, `awaitLaunchReady({session, project, sequenceId, witness, windowMs})`** (#2059): the
 launch's readiness gate, described above. It resolves `{ready: true}`, or `{ready: false,
 unavailable, observation, remedy}` at the end of its window (or at once, for a refusal waiting

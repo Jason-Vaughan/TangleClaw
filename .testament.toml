@@ -954,6 +954,7 @@ files = [
   "test/launch-time-only-warning.test.js",
   "test/launch-unready-native-recovery.test.js",
   "test/launch-unready.test.js",
+  "test/launch-waiting.test.js",
   "test/legacy-claude-md.test.js",
   "test/master-boot-order.test.js",
   "test/master-control-bar.test.js",
