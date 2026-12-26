@@ -1679,7 +1679,7 @@ route('GET', '/api/master/fleet-provisioning', (_req, res) => {
 // to itself, same as the lifecycle gate (#2132 acceptance criterion 2).
 route('POST', '/api/master/fleet-provisioning', async (req, res, _params, body) => {
   const proof = _requireOperatorWriteExcludingLaunchBinding(req, res,
-    _masterAuthorityProofOptions(`change ${master.ADMIN_FLEET_LEAD_LABEL}'s fleet-provisioning grant`));
+    _masterAuthorityProofOptions('change Admin-PM\'s fleet-provisioning grant'));
   if (!proof) return;
   if (!body || typeof body.enabled !== 'boolean') {
     return errorResponse(res, 400, 'enabled (boolean) is required', 'BAD_REQUEST');
@@ -3772,7 +3772,7 @@ function _masterProposeSessionRule(req, res, target) {
     _refuseProjectWrite(req, res, {
       status: 403,
       code: 'OPERATOR_ONLY',
-      message: `Only the operator can ${target.action}. ${master.ADMIN_FLEET_LEAD_LABEL}'s fleet-provisioning grant never covers Master's own rules.`
+      message: `Only the operator can ${target.action}. Admin-PM's fleet-provisioning grant never covers Master's own rules.`
     }, { claimedRole: 'master' });
     return null;
   }
@@ -5134,11 +5134,11 @@ function operatorProjectCaller(req, res, action) {
  */
 function _masterProvisioningRefusalMessage(action, verdict) {
   if (verdict.code === 'FLEET_PROVISIONING_DISABLED') {
-    return `Only the operator can ${action}; ${master.ADMIN_FLEET_LEAD_LABEL}'s fleet-provisioning grant is not enabled for this `
+    return `Only the operator can ${action}; Admin-PM's fleet-provisioning grant is not enabled for this `
       + 'install. Ask the operator to enable it (POST /api/master/fleet-provisioning), or make this change '
       + 'from the dashboard.';
   }
-  return `Only the operator can ${action}; ${master.ADMIN_FLEET_LEAD_LABEL}'s fleet-provisioning call was refused (${verdict.code}).`;
+  return `Only the operator can ${action}; Admin-PM's fleet-provisioning call was refused (${verdict.code}).`;
 }
 
 /**
@@ -5165,7 +5165,7 @@ function _masterFleetProvisioningAdmission(req, res, action, fleetProvisioningAc
   if (verdict.allowed) {
     return { admitted: true, actor: 'master', generation: verdict.generation };
   }
-  log.warn(`${master.ADMIN_FLEET_LEAD_LABEL} fleet-provisioning call refused`, { action: fleetProvisioningAction, code: verdict.code, status: verdict.status });
+  log.warn('Admin-PM fleet-provisioning call refused', { action: fleetProvisioningAction, code: verdict.code, status: verdict.status });
   errorResponse(res, verdict.status, _masterProvisioningRefusalMessage(action, verdict), verdict.code);
   return { admitted: false };
 }
@@ -5662,7 +5662,7 @@ route('POST', '/api/projects', (req, res, _params, body) => {
   if (admission.actor === 'master') {
     const judged = _judgeMasterCreate(body);
     if (judged.refusal) {
-      log.warn('Admin-Master project create refused', { code: judged.code, reason: judged.refusal });
+      log.warn('Admin-PM project create refused', { code: judged.code, reason: judged.refusal });
       return errorResponse(res, 403, judged.refusal, judged.code);
     }
     defaultEngineId = judged.defaultEngineId;
@@ -6132,7 +6132,7 @@ route('PATCH', '/api/projects/:name', async (req, res, params, body) => {
         expectedGeneration: sharedDocsAccess.parseAuthorityGeneration(req)
       });
       if (!verdict.allowed) {
-        log.warn(`${master.ADMIN_FLEET_LEAD_LABEL} fleet-provisioning PATCH refused`, { project: params.name, code: verdict.code, status: verdict.status });
+        log.warn('Admin-PM fleet-provisioning PATCH refused', { project: params.name, code: verdict.code, status: verdict.status });
         return errorResponse(res, verdict.status, _masterProvisioningRefusalMessage('change a project\'s settings', verdict), verdict.code);
       }
       if (masterConfirmationRefusal) return errorResponse(res, 403, masterConfirmationRefusal, 'OPERATOR_ONLY');

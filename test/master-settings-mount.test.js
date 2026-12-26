@@ -178,7 +178,7 @@ describe('#768 — opening the mounted modal renders through it', () => {
     // The dashboard paints its status dot from this; the session page logs it.
     // Either way the modal must NOT open onto a body it could not fill.
     const failing = async () => null;
-    failing.lastError = 'Master settings unavailable';
+    failing.lastError = 'Admin Fleet Settings unavailable';
     const reported = [];
     const { component, doc } = build({
       api: failing,
@@ -188,7 +188,7 @@ describe('#768 — opening the mounted modal renders through it', () => {
 
     await component.open();
 
-    assert.deepEqual(reported, ['Master settings unavailable']);
+    assert.deepEqual(reported, ['Admin Fleet Settings unavailable']);
     assert.equal(doc.getElementById('masterSettingsModal').classList.contains('open'), false,
       'a modal that could not be filled must not open');
   });

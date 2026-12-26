@@ -231,7 +231,7 @@ describe('#768 the bar behaves', () => {
     const html = ids.masterPanelBar.innerHTML;
     assert.doesNotMatch(html, /accept="image\/\*"/);
     assert.match(html, /aria-label="Attach a file, photo, or screenshot"/);
-    assert.match(html, /title="Attach a file, photo, or screenshot for Admin-Master"/);
+    assert.match(html, /title="Attach a file, photo, or screenshot for Admin-PM"/);
   });
 
   it('Upload hands the picked file off with its sanitized name too (#3218)', () => {
@@ -691,7 +691,7 @@ describe('#755 the access toggle is live, and paints only from server state', ()
       assert.equal(el(on).getAttribute('aria-pressed'), 'true', `${level}: pressed`);
       assert.equal(el(off).getAttribute('aria-pressed'), 'false', `${level}: the other is not`);
       assert.equal(el(on).classList.contains('is-on'), true);
-      assert.equal(el('Access').getAttribute('aria-label'), `Master access level: ${level}`,
+      assert.equal(el('Access').getAttribute('aria-label'), `Admin-PM access level: ${level}`,
         'the accessible name carries the LEVEL, not just the control');
     }
     bar.setAccess(settings({ accessLevel: 'write' }));
@@ -713,7 +713,7 @@ describe('#755 the access toggle is live, and paints only from server state', ()
     assert.equal(el('AccessWrite').getAttribute('aria-pressed'), 'false');
     assert.equal(el('AccessOther').hidden, false, 'the readout must be visible');
     assert.equal(el('AccessOther').textContent, 'SUGGEST');
-    assert.equal(el('Access').getAttribute('aria-label'), 'Master access level: suggest',
+    assert.equal(el('Access').getAttribute('aria-label'), 'Admin-PM access level: suggest',
       'and a screen reader must not be left with two unpressed buttons and no tier');
 
     bar.setAccess(settings({ accessLevel: 'write' }));
@@ -736,7 +736,7 @@ describe('#755 the access toggle is live, and paints only from server state', ()
       assert.equal(el(spec.suffix).getAttribute('aria-pressed'), 'false');
       assert.equal(el(spec.suffix).disabled, true, 'inert, because there is nothing to flip from');
     }
-    assert.equal(el('Access').getAttribute('aria-label'), 'Master access level: unknown');
+    assert.equal(el('Access').getAttribute('aria-label'), 'Admin-PM access level: unknown');
   });
 
   it('the bar shows the enforcement tier, so two engines stop looking identical', () => {
@@ -825,7 +825,7 @@ describe('#755 the access toggle is live, and paints only from server state', ()
       accessLevel: 'read-only', enforcement: 'instructional', levelAppliesAt: 'next-ensure'
     }));
     assert.equal(el('Access').classList.contains('is-pending'), true);
-    assert.match(el('Access').getAttribute('aria-label'), /applies when the master next starts/);
+    assert.match(el('Access').getAttribute('aria-label'), /applies when Admin-PM next starts/);
     assert.equal(el('Warn').hidden, false, 'and it says so in words, not only in a border');
 
     bar.setAccess(settings());
@@ -851,7 +851,7 @@ describe('#755 the access toggle is live, and paints only from server state', ()
       'absence is still cautious about WHEN');
     assert.doesNotMatch(el('Warn').textContent, /rather than a write guard/,
       'but must not assert a mechanism the payload did not state');
-    assert.match(el('Warn').textContent, /next time the master session starts/);
+    assert.match(el('Warn').textContent, /next time the Admin-PM session starts/);
 
     bar.setAccess(settings({ enforcement: 'instructional', levelAppliesAt: 'next-ensure' }));
     assert.match(el('Warn').textContent, /rather than a write guard/,
@@ -1048,7 +1048,7 @@ describe('#755 the access toggle is live, and paints only from server state', ()
     el('AccessWrite').dispatch('click');
     await flush();
     assert.equal(prompts.length, 1);
-    assert.match(prompts[0], /one Master/i, 'it must say the change is global');
+    assert.match(prompts[0], /one Admin-PM/i, 'it must say the change is global');
     assert.match(prompts[0], /EVERYWHERE|every session/i);
     assert.match(prompts[0], /next tool call/, 'and when it binds, from the server');
     // The operator read this dialog, flipped to write, and hit a Master that
@@ -1070,7 +1070,7 @@ describe('#755 the access toggle is live, and paints only from server state', ()
     el('AccessWrite').dispatch('click');
     await flush();
     assert.doesNotMatch(prompts[0], /next tool call/);
-    assert.match(prompts[0], /next time the master session starts/i);
+    assert.match(prompts[0], /next time the Admin-PM session starts/i);
     // The POSITIVE half. Without it, this pair pins only that `next-ensure` is
     // not immediate — and dropping the mechanism sentence entirely, collapsing
     // the three states in the OTHER direction, would stay green. Both sibling
@@ -1102,7 +1102,7 @@ describe('#755 the access toggle is live, and paints only from server state', ()
       assert.doesNotMatch(prompts[0], /rather than a write guard/,
         'absence of the field must not become a claim about the engine');
       assert.doesNotMatch(prompts[0], /next tool call/, 'nor a promise of immediacy');
-      assert.match(prompts[0], /next time the master session starts/,
+      assert.match(prompts[0], /next time the Admin-PM session starts/,
         'the cautious WHEN still ships');
     });
   });
@@ -1248,7 +1248,7 @@ describe('#755 the access toggle is live, and paints only from server state', ()
     assert.ok(doc, 'sanity');
   });
 
-  it('an UNCONFIRMED kill is not reported as "Master stopped"', async () => {
+  it('an UNCONFIRMED kill is not reported as "Admin-PM stopped"', async () => {
     // The gap three reviewers converged on, at the surface end. The route refuses
     // when tmux will not confirm, and the bar must word the outcome from `killed`
     // rather than `wasRunning` — they differ in exactly that case, and
@@ -1266,7 +1266,7 @@ describe('#755 the access toggle is live, and paints only from server state', ()
     el('KillBtn').dispatch('click');
     await flush();
     const line = doc.getElementById('masterPanelStatusText').textContent;
-    assert.doesNotMatch(line, /Master stopped/,
+    assert.doesNotMatch(line, /Admin-PM stopped/,
       'a refusal must never read as a completed kill');
     assert.equal(el('Error').hidden, false, 'and the refusal is visible');
   });
@@ -1418,7 +1418,7 @@ describe('#755 the access toggle is live, and paints only from server state', ()
       const { bar, el } = mountedBar();
       bar.setAccess(withToken({ apiTokenStale: null, apiTokenReplacedAt: REPLACED }));
       assert.equal(el('TokenNote').hidden, false);
-      assert.match(el('TokenNote').textContent, /not known whether the running Master has the new one/);
+      assert.match(el('TokenNote').textContent, /not known whether the running Admin-PM has the new one/);
     });
 
     it('with no Master running it says that the press worked, until the next press', async () => {
@@ -1721,7 +1721,7 @@ describe('#755 both surfaces drive the live toggle, and neither grows a timer', 
     const m = /<button[^>]*id="masterPanelLaunchBtn"[^>]*>/.exec(markup);
     assert.ok(m, 'Launch must render as a real button');
     assert.match(m[0], /hidden/, 'Launch must be hidden by default');
-    assert.match(m[0], /title="Start a fresh Master session\. Its memory\/ files survive; the conversation does not\."/, 'Must specify fresh conversation');
+    assert.match(m[0], /title="Start a fresh Admin-PM session\. Its memory\/ files survive; the conversation does not\."/, 'Must specify fresh conversation');
   });
 
   it('toggles Launch and Kill visibility mutually exclusively based on status', () => {
@@ -2377,7 +2377,7 @@ describe('#3538 tcBindMasterDropzone: the overlay never sticks over Admin Fleet'
     assert.match(String(m.overlay.style.border), /dashed/);
     const label = m.overlay.childNodes.find((c) => c.className === 'master-dropzone-label');
     assert.ok(label, 'the label is mounted inside the overlay');
-    assert.equal(label.textContent, 'Drop files to attach to Project Master');
+    assert.equal(label.textContent, 'Drop files to attach to Admin-PM');
     assert.equal(m.overlay.getAttribute('aria-hidden'), 'true');
     assert.equal(m.shown(), false, 'and it is hidden until a drag is over the open panel');
   });

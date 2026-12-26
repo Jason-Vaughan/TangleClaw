@@ -169,11 +169,11 @@ const SEATS = [
 ];
 
 describe('renderMasterUtilitySeats / switchSeat — run for real (#3445)', () => {
-  it('renders an Admin-Master lead pill plus every seat, pending seats as inert disabled buttons', () => {
+  it('renders an Admin-PM lead pill plus every seat, pending seats as inert disabled buttons', () => {
     const h = liftRenderMasterUtilitySeats();
     h.render(SEATS);
     const html = h.rows.master._raw;
-    assert.match(html, /data-seat="admin-pm"[^>]*>Admin-Master<\/button>/);
+    assert.match(html, /data-seat="admin-pm"[^>]*>Admin-PM<\/button>/);
     assert.match(html, /<button type="button" class="master-seat-chip master-seat-chip-pending" data-seat="admin-claude" disabled/);
     assert.match(html, /<button type="button" class="master-seat-chip master-seat-chip-pending" data-seat="admin-codex" disabled/);
     assert.match(html, /<button type="button" class="master-seat-chip master-seat-chip-pending" data-seat="admin-agy" disabled/);
@@ -232,7 +232,7 @@ describe('renderMasterUtilitySeats / switchSeat — run for real (#3445)', () =>
 
     const masterOpen = liftRenderMasterUtilitySeats({ masterOpen: true, advisorOpen: false });
     masterOpen.render(SEATS);
-    assert.match(masterOpen.rows.master._raw, /data-seat="admin-pm"[^>]*>Admin-Master<\/button>/);
+    assert.match(masterOpen.rows.master._raw, /data-seat="admin-pm"[^>]*>Admin-PM<\/button>/);
     assert.match(masterOpen.rows.master._raw.match(/<button[^>]*data-seat="admin-pm"[^>]*>/)[0], /master-seat-chip-active/);
 
     const advisorOpen = liftRenderMasterUtilitySeats({ masterOpen: false, advisorOpen: true });
@@ -1779,14 +1779,36 @@ describe('Edit Session takes focus, so the first Escape closes it (#3834)', () =
   });
 });
 
-describe('the old name of the fleet lead is not shown (#4016)', () => {
-  // Read as text on purpose: some of these texts show only after a failure. A
-  // comment may keep the old name, which saved records still use; code may not.
-  for (const file of ['public/ui.js', 'public/api-helper.js']) {
-    it(`${file} says Admin-Master, and Admin-PM in comments only`, () => {
-      const code = fs.readFileSync(path.join(__dirname, '..', file), 'utf8').split('\n').filter((line) => !/^\s*(\*|\/\/|\/\*)/.test(line));
-      assert.deepEqual(code.filter((line) => line.includes('Admin-PM')), []);
-      assert.ok(code.some((line) => /Admin-Master|ADMIN_FLEET_LEAD_LABEL/.test(line)), 'and the new name is there');
-    });
+describe('the app says Admin Fleet and Admin-PM, never Master (#4016)', () => {
+  // Read as text on purpose: many of these show only after a failure or in a
+  // dialog. Comments may keep the old name; ids, classes and routes keep it too.
+  const PUBLIC = path.join(__dirname, '..', 'public');
+  /** What a line may still say, by file: a match against names people chose, not a text shown. */
+  const ALLOWED = { 'v6-shell.js': ['/-Master$/i'] };
+  /** Pages another change owns. */
+  const ELSEWHERE = ['operator-bridge-panel.js'];
+  const OLD = /\b(?:Master|Admin-Master)\b|\b(?:the|a|one|next|running) master\b(?![-\w])|(?<![-\w/])master (?:session|terminal|settings|start)/;
+
+  /**
+   * The lines of a page or script that still use an old name outside comments.
+   * @param {string} file - A file name in `public/`.
+   * @returns {string[]}
+   */
+  function oldNames(file) {
+    const text = fs.readFileSync(path.join(PUBLIC, file), 'utf8').replace(/<!--[\s\S]*?-->/g, '');
+    return text.split('\n').filter((line) => !/^\s*(\*|\/\/|\/\*)/.test(line))
+      .map((line) => (ALLOWED[file] || []).reduce((left, allowed) => left.replace(allowed, ''), line))
+      .filter((line) => OLD.test(line)).map((line) => line.trim());
   }
+
+  it('in no page and no script', () => {
+    const files = fs.readdirSync(PUBLIC).filter((name) => /\.(js|html)$/.test(name) && !ELSEWHERE.includes(name));
+    assert.ok(files.includes('ui.js') && files.includes('session.html'), 'the scan reads the app');
+    assert.deepEqual(files.flatMap((file) => oldNames(file).map((line) => `${file}: ${line}`)), []);
+  });
+
+  it('and the scan knows an old name from an id, a class, a route or a tmux name', () => {
+    for (const shown of ['Master Settings', 'Stop the Project Master?', 'Admin-Master', 'the master session', 'on next master start', 'Open the Master’s pane']) assert.match(shown, OLD);
+    for (const internal of ['masterToggle', 'toggleMaster()', 'class="master-drawer"', '/api/master/ensure', 'tangleclaw-master', "role === 'master'"]) assert.doesNotMatch(internal, OLD);
+  });
 });

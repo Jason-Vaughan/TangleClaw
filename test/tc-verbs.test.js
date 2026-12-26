@@ -2495,8 +2495,8 @@ describe('tc sessions isolation — a session under the operator\'s override (#2
     assert.doesNotMatch(out, /--replaced/);
     assert.doesNotMatch(out, /^No live session needs relaunching/m);
     assert.match(out, /^Apart from the sessions under the operator's override, no live session needs relaunching for isolation\.$/m);
-    assert.match(out, /^ {2}NOT ISOLATED \(operator's override\) {2}Host Master \(Project Master\) — engine codex/m);
-    assert.match(out, /^Marked \(operator's override\): #5 p5, Host Master \(Project Master\)\. /m);
+    assert.match(out, /^ {2}NOT ISOLATED \(operator's override\) {2}Admin-PM \(Admin Fleet\) — engine codex/m);
+    assert.match(out, /^Marked \(operator's override\): #5 p5, Admin-PM \(Admin Fleet\)\. /m);
     assert.match(out, /2 not isolated \(2 of them under the operator's override\)/);
   });
 
@@ -2566,7 +2566,7 @@ describe('tc sessions isolation — a session under the operator\'s override (#2
       '      Reason 1.',
       '  not applicable  #4 p4 — engine codex',
       '      Reason 4.',
-      '  not applicable  Host Master (Project Master) — engine codex',
+      '  not applicable  Admin-PM (Admin Fleet) — engine codex',
       '      Reason null.',
       '',
       '1 isolated, 1 not isolated, 1 not shown isolated, 2 not applicable.',
@@ -2630,12 +2630,12 @@ describe('tc and the launch-isolation inventory\'s own rows for an override (#22
   it('tc sessions isolation marks the two launches with a record, and asks for the unproved one to be relaunched', async () => {
     const out = verbs.renderIsolation(await realInventory());
     assert.match(out, /^ {2}NOT ISOLATED \(operator's override\) {2}#1 project-10 — engine codex \[command_unisolated\]$/m);
-    assert.match(out, /^ {2}NOT ISOLATED \(operator's override\) {2}Host Master \(Project Master\) — engine codex \[command_unisolated\]$/m);
+    assert.match(out, /^ {2}NOT ISOLATED \(operator's override\) {2}Admin-PM \(Admin Fleet\) — engine codex \[command_unisolated\]$/m);
     assert.match(out, /^ {2}NOT ISOLATED {2}#2 project-20 — engine codex \[command_unisolated\]$/m);
     assert.match(out, /^ {2}NOT ISOLATED {2}#3 project-30 — engine codex \[command_not_pinned\]$/m);
     assert.match(out, /^1 isolated, 4 not isolated \(2 of them under the operator's override\), 0 not shown isolated, 0 not applicable\.$/m);
     assert.match(out, /, except those marked \(operator's override\)\. Afterwards, check it took: tc sessions isolation --replaced 2,3$/m);
-    assert.match(out, /^Marked \(operator's override\): #1 project-10, Host Master \(Project Master\)\. /m);
+    assert.match(out, /^Marked \(operator's override\): #1 project-10, Admin-PM \(Admin Fleet\)\. /m);
     assert.ok(out.includes(inventory.OVERRIDE_UNPROVED), 'the unproved row\'s reason is printed whole');
     assert.ok(out.includes(sessions.ISOLATION_OVERRIDE_RISK), 'and so is the risk the server attaches to a marked row');
   });

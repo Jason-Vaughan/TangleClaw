@@ -126,7 +126,7 @@ describe('redaction', () => {
   it('keeps ordinary words, issue numbers and car names', () => {
     const plain = 'Admin-PM restarts multi-lane work for V690-W3-A-self-learning-wrap, see #3500';
     assert.equal(learnings.redact(plain), plain);
-    assert.equal(learnings.redact('Admin-Master'), 'Admin-Master', 'the name it is shown under (#3584)');
+    assert.equal(learnings.redact('Admin-PM'), 'Admin-PM', 'the name it is shown under (#3584)');
   });
 
   it('removes launch ids, with or without a digit in them', () => {
@@ -471,9 +471,9 @@ describe('GET /api/master/learnings', () => {
       assert.deepEqual(res.data.learnings, { file: FILES.LEARNINGS, content: read(FILES.LEARNINGS), truncated: false });
       assert.equal(res.data.kbGapProposals.content, read(FILES.KB_GAPS));
     }
-    // The name a person sees (#3584). `Admin-PM` stays in saved records only.
-    assert.match(read(FILES.LEARNINGS), /^# Admin-Master experiential learnings/m);
-    assert.doesNotMatch(read(FILES.LEARNINGS), /Admin-PM/);
+    // The name a person sees (#3584, #4016), and none of the older ones.
+    assert.match(read(FILES.LEARNINGS), /^# Admin-PM experiential learnings/m);
+    assert.doesNotMatch(read(FILES.LEARNINGS), /Admin-Master|Project Master/);
   });
 
   it('answers null before any wrap', async () => {
@@ -488,7 +488,7 @@ describe('GET /api/master/learnings', () => {
       const res = await get(headers);
       assert.equal(res.status, 403);
       assert.equal(res.data.code, 'OPERATOR_OR_MASTER_ONLY');
-      assert.match(res.data.error, /can read Admin-Master's learnings\./);
+      assert.match(res.data.error, /^Only the operator or the live Admin-PM can read Admin-PM's learnings\. From the Admin-PM pane, /);
       assert.equal(res.headers['cache-control'], 'no-store');
       assert.equal(res.data.learnings, undefined);
     }

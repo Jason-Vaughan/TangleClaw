@@ -3070,14 +3070,14 @@ describe('api-sessions', () => {
       assert.equal(del.status, 403);
     });
 
-    it('tells a verified project what only the operator may do, naming Admin-Master (#4016)', async () => {
+    it('tells a verified project what only the operator may do, naming Admin-PM (#4016)', async () => {
       const bound = bindProject(store.projects.create({ name: 'caller-4016', path: fs.mkdtempSync(path.join(os.tmpdir(), 'tc-4016-')), engine: 'claude' }));
       for (const [method, url, action] of [
-        ['POST', '/api/master/wrap', 'wrap and relaunch Admin-Master'],
-        ['POST', '/api/master/attachments', 'attach a photo or screenshot for Admin-Master'],
-        ['GET', '/api/master/attachments', "list Admin-Master's pending attachments"],
-        ['GET', '/api/master/attachments/x.png', 'preview a pending Admin-Master attachment'],
-        ['DELETE', '/api/master/attachments/x.png', 'delete a pending Admin-Master attachment']
+        ['POST', '/api/master/wrap', 'wrap and relaunch Admin-PM'],
+        ['POST', '/api/master/attachments', 'attach a photo or screenshot for Admin-PM'],
+        ['GET', '/api/master/attachments', "list Admin-PM's pending attachments"],
+        ['GET', '/api/master/attachments/x.png', 'preview a pending Admin-PM attachment'],
+        ['DELETE', '/api/master/attachments/x.png', 'delete a pending Admin-PM attachment']
       ]) {
         const res = await request(server, method, url, method === 'POST' ? {} : undefined, bound.headers);
         assert.equal(res.status, 403, url);

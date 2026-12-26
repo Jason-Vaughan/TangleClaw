@@ -138,7 +138,7 @@ describe('The dashboard notice of a launch-isolation override: what it says (#23
     assert.match(s.textEl.text, /A launch isolation override is on\./);
     assert.match(s.textEl.text, /may borrow another project's TangleClaw identity/);
     assert.equal(rows(s.textEl).length, 1);
-    assert.match(rows(s.textEl)[0].text, /^every project on this install, and the Project Master/);
+    assert.match(rows(s.textEl)[0].text, /^every project on this install, and Admin-PM/);
   });
 
   it('names each project whose own override is on, one row each', () => {

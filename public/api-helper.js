@@ -3128,7 +3128,7 @@
     if (!status || status.exists !== null) return tcDegradedRead(true);
     return tcDegradedRead(
       false,
-      `Whether the Project Master is running could not be established — ${tcCauseText(status.cause)}.`,
+      `Whether Admin-PM is running could not be established — ${tcCauseText(status.cause)}.`,
       'The tmux server is not answering. Once it responds this clears on its own; '
         + '`tmux kill-server` clears a wedged one, ending every session on this machine.'
     );
@@ -3474,9 +3474,9 @@
     // test/master-settings-css-parity.test.js's "#768" guard exists to catch.
     return `
     <div class="modal-backdrop" id="masterSettingsModal">
-      <div class="modal-content" role="dialog" aria-label="Master settings" aria-modal="true"
+      <div class="modal-content" role="dialog" aria-label="Admin Fleet Settings" aria-modal="true"
            style="position:fixed; inset:0; width:100vw; height:100vh; max-width:100vw; max-height:100vh; margin:0; border-radius:0; overflow:hidden; display:flex; flex-direction:column;">
-        <h3 class="modal-title" style="flex-shrink:0;">Master Settings</h3>
+        <h3 class="modal-title" style="flex-shrink:0;">Admin Fleet Settings</h3>
         <div id="masterSettingsBody" style="flex:1 1 auto; min-height:0; overflow-y:auto; padding-right:4px; margin-right:-4px;"></div>
         <div class="modal-actions" style="flex-shrink:0;">
           <button class="btn" id="masterSettingsCloseBtn">Close</button>
@@ -3548,7 +3548,7 @@
       if (!status || !status.settings) {
         // Surface the failure where the opening affordance lives instead of
         // silently no-oping.
-        onOpenError(api.lastError || 'Master settings unavailable');
+        onOpenError(api.lastError || 'Admin Fleet Settings unavailable');
         return;
       }
       showMasterSettings(status.settings, (groupsData && groupsData.groups) || []);
@@ -3618,20 +3618,20 @@
       // a default engine this page was not told, and an engine with no modes.
       const noModes = view.moved
         ? (view.engineId
-          ? `TangleClaw lists no launch modes for ${engineName}, so there are none to choose from here. Save the engine and the answer says what the master's launch mode is.`
-          : 'This page does not know which engine is the default, so it cannot list that engine’s launch modes. Save the engine and the answer says what the master’s launch mode is.')
+          ? `TangleClaw lists no launch modes for ${engineName}, so there are none to choose from here. Save the engine and the answer says what Admin-PM's launch mode is.`
+          : 'This page does not know which engine is the default, so it cannot list that engine’s launch modes. Save the engine and the answer says what Admin-PM’s launch mode is.')
         : (view.standIn
-          ? `TangleClaw lists no launch modes for ${engineName}, the engine set for the master, so there are none to choose from.`
+          ? `TangleClaw lists no launch modes for ${engineName}, the engine set for Admin-PM, so there are none to choose from.`
           : 'No engine is resolved, so there are no launch modes to choose from.');
       const notes = [];
       if (view.stranded) {
         notes.push(`Saved as <code>${esc(view.selected)}</code>, which this engine cannot honor — it will start in <code>${esc(willRun)}</code>.`);
       }
       if (view.standIn) {
-        notes.push(`${esc(engineName)} is the engine set for the master, and ${esc(nameOf(s.resolvedEngine))} is standing in for it. A launch mode is chosen for the engine that is set, so these are the modes of ${esc(engineName)}; the stand-in will start in <code>${esc(willRun)}</code>.`);
+        notes.push(`${esc(engineName)} is the engine set for Admin-PM, and ${esc(nameOf(s.resolvedEngine))} is standing in for it. A launch mode is chosen for the engine that is set, so these are the modes of ${esc(engineName)}; the stand-in will start in <code>${esc(willRun)}</code>.`);
       }
       if (view.foreign && !view.moved) {
-        notes.push(`Saved as <code>${esc(view.foreign.mode)}</code> for ${esc(nameOf(view.foreign.engine))}, which is not used on ${esc(engineName)}: the master will start in <code>${esc(willRun)}</code>. ${view.send
+        notes.push(`Saved as <code>${esc(view.foreign.mode)}</code> for ${esc(nameOf(view.foreign.engine))}, which is not used on ${esc(engineName)}: Admin-PM will start in <code>${esc(willRun)}</code>. ${view.send
           ? `Saving this form stores the mode selected here for ${esc(engineName)} in its place.`
           : 'Choose a mode here to replace it.'}`);
       }
@@ -3642,7 +3642,7 @@
             : ''));
       }
       if (!view.moved && s.accessLevel === 'write' && s.resolvedLaunchMode === 'bypassPermissions') {
-        notes.push('This combination lets the master act on the fleet with no confirmation at any layer.');
+        notes.push('This combination lets Admin-PM act on the fleet with no confirmation at any layer.');
       }
       return `
       <label class="form-label" for="masterLaunchModeSelect">Launch mode</label>
@@ -3651,9 +3651,9 @@
         : `<div class="form-hint">${esc(noModes)}</div>`}
       ${notices.map((n) => `<div class="form-hint"><strong>${esc(n)}</strong></div>`).join('')}
       <div class="form-hint">
-        How the master's own session prompts — enforced by the engine, and separate from
-        Access level, which is what the master may do to the fleet.
-        Applies the next time the master session starts.
+        How Admin-PM's own session prompts — enforced by the engine, and separate from
+        Access level, which is what Admin-PM may do to the fleet.
+        Applies the next time the Admin-PM session starts.
         ${notes.map((n) => `<strong>${n}</strong>`).join(' ')}
       </div>`;
     }
@@ -3694,7 +3694,7 @@
       <select id="masterModelSelect" class="form-select" data-action="master-model"><option value="">(loading…)</option></select>
       <div id="masterModelSelectSource"></div>
       <div id="masterEffortBody"></div>
-      <div class="form-hint">Admin-Master's own model/effort pin. Applies the next time the master session starts.</div>`;
+      <div class="form-hint">Admin-PM's own model/effort pin. Applies the next time the Admin-PM session starts.</div>`;
       loadMasterModelOptions(engineId, engineUnchanged ? shown.model : null, engineUnchanged ? shown.effort : null);
     }
 
@@ -3757,7 +3757,7 @@
       if (modelGroup) modelGroup.innerHTML = '';
       if (!group) return;
       const notices = warnings.concat(
-        'The saved settings could not be read back, so the launch mode cannot be shown or changed here. Close Master settings and open it again.'
+        'The saved settings could not be read back, so the launch mode cannot be shown or changed here. Close Admin Fleet Settings and open it again.'
       );
       group.innerHTML = `
       <div class="form-label">Launch mode</div>
@@ -3784,12 +3784,12 @@
       // false: there IS a write guard. An absent field must never ship as a
       // claim about the engine, so the unknown case says only the cautious WHEN.
       const bindsAt = s.levelAppliesAt === 'next-tool-call'
-        ? 'The write guard applies it on the master’s next tool call. The running master keeps the instructions it started with until it restarts, so restart it for the master itself to act on the change.'
+        ? 'The write guard applies it on Admin-PM’s next tool call. The running Admin-PM keeps the instructions it started with until it restarts, so restart it so that Admin-PM acts on the change.'
         : s.levelAppliesAt === 'next-ensure'
-          ? 'Takes effect the next time the master session starts, since this engine carries the level in its instructions rather than a write guard.'
-          : 'Takes effect the next time the master session starts.';
+          ? 'Takes effect the next time the Admin-PM session starts, since this engine carries the level in its instructions rather than a write guard.'
+          : 'Takes effect the next time the Admin-PM session starts.';
       const tierHints = {
-        'read-only': 'Structurally enforced on the Claude engine: writes are hard-denied outside the master’s memory/ directory. Whether anything else asks first is the Launch mode setting below — this tier bounds what the master may touch, not how often it prompts.',
+        'read-only': 'Structurally enforced on the Claude engine: writes are hard-denied outside Admin-PM’s memory/ directory. Whether anything else asks first is the Launch mode setting below — this tier bounds what Admin-PM may touch, not how often it prompts.',
         // The bypassPermissions sentence is PROBED, not reasoned. Both the first
         // draft of this hint and the plan's own caveat guessed — in opposite
         // directions — at what that launch mode does to a hook decision. Measured
@@ -3798,14 +3798,14 @@
         // still gates, and only a hook `allow` writes. The launch mode skips the
         // permission-RULES gate; a hook decision is evaluated separately and
         // outranks it. Do not soften this to a guess again.
-        'suggest': 'The master may attempt writes anywhere, and each one outside its own memory directory stops for your confirmation in the master’s terminal. ' + bindsAt + ' The confirmation still stands under the bypassPermissions launch mode: a hook decision outranks it.',
+        'suggest': 'Admin-PM may attempt writes anywhere, and each one outside its own memory directory stops for your confirmation in Admin-PM’s terminal. ' + bindsAt + ' The confirmation still stands under the bypassPermissions launch mode: a hook decision outranks it.',
         // Deliberately NOT the phrase "no confirmation at any layer": that
         // wording belongs to the conditional write + bypassPermissions warning
         // below, which only renders for that combination. Tier hints render at
         // every tier, so borrowing the sentinel made a read-only master display
         // the dangerous-combination text — caught by the #756 guard that asserts
         // exactly that.
-        'write': 'The master may write anywhere it can reach, across every project, without asking you first. ' + bindsAt
+        'write': 'Admin-PM may write anywhere it can reach, across every project, without asking you first. ' + bindsAt
       };
       const accessRadios = s.accessLevels.map((level) => {
         const enabled = s.enabledAccessLevels.includes(level);
@@ -3837,7 +3837,7 @@
       Enforcement: <strong>${esc(s.enforcement)}</strong>
       ${s.enforcement === 'instructional'
         ? ' — the selected engine cannot be structurally bounded; the boundary is rules-only'
-        : ' — write guard + permission rules regenerate on every master start'}
+        : ' — write guard + permission rules regenerate on every Admin-PM start'}
       ${s.guardDegraded
         ? `<div class="master-enforcement-degraded-why"><strong>${esc(TC_MASTER_GUARD_DEGRADED[s.guardDegradedCode] || 'DEGRADED')}:</strong> ${esc(s.guardDegradedReason || '')}${s.guardLevel ? ` The guard is applying <strong>${esc(s.guardLevel)}</strong>.` : ''}</div>`
         : ''}
@@ -3853,14 +3853,14 @@
     <div class="form-group">
       <label class="form-label" for="masterEngineSelect">Engine</label>
       <select id="masterEngineSelect" class="form-select" data-action="master-engine">${engineOpts}</select>
-      <div class="form-hint">Applies the next time the master session starts (restart via tmux: <code>tmux kill-session -t tangleclaw-master</code>, then reopen).</div>
+      <div class="form-hint">Applies the next time the Admin-PM session starts (restart via tmux: <code>tmux kill-session -t tangleclaw-master</code>, then reopen).</div>
     </div>
     <div class="form-group" id="masterLaunchModeGroup" aria-live="polite">${masterLaunchModeMarkup(s, s.engine || '', [])}</div>
     <div class="form-group" id="masterModelEffortGroup" aria-live="polite"></div>
     <div class="form-group">
       <label class="form-label" for="masterScopeSelect">Scope</label>
       <select id="masterScopeSelect" class="form-select">${groupOpts}</select>
-      <div class="form-hint">A focus setting rendered into the master's identity — not a security boundary.</div>
+      <div class="form-hint">A focus setting rendered into Admin-PM's identity — not a security boundary.</div>
     </div>
     <div class="form-group">
       <label class="gs-toggle-label">
@@ -3868,11 +3868,11 @@
         <input type="checkbox" id="masterAutoStart" ${s.autoStart ? 'checked' : ''}>
         <span class="toggle-switch"></span>
       </label>
-      <div class="form-hint">Launch the master session at TangleClaw boot instead of on first open.</div>
+      <div class="form-hint">Launch the Admin-PM session at TangleClaw boot instead of on first open.</div>
     </div>
     <div class="form-group master-rules-section">
       <div class="form-label">Hard rules</div>
-      <div class="form-hint">The master's boundary, rendered into its identity on every start. Shipped baseline rules need an extra confirm to edit, disable, or delete; Restore defaults always recovers them.</div>
+      <div class="form-hint">Admin-PM's boundary, rendered into its identity on every start. Shipped baseline rules need an extra confirm to edit, disable, or delete; Restore defaults always recovers them.</div>
       <div class="session-rules-list" id="masterRulesList" aria-live="polite"></div>
       <div class="session-rules-add">
         <textarea class="rules-editor" id="masterRuleInput" rows="2" placeholder="Add a Hard rule…" spellcheck="false"></textarea>
@@ -4135,7 +4135,7 @@
         // hides itself after three seconds, so it only points at the notice;
         // the words stay under Launch mode until the control is drawn again.
         const warnings = Array.isArray(data.warnings) ? data.warnings : [];
-        _setMasterRulesStatus(`Settings saved${warnings.length ? ', with a notice under Launch mode' : ''} — engine, launch mode and scope apply on next master start`, true);
+        _setMasterRulesStatus(`Settings saved${warnings.length ? ', with a notice under Launch mode' : ''} — engine, launch mode and scope apply on the next Admin-PM start`, true);
         // Tell the surface the level may have moved (#755 chunk 3). The bar and
         // this modal are two controls for ONE setting, often visible at the same
         // moment on the same screen — the gear sits IN the bar. Without this the
@@ -5468,8 +5468,8 @@
     if (typeof global.tcMedusaLoopsControlMarkup !== 'function' || typeof global.tcMedusaLoopModalMarkup !== 'function') {
       return tcMedusaControlMarkup(ids);
     }
-    return tcMedusaControlMarkup(ids, global.tcMedusaLoopsControlMarkup(ids, 'the Master'))
-      + global.tcMedusaLoopModalMarkup(ids, 'a Master loop');
+    return tcMedusaControlMarkup(ids, global.tcMedusaLoopsControlMarkup(ids, 'Admin-PM'))
+      + global.tcMedusaLoopModalMarkup(ids, 'an Admin-PM loop');
   }
 
   function tcMasterControlBarMarkup(p) {
@@ -5501,28 +5501,28 @@
       <span class="master-bar-spacer"></span>
       <span class="master-bar-enforcement" id="${p}Enforce" hidden></span>
       <span class="master-access-toggle" id="${p}Access" role="group"
-            aria-label="Master access level">${TC_MASTER_ACCESS_SEGMENTS.map((seg) =>
+            aria-label="Admin-PM access level">${TC_MASTER_ACCESS_SEGMENTS.map((seg) =>
     `<button type="button" class="master-access-seg" id="${p}${seg.suffix}" aria-pressed="false">${seg.label}</button>`).join('')}<span class="master-access-other" id="${p}AccessOther" hidden></span>
       </span>
       <button type="button" class="banner-btn master-token-btn hidden" id="${p}TokenBtn"
-              title="Give the Project Master a new API token. The old one stops working at once.">Replace token</button>
+              title="Give Admin-PM a new API token. The old one stops working at once.">Replace token</button>
       <button type="button" class="banner-btn" id="${p}PasteBtn"
-              aria-label="Paste into Master terminal" title="Paste clipboard text into the Master terminal">Paste</button>
+              aria-label="Paste into Admin-PM terminal" title="Paste clipboard text into the Admin-PM terminal">Paste</button>
       <button type="button" class="banner-btn" id="${p}FullscreenBtn" aria-pressed="false"
-              aria-label="Full screen" title="Expand the Master terminal to fill the screen">&#x26F6;</button>
+              aria-label="Full screen" title="Expand the Admin-PM terminal to fill the screen">&#x26F6;</button>
       <button type="button" class="banner-btn" id="${p}PopoutBtn"
-              aria-label="Open in separate window" title="Open the Master terminal in its own window">&#x2197;</button>
+              aria-label="Open in separate window" title="Open the Admin-PM terminal in its own window">&#x2197;</button>
       <button type="button" class="banner-btn" id="${p}UploadBtn"
-              aria-label="Attach a file, photo, or screenshot" title="Attach a file, photo, or screenshot for Admin-Master">Upload</button>
+              aria-label="Attach a file, photo, or screenshot" title="Attach a file, photo, or screenshot for Admin-PM">Upload</button>
       <input type="file" class="hidden" id="${p}UploadInput" aria-hidden="true">
       <button class="banner-btn" id="${p}SettingsBtn"
-              aria-label="Master settings" title="Master settings">&#9881;</button>
+              aria-label="Admin Fleet Settings" title="Admin Fleet Settings">&#9881;</button>
       <button type="button" class="banner-btn btn-wrap" id="${p}WrapBtn"
-              title="Capture a continuity handoff capsule, then stop and restart Admin-Master.">Wrap</button>
+              title="Capture a continuity handoff capsule, then stop and restart Admin-PM.">Wrap</button>
       <button type="button" class="banner-btn btn-launch hidden" id="${p}LaunchBtn"
-              title="Start a fresh Master session. Its memory/ files survive; the conversation does not.">Launch</button>
+              title="Start a fresh Admin-PM session. Its memory/ files survive; the conversation does not.">Launch</button>
       <button type="button" class="banner-btn btn-kill" id="${p}KillBtn"
-              title="Stop the Master session. Its memory/ files survive; the conversation does not.">Kill</button>
+              title="Stop the Admin-PM session. Its memory/ files survive; the conversation does not.">Kill</button>
       <span class="master-bar-error" id="${p}Error" role="status" hidden></span>
       <span class="master-bar-warn" id="${p}Warn" role="status" hidden></span>
       <span class="master-bar-warn" id="${p}TokenNote" role="status" hidden></span>`;
@@ -5773,7 +5773,7 @@
       }
       const overlayLabel = doc.createElement('span');
       overlayLabel.className = 'master-dropzone-label';
-      overlayLabel.textContent = 'Drop files to attach to Project Master';
+      overlayLabel.textContent = 'Drop files to attach to Admin-PM';
       if (overlayLabel.style) overlayLabel.style.cssText = 'padding:6px 12px;border-radius:6px;background:rgba(0,0,0,0.7);color:#fff;font-weight:600;font-size:13px;pointer-events:none;';
       overlay.appendChild(overlayLabel);
       panelEl.appendChild(overlay);
@@ -6043,7 +6043,7 @@
       esc: deps.esc,
       apiBase: '/api/master/medusa',
       ids: tcMedusaIds(p),
-      subject: 'the Master',
+      subject: 'Admin-PM',
       hooks: {
         onRender: (st) => { if (medusaLoops) medusaLoops.onControlRender(st); },
         onOpenInbox: () => { if (medusaLoops) { medusaLoops.closeModal(); medusaLoops.closePanel(); } }
@@ -6184,7 +6184,7 @@
       // attributes. The component then owns its own initial appearance, which
       // means one source for "what does this say before anything answers"
       // instead of a string in the template and a second in the first paint.
-      setStatus('', (deps.title || 'Project Master') + ' · checking…', false);
+      setStatus('', (deps.title || 'Admin-PM') + ' · checking…', false);
       setError('');
       setWarning('');
       setModel(null, null);
@@ -6354,8 +6354,8 @@
       // and no way to learn which tier is in force — and on an instructional
       // master, no way to learn that the level shown is not yet the one running.
       group.setAttribute('aria-label', level
-        ? `Master access level: ${level}${pending ? ', applies when the master next starts' : ''}`
-        : 'Master access level: unknown');
+        ? `Admin-PM access level: ${level}${pending ? ', applies when Admin-PM next starts' : ''}`
+        : 'Admin-PM access level: unknown');
 
       if (other) {
         // "A level no segment stands for" — read off the table rather than
@@ -6377,8 +6377,8 @@
         // not a signal every operator can catch.
         badge.classList.toggle('is-instructional', tier === 'instructional');
         badge.title = tier === 'instructional'
-          ? 'This engine cannot be structurally bounded — the boundary is rules-only, carried in the master’s identity.'
-          : 'A write guard reads the level on every tool call, plus permission rules regenerated on every master start.';
+          ? 'This engine cannot be structurally bounded — the boundary is rules-only, carried in Admin-PM’s identity.'
+          : 'A write guard reads the level on every tool call, plus permission rules regenerated on every Admin-PM start.';
       }
 
       // Worst-first, one line. A degraded guard outranks a pending one — "nothing
@@ -6388,7 +6388,7 @@
       // small version of the defect this chunk is about: a control saying
       // nothing, where an operator reads "broken" or "read-only" at random.
       if (!settings) {
-        setWarning('The Master’s status could not be read, so its access level is unknown — the toggle is inactive until it answers.');
+        setWarning('Admin-PM’s status could not be read, so its access level is unknown — the toggle is inactive until it answers.');
       } else if (settings.identityStale === true) {
         // Ranked ABOVE the guard posture on purpose. A degraded guard is a
         // boundary that is not holding; a stale identity is the Master not
@@ -6396,7 +6396,7 @@
         // first, and the one that reads as "the toggle did nothing" (#968).
         // The date is what makes it actionable rather than a shrug: a session
         // started weeks ago has missed every rule and scope change since.
-        setWarning('NOT IN EFFECT — the running Master started before these instructions were written'
+        setWarning('NOT IN EFFECT — the running Admin-PM started before these instructions were written'
           + (settings.identityWrittenAt ? ` (${_tcShortDate(settings.identityWrittenAt)})` : '')
           + ', and reads them only at launch. Restart it to apply.');
       } else if (settings.guardDegraded) {
@@ -6407,7 +6407,7 @@
         // CONFIRMED "nothing is enforcing" — the first ordering here put this
         // branch above it, so a tmux that would not answer hid a boundary that
         // was measurably absent. Unknown outranks only the healthy states.
-        setWarning('Could not confirm the running Master has picked up its current instructions — tmux did not answer.');
+        setWarning('Could not confirm the running Admin-PM has picked up its current instructions — tmux did not answer.');
       } else if (pending) {
         // THREE states, not two — the same split `bindsAt` and `writeWarningText`
         // make, and for the same reason. `pending` is true both when the server
@@ -6418,8 +6418,8 @@
         // call sites — and this branch reintroduced it two functions away, which
         // is what "one call site is not the family" looks like in practice.
         setWarning(settings.levelAppliesAt === 'next-ensure'
-          ? 'This engine carries the access level in the master’s instructions rather than a write guard, so a change here applies the next time the master session starts.'
-          : 'A change here applies the next time the master session starts.');
+          ? 'This engine carries the access level in Admin-PM’s instructions rather than a write guard, so a change here applies the next time the Admin-PM session starts.'
+          : 'A change here applies the next time the Admin-PM session starts.');
       } else {
         setWarning('');
       }
@@ -6466,11 +6466,11 @@
       const when = replacedAt ? ` (${_tcShortDate(replacedAt)})` : '';
       let text = '';
       if (restart === true) {
-        text = `Restart needed: the API token was replaced${when} after the running Master started, so it does not `
+        text = `Restart needed: the API token was replaced${when} after the running Admin-PM started, so it does not `
           + 'have the new one. Until you restart it, it cannot start, stop or wrap sessions.';
       } else if (restart === null) {
         text = `The API token was replaced${when}, and tmux did not answer, so it is not known whether the running `
-          + 'Master has the new one. If it was already running then, restart it.';
+          + 'Admin-PM has the new one. If it was already running then, restart it.';
       } else if (tokenReplaced) {
         text = 'Token replaced. The old one no longer works.';
       }
@@ -6506,10 +6506,10 @@
           setError('The token was not replaced: this page cannot show the confirmation that requires.');
           return;
         }
-        if (!ask('Replace the Project Master’s API token?\n\n'
-          + 'The old token stops working at once. A Project Master that is running does not get the new one until '
+        if (!ask('Replace Admin-PM’s API token?\n\n'
+          + 'The old token stops working at once. If Admin-PM is running, it does not get the new one until '
           + 'you restart it, and until then it cannot start, stop or wrap sessions.\n\n'
-          + 'Its access level does not change. The new token is never shown: the Project Master is given it '
+          + 'Its access level does not change. The new token is never shown: Admin-PM is given it '
           + 'when it starts with write access.')) return;
 
         const answer = await deps.api('/api/master/api-token/rotate', {
@@ -6553,12 +6553,12 @@
       // Same three states as the modal's hint, and for the same reason: the
       // unknown case must not assert a mechanism. See `bindsAt` above.
       const binds = settings && settings.levelAppliesAt === 'next-tool-call'
-        ? 'The write guard binds on the Master’s next tool call. The RUNNING Master keeps the instructions it started with, so restart it or it will go on refusing writes it is now allowed to make.'
+        ? 'The write guard binds on Admin-PM’s next tool call. The RUNNING Admin-PM keeps the instructions it started with, so restart it or it will go on refusing writes it is now allowed to make.'
         : settings && settings.levelAppliesAt === 'next-ensure'
-          ? 'It arrives the next time the master session starts, since this engine carries the level in its instructions rather than a write guard.'
-          : 'It arrives the next time the master session starts.';
-      return 'Give the Project Master WRITE access?\n\n'
-        + 'There is exactly one Master, so this changes it EVERYWHERE — every session drawer '
+          ? 'It arrives the next time the Admin-PM session starts, since this engine carries the level in its instructions rather than a write guard.'
+          : 'It arrives the next time the Admin-PM session starts.';
+      return 'Give Admin-PM WRITE access?\n\n'
+        + 'There is exactly one Admin-PM, so this changes it EVERYWHERE — every session drawer '
         + 'and the dashboard, not just this one.\n\n'
         + 'It will be able to modify files across every project it can reach, without asking you first. '
         + binds;
@@ -6600,7 +6600,7 @@
         setError('');
         const fresh = await deps.api('/api/master/status');
         if (!fresh || !fresh.settings) {
-          setError('Could not read the Master’s current access level, so nothing was changed.');
+          setError('Could not read Admin-PM’s current access level, so nothing was changed.');
           return;
         }
         setAccess(fresh.settings);
@@ -6620,7 +6620,7 @@
           // GUARD fails, and "it proceeds with the value it was computing" is an
           // allow.
           if (typeof ask !== 'function') {
-            setError('The Master’s access level was not changed: this page cannot show the confirmation that granting write access requires.');
+            setError('Admin-PM’s access level was not changed: this page cannot show the confirmation that granting write access requires.');
             return;
           }
           if (!ask(writeWarningText(fresh.settings))) return;
@@ -6642,7 +6642,7 @@
           // Saved, but unreadable. Painting the new level would be the optimistic
           // paint this control exists to avoid, and painting the old one would be
           // false — so say what is actually known and leave the control alone.
-          setError('The change was saved, but the Master’s state could not be read back — reopen to confirm it.');
+          setError('The change was saved, but Admin-PM’s state could not be read back — reopen to confirm it.');
         }
       } finally {
         busy = false;
@@ -6715,18 +6715,18 @@
         // reads as "confirm before stopping it" and stops it silently when there
         // is nothing to confirm with.
         if (typeof ask !== 'function') {
-          setError('The Master was not stopped: this page cannot show the confirmation that requires.');
+          setError('Admin-PM was not stopped: this page cannot show the confirmation that requires.');
           return;
         }
-        if (!ask('Stop the Project Master?\n\n'
-          + 'There is exactly one Master, so this stops it EVERYWHERE — every session drawer and '
+        if (!ask('Stop Admin-PM?\n\n'
+          + 'There is exactly one Admin-PM, so this stops it EVERYWHERE — every session drawer and '
           + 'the dashboard.\n\n'
           + 'Its durable notes under memory/ survive. The conversation it is holding does not — '
           + 'which is what restarting it is for. Reopening the drawer starts it again.')) return;
 
         const result = await deps.apiMutate('/api/master/kill', 'POST', {});
         if (!result) {
-          setError((deps.api && deps.api.lastError) || 'The Master could not be stopped.');
+          setError((deps.api && deps.api.lastError) || 'Admin-PM could not be stopped.');
           return;
         }
         // Worded from `killed`, not `wasRunning`, and this is DEFENSIVE rather than
@@ -6741,8 +6741,8 @@
         // the field that MEANS "this call stopped it", so a future 200 carrying
         // an unconfirmed kill would word itself correctly instead of quietly.
         // The property that IS testable — a refusal never reading as a stop — is
-        // pinned by 'an UNCONFIRMED kill is not reported as "Master stopped"'.
-        setStatus('', result.killed ? 'Master stopped' : 'Master was not running', true);
+        // pinned by 'an UNCONFIRMED kill is not reported as "Admin-PM stopped"'.
+        setStatus('', result.killed ? 'Admin-PM stopped' : 'Admin-PM was not running', true);
         // From the server, not from the fact that a kill returned 200 — the same
         // discipline as the toggle. A repaint is also how the stale-identity
         // warning clears, since a fresh session reads the current instructions.
@@ -6840,7 +6840,7 @@
     async function pasteToMaster() {
       const term = getMasterTerm();
       if (!term || typeof term.paste !== 'function') {
-        setError('Could not paste: the Master terminal is not ready yet.');
+        setError('Could not paste: the Admin-PM terminal is not ready yet.');
         return;
       }
       const nav = (doc.defaultView && doc.defaultView.navigator) || global.navigator;
@@ -6859,7 +6859,7 @@
         setError('Could not paste: this page cannot show the prompt it needs.');
         return;
       }
-      const entered = ask('Paste text into the Master terminal:');
+      const entered = ask('Paste text into the Admin-PM terminal:');
       if (entered) {
         term.paste(entered);
         if (typeof term.focus === 'function') term.focus();
@@ -6904,7 +6904,7 @@
       if (!btn) return;
       const isFull = doc.fullscreenElement === surfaceEl();
       btn.setAttribute('aria-pressed', String(isFull));
-      btn.title = isFull ? 'Exit full screen' : 'Expand the Master terminal to fill the screen';
+      btn.title = isFull ? 'Exit full screen' : 'Expand the Admin-PM terminal to fill the screen';
     }
 
     /**

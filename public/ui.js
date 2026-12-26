@@ -5880,7 +5880,7 @@ function isolationOverrideHtml(view) {
   const own = install ? settings.install : settings.projects.find((row) => row.projectId === view.projectId);
   const id = install ? 'isolationOverrideInstall' : 'isolationOverrideProject';
   const covers = install
-    ? 'in every project on this install, and for the Project Master'
+    ? 'in every project on this install, and for Admin-PM'
     : 'in this project only';
   const lines = [
     `<small class="session-rule-meta" id="${id}What">TangleClaw refuses to start an engine it cannot show is kept off `
@@ -5908,7 +5908,7 @@ function isolationOverrideHtml(view) {
       + 'and you are signed in. Turning it off works without one.</small>');
   }
   const label = install
-    ? 'Start launches that cannot be shown isolated, for every project and the Project Master'
+    ? 'Start launches that cannot be shown isolated, for every project and Admin-PM'
     : 'Start this project\'s launches that cannot be shown isolated';
   return notice + item('<label class="isolation-override-switch">'
     + `<input type="checkbox" role="switch" id="${id}" data-isolation-override="${install ? 'install' : 'project'}" `
@@ -6003,7 +6003,7 @@ async function refreshIsolationOverride(box, scope, projectId) {
 function isolationOverrideConfirmText(scope, projectId) {
   const project = scope === 'project' ? state.projects.find((p) => p.id === projectId) : null;
   const where = scope === 'install'
-    ? 'for every project on this install, and for the Project Master'
+    ? 'for every project on this install, and for Admin-PM'
     : `for this project only${project ? ` ("${project.name}")` : ''}`;
   return `Turn on the launch isolation override ${where}?\n\n`
     + 'A launch it covers that TangleClaw cannot show is kept off the engine\'s shared background process will start '
@@ -7810,8 +7810,8 @@ function _loadAdminFleetDefaultsCard() {
   const card = document.getElementById('gsAdminFleetDefaultsCard');
   if (!card) return;
   card.innerHTML = `
-    <div class="form-hint"><strong>Admin-Master</strong> model/effort is pinned from Master Settings, alongside its
-      engine, launch mode and scope. <button type="button" class="btn btn-small" id="gsOpenMasterSettingsBtn">Open Master Settings &rarr;</button></div>
+    <div class="form-hint"><strong>Admin-PM</strong> model/effort is pinned from Admin Fleet Settings, alongside its
+      engine, launch mode and scope. <button type="button" class="btn btn-small" id="gsOpenMasterSettingsBtn">Open Admin Fleet Settings &rarr;</button></div>
     <div class="form-hint"><strong>Admin utility seats</strong> (Admin-Claude/Codex/AGY/Grok) are pinned to the
       minimum model tier at low reasoning effort, with automatic self-healing enabled. This policy is fixed
       and not operator-configurable.</div>`;
@@ -8581,7 +8581,7 @@ function openGlobalSettings() {
     <section class="gs-category-section" data-gs-category="security" aria-label="Security &amp; Auth" hidden>
     <div class="gs-section-label">Launch isolation override</div>
     <div class="form-group">
-      <div class="form-hint">Whether launches start, in every project and for the Project Master, when TangleClaw cannot show them isolated. Each project also has its own, in its Settings.</div>
+      <div class="form-hint">Whether launches start, in every project and for Admin-PM, when TangleClaw cannot show them isolated. Each project also has its own, in its Settings.</div>
       <div class="session-rules-list" id="gsIsolationOverrideSection" aria-live="polite">
         <div class="form-hint">Reading the override…</div>
       </div>
@@ -10832,7 +10832,7 @@ function onMasterKilled() {
 async function ensureMasterAttached() {
   if (state.masterEnsuring) return;
   state.masterEnsuring = true;
-  setMasterStatus('pending', 'Starting master session…');
+  setMasterStatus('pending', 'Starting the Admin-PM session…');
   // #3541 Dual-PRR R4: same shared-ticket ordering protection
   // `ensureAdvisorAttached`/`refreshAdvisorDot`/`refreshMasterDot` already
   // carry — a slower, earlier `refreshMasterDot()` call (page load) can
@@ -10850,10 +10850,10 @@ async function ensureMasterAttached() {
     // whole change removes, re-entered by the panel's own error path.
     const unknown = api.lastErrorCode === 'MASTER_LIVENESS_UNKNOWN';
     setMasterStatus(unknown ? '' : 'down',
-      api.lastError || 'Failed to start the master session', true);
+      api.lastError || 'Failed to start the Admin-PM session', true);
     return;
   }
-  setMasterStatus('live', result.created ? 'Admin-Master session started' : 'Admin-Master session live');
+  setMasterStatus('live', result.created ? 'Admin-PM session started' : 'Admin-PM session live');
   // Repaint the access controls from a full status read rather than from
   // `result`: the ensure response carries the level and the enforcement tier but
   // not the guard readback, and the guard readback is the half that says whether
@@ -10913,28 +10913,28 @@ async function ensureMasterAttached() {
 async function relaunchMaster() {
   if (state.masterEnsuring) return;
   if (!window.confirm(
-    'Relaunch the Project Master?\n\n'
+    'Relaunch Admin-PM?\n\n'
     + 'This stops the current session and starts a fresh one in its place, in one step. '
     + 'Its durable notes under memory/ survive; the conversation it is holding does not.'
   )) return;
   state.masterEnsuring = true;
-  setMasterStatus('pending', 'Relaunching master session…');
+  setMasterStatus('pending', 'Relaunching the Admin-PM session…');
   try {
     await api('/api/master/kill', { method: 'POST' });
     const result = await api('/api/master/ensure', { method: 'POST' });
     if (!result) {
       const unknown = api.lastErrorCode === 'MASTER_LIVENESS_UNKNOWN';
       setMasterStatus(unknown ? '' : 'down',
-        api.lastError || 'Failed to relaunch the master session', true);
+        api.lastError || 'Failed to relaunch the Admin-PM session', true);
       return;
     }
-    setMasterStatus('live', 'Admin-Master session relaunched');
+    setMasterStatus('live', 'Admin-PM session relaunched');
     if (masterBar) masterBar.loadAccess();
     reattachMasterFrame();
   } catch (err) {
     // A thrown rejection (rather than api()'s own resolved-null failure
     // shape) still must not leave the retry latch stuck closed (#3540).
-    setMasterStatus('down', api.lastError || (err && err.message) || 'Failed to relaunch the master session', true);
+    setMasterStatus('down', api.lastError || (err && err.message) || 'Failed to relaunch the Admin-PM session', true);
   } finally {
     state.masterEnsuring = false;
   }
@@ -10962,7 +10962,7 @@ function addMasterRelaunchButton(prefix) {
   btn.type = 'button';
   btn.id = `${prefix}RelaunchBtn`;
   btn.className = 'banner-btn';
-  btn.title = 'Stop and immediately restart the Admin-Master session — for one that is wedged or has run out of context.';
+  btn.title = 'Stop and immediately restart the Admin-PM session — for one that is wedged or has run out of context.';
   btn.textContent = 'Relaunch';
   btn.addEventListener('click', relaunchMaster);
   killBtn.parentNode.insertBefore(btn, killBtn);
@@ -11010,38 +11010,10 @@ function reattachMasterFrame() {
 
 // ── Admin Fleet / Admin-PM: governed Wrap & Relaunch, attachments (#3137) ──
 //
-// index.html's static Master markup ("🧠 Master", aria-label="Project
-// Master", the iframe's title) sits outside this car's file envelope, same
-// as public/api-helper.js's shared control bar. `renameMasterSurfacesToAdminFleet`
-// below reaches into that already-rendered DOM and relabels it from script,
-// the same technique `addMasterRelaunchButton` already established for the
-// bar. The identifiers it does NOT touch — MASTER_TMUX_SESSION, every
-// `/api/master/*` route, the Medusa workspace — stay exactly as they are, for
-// the same backward-compatibility reasons `lib/master.js`'s Orchestrator
-// vocabulary contract already documents for the layer beneath this one.
-
-/**
- * Rename the Master's visible static surfaces to Admin Fleet / Admin-Master.
- * Mutates text/attributes only — never replaces a child element (the
- * `masterDot` span inside the toggle button survives untouched).
- * @returns {void}
- */
-function renameMasterSurfacesToAdminFleet() {
-  const toggle = document.getElementById('masterToggle');
-  if (toggle) {
-    toggle.title = 'Admin Fleet, led by Admin-Master — the global assistant above all projects; '
-      + 'what it may write is the access level on its control bar';
-    for (const node of toggle.childNodes) {
-      if (node.nodeType === Node.TEXT_NODE && node.textContent.includes('Master')) {
-        node.textContent = node.textContent.replace('Master', 'Admin Fleet');
-      }
-    }
-  }
-  const panel = document.getElementById('masterPanel');
-  if (panel) panel.setAttribute('aria-label', 'Admin Fleet');
-  const frame = document.getElementById('masterFrame');
-  if (frame) frame.title = 'Admin-Master terminal';
-}
+// A person reads Admin Fleet and Admin-PM here (#4016). The identifiers stay
+// as they were: MASTER_TMUX_SESSION, every `/api/master/*` route, the element
+// ids and the Medusa workspace, for the backward-compatibility reasons
+// `lib/master.js`'s Orchestrator vocabulary contract documents.
 
 /**
  * Insert the utility seats row and the low-context warning banner, once,
@@ -11084,19 +11056,19 @@ function addMasterFleetRow(prefix) {
 async function wrapAndRelaunchMaster() {
   if (state.masterEnsuring) return;
   if (!window.confirm(
-    'Wrap and relaunch Admin-Master?\n\n'
+    'Wrap and relaunch Admin-PM?\n\n'
     + 'This captures a continuity handoff capsule, then stops the current session and starts a fresh one '
     + 'in its place. Its durable notes under memory/ survive; the conversation it is holding does not.'
   )) return;
   state.masterEnsuring = true;
-  setMasterStatus('pending', 'Wrapping and relaunching Admin-Master…');
+  setMasterStatus('pending', 'Wrapping and relaunching Admin-PM…');
   try {
     const result = await api('/api/master/wrap', { method: 'POST' });
     if (!result) {
-      setMasterStatus('down', api.lastError || 'Failed to wrap and relaunch Admin-Master', true);
+      setMasterStatus('down', api.lastError || 'Failed to wrap and relaunch Admin-PM', true);
       return;
     }
-    setMasterStatus('live', 'Admin-Master wrapped and relaunched');
+    setMasterStatus('live', 'Admin-PM wrapped and relaunched');
     if (masterBar) masterBar.loadAccess();
     reattachMasterFrame();
     // Re-read so the banner reflects the fresh session's (reset) continuity
@@ -11106,7 +11078,7 @@ async function wrapAndRelaunchMaster() {
   } catch (err) {
     // A thrown rejection (rather than api()'s own resolved-null failure
     // shape) still must not leave the retry latch stuck closed (#3540).
-    setMasterStatus('down', api.lastError || (err && err.message) || 'Failed to wrap and relaunch Admin-Master', true);
+    setMasterStatus('down', api.lastError || (err && err.message) || 'Failed to wrap and relaunch Admin-PM', true);
   } finally {
     state.masterEnsuring = false;
   }
@@ -11548,7 +11520,7 @@ function _masterTerminalLineDelta(beforeLines, nowLines) {
 /**
  * Whether `line` is the pty's own echo of what was just sent (#3218 R-Gate
  * R4 BLOCKING 3) — either bare, or prefixed by a prompt the terminal
- * printed alongside it (`"Admin-Master > status?"`, `"❯ status?"`, `"$
+ * printed alongside it (`"Admin-PM > status?"`, `"❯ status?"`, `"$
  * status?"`, …). Stripping a leading prompt is deliberately generic (any
  * run of prompt-ish characters, or a named-prompt-then-delimiter form)
  * rather than a fixed list of exact prompts, since this project's own
@@ -11559,15 +11531,15 @@ function _masterTerminalLineDelta(beforeLines, nowLines) {
  */
 /**
  * A run of prompt-ish decoration a terminal prints alongside whatever it's
- * showing — a named prompt then a delimiter (`"Admin-Master > "`, the older
- * `"Admin-PM > "`, `"tangleclaw-master$ "`), or just bare prompt characters (`"$ "`,
+ * showing — a named prompt then a delimiter (`"Admin-PM > "`,
+ * `"tangleclaw-master$ "`), or just bare prompt characters (`"$ "`,
  * `"❯ "`). Shared by {@link isMasterTerminalEchoLine} (what's left after
  * stripping it must equal the sent text, to recognize an echo) and {@link
  * _isMasterPromptLine} (what's left after stripping it must be NOTHING AT
  * ALL, to recognize the terminal sitting at a bare, idle prompt — #3218
  * R-Gate R8).
  */
-const MASTER_TERMINAL_PROMPT_PREFIX = /^(?:.*?(?:Admin-(?:PM|Master)|tangleclaw-master)\s*[:>$❯›#]|[\s>$❯›#%]+)\s*/i;
+const MASTER_TERMINAL_PROMPT_PREFIX = /^(?:.*?(?:Admin-PM|tangleclaw-master)\s*[:>$❯›#]|[\s>$❯›#%]+)\s*/i;
 
 function isMasterTerminalEchoLine(line, sentText) {
   if (line === sentText) return true;
@@ -12138,7 +12110,7 @@ async function _dispatchNextQueuedMasterSend(term) {
   if (!delivered) {
     _masterActiveTurns.pop();
     const reason = api.lastError ? ` (${api.lastError})` : '';
-    appendMasterChatTurn('assistant', `Could not deliver that to Admin-Master${reason} — open Under the Hood and type it there directly.`);
+    appendMasterChatTurn('assistant', `Could not deliver that to Admin-PM${reason} — open Under the Hood and type it there directly.`);
     _dispatchNextQueuedMasterSend(term);
     return;
   }
@@ -12220,16 +12192,16 @@ function addMasterChatWorkspace() {
   workspace.id = 'masterChatWorkspace';
   workspace.className = 'master-chat-workspace v6-chat-workspace';
   workspace.innerHTML = `
-    <div id="masterChatHeader" style="display:flex;align-items:center;justify-content:space-between;padding:6px 12px;background:rgba(139,195,74,0.12);border-bottom:1px solid rgba(139,195,74,0.35);font-weight:600;font-size:13px;"><span>🧠 Admin Fleet — Admin-Master (Global Assistant)</span><button type="button" id="masterChatCloseBtn" class="banner-btn" title="Close Admin Fleet drawer and return to active view">✕ Close Admin Fleet</button></div>
-    <ul id="masterChatStream" class="v6-chat-stream master-chat-stream" role="log" aria-label="Admin-Master Conversation Stream">
-      <li class="v6-conversation-event is-assistant"><span class="v6-conversation-content">Admin Fleet — Admin-Master. Messages sent here go straight to the live terminal below; open "Under the Hood" for the raw CLI.</span></li>
+    <div id="masterChatHeader" style="display:flex;align-items:center;justify-content:space-between;padding:6px 12px;background:rgba(139,195,74,0.12);border-bottom:1px solid rgba(139,195,74,0.35);font-weight:600;font-size:13px;"><span>🧠 Admin Fleet — Admin-PM (Global Assistant)</span><button type="button" id="masterChatCloseBtn" class="banner-btn" title="Close Admin Fleet drawer and return to active view">✕ Close Admin Fleet</button></div>
+    <ul id="masterChatStream" class="v6-chat-stream master-chat-stream" role="log" aria-label="Admin-PM Conversation Stream">
+      <li class="v6-conversation-event is-assistant"><span class="v6-conversation-content">Admin Fleet — Admin-PM. Messages sent here go straight to the live terminal below; open "Under the Hood" for the raw CLI.</span></li>
     </ul>
     <div id="masterUnderHoodBar" style="display:flex; align-items:center; gap:8px; padding:4px 8px;">
       <button type="button" id="masterUnderHoodToggle" class="banner-btn" aria-expanded="false" aria-controls="masterFrame">Under the Hood &middot; CLI Terminal</button>
     </div>
     <div id="masterChatComposer" class="v6-chat-composer master-chat-composer" style="display:flex; gap:6px; padding:4px 8px; align-items:flex-end;">
       <button type="button" id="masterChatAttachBtn" class="v6-chat-attach-btn" title="Attach file or image"><span aria-hidden="true">📎</span></button>
-      <textarea id="masterChatInput" class="v6-chat-input" rows="2" style="flex:1 1 auto;" placeholder="Message Admin-Master (Enter to send, Shift+Enter for newline, or drop/paste files)…"></textarea>
+      <textarea id="masterChatInput" class="v6-chat-input" rows="2" style="flex:1 1 auto;" placeholder="Message Admin-PM (Enter to send, Shift+Enter for newline, or drop/paste files)…"></textarea>
       <button type="button" id="masterChatSendBtn" class="btn btn-primary v6-chat-send-btn">Send</button>
     </div>`;
 
@@ -12864,12 +12836,12 @@ async function refreshMasterDot() {
       // when a caller has not passed it, the lead chip renders exactly as
       // it did before this badge existed, rather than guessing a status
       // for Admin-PM from data it was never given.
-      const leadBadge = masterInfo ? seatIndicator({ name: 'Admin-Master' }, null, masterInfo) : null;
+      const leadBadge = masterInfo ? seatIndicator({ name: 'Admin-PM' }, null, masterInfo) : null;
       const leadChip = `<button type="button" class="master-seat-chip master-seat-chip-live master-seat-chip-lead`
         + `${activeKey === 'admin-pm' ? ' master-seat-chip-active' : ''}" data-seat="admin-pm" `
         + `aria-pressed="${activeKey === 'admin-pm'}"`
         + `${leadBadge ? ` title="${esc(leadBadge.label)}" aria-label="${esc(leadBadge.label)}"` : ''}>`
-        + `${leadBadge ? leadBadge.badge : ''}Admin-Master</button>`;
+        + `${leadBadge ? leadBadge.badge : ''}Admin-PM</button>`;
       const seatChips = seats.map((seat) => {
         if (seat.wired && seat.panel === 'advisor') {
           const { badge, label } = seatIndicator(seat, null, state.advisorStatus || null);
@@ -12929,8 +12901,8 @@ async function refreshMasterDot() {
     if (!critical) return;
     const pct = typeof continuity.remainingPercent === 'number' ? Math.round(continuity.remainingPercent) : null;
     text.textContent = pct === null
-      ? 'Admin-Master is low on context.'
-      : `Admin-Master is low on context (${pct}% remaining).`;
+      ? 'Admin-PM is low on context.'
+      : `Admin-PM is low on context (${pct}% remaining).`;
   }
 
   // #3541 Dual-PRR REVISE round 2: the identical overlapping-call race
@@ -13100,7 +13072,7 @@ masterBar = window.tcCreateMasterControlBar({
   doc: document,
   rootId: 'masterPanelBar',
   prefix: 'masterPanel',
-  title: 'Project Master',
+  title: 'Admin-PM',
   api,
   apiMutate,
   esc,
@@ -13123,7 +13095,6 @@ masterBar = window.tcCreateMasterControlBar({
 });
 masterBar.mount();
 addMasterRelaunchButton('masterPanel');
-renameMasterSurfacesToAdminFleet();
 addMasterFleetRow('masterPanel');
 addMasterAttachmentStrip();
 addMasterChatWorkspace();

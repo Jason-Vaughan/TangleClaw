@@ -275,7 +275,7 @@ describe('tc sessions isolation (#2233)', () => {
     assert.match(out, /NOT ISOLATED\s+#2 beta — engine codex \[command_not_pinned\]/);
     assert.match(out, /NOT SHOWN ISOLATED\s+#3 \(unknown project\) — engine codex \[command_unreadable\]/);
     assert.match(out, /ISOLATED \(no-daemon\)\s+#1 alpha — engine codex/);
-    assert.match(out, /not applicable\s+Host Master \(Project Master\) — engine claude/);
+    assert.match(out, /not applicable\s+Admin-PM \(Admin Fleet\) — engine claude/);
     for (const s of INV.sessions) assert.ok(out.includes(s.reason));
     assert.match(out, /1 isolated, 1 not isolated, 1 not shown isolated, 2 not applicable/);
   });
