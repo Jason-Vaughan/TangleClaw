@@ -644,6 +644,7 @@ files = [
   "test/soak-medusa-stub.test.js",
   "test/sprint-report-gate.test.js",
   "test/startup-control-codex.test.js",
+  "test/startup-control-starting.test.js",
   "test/startup-dialog-declarations.test.js",
   "test/startup-dialog-frames.test.js",
   "test/startup-prompt-store.test.js",
