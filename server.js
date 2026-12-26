@@ -4677,6 +4677,7 @@ route('GET', '/api/engines/:id/inventory', (_req, res, params) => {
 // with whether it is actually selectable (#2188). The picker's own read, not
 // a reuse of the raw `/api/engines/:id` introspection endpoint above — that
 // endpoint's own comment says a browser caller must not read it directly.
+// `source` says where the list comes from and how old it is (#4265).
 // `display: true` reuses `engine-models.js`'s bounded read-cache, the same
 // one the project poll already opts into, so a settings/launch modal
 // re-rendering this on every keystroke of an unrelated field does not re-read
@@ -4697,13 +4698,29 @@ route('GET', '/api/engines/:id/models', async (_req, res, params) => {
   jsonResponse(res, 200, await engineModels.offeredWithAvailabilityAsync(profile, { display: true }));
 });
 
+// POST /api/engines/:id/models/refresh — the same answer after reading the CLI's
+// list again (#4265). For Antigravity that runs `agy models`; Codex and Grok keep
+// theirs in a file that only the CLI renews, so it is that file read once more. A
+// read that fails is no error here: the answer holds the last good list, and
+// `source.reason` says why there is no newer one.
+route('POST', '/api/engines/:id/models/refresh', async (_req, res, params) => {
+  if (!_isValidEngineId(params.id)) {
+    return errorResponse(res, 400, 'Invalid engine id', 'BAD_REQUEST');
+  }
+  const profile = engines.resolveProfile(params.id);
+  if (!profile) {
+    return errorResponse(res, 404, `Engine "${params.id}" not found`, 'NOT_FOUND');
+  }
+  jsonResponse(res, 200, await engineModels.refreshModels(profile));
+});
+
 // GET /api/engines/:id/effort?model=<id> — this engine's reasoning-effort
 // levels right now (#2188's effort axis). `model` is required for a
 // `perModel` engine (Codex) — its levels differ by model, read fresh from the
 // same roster `/models` above reads — and ignored otherwise. Omitted or
 // unconfirmable for a `perModel` engine, this answers an empty `levels` list
 // rather than guessing a model to check against.
-route('GET', '/api/engines/:id/effort', (req, res, params) => {
+route('GET', '/api/engines/:id/effort', async (req, res, params) => {
   if (!_isValidEngineId(params.id)) {
     return errorResponse(res, 400, 'Invalid engine id', 'BAD_REQUEST');
   }
@@ -4713,7 +4730,7 @@ route('GET', '/api/engines/:id/effort', (req, res, params) => {
   }
   const query = parseQuery(reqUrl(req).search);
   const modelId = typeof query.model === 'string' && query.model.trim() ? query.model.trim() : null;
-  jsonResponse(res, 200, engineModels.offeredEffortsWithAvailability(profile, modelId, { display: true }));
+  jsonResponse(res, 200, await engineModels.offeredEffortsWithAvailabilityAsync(profile, modelId, { display: true }));
 });
 
 // GET /api/engines/:id

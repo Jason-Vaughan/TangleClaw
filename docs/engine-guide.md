@@ -66,7 +66,7 @@ Engine profiles live in `~/.tangleclaw/engines/`. TangleClaw ships with six buil
 - **Config file**: `AGENTS.md` (Markdown, project root), written as a **managed block** via the same `antigravity-md` generator Antigravity uses — Grok Build shares the `AGENTS.md` multi-vendor convention, so TangleClaw splices only its own `BEGIN:tangleclaw`/`END:tangleclaw` region and leaves the rest of the file untouched.
 - **Slash commands**: `/compact` (compact conversation history), `/context` (view context usage), `/usage` (view credit usage) — one of dozens the real CLI ships (verified against [docs.x.ai/build/modes-and-commands](https://docs.x.ai/build/modes-and-commands); `/help` lists the full set)
 - **Launch modes**: Interactive (default), Bypass (`--always-approve`, isolated environments only — same "eyes open" posture as the other engines' bypass modes)
-- **Models**: `grok-4.7` (default) with `low`/`medium`/`high`/`xhigh` reasoning effort, read from the installed CLI's own model roster
+- **Models**: those the installed CLI lists, each with its own reasoning-effort levels; `grok-4.7` is the default
 - **Capabilities**: Prime prompt, config file, wake signature (live-measured on the installed `grok` CLI's own tmux pane — see `wake` below)
 - **Start**: on a folder it has not seen, Grok asks whether to trust it. Once that is answered, by the project's **Trust this folder** switch or by hand, TangleClaw types the start text as soon as Grok's empty input line is on screen. It knows that line by the frame Grok draws around it, whose bottom border carries the model's name (measured on 1.0.116). An answer that comes later than 15 minutes after the question appeared is too late: the start text is then not typed.
 
@@ -2219,7 +2219,7 @@ Set to `null` for engines without a known upstream status page.
 
 ## Model selection (`models`)
 
-An engine profile that can be launched with a chosen model declares which ones. A profile with no `models` block offers no model selection, and TangleClaw passes the engine no model argument.
+An engine profile that can be launched with a chosen model declares how. A profile with no `models` block offers no model selection, and TangleClaw passes the engine no model argument.
 
 ```json
 "models": {
@@ -2232,17 +2232,22 @@ An engine profile that can be launched with a chosen model declares which ones. 
 | Field | Meaning |
 |---|---|
 | `flag` | The CLI flag that takes the model id |
-| `offered` | The allowlist: the model ids TangleClaw will offer for this engine. Each is letters, digits, dots, hyphens and underscores, starting with a letter or digit |
+| `offered` | The list that ships with TangleClaw, shown while the CLI's own cannot be read. For `static-list` it is the allowlist. Each id is letters, digits, dots, hyphens and underscores, starting with a letter or digit |
 | `roster.source` | The name of a roster reader in `lib/engine-models.js`. A profile names a reader; it cannot supply one |
-| `roster.maxAgeHours` | Optional. A roster older than this is treated as unreadable. Codex declares 168 (seven days), a provisional bound: a judgment about how stale a list may be and still be called current, not a measured property of the CLI |
+| `deny` | Optional. Model ids TangleClaw never offers, each with the reason |
+| `roster.maxAgeHours` | Optional. A roster older than this is treated as unreadable. Codex, Grok and Antigravity declare 168 (seven days), a provisional bound: a judgment about how stale a list may be and still be called current, not a measured property of the CLI |
 
-A model can be selected only when it is in `offered` **and** in the roster the installed CLI reports at that moment. The two lists do different jobs. The allowlist is a decision: a CLI's roster also holds entries nobody chose to offer (Codex's lists hidden and internal models). The roster is the CLI's own account of what it can run for this account, read fresh every time, so a model the CLI drops stops being selectable without a TangleClaw release.
+A model can be chosen when the CLI's own list, no older than `maxAgeHours`, names it (#4265). Three kinds of listed models are left out: those the CLI hides, those in the profile's `migrations` (retired), and those in `deny`. The list is the CLI's own account of what it can run for this account and is asked at every save and launch, so a model that the CLI adds can be selected, and one that it drops cannot, without a TangleClaw release. `offered` makes no model launchable, except a stored one while Antigravity or Grok has no list at all. An engine whose CLI keeps no list declares `static-list`, and there `offered` decides.
+
+A stored model goes on launching when the CLI only hides it, or when the list that names it is too old: the launch is what renews the list. A new choice is refused in both cases.
+
+[Engines and models](guides/engines-and-models.md) has the sources, when each is read again, and what the pickers show.
 
 `lib/engine-models.js` answers every model question, so saving, launching and listing choices cannot disagree:
 
 - `selectionState(profile)` says where the engine stands: `none` (no `models` block), `invalid` (a block that cannot be used, with the reasons) or `ok`. It has three answers so that a broken profile is never mistaken for an engine that offers nothing.
-- `offeredWithAvailability(profile)` returns that state with every offered model, each with `available` and, when it is not, a `reason`. An unavailable model is still returned, so a UI can show it as unavailable instead of dropping it.
-- `checkSelection(profile, modelId)` returns `{ok: true}` or a refusal with a stable `code` and a `reason`: `MODEL_MALFORMED`, `MODELS_BLOCK_INVALID`, `ENGINE_HAS_NO_MODELS`, `MODEL_NOT_OFFERED` (which is also what another engine's model gets), `ROSTER_UNAVAILABLE`, `MODEL_UNAVAILABLE`.
+- `offeredWithAvailability(profile)` returns that state with every model that can be selected and then the bundled ones that cannot, each with `available` and, when it is not, a `reason`, and with the `source` of the list. An unavailable model is still returned, so a UI can show it as unavailable instead of dropping it.
+- `checkSelection(profile, modelId, { newChoice, recentList })` returns `{ok: true}` or a refusal with a stable `code` and a `reason`: `MODEL_MALFORMED`, `MODELS_BLOCK_INVALID`, `ENGINE_HAS_NO_MODELS`, `MODEL_NOT_OFFERED` (which is also what another engine's model gets), `ROSTER_UNAVAILABLE`, `MODEL_UNAVAILABLE`.
 - `modelArgv(profile, modelId)` returns the flag and the quoted id for the launch command.
 
 Nothing here substitutes a model. A selection that cannot be confirmed is refused.
@@ -2251,11 +2256,7 @@ The roster says the CLI lists a model for this account. It does not prove the ac
 
 A profile whose `models` block is present but invalid is a fault, not an engine without model selection: the validation errors are logged once, reported by `selectionState` and `offeredWithAvailability` as `invalid`, and any selection for that engine is refused with `MODELS_BLOCK_INVALID`.
 
-**Readers.** `codex-models-cache` reads `models_cache.json` under `$CODEX_HOME` (default `~/.codex`), which the Codex CLI rewrites with a fetch time whenever it starts. The roster is unreadable (`ROSTER_UNAVAILABLE`, with what to do about it) when the file is missing or malformed, carries no fetch time, is older than `maxAgeHours`, or is dated more than five minutes into the future. Starting Codex once refreshes it. A fresh list is not proof the account can run a model.
-
-**Which engines declare it.** Codex. Antigravity does not yet: no record has been measured that names the model of a completed turn and ties it to one launch, and offering a model TangleClaw could not confirm it launched would be worse than not offering one.
-
-**Status.** The block and the module are in place. Nothing reads them at save or launch yet, so no project setting, API field or launch command has changed (#2188 is being built in steps).
+**Readers.** `codex-models-cache` reads `models_cache.json` under `$CODEX_HOME` (default `~/.codex`) and `grok-models-cache` the file of the same name under `$GROK_HOME` (default `~/.grok`); each CLI rewrites its file with a fetch time when it starts. The roster confirms no new choice (`ROSTER_UNAVAILABLE`, with what to do about it) when the file is missing or malformed, carries no fetch time, is older than `maxAgeHours`, or is dated more than five minutes into the future. Starting the CLI once refreshes it. `agy-models-cli` runs `agy models` in the background and keeps the last good list. `static-list` is for a CLI that keeps none. A fresh list is not proof the account can run a model.
 
 ## Engine API error detection (`errorPatterns`)
 
