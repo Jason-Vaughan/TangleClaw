@@ -1012,6 +1012,44 @@ Every plan or design doc a session writes to `<project>/.tangleclaw/plans/<name>
   - If no scorecard has been published, or it cannot be read or is malformed, the card says so and shows no numbers. If it is past its refresh deadline, the numbers are shown under a **Stale** warning. Nothing publishes the scorecard yet, so until a later release adds that, both cards say that no scorecard has been published.
 - Table cells never break a word, so issue numbers like `#1234` stay on one line; a wide table scrolls sideways instead.
 
+## TangleLens: Questions About Sprint Reports
+
+TangleLens answers questions from TangleClaw's own sprint reports and shows where each answer stands.
+You reach it in two places:
+
+- the **Kaizen** tab, with **Explore with AI** and **Present with AI**
+- the presenter window, where **Open audience questions** gives an audience a code to ask with
+
+### Which Reports It Reads
+
+It reads only reports that are already public: the newest 12 on
+`https://jason-vaughan.github.io/TangleClaw/reports/`. It asks that site without any login data, so it
+can read there only what everybody can read. Reports in your project folders and in the shared report
+folder are never read, because an audience needs no account.
+
+- **When they load.** When you open the TangleLens panel in the Kaizen tab or the presenter window, but
+  by itself at most once in ten minutes. **Load reports** in the presenter window loads them at once.
+  Only a signed-in operator can start a loading. An audience question or the live-demo token never does,
+  and nothing is fetched before you use TangleLens.
+- **What the line in the presenter window says.** Which reports are in use and when they were read, or
+  why there are none.
+- **Without a network.** A copy is kept in `~/.tangleclaw/tanglelens/reports/`. If the site does not
+  answer, that copy stays in use, and the line says so and gives its date.
+- **A report that is no longer public.** It leaves the answers and the folder at the next loading.
+- **Files you put into that folder.** They are never used: each report is checked against the list and
+  the checksum of what was fetched.
+
+### What the Badges Mean
+
+| Badge | Meaning |
+|---|---|
+| **verified** | One passage of the report holds every word and number of the question. |
+| **inferred** | The report has related passages, but not one that holds the whole question. |
+| **unverified** | The report has no passage for the question. |
+
+**verified** does not mean that the answer is true, or that the answer to your question is yes. It says
+where the words stand. Open the source under the answer and read the passage before you rely on it.
+
 ## Discord operator bridge
 
 TangleClaw can carry messages between the operator's Discord channel and the fleet: the Project

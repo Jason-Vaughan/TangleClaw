@@ -246,7 +246,7 @@ describe('TangleLens presenter question block (#4042)', () => {
     const { block } = await questionBlock();
     const span = Object.keys(wide).find((list) => wide[list]['grid-column'] === '1 / -1');
     const lines = block.children.filter((node) => span.split(', ').some((selector) => matches(node, selector)));
-    assert.deepEqual(lines.map((node) => Object.keys(node.attrs)[0] || node.tag), ['h2', 'data-qa-session', 'data-qa-qr', 'data-qa-status']);
+    assert.deepEqual(lines.map((node) => Object.keys(node.attrs)[0] || node.tag), ['h2', 'data-qa-session', 'data-qa-reports', 'data-qa-qr', 'data-qa-status']);
     const first = block.querySelector('[data-qa-group]');
     assert.ok(matches(first, `${QA} > [data-qa-group="drafting"]`));
     assert.equal(wide[`${QA} > [data-qa-group="drafting"]`]['grid-column-start'], '1', 'else it stands beside a retry button');

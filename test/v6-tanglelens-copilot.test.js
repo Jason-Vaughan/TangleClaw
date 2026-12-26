@@ -344,6 +344,46 @@ describe('TangleLens copilot UI helpers', () => {
     assert.equal(h.publicationControls.every((control) => control.disabled === false), true);
     assert.equal(h.drawer.hidden, false);
   });
+
+  it('has the server load the published reports, and follows it while there are none (#4340)', async () => {
+    const none = (message, loading) => ({ reports: [], source: { message, loading } });
+    const some = { reports: [{ id: 'v6.8.27', title: 'v6.8.27' }], source: { message: '1 published report (v6.8.27).', loading: false } };
+    /**
+     * Open the drawer against a row of answers of the reports route.
+     * @param {Array<object>} answers
+     * @param {function(object): void} [atSleep] - Runs at each wait.
+     * @returns {Promise<{asked: string[], said: string[], status: object}>}
+     */
+    const openWith = async (answers, atSleep) => {
+      const seen = { asked: [], said: [], status: { textContent: '' } };
+      const drawer = { hidden: true };
+      const copilot = loadShell().tcV6CreateTangleLensCopilot({
+        api: async (url) => { seen.asked.push(url); return url.endsWith('/context') ? context('metric:a:b', 'x') : answers.shift(); },
+        apiMutate: async (url, method, body) => { seen.asked.push(`${method} ${url} ${JSON.stringify(body)}`); return {}; },
+        sleep: async () => { seen.said.push(seen.status.textContent); if (atSleep) atSleep(copilot); },
+        section: { setAttribute() {} }, drawer, status: seen.status, evidence: { innerHTML: '' },
+        reportSelect: { value: '', innerHTML: '' }, question: { value: '' }, reports: []
+      });
+      await copilot.openDrawer('explore');
+      return seen;
+    };
+    const LIST = '/api/v6/tanglelens/reports';
+    const LOAD = `POST ${LIST}/load {"auto":true}`;
+
+    const waited = await openWith([none('No reports are loaded yet.', false), none('Loading…', true), none('Loading…', true), some]);
+    assert.deepEqual(waited.asked, [LIST, LOAD, LIST, LIST, LIST, `${LIST}/v6.8.27/context`]);
+    assert.deepEqual(waited.said, ['Loading…', 'Loading…']);
+    assert.equal(waited.status.textContent, 'Choose a report and ask a question. 1 published report (v6.8.27).');
+
+    const ready = await openWith([some]);
+    assert.deepEqual(ready.asked, [LIST, LOAD, `${LIST}/v6.8.27/context`], 'loaded reports are not waited for');
+
+    const silent = await openWith([none('No reports are loaded yet.', false), none('The public site did not answer, so no reports are loaded.', false)]);
+    assert.equal(silent.status.textContent, 'The public site did not answer, so no reports are loaded.');
+
+    const closed = await openWith([none('', false), none('Loading…', true), none('Loading…', true), some], (copilot) => copilot.closeDrawer());
+    assert.equal(closed.said.length, 1, 'a closed drawer stops asking');
+  });
 });
 
 /**

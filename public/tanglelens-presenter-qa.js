@@ -410,6 +410,9 @@
     const shownLists = {};
     // Stage updates of this window that are still on their way.
     let publishing = 0;
+    // The published reports: asked for once by this window, then followed while they load.
+    let reportsAsked = false;
+    let reportsLoading = false;
     let timer = null;
     if (storage && typeof storage.getItem === 'function') {
       try {
@@ -439,6 +442,10 @@
     root.appendChild(report);
     const toggle = el(doc, 'button', { type: 'button', 'data-qa-session-toggle': '1' }, 'Open audience questions');
     root.appendChild(toggle);
+    const load = el(doc, 'button', { type: 'button', 'data-qa-load-reports': '1' }, 'Load reports');
+    root.appendChild(load);
+    const reportsLine = el(doc, 'p', { 'data-qa-reports': '1', role: 'status' });
+    root.appendChild(reportsLine);
     const qr = el(doc, 'div', { 'data-qa-qr': '1', role: 'group', 'aria-label': 'Toggle Stage QR Code' });
     QR_MODES.forEach((mode) => {
       qr.appendChild(el(doc, 'button', { type: 'button', 'data-qa-qr-mode': mode, 'aria-pressed': 'false' }, QR_LABELS[mode]));
@@ -1068,9 +1075,12 @@
           setStatus('An audience session is already open. Close it before opening this report.');
           return;
         }
-        setStatus(opened && opened.body && opened.body.code === 'SESSION_OPEN'
+        const refusal = (opened && opened.body) || {};
+        // A missing report is told in the server's words: why there is none, or that this one is unknown.
+        const why = refusal.code === 'REPORTS_NOT_LOADED' || refusal.code === 'REPORT_NOT_FOUND' ? ` ${refusal.error}` : '';
+        setStatus(refusal.code === 'SESSION_OPEN'
           ? 'An audience session is already open.'
-          : 'The audience session did not open.');
+          : `The audience session did not open.${why}`);
         return;
       }
       recoverOpen = false;
@@ -1254,18 +1264,57 @@
       if (outcome === 'cleared' || outcome === 'absent') setStatus('Card dismissed.');
     }
 
+    /**
+     * Show what the server says about the published reports.
+     * @param {{status: number, body: object|null}|null} answer
+     * @returns {void}
+     */
+    function showReports(answer) {
+      const body = (answer && answer.body) || {};
+      const known = body.source && typeof body.source.message === 'string';
+      reportsLoading = known ? body.source.loading === true : reportsLoading;
+      const text = known ? body.source.message : (body.error || 'The server did not say which reports are loaded.');
+      if (reportsLine.textContent !== text) reportsLine.textContent = text;
+    }
+
+    /**
+     * Have the server load the published reports.
+     * @param {boolean} [auto] - True for the loading this window starts by itself.
+     * @returns {Promise<void>}
+     */
+    async function loadReports(auto) {
+      reportsAsked = true;
+      showReports(await ask('POST', '/api/v6/tanglelens/reports/load', auto ? { auto: true } : {}));
+    }
+
+    /**
+     * One look at the reports: the first one starts the loading, later ones
+     * follow it until it has ended.
+     * @returns {Promise<void>}
+     */
+    async function followReports() {
+      if (!reportsAsked) await loadReports(true);
+      else if (reportsLoading) showReports(await ask('GET', '/api/v6/tanglelens/reports'));
+    }
+
     toggle.addEventListener('click', () => { toggleSession(); });
+    load.addEventListener('click', () => { loadReports(); });
     qr.addEventListener('click', (event) => {
       const button = event && event.target && event.target.closest ? event.target.closest('[data-qa-qr-mode]') : null;
       if (!button) return;
       setQrMode(button.getAttribute('data-qa-qr-mode'));
     });
     paintSession();
-    timer = every(3000, () => { refresh(); });
+    timer = every(3000, () => {
+      refresh();
+      followReports();
+    });
 
     return {
       root,
       refresh,
+      loadReports,
+      followReports,
       toggleSession,
       setQrMode,
       editDraft,
