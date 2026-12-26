@@ -5658,7 +5658,17 @@ route('POST', '/api/projects', (req, res, _params, body) => {
     return errorResponse(res, 400, 'name is required', 'BAD_REQUEST');
   }
 
-  const result = projects.createProject(body);
+  let defaultEngineId;
+  if (admission.actor === 'master') {
+    const judged = _judgeMasterCreate(body);
+    if (judged.refusal) {
+      log.warn('Admin-PM project create refused', { code: judged.code, reason: judged.refusal });
+      return errorResponse(res, 403, judged.refusal, judged.code);
+    }
+    defaultEngineId = judged.defaultEngineId;
+  }
+
+  const result = projects.createProject(body, { defaultEngineId });
   if (!result.project) {
     const code = result.errors[0] && result.errors[0].includes('already exists') ? 'CONFLICT' : 'BAD_REQUEST';
     return errorResponse(res, code === 'CONFLICT' ? 409 : 400, result.errors[0], code);
@@ -5931,6 +5941,59 @@ const COORDINATOR_RECONFIGURE_ALLOWLIST = Object.freeze(['engine', 'model', 'eff
 const MASTER_PROVISIONING_PATCH_ALLOWLIST = Object.freeze([
   'engine', 'medusaEnabled', 'medusaWake', 'tags', 'defaultLaunchMode', 'showLaunchModePicker'
 ]);
+
+/**
+ * The fields Admin-PM's fleet-provisioning grant may send when it creates a
+ * project: the same settings it may change afterwards, and what only creation
+ * needs.
+ * @type {ReadonlyArray<string>}
+ */
+const MASTER_PROVISIONING_CREATE_ALLOWLIST = Object.freeze([
+  'name', 'gitInit', 'model', ...MASTER_PROVISIONING_PATCH_ALLOWLIST
+]);
+
+/** How many refused fields a refusal names, and how much of each name it repeats. */
+const REFUSED_FIELDS_NAMED = 5;
+const REFUSED_FIELD_NAME_CHARS = 40;
+
+/**
+ * Name the refused fields of a request. The names are the caller's own text and
+ * go into the answer and the log, so they are few, short and printable.
+ * @param {string[]} fields - At least one.
+ * @returns {string} For example `"a", "b" and 3 more`.
+ */
+function _refusedFieldNames(fields) {
+  const named = fields.slice(0, REFUSED_FIELDS_NAMED)
+    .map((f) => `"${[...f.replace(/\p{C}/gu, '')].slice(0, REFUSED_FIELD_NAME_CHARS).join('')}"`);
+  const more = fields.length - named.length;
+  return named.join(', ') + (more > 0 ? ` and ${more} more` : '');
+}
+
+/**
+ * Decide what the Project Master asks for when it creates a project, before
+ * anything is validated or written. A warning that nobody would see is the
+ * Operator's to allow, and the answer says so whether or not the request sends
+ * `confirmBypassHidden`; where no confirmation is missing, that is one more
+ * field the Master may not send.
+ * @param {object} body - The create request.
+ * @returns {{refusal: (string|null), code?: string, defaultEngineId?: string}}
+ *   `defaultEngineId` as {@link module:lib/projects.hiddenLaunchModeCreationRefusal} hands it back.
+ */
+function _judgeMasterCreate(body) {
+  const { confirmBypassHidden, ...asked } = body;
+  const refused = Object.keys(body).filter((k) => !MASTER_PROVISIONING_CREATE_ALLOWLIST.includes(k));
+  const onlyConfirms = refused.length === 1 && confirmBypassHidden !== undefined && asked.defaultLaunchMode !== undefined;
+  if (refused.length === 0 || onlyConfirms) {
+    const judged = projects.hiddenLaunchModeCreationRefusal(asked);
+    if (judged.refusal) return { refusal: judged.refusal, code: 'OPERATOR_ONLY' };
+    if (refused.length === 0) return judged;
+  }
+  return {
+    refusal: `The Project Master may send only ${MASTER_PROVISIONING_CREATE_ALLOWLIST.join(', ')} when it creates a project, `
+      + `not ${_refusedFieldNames(refused)}. No project was created.`,
+    code: 'FORBIDDEN'
+  };
+}
 
 /**
  * The refusal for a caller that changes a project it does not own, when the
