@@ -1684,27 +1684,6 @@
   }
 
   /**
-   * The active milestone/sprint summary strip above the Sprint & Cars board
-   * (#3210 Deliverable 2): total car count, a per-stage distribution (only
-   * the stages actually present, in {@link WORKSPACE_STAGE_LABELS}'s own
-   * order), and an optional milestone/sprint/version label when the payload
-   * names one (`data.milestone`, else `data.sprint`, else `data.version`,
-   * whichever is present first) — all three are optional top-level fields
-   * on the SAME `GET /api/sprint-waves` payload `data.dispatch` already
-   * comes from, not a separate read. `data-sprint-renderer` records which
-   * path actually drew the board directly below this strip (`"board"` for
-   * `ui.renderSprintWaveBoard`, `"fallback"` for this file's own built-in
-   * list) — a provenance signal `#3234` Section 4 P0 item 1 asked for, so
-   * an operator (or a later E2E test) can tell which one rendered without
-   * depending on the two drawings' differing internal markup. Called only
-   * when `ids.length > 0`; the caller never reaches this for an empty board.
-   * @param {object} data - The sprint route's own data payload.
-   * @param {object} dispatch - `data.dispatch`, already validated as an object.
-   * @param {string[]} ids - `Object.keys(dispatch)`.
-   * @param {('board'|'fallback')} renderer
-   * @returns {string} HTML.
-   */
-  /**
    * What an empty Sprint & Cars board says, and why (#4330). The route's
    * `feed.reason` is a closed list (`lib/routes/sprint-wave-routes.js`
    * `FEED_REASONS`); a reason that means "no live feed reached this board"
@@ -1734,6 +1713,27 @@
       + (who ? ` for ${escapeHtml(who.trim())}` : '') + `: ${WHY[reason]}</p>`;
   }
 
+  /**
+   * The active milestone/sprint summary strip above the Sprint & Cars board
+   * (#3210 Deliverable 2): total car count, a per-stage distribution (only
+   * the stages actually present, in {@link WORKSPACE_STAGE_LABELS}'s own
+   * order), and an optional milestone/sprint/version label when the payload
+   * names one (`data.milestone`, else `data.sprint`, else `data.version`,
+   * whichever is present first) — all three are optional top-level fields
+   * on the SAME `GET /api/sprint-waves` payload `data.dispatch` already
+   * comes from, not a separate read. `data-sprint-renderer` records which
+   * path actually drew the board directly below this strip (`"board"` for
+   * `ui.renderSprintWaveBoard`, `"fallback"` for this file's own built-in
+   * list) — a provenance signal `#3234` Section 4 P0 item 1 asked for, so
+   * an operator (or a later E2E test) can tell which one rendered without
+   * depending on the two drawings' differing internal markup. Called only
+   * when `ids.length > 0`; the caller never reaches this for an empty board.
+   * @param {object} data - The sprint route's own data payload.
+   * @param {object} dispatch - `data.dispatch`, already validated as an object.
+   * @param {string[]} ids - `Object.keys(dispatch)`.
+   * @param {('board'|'fallback')} renderer
+   * @returns {string} HTML.
+   */
   function sprintCarsSummaryMarkup(data, dispatch, ids, renderer) {
     const stages = Object.keys(WORKSPACE_STAGE_LABELS);
     const counts = new Map(stages.map((s) => [s, 0]));
