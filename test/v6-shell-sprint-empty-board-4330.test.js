@@ -43,11 +43,11 @@ describe('an empty Sprint & Cars board says why (#4330)', () => {
     assert.equal(html.includes('tangleclaw'), false);
   });
 
-  it('spaces the stage counts in the summary bar: a gap inside the stages span and a dot between counts', () => {
+  it('spaces the stage counts in the summary bar: a gap inside the stages span, no drawn separator (a wrapped line starts clean)', () => {
     const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'style.css'), 'utf8');
     const rule = (sel) => (css.match(new RegExp(`(?:^|\\n)${sel.replace(/[.#>+:-]/g, '\\$&')}\\s*\\{([^}]*)\\}`)) || [])[1] || '';
     assert.match(rule('.v6-sprint-cars-summary-stages'), /display: inline-flex;/);
     assert.match(rule('.v6-sprint-cars-summary-stages'), /gap: 8px;/);
-    assert.match(rule('.v6-sprint-cars-summary-stage + .v6-sprint-cars-summary-stage::before'), /content: '\\00B7';/);
+    assert.equal(rule('.v6-sprint-cars-summary-stage + .v6-sprint-cars-summary-stage::before'), '', 'no separator is drawn');
   });
 });
