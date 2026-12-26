@@ -2290,11 +2290,13 @@
      */
     async function postServerRestart() {
       let resp = await apiMutate('/api/server/restart', 'POST', {});
-      if (!resp && api.lastErrorCode === 'WRAP_RESTART_BLOCKED') {
-        const proceed = win.confirm(
-          `${api.lastError}\n\nForce the restart anyway? The running wrap will be killed mid-pipeline.`
-        );
-        if (!proceed) return null;
+      const risk = {
+        WRAP_RESTART_BLOCKED: 'Force the restart anyway? The running wrap will be killed mid-pipeline.',
+        // The server has already waited for the update by now (#4207).
+        UPDATE_RUNNING: 'Restart anyway? Only do this if the update is stuck: the server could start from a half-updated checkout.'
+      }[api.lastErrorCode];
+      if (!resp && risk) {
+        if (!win.confirm(`${api.lastError}\n\n${risk}`)) return null;
         resp = await apiMutate('/api/server/restart', 'POST', { force: true });
       }
       if (resp && typeof resp.mechanism === 'string') lastRestartMechanism = resp.mechanism;

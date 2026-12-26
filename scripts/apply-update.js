@@ -50,6 +50,7 @@
 
 const path = require('node:path');
 const updateApplier = require('../lib/update-applier');
+const updateGate = require('../lib/update-gate');
 const logger = require('../lib/logger');
 // Only for the base path, so the log dir has one derivation rather than a
 // second copy that drifts. Requiring the store is inert: `init()` is exported,
@@ -121,7 +122,8 @@ function runsApplier(argv) {
  * checkout` against the developer's own tree, which is exactly the class of
  * accident this script exists to prevent.
  *
- * @param {{applyUpdate: function}} [applier] - Update applier (tests)
+ * @param {{applyUpdate: function}} [applier] - Update applier (tests); by default
+ *   the real one, behind the lock ({@link oneAtATime})
  * @param {{write: function}} [out] - Output stream (tests)
  * @param {string[]} [argv] - CLI args (tests). `--discard-tc-files` opts into
  *   discarding TangleClaw-written files that block the update — honored by the
@@ -136,7 +138,7 @@ function runsApplier(argv) {
  * @returns {number} Process exit code — 0 applied or help shown, 1 refused or
  *   failed, 2 unrecognized argument.
  */
-function main(applier = updateApplier, out = process.stdout, argv = process.argv.slice(2), err = process.stderr) {
+function main(applier = oneAtATime(), out = process.stdout, argv = process.argv.slice(2), err = process.stderr) {
   const args = parseArgs(argv);
   if (args.help) {
     out.write(USAGE);
@@ -152,6 +154,33 @@ function main(applier = updateApplier, out = process.stdout, argv = process.argv
   const result = applier.applyUpdate({ discardDirty: args.discardDirty });
   out.write(`${JSON.stringify(result, null, 2)}\n`);
   return result.ok ? 0 : 1;
+}
+
+/**
+ * The updater, one at a time on this machine (#4207): an update that the
+ * dashboard started, or that an earlier server left running, goes first.
+ *
+ * Around the updater rather than a step in `main`, so that a test of `main` with
+ * a stand-in updater never writes a lock into the live install.
+ *
+ * @param {{applyUpdate: function}} [applier] - Update applier (tests)
+ * @returns {{applyUpdate: function}} The same, answering `update-running` while
+ *   another update is being applied.
+ */
+function oneAtATime(applier = updateApplier) {
+  return {
+    applyUpdate: (opts) => {
+      const release = updateGate.acquire();
+      if (!release) {
+        return { ok: false, code: 'update-running', error: updateGate.UPDATE_RUNNING_MESSAGE, fromSha: null, toRef: null, toSha: null };
+      }
+      try {
+        return applier.applyUpdate(opts);
+      } finally {
+        release();
+      }
+    }
+  };
 }
 
 /**
@@ -200,4 +229,4 @@ if (require.main === module) {
   process.exitCode = main();
 }
 
-module.exports = { main, configureProcessLogging, parseArgs, runsApplier, USAGE };
+module.exports = { main, oneAtATime, configureProcessLogging, parseArgs, runsApplier, USAGE };
