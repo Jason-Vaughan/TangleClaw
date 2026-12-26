@@ -1,6 +1,6 @@
 # Release notes
 
-Known issue: a Codex 0.180.0 session whose status line shows "Approve for me" (seen in Interactive mode) does not start by itself. Press **Fire startup prompt** in its Launch readiness panel; this has not been tested on such a session yet ([#4317](https://github.com/Jason-Vaughan/TangleClaw/issues/4317)).
+Known issue in v6.8.26: a Codex 0.180.0 session whose status line shows "Approve for me" or "untrusted" (Interactive mode) does not start by itself. In a folder that Codex trusts, press **Fire startup prompt** in its Launch readiness panel. In any other folder that is refused too: first add the folder to Codex's `config.toml` as a trusted project, then press it. Fixed in the next patch ([#4317](https://github.com/Jason-Vaughan/TangleClaw/issues/4317)).
 
 ## Current release
 

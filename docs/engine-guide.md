@@ -892,8 +892,11 @@ both draw a full-width rule, a status row that says `Ready`, then `  ← for age
 to which Codex may add its warning counter at the right (`⚠ 1 warning · f2 to view`). 0.180.0 opens
 and resumes with the rule and a shorter footer alone. Its effort `persistent` is not listed: it draws
 a longer mark there, and what such a session does between turns has not been measured. The approval
-mode in the status row is `never` or `Ask for approval`; 0.180.0 also draws `Approve for me`, which is
-not declared yet, so a session that shows it is held as `pane_not_ready` (#4317).
+mode in the status row is `never` for 0.178.0. For 0.180.0 it is `never`, `Ask for approval`,
+`Approve for me` or `untrusted`: in Interactive mode the word follows the folder's entry in Codex's
+config (none, trusted, untrusted), and `approvals_reviewer = "auto_review"` draws `Approve for me`
+as well (#4317). A status row with any other word is held as `pane_not_ready`, and the reason names
+that row, without the account's shares.
 
 An entry may hold nothing but `footerPattern`, `borderPattern`, `statusPatterns`, `efforts`,
 `turnEnd` and `evidence`. A version is never read by another version's entry.
@@ -1719,8 +1722,27 @@ through the channel by the same service the dashboard and the API use, under the
 caller (`launch-automatic` clearance, attributed to the launch's own project) and the deterministic
 key `launch-<sequence>-r<revision>`. The engine's receipt on that fire row is what says the prompt
 arrived. If the adapter's own pre-send check blocks
-(`trust_required`, `auth_required`, …), that is recorded the same way. There is no paste fallback and
-no automatic retry: the launch panel names the reason and the operator may **Fire** once it clears.
+(`trust_required`, `auth_required`, …), that is recorded the same way. There is no paste fallback: the
+launch panel names the reason and the operator may **Fire** at any time.
+
+**Trying again (#3581, #4317).** A gate that saw the pane not ready is followed by one bounded round of
+attempts (every 4 seconds, at most 10, at most 45 seconds). After that nothing is sent on a guess. Once
+the launch is past its unready window (10 minutes unless the project sets another), the unready monitor asks
+`launch-bootstrap.js`'s `recoverUnready` at every tick, which **looks**: at the first tick, 15 seconds
+later, then once a minute, for as long as the launch is unread. A look asks the launch gate once and
+then what would refuse a fire (the adapter's optional `sendBlocker`, the checks `fire` makes before it
+sends); it sends nothing and writes no fire row by itself.
+
+- Ready and nothing in the way: one fire, key `launch-<sequence>-r<revision>-look-a<N>`. Three of them
+  refused in a row end the sending until a look has found the session not ready in between.
+- Not ready, or a fire would be refused: one blocked row with that reason code (key
+  `launch-<sequence>-waiting-<N>-…`), one activity entry and one log line. The same reason is not
+  recorded again, after a restart of the server either; at most 10 such rows are written per launch.
+- The gate could not answer at all: a bounded round of attempts, at most three per launch, counted from
+  the rows (`-m<K>-a<N>`).
+
+A HOLD or STOP, a launch that was read or fired at meanwhile, and a replaced session send nothing. What
+a person asks for (`POST /api/sessions/:project/retry-kickoff`) counts against none of these limits.
 
 **The launch's readiness gate (#2059).** Which gate a native launch waits on depends on its engine's
 adapter, and on nothing else:

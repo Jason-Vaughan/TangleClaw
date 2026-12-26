@@ -628,3 +628,311 @@ describe('bounded native pane_not_ready retry (#3581)', () => {
     });
   });
 });
+
+/*
+ * The recovery of a launch that is still unread past its window (#4317). The
+ * unready monitor asks for it at every tick, for as long as the session is open;
+ * one launch whose status row was not known got 59 rounds of retries that way.
+ */
+describe('recoverUnready: looks that write nothing, and one fire when the session is ready (#4317)', () => {
+  const TICK_MS = 15_000;
+  const NOT_READY = Object.freeze({ answer: 'not-ready', unavailable: false, observation: 'the pane was not seen at an empty composer: the composer holds typed text', remedy: 'Press Fire startup prompt.', whole: null });
+  const UNREADABLE = Object.freeze({ answer: 'unknown', unavailable: true, observation: 'the pane could not be read', remedy: null, whole: null });
+  const SIGNED_OUT = Object.freeze({ reasonCode: 'auth_required', reason: 'Codex is signed out' });
+  const SENT = Object.freeze({ status: 200, body: { fire: { id: 900, outcome: 'accepted', reasonCode: null } } });
+  let rows;
+  let sent;
+  let activity;
+  let gate;
+  let blocker;
+  let sequenceRow;
+  let refusal;
+  let clockMs;
+  let onSend;
+
+  beforeEach(() => {
+    Object.assign(launchBootstrap._internal, REAL);
+    launchBootstrap.reset();
+    rows = [];
+    sent = 0;
+    activity = [];
+    gate = NOT_READY;
+    blocker = null;
+    sequenceRow = { id: SEQUENCE_ID, sessionId: 42, projectId: 7, cursor: 0, readyAt: null };
+    refusal = null;
+    clockMs = 1_700_000_000_000;
+    onSend = () => SENT;
+    Object.assign(launchBootstrap._internal, {
+      getSequence: () => (sequenceRow ? { ...sequenceRow } : null),
+      getSession: (sid) => ({ id: sid, engineId: 'codex' }),
+      getProject: () => ({ id: 7, name: 'TangleClaw-Builder1' }),
+      currentPrompt: () => ({ revision: 3 }),
+      launchGate: async () => gate,
+      sendBlocker: async () => blocker,
+      controlCheck: () => refusal,
+      logActivity: (entry) => activity.push(entry),
+      activeFire: () => rows.find((r) => r.outcome === 'accepted') || null,
+      firesForSession: () => rows,
+      now: () => clockMs,
+      setTimeout: (fn) => { setImmediate(fn); return {}; },
+      // The fire service, as far as the recovery sees it: a gate that says no is
+      // recorded and nothing is sent; anything else is a send, answered by the test.
+      fire: async (input) => {
+        const blocked = input.paneGate && input.paneGate.ready === false;
+        if (!blocked) sent += 1;
+        const result = blocked
+          ? { status: 409, body: { code: 'STARTUP_FIRE_BLOCKED', fire: { id: rows.length + 1, outcome: 'blocked', reasonCode: input.paneGate.reasonCode || 'pane_not_ready' } } }
+          : onSend(input);
+        const fire = result.body.fire;
+        rows = [{ sequenceId: input.sequenceId, callerKind: 'launch', idempotencyKey: input.idempotencyKey, outcome: fire.outcome, reasonCode: fire.reasonCode, reason: blocked ? input.paneGate.whole : fire.reason }, ...rows];
+        return result;
+      }
+    });
+  });
+
+  afterEach(() => {
+    Object.assign(launchBootstrap._internal, REAL);
+    launchBootstrap.reset();
+  });
+
+  /**
+   * One tick of the monitor, waited for to its end, a retry loop it armed included.
+   * @returns {Promise<string>} What the call answered the monitor.
+   */
+  async function tick() {
+    const code = launchBootstrap.recoverUnready(42);
+    const look = launchBootstrap._looks.get(SEQUENCE_ID);
+    if (look && look.done) await look.done;
+    const retry = launchBootstrap._retryState.get(SEQUENCE_ID);
+    if (retry) await retry.done;
+    clockMs += TICK_MS;
+    return code;
+  }
+
+  /**
+   * Ticks for a stretch of time.
+   * @param {number} minutes - How long.
+   * @returns {Promise<string[]>} What each call answered.
+   */
+  async function wait(minutes) {
+    const codes = [];
+    for (let i = 0; i < (minutes * 60_000) / TICK_MS; i++) codes.push(await tick());
+    return codes;
+  }
+
+  it('an hour of not ready is one fire row, one activity entry and no send, and says what goes on', async () => {
+    const codes = await wait(60);
+    assert.equal(rows.length, 1);
+    assert.equal(sent, 0);
+    assert.deepEqual(activity.map((a) => [a.eventType, a.detail.outcome, a.detail.reasonCode]), [['launch.bootstrap-retry', 'waiting', 'pane_not_ready']]);
+    assert.equal(rows[0].reason, 'TangleClaw has not sent the start text: the pane was not seen at an empty composer: the composer holds typed text. '
+      + 'It goes on looking, about once a minute, and sends the text when the session is ready. Press Fire startup prompt.');
+    const looks = codes.map((c, i) => (c === 'look-scheduled' ? i * 15 : null)).filter((s) => s !== null);
+    assert.deepEqual(looks.slice(0, 4), [0, 15, 75, 135], 'seconds after the first: soon once, then once a minute');
+    assert.ok(codes.every((c) => ['look-scheduled', 'look-waiting'].includes(c)));
+    for (const code of new Set(codes)) assert.equal(typeof launchBootstrap.OUTCOME_MEANINGS[code], 'string', code);
+  });
+
+  it('a session that becomes ready after 20 minutes is sent to exactly once', async () => {
+    await wait(20);
+    gate = { answer: 'ready' };
+    const codes = await wait(20);
+    assert.equal(sent, 1);
+    assert.ok(codes.includes('already-fired'));
+    assert.deepEqual(rows.map((r) => r.outcome), ['accepted', 'blocked']);
+    assert.match(rows[0].idempotencyKey, /^launch-100-r3-look-a2$/);
+    assert.deepEqual(activity.map((a) => a.detail.outcome), ['waiting', 'succeeded']);
+  });
+
+  it('a restart of the server in between neither says it again nor sends twice', async () => {
+    await wait(10);
+    launchBootstrap.reset();
+    await wait(10);
+    assert.equal(rows.length, 1);
+    gate = { answer: 'ready' };
+    await wait(2);
+    launchBootstrap.reset();
+    await wait(5);
+    assert.equal(sent, 1);
+  });
+
+  it('a HOLD or STOP sends nothing, before a look and while one is under way, and the send follows the release', async () => {
+    gate = { answer: 'ready' };
+    for (const code of ['CONTROL_HELD', 'CONTROL_STOPPED', 'CONTROL_STATE_UNAVAILABLE']) {
+      refusal = { code, status: 423 };
+      assert.equal(await tick(), 'control-refused', code);
+    }
+    refusal = null;
+    launchBootstrap._internal.sendBlocker = async () => { refusal = { code: 'CONTROL_HELD', status: 423 }; return null; };
+    assert.equal(await tick(), 'look-scheduled');
+    assert.deepEqual([sent, rows.length], [0, 0], 'the hold came after the look began');
+    refusal = null;
+    launchBootstrap._internal.sendBlocker = async () => null;
+    await wait(2);
+    assert.equal(sent, 1);
+  });
+
+  it('a launch that was read, fired at or replaced while it was looked at is left alone', async () => {
+    const changes = [
+      () => { sequenceRow.cursor = 1; }, () => { sequenceRow.readyAt = 'now'; }, () => { sequenceRow.id += 1; }, () => { sequenceRow = null; },
+      () => { rows = [{ sequenceId: SEQUENCE_ID, callerKind: 'operator', idempotencyKey: 'by-hand-1', outcome: 'accepted' }]; }
+    ];
+    for (const change of changes) {
+      for (const answer of [{ answer: 'ready' }, NOT_READY, UNREADABLE]) {
+        launchBootstrap.reset();
+        rows = [];
+        sequenceRow = { id: SEQUENCE_ID, sessionId: 42, projectId: 7, cursor: 0, readyAt: null };
+        launchBootstrap._internal.launchGate = async () => { change(); return answer; };
+        await tick();
+        assert.equal(sent, 0);
+        assert.equal(rows.filter((r) => r.callerKind === 'launch').length, 0, `${change} ${answer.answer}`);
+      }
+    }
+  });
+
+  it('what would refuse the fire is said once by its own name, again when it changes, and the send comes when it clears', async () => {
+    gate = { answer: 'ready' };
+    blocker = { reasonCode: 'quota_exhausted', reason: 'the usage window is exhausted, it resets in 55 minutes' };
+    await wait(5);
+    blocker = { reasonCode: 'quota_exhausted', reason: 'the usage window is exhausted, it resets in 9 minutes' };
+    await wait(5);
+    assert.equal(rows.length, 1, 'a time that runs down is not another reason');
+    blocker = SIGNED_OUT;
+    await wait(5);
+    assert.deepEqual(rows.map((r) => r.reasonCode), ['auth_required', 'quota_exhausted']);
+    assert.match(rows[0].reason, /^TangleClaw has not sent the start text: Codex is signed out\. It goes on looking.*Once this is cleared, Fire startup prompt sends it at once\.$/);
+    assert.equal(sent, 0);
+    blocker = null;
+    await wait(2);
+    assert.equal(sent, 1);
+  });
+
+  it('the newest row names the reason there is now, and reasons that take turns end after a bounded number of rows', async () => {
+    gate = { answer: 'ready' };
+    for (const next of [SIGNED_OUT, { reasonCode: 'trust_required', reason: 'the folder is not trusted' }, SIGNED_OUT]) {
+      blocker = next;
+      await wait(2);
+      assert.equal(rows[0].reasonCode, next.reasonCode);
+    }
+    assert.equal(rows.length, 3);
+    for (let i = 0; i < 30; i++) {
+      blocker = i % 2 ? SIGNED_OUT : { reasonCode: 'trust_required', reason: 'the folder is not trusted' };
+      await wait(1);
+    }
+    assert.equal(rows.length, launchBootstrap.WAITING_ROW_LIMIT);
+    blocker = null;
+    await wait(2);
+    assert.equal(sent, 1, 'the looking went on');
+  });
+
+  it('a session that cannot be read at all gets three retry loops, a restart included, then one row and the looks', async () => {
+    gate = UNREADABLE;
+    onSend = () => paneNotReadyAnswer(1);
+    await wait(3);
+    launchBootstrap.reset();
+    await wait(60);
+    const loops = new Set(rows.map((r) => /-(m\d+)-a\d+$/.exec(r.idempotencyKey)).filter(Boolean).map((m) => m[1]));
+    assert.deepEqual([...loops].sort(), ['m1', 'm2', 'm3']);
+    assert.equal(loops.size, launchBootstrap.BLIND_LOOP_LIMIT);
+    assert.ok(sent <= launchBootstrap.BLIND_LOOP_LIMIT * launchBootstrap.RETRY_ATTEMPT_CAP);
+    assert.match(rows[0].reason, /^TangleClaw has not sent the start text: the pane could not be read\. It goes on looking/);
+    assert.equal(rows.filter((r) => /-waiting-/.test(r.idempotencyKey)).length, 1);
+    const before = sent;
+    gate = { answer: 'ready' };
+    onSend = () => SENT;
+    await wait(2);
+    assert.equal(sent, before + 1);
+  });
+
+  it('fires refused after a ready look end after three in a row, and the row no longer promises another', async () => {
+    gate = { answer: 'ready' };
+    onSend = () => ({ status: 409, body: { code: 'STARTUP_FIRE_BLOCKED', fire: { id: 5, outcome: 'blocked', reasonCode: 'pane_not_ready', reason: 'the pane changed' } } });
+    await wait(60);
+    assert.equal(sent, launchBootstrap.READY_ATTEMPT_LIMIT);
+    assert.equal(rows.length, launchBootstrap.READY_ATTEMPT_LIMIT + 1);
+    assert.match(rows[0].reason, /the pane changed\. It has tried several times in a row and tries again only after the session has changed\. Once this is cleared, Fire startup prompt sends it at once\.$/);
+  });
+
+  it('a look that found the session not ready in between starts that count again, after a restart too, and the whole stays bounded', async () => {
+    const refusedOnce = () => ({ status: 409, body: { code: 'STARTUP_FIRE_BLOCKED', fire: { id: 5, outcome: 'blocked', reasonCode: 'pane_not_ready', reason: 'the pane changed' } } });
+    gate = { answer: 'ready' };
+    onSend = refusedOnce;
+    await wait(10);
+    assert.equal(sent, 3);
+    gate = NOT_READY;
+    await wait(2);
+    launchBootstrap.reset();
+    gate = { answer: 'ready' };
+    await wait(10);
+    assert.equal(sent, 6);
+    onSend = () => SENT;
+    gate = NOT_READY;
+    await wait(2);
+    gate = { answer: 'ready' };
+    await wait(2);
+    assert.deepEqual([sent, rows[0].outcome], [7, 'accepted']);
+
+    rows = [];
+    sent = 0;
+    onSend = refusedOnce;
+    for (let i = 0; i < 60; i++) {
+      gate = i % 2 ? { answer: 'ready' } : NOT_READY;
+      await wait(4);
+    }
+    assert.equal(rows.filter((r) => /-waiting-/.test(r.idempotencyKey)).length, launchBootstrap.WAITING_ROW_LIMIT);
+    assert.ok(sent <= launchBootstrap.READY_ATTEMPT_LIMIT * (launchBootstrap.WAITING_ROW_LIMIT + 1), String(sent));
+  });
+
+  it('a person who asks for a retry gets one whatever the recovery has used up', async () => {
+    gate = UNREADABLE;
+    onSend = () => paneNotReadyAnswer(1);
+    await wait(10);
+    const before = sent;
+    onSend = () => SENT;
+    assert.equal(launchBootstrap.retryKickoff(42), 'retry-scheduled');
+    assert.equal(await launchBootstrap._retryState.get(SEQUENCE_ID).done, 'succeeded');
+    assert.equal(sent, before + 1);
+    clockMs += 60_000;
+    assert.equal(launchBootstrap.recoverUnready(42), 'already-fired');
+  });
+
+  it('a second call while a look is under way starts no other', async () => {
+    let release;
+    let asked = 0;
+    launchBootstrap._internal.launchGate = () => { asked += 1; return new Promise((resolve) => { release = () => resolve({ answer: 'ready' }); }); };
+    assert.equal(launchBootstrap.recoverUnready(42), 'look-scheduled');
+    assert.equal(launchBootstrap.recoverUnready(42), 'look-in-progress');
+    const { done } = launchBootstrap._looks.get(SEQUENCE_ID);
+    await new Promise((resolve) => { setImmediate(resolve); });
+    release();
+    assert.equal(await done, 'fired');
+    assert.deepEqual([asked, sent], [1, 1]);
+  });
+
+  it('the longest finding is cut, never what the operator does about it', async () => {
+    gate = { ...NOT_READY, observation: 'x'.repeat(900) };
+    await tick();
+    assert.equal(rows[0].reason.length, launchBootstrap._internal.reasonMax());
+    assert.match(rows[0].reason, /…\. It goes on looking.*Press Fire startup prompt\.$/);
+
+    // The refusal of a folder marked untrusted, as the live test drew it: its last sentence is the way out.
+    gate = { answer: 'ready' };
+    const folder = `/private/${'a-long-folder/'.repeat(8)}project`;
+    blocker = {
+      reasonCode: 'trust_required',
+      reason: `Codex's config (read over the channel) has an entry for ${folder} that does not trust it. TangleClaw did not look for a dialog and does not claim one, `
+        + 'and does not send into a folder Codex was told not to trust. To change that, set trust_level = "trusted" on that entry in Codex\'s config.toml; then Fire again.'
+    };
+    await wait(2);
+    assert.equal(rows[0].reasonCode, 'trust_required');
+    assert.equal(rows[0].reason.length, launchBootstrap._internal.reasonMax());
+    assert.match(rows[0].reason, /… To change that, set trust_level = "trusted" on that entry in Codex's config\.toml; then Fire again\. It goes on looking/);
+  });
+
+  it('a session or project that is gone, and a store that cannot be read, are answered, not thrown', () => {
+    launchBootstrap._internal.getProject = () => null;
+    assert.equal(launchBootstrap.recoverUnready(42), 'session-gone');
+    launchBootstrap._internal.getSequence = () => { throw new Error('locked'); };
+    assert.equal(launchBootstrap.recoverUnready(42), 'session-gone');
+  });
+});

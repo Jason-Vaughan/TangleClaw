@@ -1121,6 +1121,38 @@ describe('startup prompt service: the launch gate, its sentence and the automati
     });
   });
 
+  it('a gate that names its own blocker has that reason code on the row, and nothing is sent (#4317)', async () => {
+    const { r, row, w } = await settle({ ready: false, proof: 'adapter', reasonCode: 'trust_required', whole: 'The folder is not trusted.' });
+    assert.deepEqual([r.status, row.outcome, row.reasonCode, row.reason, w.fires.length], [409, 'blocked', 'trust_required', 'The folder is not trusted.', 0]);
+  });
+
+  describe('sendBlocker: what would refuse a fire, asked without one (#4317)', () => {
+    const LAUNCH = { sessionId: 10, sequenceId: 100 };
+
+    it('hands the adapter what a fire hands it, and gives its blocker on; no row is written and nothing is sent', async () => {
+      const asked = [];
+      let found = { reasonCode: 'auth_required', reason: 'Codex is signed out', extra: 1 };
+      const w = world({ adapterDeps: { pollMs: 1 } }, { sendBlocker: async (...args) => { asked.push(args); return found; } });
+      assert.deepEqual(await svc.sendBlocker(LAUNCH, w.d), { reasonCode: 'auth_required', reason: 'Codex is signed out' });
+      found = null;
+      assert.equal(await svc.sendBlocker(LAUNCH, w.d), null);
+      const [input, adapterDeps] = asked[0];
+      assert.equal(input.session, SESSION);
+      assert.equal(input.sequenceId, 100);
+      assert.equal(typeof input.trustException.witness, 'function');
+      assert.ok(Array.isArray(input.trustException.absentOn));
+      assert.deepEqual(adapterDeps, { pollMs: 1 });
+      assert.deepEqual([w.fires.length, w.d._fires.length], [0, 0]);
+    });
+
+    it('an adapter without the read, a session that is gone and a read that fails block nothing: the fire checks for itself', async () => {
+      const boom = () => { throw new Error('gone'); };
+      for (const w of [world(), world({ getSession: () => null }, { sendBlocker: boom }), world({ getSession: boom }), world({}, { sendBlocker: boom }), world({}, { sendBlocker: async () => ({}) })]) {
+        assert.equal(await svc.sendBlocker(LAUNCH, w.d), null);
+      }
+    });
+  });
+
   describe('launchGate: the bootstrap\'s question, put to the engine\'s adapter', () => {
     it('hands the adapter the session, its project, the launch and a witness for this session\'s pane', async () => {
       const w = world({ launchWindowMs: 25, adapterDeps: { pollMs: 1 } });
