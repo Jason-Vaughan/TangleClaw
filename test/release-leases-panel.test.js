@@ -536,7 +536,7 @@ describe('Release Leases panel (#4254) — Renew fills the Mint form and sends n
   });
 
   it('fills approver, versions still ahead of the live base, uses and duration, says what it left out, and sends no request until Mint is pressed', async () => {
-    const t = await open([lease({ allowedVersions: ['v6.8.21', 'v6.8.22', 'v6.8.23', 'v6.8.24', 'v6.9.1'] })]);
+    const t = await open([lease({ allowedVersions: ['v6.8.21', 'v6.8.22', 'v6.8.23', 'v6.8.24', 'v6.9.30', 'v7.8.30'] })]);
     const before = t.server.calls.length;
     t.ui.mintNote.value = 'typed before';
     t.renew('L1');
@@ -548,7 +548,7 @@ describe('Release Leases panel (#4254) — Renew fills the Mint form and sends n
     assert.equal(t.ui.mintTtl.value, '48');
     assert.equal(t.ui.mintNote.value, 'typed before', 'the note is the Operator\'s');
     assert.match(t.ui.renewHint.textContent, /Filled in from lease L1\. Nothing has been sent/);
-    assert.match(t.ui.renewHint.textContent, /Left out, not a forward patch of the trusted base 6\.8\.22: v6\.8\.21, v6\.8\.22, v6\.9\.1\./);
+    assert.match(t.ui.renewHint.textContent, /Left out, not a forward patch of the trusted base 6\.8\.22: v6\.8\.21, v6\.8\.22, v6\.9\.30, v7\.8\.30\./);
     assert.match(t.ui.versionsHint.textContent, /^Will send: v6\.8\.23, v6\.8\.24/);
     assert.equal(t.doc.activeElement, t.ui.mintCard, 'the keyboard and a screen reader land on the form');
 
