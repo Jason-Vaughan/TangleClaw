@@ -2599,14 +2599,23 @@ function confirmContinuityLaunch() {
   proceedWithLaunchModeCheck(name, project, mode);
 }
 
+/**
+ * Offer the launch modes of the project's own engine, or launch at once where
+ * there is nothing to choose. The server's rows name the engine as `engine`,
+ * never as `engineId` (#4302). A row that names none gets no dialog: the
+ * default engine's modes would be a guess, and the server resolves the launch.
+ * @param {string} name - Project name
+ * @param {object|null|undefined} project - The project's row, as the server sent it
+ * @param {string|null} continuityMode - Continuity choice to carry into launch
+ */
 function proceedWithLaunchModeCheck(name, project, continuityMode) {
   if (project && project.settingsUnread) return launchUnreadProject(name, continuityMode);
   if (project && project.showLaunchModePicker === false) {
     return doLaunchProject(name, null, continuityMode);
   }
 
-  const engineId = project ? (project.engineId || (state.config && state.config.defaultEngine) || 'claude') : 'claude';
-  const engine = (state.engines || []).find(e => e.id === engineId);
+  const own = (project && project.engine) || null;
+  const engine = own && tcResolveEngineProfile(state.engines, own.id, own);
   if (tcHonoredLaunchModes(engine).length > 1) {
     openLaunchModeModal(name, engine, continuityMode, project);
     return;
@@ -3046,6 +3055,9 @@ function openLaunchModeModal(name, engine, continuityMode = null, project = null
   // function's declaration text alone, with no `public/ui.js` (where
   // `renderModelEffortPicker` lives) loaded into its sandbox.
   if (typeof renderModelEffortPicker === 'function') {
+    // The last project's lists stay in the page until this engine's have
+    // loaded, and Launch would send a model of theirs (#4302).
+    document.getElementById('launchModelEffortContainer').innerHTML = '';
     renderModelEffortPicker(engine ? engine.id : '', project ? (project.model || null) : null,
       project ? (project.effort || null) : null,
       { containerId: 'launchModelEffortContainer', effortContainerId: 'launchEffortContainer', modelSelectId: 'launchModel', effortSelectId: 'launchEffort' });

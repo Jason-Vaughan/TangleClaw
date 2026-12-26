@@ -15,6 +15,15 @@ const { liftDeclaration } = require('./helpers/lift');
 
 const readEngine = (id) => JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'data', 'engines', `${id}.json`), 'utf8'));
 
+/**
+ * A project's `engine` as the server's rows carry it: the real projection of a
+ * bundled profile, so a field the server does not send cannot stand in a test.
+ * @param {string} id - Bundled profile to read
+ * @param {object} [over] - What the server overrides, such as a connection's id
+ * @returns {object} The client-facing engine
+ */
+const serverEngine = (id, over) => JSON.parse(JSON.stringify(engines.engineClientPayload(readEngine(id), { available: true, ...over })));
+
 function setupLanding(state) {
   const ids = ['launchModeModal', 'launchModeText', 'launchModeList', 'launchModeWarning', 'launchModeConfirmBtn'];
   const { doc, ids: domIds } = makeDocument(ids);
@@ -38,6 +47,7 @@ function setupLanding(state) {
   // The honored-mode predicate is shared frontend base (`public/api-helper.js`,
   // loaded before every page script), not landing-page code.
   vm.runInContext(liftDeclaration(API_HELPER_SRC, 'function tcHonoredLaunchModes'), ctx);
+  vm.runInContext(liftDeclaration(API_HELPER_SRC, 'function tcResolveEngineProfile'), ctx);
   vm.runInContext(liftDeclaration(LANDING_SRC, 'function preselectedLaunchMode'), ctx);
   vm.runInContext(liftDeclaration(LANDING_SRC, 'function updateLaunchModeWarning'), ctx);
   vm.runInContext(liftDeclaration(LANDING_SRC, 'function openLaunchModeModal'), ctx);
@@ -210,7 +220,7 @@ describe('Launch Mode picker (#596)', () => {
  */
 describe('launch picker preselects the project default (#596)', () => {
   it('opens on the project\'s configured mode, not the engine\'s', () => {
-    const { doc } = launchThroughGate({ name: 'Planner', engineId: 'claude', defaultLaunchMode: 'plan' });
+    const { doc } = launchThroughGate({ name: 'Planner', engine: serverEngine('claude'), defaultLaunchMode: 'plan' });
     assert.equal(checkedMode(doc), 'plan',
       'a project configured for plan must open the picker on plan');
   });
@@ -218,7 +228,7 @@ describe('launch picker preselects the project default (#596)', () => {
   it('launches in the project default when the operator just presses Launch', async () => {
     // The end-to-end the bug breaks. Nothing touches the radios: this is the
     // operator opening the picker and accepting what it offers.
-    const { ctx, launched } = launchThroughGate({ name: 'Planner', engineId: 'claude', defaultLaunchMode: 'plan' });
+    const { ctx, launched } = launchThroughGate({ name: 'Planner', engine: serverEngine('claude'), defaultLaunchMode: 'plan' });
     await ctx.confirmLaunchMode();
 
     assert.equal(launched.called, true, 'must reach doLaunchProject');
@@ -231,7 +241,7 @@ describe('launch picker preselects the project default (#596)', () => {
     // already gates this combination eyes-open — it refuses to hide the picker
     // when the default carries a warning — and that guard is only coherent if a
     // shown picker actually reflects the stored choice, warning and all.
-    const { doc } = launchThroughGate({ name: 'Yolo', engineId: 'claude', defaultLaunchMode: 'bypassPermissions' });
+    const { doc } = launchThroughGate({ name: 'Yolo', engine: serverEngine('claude'), defaultLaunchMode: 'bypassPermissions' });
     assert.equal(checkedMode(doc), 'bypassPermissions');
     assert.match(doc.getElementById('launchModeList').innerHTML, /Only use in isolated environments/,
       'the warning must still render on the mode it preselected');
@@ -240,13 +250,13 @@ describe('launch picker preselects the project default (#596)', () => {
   it('falls back to the engine default when the stored mode is not a mode of this engine', () => {
     // A stale key, e.g. a hand-edited project.json. Checking a radio that is
     // not rendered would open the picker with nothing selected.
-    const { doc } = launchThroughGate({ name: 'Stale', engineId: 'claude', defaultLaunchMode: 'fullAuto' });
+    const { doc } = launchThroughGate({ name: 'Stale', engine: serverEngine('claude'), defaultLaunchMode: 'fullAuto' });
     assert.equal(checkedMode(doc), 'default');
   });
 
   it('falls back to the engine default when the stored mode is disabled', () => {
     const engine = engineWithDisabled('claude', ['plan']);
-    const project = { name: 'Disabled', engineId: 'claude', defaultLaunchMode: 'plan' };
+    const project = { name: 'Disabled', engine: serverEngine('claude'), defaultLaunchMode: 'plan' };
     const { doc, ctx } = setupLanding({
       engines: [engine], config: { defaultEngine: 'claude' }, projects: [project]
     });
@@ -258,7 +268,7 @@ describe('launch picker preselects the project default (#596)', () => {
   });
 
   it('is unchanged for a project that configured nothing', () => {
-    const { doc } = launchThroughGate({ name: 'Plain', engineId: 'claude' });
+    const { doc } = launchThroughGate({ name: 'Plain', engine: serverEngine('claude') });
     assert.equal(checkedMode(doc), 'default');
   });
 
@@ -268,7 +278,7 @@ describe('launch picker preselects the project default (#596)', () => {
     // profile can disable the very mode it names as its default — and seeding
     // an unrendered radio is the failure either way.
     const engine = engineWithDisabled('claude', ['default']);
-    const project = { name: 'NoDefault', engineId: 'claude' };
+    const project = { name: 'NoDefault', engine: serverEngine('claude') };
     const { doc, ctx } = setupLanding({
       engines: [engine], config: { defaultEngine: 'claude' }, projects: [project]
     });
@@ -296,7 +306,7 @@ describe('launch picker offers only modes the engine honors (#596)', () => {
       engines: [engine], config: { defaultEngine: 'claude' }, projects: []
     });
     ctx.doLaunchProject = async () => {};
-    ctx.proceedWithLaunchModeCheck('MyProj', { name: 'MyProj', engineId: 'claude' }, null);
+    ctx.proceedWithLaunchModeCheck('MyProj', { name: 'MyProj', engine: serverEngine('claude') }, null);
 
     const html = doc.getElementById('launchModeList').innerHTML;
     assert.ok(html.includes('launch-mode-option'), 'must still render the honored options');
@@ -306,12 +316,11 @@ describe('launch picker offers only modes the engine honors (#596)', () => {
   });
 
   it('launches directly when the engine is unknown, instead of throwing', () => {
-    // `state.engines.find` returns undefined for a project pinned to an engine
-    // this install does not have. The gate used to guard that with an explicit
-    // `engine && engine.launchModes`; it now leans on the predicate returning
-    // an empty list, so the no-engine path needs its own assertion or the
-    // behavior rests on nothing.
-    const project = { name: 'Ghost', engineId: 'not-installed' };
+    // The server sends `engine: null` for a project pinned to an engine this
+    // install does not have. The gate leans on the predicate returning an empty
+    // list, so the no-engine path needs its own assertion or the behavior rests
+    // on nothing.
+    const project = { name: 'Ghost', engine: null };
     const { doc, ctx } = setupLanding({ engines: [], config: {}, projects: [project] });
     let launched = null;
     ctx.doLaunchProject = async (name, mode) => { launched = { name, mode }; };
@@ -362,7 +371,7 @@ describe('launch picker offers only modes the engine honors (#596)', () => {
     const engine = engineWithDisabled('claude', ['plan', 'auto', 'acceptEdits', 'bypassPermissions']);
     assert.equal(engine.launchModes.default.disabled, undefined,
       'exactly one mode must remain honored, or this asserts nothing');
-    const project = { name: 'Solo', engineId: 'claude' };
+    const project = { name: 'Solo', engine: serverEngine('claude') };
     const { doc, ctx } = setupLanding({
       engines: [engine], config: { defaultEngine: 'claude' }, projects: [project]
     });
@@ -378,7 +387,7 @@ describe('launch picker offers only modes the engine honors (#596)', () => {
 });
 
 describe('a launch of a project whose settings the list does not hold (#4300)', () => {
-  const stored = { name: 'app', engineId: 'claude', settingsUnread: false, defaultLaunchMode: 'plan', showLaunchModePicker: true };
+  const stored = { name: 'app', engine: serverEngine('claude'), settingsUnread: false, defaultLaunchMode: 'plan', showLaunchModePicker: true };
 
   /**
    * Launch from an unread row, with this answer to the read of the one project.
@@ -406,5 +415,70 @@ describe('a launch of a project whose settings the list does not hold (#4300)', 
     for (const answer of [null, { ...stored, settingsUnread: true }]) {
       assert.deepEqual((await launchUnread(answer)).launched, [['app', null, 'fresh']]);
     }
+  });
+});
+
+describe('the launch dialog is the one of the project\'s own engine (#4302)', () => {
+  const BUNDLED = fs.readdirSync(path.join(__dirname, '..', 'data', 'engines'))
+    .filter((f) => f.endsWith('.json')).map((f) => path.basename(f, '.json'));
+
+  /**
+   * Press Launch for a project on a page that knows every engine of the roster.
+   * @param {object|null} engine - The row's `engine`
+   * @param {string} defaultEngine - The install's default engine
+   * @param {object} [row] - Further fields of the row
+   * @returns {{modes: string[], lists: Array<Array>, launched: Array<Array>, leftover: string, doc: object}}
+   *   the modes offered, each request for the model and effort lists, each
+   *   launch made at once, and what the lists' place held when they were asked for.
+   */
+  function press(engine, defaultEngine, row = {}) {
+    const project = { name: 'app', engine, ...row };
+    const roster = BUNDLED.map(readEngine).filter((p) => !p.pickerHidden).map((p) => serverEngine(p.id));
+    const { doc, ctx } = setupLanding({ engines: roster, config: { defaultEngine }, projects: [project] });
+    const place = { innerHTML: '<select id="launchModel"><option>of the last project</option></select>' };
+    const byId = doc.getElementById.bind(doc);
+    doc.getElementById = (id) => (id === 'launchModelEffortContainer' ? place : byId(id));
+    const out = { lists: [], launched: [], leftover: null, doc };
+    ctx.renderModelEffortPicker = (id, model, effort) => { out.leftover = place.innerHTML; out.lists.push([id, model, effort]); };
+    ctx.doLaunchProject = (...args) => { out.launched.push(args); };
+    ctx.proceedWithLaunchModeCheck('app', project, null);
+    out.modes = [...byId('launchModeList').innerHTML.matchAll(/value="([^"]+)"/g)].map((m) => m[1]);
+    return out;
+  }
+
+  it('offers each engine\'s own modes, models and efforts, whatever the default engine is', () => {
+    assert.ok(BUNDLED.length > 1);
+    for (const id of BUNDLED) {
+      const own = Object.keys(readEngine(id).launchModes || {}).filter((key) => engines.honorsLaunchMode(readEngine(id), key));
+      for (const defaultEngine of BUNDLED) {
+        const r = press(serverEngine(id), defaultEngine, { model: 'm-1', effort: 'high' });
+        const said = `${id}, default engine ${defaultEngine}`;
+        if (own.length > 1) {
+          assert.deepEqual([r.modes, r.lists, r.launched], [own, [[id, 'm-1', 'high']], []], said);
+        } else {
+          assert.deepEqual([r.modes, r.lists, r.launched], [[], [], [['app', null, null]]], said);
+        }
+      }
+    }
+  });
+
+  it('shows Codex\'s sandbox note for a Codex project where another engine is the default (#4344)', () => {
+    assert.match(press(serverEngine('codex'), 'claude').doc.getElementById('launchModeList').innerHTML, /launch-mode-notice/);
+    assert.doesNotMatch(press(serverEngine('claude'), 'codex').doc.getElementById('launchModeList').innerHTML, /launch-mode-notice/);
+  });
+
+  it('takes the row\'s own profile for an engine the roster leaves out', () => {
+    const two = { launchModes: { default: { label: 'One' }, other: { label: 'Two' } }, defaultLaunchMode: 'other' };
+    const r = press(serverEngine('openclaw', { id: 'openclaw:c1', name: 'Home (OpenClaw)', ...two }), 'claude');
+    assert.deepEqual([r.modes, r.lists, r.launched], [['default', 'other'], [['openclaw:c1', null, null]], []]);
+  });
+
+  it('guesses no engine where the row names none', () => {
+    const r = press(null, 'claude');
+    assert.deepEqual([r.modes, r.lists, r.launched], [[], [], [['app', null, null]]]);
+  });
+
+  it('drops the last project\'s model list before it asks for this engine\'s', () => {
+    assert.equal(press(serverEngine('codex'), 'claude').leftover, '');
   });
 });
