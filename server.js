@@ -5975,6 +5975,11 @@ const COORDINATOR_RECONFIGURE_ALLOWLIST = Object.freeze(['engine', 'model', 'eff
  * it is present.
  * @type {ReadonlyArray<string>}
  */
+
+const MASTER_PROVISIONING_PATCH_ALLOWLIST = Object.freeze([
+  'engine', 'medusaEnabled', 'medusaWake', 'tags', 'defaultLaunchMode', 'showLaunchModePicker'
+]);
+
 /**
  * The group fields the grant covers are listed (#4364, A-690-AF-C): what an
  * Admin-PM session may send to `POST /api/groups` and `PUT /api/groups/:id`
@@ -6004,10 +6009,6 @@ function _refuseGroupFieldsOutsideGrant(admission, body, res) {
     'FORBIDDEN');
   return true;
 }
-
-const MASTER_PROVISIONING_PATCH_ALLOWLIST = Object.freeze([
-  'engine', 'medusaEnabled', 'medusaWake', 'tags', 'defaultLaunchMode', 'showLaunchModePicker'
-]);
 
 /**
  * The fields Admin-PM's fleet-provisioning grant may send when it creates a

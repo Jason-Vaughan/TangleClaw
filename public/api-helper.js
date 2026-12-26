@@ -4207,6 +4207,11 @@
         const fresh = await api('/api/master/status');
         const current = fresh && fresh.settings && fresh.settings.fleetProvisioning;
         if (!current) {
+          // Nothing was changed, so the switch shows the state from before the
+          // press: the box was already moved by the operator's click, and a
+          // box left where the click put it would claim a change the server
+          // never saw (PRR-A, #4383 W1 a).
+          if (input) input.checked = !wanted;
           status(api.lastError || 'Could not read whether Admin-PM may set up projects and fleets, so nothing was changed.', false);
           return;
         }
@@ -4242,7 +4247,23 @@
           body: JSON.stringify(wanted ? { enabled: true, permissionsVersion: shownFleetPermissionsVersion } : { enabled: false })
         });
         if (!answer) {
-          status(api.lastError || 'The switch was not changed.', false);
+          // A lost answer is not a refused change: the server may have saved
+          // it. Read the state again before saying anything (PRR-A, #4383 W1 b);
+          // when that read fails too, the state is unknown and the page says
+          // so instead of painting either guess as the truth.
+          const lost = api.lastError || 'The switch was not changed.';
+          const again = await api('/api/master/status');
+          const seen = again && again.settings && again.settings.fleetProvisioning;
+          if (seen) {
+            painted = seen;
+            paintFleetProvisioningSwitch(seen);
+            // A refusal reads back unchanged and its message stands alone; a
+            // change the server saved while its answer was lost is named.
+            status(seen.enabled === current.enabled ? lost : `${lost} The server now says the switch is ${seen.enabled ? 'on' : 'off'}.`, false);
+          } else {
+            if (input) input.checked = !wanted;
+            status(`${lost} The state could not be read back either: whether the switch is on is unknown until you reopen the settings.`, false);
+          }
           return;
         }
         const after = await api('/api/master/status');

@@ -367,6 +367,14 @@ describe('the switch "May set up projects and fleets" at POST /api/master/fleet-
     }
     assert.match(hint, /plan the move of a project's folder out of a protected place \(you run the move\)/, 'R2/R3: planning only, the Operator runs it');
     assert.match(confirmation, /plan the move of a project's folder \(you run the move\)/);
+    // PRR-A (#4383 NOTE 2): the configuration reference row is the fourth text
+    // that lists the grant; it names every action's phrase as the others do.
+    const reference = require('fs').readFileSync(require('path').join(__dirname, '..', 'docs', 'configuration-reference.md'), 'utf8');
+    const row = reference.split('\n').find((line) => line.startsWith('| `master.fleetProvisioningEnabled`'));
+    assert.ok(row, 'the reference has the row for the switch');
+    for (const action of actions) {
+      assert.ok(row.includes(masterAuthority.FLEET_PROVISIONING_ACTION_PHRASES[action]), `the reference row names ${action}`);
+    }
   });
 
   it('A-690-AF-C: on while the token is off, status says no token is in force, so the page can say every call is refused', async () => {

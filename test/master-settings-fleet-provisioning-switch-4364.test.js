@@ -54,10 +54,11 @@ const BASE_SETTINGS = {
 /**
  * A fake server holding the switch's state: answers the reads the modal makes,
  * records every POST to the switch's route, and flips (or refuses).
- * @param {{fleet?: object|null, refuse?: string}} [opts] - `fleet: null` answers
- *   like an older server with no `fleetProvisioning` field at all.
+ * @param {{fleet?: object|null, refuse?: string, statusFailAt?: number[], postLost?: boolean}} [opts] - `fleet: null` answers
+ *   like an older server with no `fleetProvisioning` field at all; `statusFailAt` lists which status reads
+ *   (1-based, the modal's own first) fail with a lost connection; `postLost` saves the change and loses the answer.
  */
-function fakeServer({ fleet, refuse } = {}) {
+function fakeServer({ fleet, refuse, statusFailAt = [], postLost = false } = {}) {
   const state = fleet === null ? null
     : {
       enabled: false, canEnable: true, cannotEnableReason: null, generation: 1,
@@ -66,8 +67,11 @@ function fakeServer({ fleet, refuse } = {}) {
       ...(fleet || {})
     };
   const posts = [];
+  let statusReads = 0;
   const api = async (url, opts) => {
     if (url.startsWith('/api/master/status')) {
+      statusReads += 1;
+      if (statusFailAt.includes(statusReads)) { api.lastError = 'Connection lost.'; return null; }
       return { settings: { ...BASE_SETTINGS, ...(state ? { fleetProvisioning: { ...state } } : {}) } };
     }
     if (url === '/api/groups') return { groups: [] };
@@ -79,6 +83,7 @@ function fakeServer({ fleet, refuse } = {}) {
       state.enabled = body.enabled;
       state.permissionsVersion = body.enabled ? (body.permissionsVersion ?? null) : null;
       state.generation += 1;
+      if (postLost) { api.lastError = 'Connection lost.'; return null; }
       return { fleetProvisioningEnabled: state.enabled, generation: state.generation, identityRefreshed: true };
     }
     return { rules: [] };
@@ -88,9 +93,9 @@ function fakeServer({ fleet, refuse } = {}) {
 }
 
 /** Mount and open the modal against a fake server. */
-async function openModal({ fleet, refuse, confirm } = {}) {
+async function openModal({ fleet, refuse, confirm, statusFailAt, postLost } = {}) {
   const { doc } = mountingDocument();
-  const server = fakeServer({ fleet, refuse });
+  const server = fakeServer({ fleet, refuse, statusFailAt, postLost });
   const mutateCalls = [];
   const deps = {
     api: server.api,
@@ -224,6 +229,50 @@ describe('#4364 — the switch "May set up projects and fleets" in Admin Fleet S
     assert.match(page.status.textContent, /^Not switched on: Admin-PM has no API token/);
     assert.equal(page.why.textContent, `Unavailable: ${reason}`);
     assert.equal(page.why.classList.contains('hidden'), false);
+  });
+
+  describe('PRR-A W1 (#4383): the switch never shows a state the server did not confirm', () => {
+    // The modal's own open is status read 1; the flip's first read is 2; the
+    // read after a POST is 3.
+    it('a) when the first read fails, nothing is posted and the box goes back to the state before the press', async () => {
+      const page = await openModal({ fleet: { enabled: true, canEnable: true }, confirm: () => true, statusFailAt: [2] });
+      assert.match(page.markup, /id="masterFleetProvisioning"[^>]*\schecked/, 'drawn on, as the server said when the modal opened');
+      await flip(page, false);
+      assert.equal(page.server.posts.length, 0);
+      assert.equal(page.input.checked, true, 'the press is undone: the server is still on');
+      assert.equal(page.input.disabled, false);
+      assert.equal(page.status.textContent, 'Connection lost.');
+      const other = await openModal({ fleet: { enabled: false, canEnable: true }, confirm: () => true, statusFailAt: [2] });
+      await flip(other, true);
+      assert.equal(other.server.posts.length, 0);
+      assert.equal(other.input.checked, false, 'and the other way round: off stays off');
+    });
+
+    it('b) when the answer to the POST is lost, the state is read again and the server\'s truth is painted', async () => {
+      const page = await openModal({ fleet: { enabled: false, canEnable: true }, confirm: () => true, postLost: true });
+      await flip(page, true);
+      assert.equal(page.server.posts.length, 1, 'the change was sent');
+      assert.equal(page.server.state.enabled, true, 'and the server saved it');
+      assert.equal(page.input.checked, true, 'painted from the second read, not from before the press');
+      assert.match(page.status.textContent, /^Connection lost\. The server now says the switch is on\./);
+    });
+
+    it('b) when that second read fails too, the page says the state is unknown and paints no guess as the truth', async () => {
+      const page = await openModal({ fleet: { enabled: false, canEnable: true }, confirm: () => true, postLost: true, statusFailAt: [3] });
+      await flip(page, true);
+      assert.equal(page.server.posts.length, 1);
+      assert.equal(page.input.checked, false, 'back to the state before the press, with the words that say it may be wrong');
+      assert.match(page.status.textContent, /whether the switch is on is unknown until you reopen the settings/);
+    });
+
+    it('c) when the read after a good POST fails, the old state stays painted and the text says to reopen', async () => {
+      const page = await openModal({ fleet: { enabled: false, canEnable: true }, confirm: () => true, statusFailAt: [3] });
+      await flip(page, true);
+      assert.equal(page.server.posts.length, 1);
+      assert.equal(page.server.state.enabled, true);
+      assert.equal(page.input.checked, false, 'the last state the server confirmed');
+      assert.match(page.status.textContent, /saved, but the state could not be read back/);
+    });
   });
 
   it('switching off asks nothing and posts enabled: false', async () => {
