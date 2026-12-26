@@ -703,6 +703,7 @@
     "test/api-governed-wrap.test.js",
     "test/api-groups.test.js",
     "test/api-integration.test.js",
+    "test/api-json-delivery-4350.test.js",
     "test/api-launch-sequences.test.js",
     "test/api-lifecycle-handoff.test.js",
     "test/api-medusa-chunk03-routes.test.js",
