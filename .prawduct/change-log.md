@@ -41,6 +41,82 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 <!-- Older entries live in .prawduct/change-log-archive/YYYY-MM.md, moved there verbatim by `prawduct-hook archive-change-log`. -->
 
+## 2026-12-26 — Let the server go on while the check before a session launch waits, v6.8.29 W2 PR #4378
+
+<!-- prawduct: type=fix | scope=launch-check-4359 -->
+
+- The check before a session launch no longer holds the server while it waits for `ls`, tmux, the lookup of the engine
+  or Codex's login status. The page and the other sessions go on during that time. What is checked, in which order,
+  and what a refusal says stay the same. The readiness check of a project (`GET /api/sessions/:project/preflight`)
+  waits in the same way, and a pause of the server names this step as `check before the launch` (#4359).
+
+## 2026-12-26 — Name Codex's sandbox as the cause when TangleClaw cannot be reached, v6.8.29 W2 PR #4379
+
+<!-- prawduct: type=fix | scope=codex-sandbox-cause-4344 -->
+
+- Codex in the launch modes Interactive and Full Auto runs commands in a sandbox without network, so TangleClaw's
+  commands may wait for an approval or not get through at all. The launch mode picker now says so before the start;
+  when a start gets stuck before its first step, `tc start status` names the sandbox Codex really started the session
+  in; and `tc` says when a connection was blocked on its own side. The line before the start stands only in the
+  picker: with the picker switched off, or when another session starts Codex, nobody sees it. The advice for Full Auto
+  no longer sends you to Interactive, and every way out is named with what it costs. The sandbox itself is unchanged:
+  TangleClaw warns and explains, it does not open it (#4344).
+
+## 2026-12-26 — Send four large, polled JSON answers compressed, v6.8.29 W2 PR #4370
+
+<!-- prawduct: type=fix | scope=compressed-json-answers-4350 -->
+
+- `GET /api/usage/windows`, `GET /api/sessions/:project/peek`, `GET /api/awareness` and `GET /api/ports` now travel
+  the way `GET /api/projects` does since #4072: gzip-compressed when the client accepts it, with a weak ETag, and, for
+  the peek and the ports answers, as a bodiless 304 to a poll that already holds the same answer (#4350). The usage
+  windows and the awareness answer carry a reading time that moves on every read, so for those two the saving is the
+  compression alone. The usage windows went out as ~367 KB of plain JSON on every poll and took seconds over a slow
+  link although the server answered in ~20 ms; compressed they are a few percent of that. A client that accepts no
+  compression gets the same bytes as before, and the JSON a consumer parses is unchanged.
+
+## 2026-12-26 — Let TangleLens read the published reports, v6.8.29 W1 PR #4348
+
+<!-- prawduct: type=fix | scope=published-reports-4340 -->
+
+- TangleLens now has reports to answer from. It looked in a folder that TangleClaw does not ship, so on an installed
+  copy every question was "unverified" and no audience session could open. It now reads the newest 12 reports from the
+  public site (`https://jason-vaughan.github.io/TangleClaw/reports/`), without login data, and keeps a copy for the
+  time without a network. Only a signed-in operator starts a loading: by opening the TangleLens panel or the presenter
+  window, or with the new button **Load reports**. While there are no reports, the page and the server say why.
+  Unpublished reports are never read. The live report of a sprint that is still running is public too, so it is read
+  as well and is not marked yet; its numbers can change until the next loading (#4340).
+
+## 2026-12-26 — Call a TangleLens answer verified only when one passage holds every word and number, v6.8.29 W1 PR #4347
+
+<!-- prawduct: type=fix | scope=tanglelens-figures-4341 -->
+
+- TangleLens gives the badge **verified** only when one passage of the report holds every word and every number of the
+  question; only common words such as "the" and "were" are left out. "Were 99 issues closed in v6.8.26?" was
+  "verified", though that report says 18. A number or a version that no passage holds now gives "unverified", in
+  digits or in words, and "17.6h" is not 17. A question that names a version is verified only by the report of that
+  version. Words that stand only in different passages, or inside a longer word ("pass" in "bypassed"), give
+  "inferred", with their sources. So "verified" is much rarer than before; it says where the words stand, not that the
+  answer is true. A passage is no longer cut in the middle of a number (#4341).
+
+## 2026-12-26 — Warn at the start when Prawduct did not load in this repository, v6.8.29 W2 PR #4369
+
+<!-- prawduct: type=chore | scope=prawduct-start-warning-4366 -->
+
+- A Claude Code session started in this repository now gets a warning when Prawduct, the plugin that runs the
+  repository's checks, is not installed or is switched off. When it is loaded, nothing is shown, and a start is never
+  stopped (#4366).
+
+## 2026-12-26 — Print the numbers of all releases from the reports and git, v6.8.29 W1 PR #4353
+
+<!-- prawduct: type=feat | scope=release-trends-3398 -->
+
+- `node scripts/release-trends.js --reports <folder>` prints a table with the numbers of all releases: issues planned
+  and closed, pull requests merged, files changed, hours to the release, branches open at once, and changes accepted
+  without being sent back. Each number has one definition for all releases and names its source. A number that its
+  named source, the release's report or git, does not hold is shown as "missing", never as 0 and never as an estimate.
+  The report contract defines three more numbers that a report may record from v6.8.28 on: decisions of the Operator,
+  changes that no reviewer sent back, and findings that came back (#3398).
+
 ## 2026-12-26 — v6.8.28 is live, exit records
 
 <!-- prawduct: type=docs | scope=release-v6828 -->
