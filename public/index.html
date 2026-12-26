@@ -80,8 +80,8 @@
            keeps the label in step with the route. -->
       <button type="button" class="dash-action v6-view-toggle" id="v6ViewToggleBtn" aria-label="Switch between Fleet Shell (v6) and Classic View">Fleet Shell (v6)</button>
       <button class="dash-action" id="masterToggle" aria-expanded="false" aria-controls="masterPanel"
-              title="Project Master — the global assistant above all projects; what it may write is the access level on its control bar">
-        &#129504; Master <span class="master-dot" id="masterDot" aria-hidden="true"></span>
+              title="Admin Fleet, led by Admin-PM — the global assistant above all projects; what it may write is the access level on its control bar">
+        &#129504; Admin Fleet <span class="master-dot" id="masterDot" aria-hidden="true"></span>
       </button>
       <!-- #2874: the round rimless pince-nez lenses (solid circles, bridge,
            nose mark) plus a bald-dome head arc and a jaw/collar arc beneath —
@@ -139,13 +139,13 @@
        surface IS the terminal: an attach-only ttyd iframe onto the reserved
        tmux session. The iframe src is set by ui.js ONLY after
        POST /api/master/ensure succeeds (ttyd cannot create sessions). -->
-  <div id="masterPanel" class="master-panel" aria-label="Project Master">
+  <div id="masterPanel" class="master-panel" aria-label="Admin Fleet">
     <!-- The Master control bar (#768 chunk 2) renders here, from the same
          component the session drawer uses. Empty on purpose — see the drawer's
          twin in session.html. -->
     <div class="master-status-row" id="masterPanelBar"></div>
     <div class="master-frame-wrap">
-      <iframe id="masterFrame" class="master-frame" title="Project Master terminal"></iframe>
+      <iframe id="masterFrame" class="master-frame" title="Admin-PM terminal"></iframe>
     </div>
   </div>
 
@@ -307,7 +307,7 @@ Print the Instance Dir explicitly as an absolute path. Prefer a pinned image tag
     </div>
   </div>
 
-  <!-- Project Master Settings Modal — access level, engine, scope,
+  <!-- Admin Fleet Settings Modal — access level, engine, scope,
        availability, and the editable Hard-rules block (version history +
        restore). Both the shell markup and the body are emitted by
        `tcCreateMasterSettings` in api-helper.js and mounted on load, so the
