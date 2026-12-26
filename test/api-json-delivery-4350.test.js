@@ -26,6 +26,10 @@ const { GZIP_MIN_BYTES } = require('../lib/project-list-delivery');
 const { createServer } = require('../server');
 const { operatorHeaders } = require('./_shared-docs-callers');
 
+// This file loads lib/usage-windows.js, which can reach a real tmux; the
+// guard makes sure no engine session outlives the run (#4008).
+require('./_tmux-guard').installTmuxGuard();
+
 describe('large JSON reads travel compressed, validated and 304-able (#4350)', () => {
   let server;
   let port;
