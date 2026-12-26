@@ -463,11 +463,11 @@ describe('startupControl resolve', () => {
     }
   });
 
-  it('the codex profile is supported ONLY on its four exact, independently-probed versions (#3583 Architect Ruling A3583-1 OPTION A; 0.178.0 added by #3776 Architect Ruling A6817-3776-R1)', () => {
+  it('the codex profile is supported ONLY on its five exact, independently-probed versions (#3583 Architect Ruling A3583-1 OPTION A; 0.178.0 added by #3776 Architect Ruling A6817-3776-R1, 0.180.0 by #4269)', () => {
     const codex = require('../lib/startup-control-codex');
     const p = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'data', 'engines', 'codex.json'), 'utf8'));
     assert.deepEqual(sc.blockErrors(p.capabilities.startupControl), []);
-    assert.deepEqual(p.capabilities.startupControl.verifiedVersions, ['0.156.1', '0.174.0', '0.175.0', '0.178.0']);
+    assert.deepEqual(p.capabilities.startupControl.verifiedVersions, ['0.156.1', '0.174.0', '0.175.0', '0.178.0', '0.180.0']);
     // No verifiedRange at all: for a pre-1.0 (0.y.z) package, a range is a
     // standing claim that silently admits any future release numerically
     // inside its bounds, probed or not — exactly the version-ordering
@@ -479,9 +479,9 @@ describe('startupControl resolve', () => {
       assert.equal(sc.resolve(p).reasonCode, 'version_unverified', 'no probe yet: unsupported, never assumed');
       codex._internal._version.version = '0.155.9';
       assert.equal(sc.resolve(p).reasonCode, 'version_unverified', 'below every verified version');
-      codex._internal._version.version = '0.180.0';
+      codex._internal._version.version = '0.181.0';
       assert.equal(sc.resolve(p).reasonCode, 'version_unverified', 'above every verified version');
-      for (const exact of ['0.156.1', '0.174.0', '0.175.0', '0.178.0']) {
+      for (const exact of ['0.156.1', '0.174.0', '0.175.0', '0.178.0', '0.180.0']) {
         codex._internal._version.version = exact;
         const r = sc.resolve(p);
         assert.equal(r.supported, true, exact);
@@ -500,10 +500,10 @@ describe('startupControl resolve', () => {
     }
   });
 
-  it('the codex profile lists exactly the versions measured to draw no trust dialog (#2186; 0.178.0 added by #3776)', () => {
+  it('the codex profile lists exactly the versions measured to draw no trust dialog (#2186; 0.178.0 added by #3776, 0.180.0 by #4269)', () => {
     const p = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'data', 'engines', 'codex.json'), 'utf8'));
     const block = p.capabilities.startupControl;
-    assert.deepEqual(block.remoteTrustPrompt.absentOn, ['0.156.1', '0.178.0']);
+    assert.deepEqual(block.remoteTrustPrompt.absentOn, ['0.156.1', '0.178.0', '0.180.0']);
     for (const version of block.remoteTrustPrompt.absentOn) {
       assert.ok(block.verifiedVersions.includes(version), `${version} is listed for the allowance and not verified`);
     }

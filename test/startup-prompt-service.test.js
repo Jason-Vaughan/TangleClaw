@@ -1009,7 +1009,7 @@ describe('startup prompt service: the launch gate, its sentence and the automati
         busyMarker: wake.busyMarker,
         decorativeRe: new RegExp(wake.decorativePattern)
       };
-      const statusRe = require('../lib/startup-control-codex')._internal._statusRowPattern('gpt-5.6-sol', '0.178.0');
+      const statusRe = require('../lib/startup-control-codex')._internal._statusRowPattern('gpt-5.6-sol', codexProfile.capabilities.wake.restRows['0.178.0']);
       const shape = {
         paneId: '%7', paneServer: 'tcc-authorized', engineProfile: codexProfile, wakeProfile,
         headerRe: new RegExp(codexProfile.capabilities.wake.headerPattern),

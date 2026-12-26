@@ -716,6 +716,9 @@ Engine profiles define how TangleClaw interacts with an AI engine. See the [Engi
       "restRows": {
         "<MAJOR.MINOR.PATCH>": {
           "footerPattern": "string — regex source of the ONE footer row this exact engine version draws beneath its status row at rest. Must take a whole row: it starts with ^, ends with $, holds no |, and does not match the empty string.",
+          "borderPattern": "string — OPTIONAL. Regex source of the rule this version draws directly below its composer. A whole row, like footerPattern.",
+          "statusPatterns": ["string — OPTIONAL, with efforts or not at all. Regex source of one shape of the status row at rest; a whole row that names {model} once and {effort} once and may name {percent}. The reader fills them in from the launch's thread, efforts, and 0 to 100."],
+          "efforts": ["string — a reasoning-effort word measured on this version, lower-case letters only."],
           "turnEnd": {
             "turnRowPattern": "string — OPTIONAL member, declared whole or not at all. Regex source of a row that starts a turn's drawing (Codex: ^[›•] ). Starts with ^, holds no |, and does not match the empty string.",
             "endRowPatterns": ["string — regex source of a row that says a turn ended (Codex: ^  Worked for \\d). At least one; each starts with ^, holds no |, and does not match the empty string."],
@@ -756,7 +759,8 @@ row beneath its status row at rest and that footer alone on the screen it opens 
 first row below the composer, for the exact version the session's channel proved and for no other;
 the Codex adapter hands the same compiled pattern to the startup fire's pane witness, which accepts
 below the composer exactly one status row and then that footer. An entry holds `footerPattern`, its
-own `evidence` and, optionally, `turnEnd`: the rows that version draws around a turn
+own `evidence` and, optionally, `borderPattern` (a rule drawn directly below the composer),
+`statusPatterns` with `efforts` (the exact shapes of the status row, #4269), and `turnEnd`: the rows that version draws around a turn
 (`turnRowPattern`, `endRowPatterns` and their own `evidence`), each pattern anchored at the row's
 start. With it, the wake's pane gate also holds a pane as `pane-turn-in-flight` while a turn row is
 above the composer and no end-of-turn row is the last row above it, for that exact version only;
