@@ -5658,7 +5658,17 @@ route('POST', '/api/projects', (req, res, _params, body) => {
     return errorResponse(res, 400, 'name is required', 'BAD_REQUEST');
   }
 
-  const result = projects.createProject(body);
+  let defaultEngineId;
+  if (admission.actor === 'master') {
+    const judged = _judgeMasterCreate(body);
+    if (judged.refusal) {
+      log.warn('Admin-PM project create refused', { code: judged.code, reason: judged.refusal });
+      return errorResponse(res, 403, judged.refusal, judged.code);
+    }
+    defaultEngineId = judged.defaultEngineId;
+  }
+
+  const result = projects.createProject(body, { defaultEngineId });
   if (!result.project) {
     const code = result.errors[0] && result.errors[0].includes('already exists') ? 'CONFLICT' : 'BAD_REQUEST';
     return errorResponse(res, code === 'CONFLICT' ? 409 : 400, result.errors[0], code);
@@ -5931,6 +5941,59 @@ const COORDINATOR_RECONFIGURE_ALLOWLIST = Object.freeze(['engine', 'model', 'eff
 const MASTER_PROVISIONING_PATCH_ALLOWLIST = Object.freeze([
   'engine', 'medusaEnabled', 'medusaWake', 'tags', 'defaultLaunchMode', 'showLaunchModePicker'
 ]);
+
+/**
+ * The fields Admin-PM's fleet-provisioning grant may send when it creates a
+ * project: the same settings it may change afterwards, and what only creation
+ * needs.
+ * @type {ReadonlyArray<string>}
+ */
+const MASTER_PROVISIONING_CREATE_ALLOWLIST = Object.freeze([
+  'name', 'gitInit', 'model', ...MASTER_PROVISIONING_PATCH_ALLOWLIST
+]);
+
+/** How many refused fields a refusal names, and how much of each name it repeats. */
+const REFUSED_FIELDS_NAMED = 5;
+const REFUSED_FIELD_NAME_CHARS = 40;
+
+/**
+ * Name the refused fields of a request. The names are the caller's own text and
+ * go into the answer and the log, so they are few, short and printable.
+ * @param {string[]} fields - At least one.
+ * @returns {string} For example `"a", "b" and 3 more`.
+ */
+function _refusedFieldNames(fields) {
+  const named = fields.slice(0, REFUSED_FIELDS_NAMED)
+    .map((f) => `"${[...f.replace(/\p{C}/gu, '')].slice(0, REFUSED_FIELD_NAME_CHARS).join('')}"`);
+  const more = fields.length - named.length;
+  return named.join(', ') + (more > 0 ? ` and ${more} more` : '');
+}
+
+/**
+ * Decide what the Project Master asks for when it creates a project, before
+ * anything is validated or written. A warning that nobody would see is the
+ * Operator's to allow, and the answer says so whether or not the request sends
+ * `confirmBypassHidden`; where no confirmation is missing, that is one more
+ * field the Master may not send.
+ * @param {object} body - The create request.
+ * @returns {{refusal: (string|null), code?: string, defaultEngineId?: string}}
+ *   `defaultEngineId` as {@link module:lib/projects.hiddenLaunchModeCreationRefusal} hands it back.
+ */
+function _judgeMasterCreate(body) {
+  const { confirmBypassHidden, ...asked } = body;
+  const refused = Object.keys(body).filter((k) => !MASTER_PROVISIONING_CREATE_ALLOWLIST.includes(k));
+  const onlyConfirms = refused.length === 1 && confirmBypassHidden !== undefined && asked.defaultLaunchMode !== undefined;
+  if (refused.length === 0 || onlyConfirms) {
+    const judged = projects.hiddenLaunchModeCreationRefusal(asked);
+    if (judged.refusal) return { refusal: judged.refusal, code: 'OPERATOR_ONLY' };
+    if (refused.length === 0) return judged;
+  }
+  return {
+    refusal: `The Project Master may send only ${MASTER_PROVISIONING_CREATE_ALLOWLIST.join(', ')} when it creates a project, `
+      + `not ${_refusedFieldNames(refused)}. No project was created.`,
+    code: 'FORBIDDEN'
+  };
+}
 
 /**
  * The refusal for a caller that changes a project it does not own, when the
@@ -12827,6 +12890,10 @@ function _v6ResolveSprintScope(req) {
  */
 function _v6DocsReleaseVersions(scope = {}) {
   try {
+    // #4330 (A-6828-W1-4330-2): a named scope that resolved no checkout has
+    // no docs/releases of its own; this install's (or the env override) is
+    // read only for a request naming nothing.
+    if (_v6ScopeCheckoutRoot(scope) === null) return [];
     const docsReleasesDir = scope.projectPath
       ? path.join(scope.projectPath, 'docs', 'releases')
       : (process.env.TANGLECLAW_DOCS_RELEASES_DIR || path.join(__dirname, 'docs', 'releases'));
@@ -12853,8 +12920,9 @@ function _v6DocsReleaseVersions(scope = {}) {
  */
 function _v6ShippedVersions(scope = {}) {
   const nativeSprintTracker = require('./lib/native-sprint-tracker');
-  const root = scope.projectPath || __dirname;
+  const root = _v6ScopeCheckoutRoot(scope);
   const versions = new Set(_v6DocsReleaseVersions(scope));
+  if (root === null) return [...versions]; // #4330: a fleet with no project path has no checkout of its own to read here
   try {
     const changelogText = fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8');
     for (const v of nativeSprintTracker.parseShippedVersionsFromChangelog(changelogText)) versions.add(v);
@@ -12902,26 +12970,27 @@ function _v6ReportVersionKey(entry) {
  * version that has ONLY a status doc (an older convention this repo used
  * before every release got full notes; `docs/releases/v5.30-status.md`
  * through roughly `v5.6x` have no matching `vX.Y.Z.md` at all), and
- * whatever report/retrospective directories the Sprint Reports Hub itself
- * links that this checkout's `docs/releases/` does not already name (a
- * retrospective spans a version RANGE and has no `docs/releases/*.md` file
- * of its own at all -- the hub is the only source for those). Sorted
+ * every report of the fleet's own `sprint-reports/` folder that this
+ * checkout's `docs/releases/` does not already name (#4310): what its hub
+ * links and what lies next to it unlinked. So the list is complete whether or
+ * not the checkout has pulled `main`. Sorted
  * newest-first by {@link _v6ReportVersionKey}. Reads `scope.projectPath`'s
  * own `docs/releases/` and `scope.sharedDir`'s own reports hub when resolved
- * (#3325), else this server's own, unchanged from before #3325.
- * @param {{projectPath?: (string|null), sharedDir?: (string|null)}} [scope]
- * @returns {Array<{id: string, version: (string|null), title: string, url: string, kind: string}>}
+ * (#3325), else this server's own only for a request naming nothing
+ * ({@link _v6ScopeCheckoutRoot}).
+ * @param {{projectId?: (number|null), groupId?: (string|null), fleetId?: (string|null), projectPath?: (string|null), sharedDir?: (string|null)}} [scope]
+ * @returns {Array<{id: string, version: (string|null), title: string, url: (string|null), kind: string}>}
  */
 function _v6ReportsCatalog(scope = {}) {
+  const { listHubReports } = require('./lib/v6/sprint-report-validator-v3');
   const docsReleasesDir = scope.projectPath
     ? path.join(scope.projectPath, 'docs', 'releases')
     : (process.env.TANGLECLAW_DOCS_RELEASES_DIR || path.join(__dirname, 'docs', 'releases'));
-  let files;
+  let files = [];
   try {
-    files = fs.readdirSync(docsReleasesDir);
-  } catch {
-    files = [];
-  }
+    // A group or fleet named without a project has no checkout, so no release notes: never this install's.
+    if (_v6ScopeCheckoutRoot(scope) !== null) files = fs.readdirSync(docsReleasesDir);
+  } catch { /* no docs/releases folder: no release notes */ }
   const out = [];
   const fullNotesVersions = new Set();
   for (const file of files) {
@@ -12953,27 +13022,20 @@ function _v6ReportsCatalog(scope = {}) {
     } catch { /* keep the bare-version fallback title */ }
     out.push({ id: version, version, title, url: `docs/releases/${file}`, kind: 'report' });
   }
-  // Hub-linked directories this checkout's own docs/releases/ does not
-  // already cover -- chiefly multi-version retrospectives, which have no
-  // docs/releases/*.md file of their own at all.
-  const hubHtml = _v6LoadReportsHubHtml(scope);
-  if (typeof hubHtml === 'string') {
-    const known = new Set(out.map((r) => r.id));
-    for (const m of hubHtml.matchAll(/<a\s+href="([^"]+)"[^>]*>([^<]*)<\/a>/gi)) {
-      const hrefMatch = /^(?:\.\/)?([^/?#]+)\/?(?:index\.html)?(?:[?#].*)?$/.exec(m[1].trim());
-      const dir = hrefMatch ? hrefMatch[1] : null;
-      if (!dir || !/^v\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?$/.test(dir) || known.has(dir)) continue;
-      known.add(dir);
-      const isRetrospective = /retrospective/i.test(dir);
-      const versionMatch = /^(v\d+\.\d+\.\d+)$/.exec(dir);
-      out.push({
-        id: dir,
-        version: versionMatch ? versionMatch[1] : null,
-        title: (m[2] && m[2].trim()) || dir,
-        url: `https://jason-vaughan.github.io/TangleClaw/reports/${dir}/`,
-        kind: isRetrospective ? 'retrospective' : 'report'
-      });
-    }
+  // #4310: the fleet's own reports that this checkout's docs/releases/ does
+  // not name -- multi-version retrospectives, which have no file there at all,
+  // and every release since the checkout last pulled `main`.
+  const known = new Set(out.map((r) => r.id));
+  const reportsHub = _v6ReportsHubUrl(scope);
+  for (const { dir, title } of listHubReports(_v6LoadReportsHubHtml(scope), _v6ReportDirs(scope))) {
+    if (known.has(dir)) continue;
+    out.push({
+      id: dir,
+      version: /^v\d+\.\d+\.\d+$/.test(dir) ? dir : null,
+      title,
+      url: reportsHub ? `${reportsHub}${dir}/` : null,
+      kind: /retrospective/i.test(dir) ? 'retrospective' : 'report'
+    });
   }
   out.sort((a, b) => {
     const ka = _v6ReportVersionKey(a);
@@ -13000,9 +13062,11 @@ function _v6ReportsCatalog(scope = {}) {
 function _v6ReleaseCommitFor(version, scope = {}) {
   if (version === 'current') return null;
   const tag = `v${String(version).replace(/^v/, '')}`;
+  const cwd = _v6ScopeCheckoutRoot(scope);
+  if (cwd === null) return null; // #4330: this checkout's tags are not that fleet's release commits
   try {
     return require('node:child_process').execFileSync('git', ['rev-list', '-n', '1', tag], {
-      cwd: scope.projectPath || __dirname, encoding: 'utf8'
+      cwd, encoding: 'utf8'
     }).trim() || null;
   } catch {
     return null;
@@ -13010,22 +13074,44 @@ function _v6ReleaseCommitFor(version, scope = {}) {
 }
 
 /**
- * Whether `scope` names a specific project that resolved no fleet group
- * (#3345, PRR-A R-Gate R1 BLOCKING): every one of this file's `scope.sharedDir
- * ? <that project/fleet's own file> : <this install's own file>` fallbacks
- * must treat this case as "no file at all," never falling through to the
- * second branch -- that branch is THIS server's own shared data, correct
- * only for a request naming no project (the bare operator dashboard,
- * unchanged pre-#3325 behavior). Without this, an ungrouped project's panel
- * shows this install's own roadmap/reports-hub content under that
- * project's name -- the exact cross-project mix-up #3345 exists to
- * prevent, caught in review for `_v6LoadRoadmapData` and generalized here
- * to its 3 siblings with the identical shape.
- * @param {{projectId?: (number|null), sharedDir?: (string|null)}} scope
+ * Whether `scope` names a project or a fleet that resolved no shared folder
+ * (#3345, PRR-A R-Gate R1 BLOCKING; widened by #4330): every one of this
+ * file's `scope.sharedDir ? <that project/fleet's own file> : <this install's
+ * own file>` fallbacks must treat this case as "no file at all," never
+ * falling through to the second branch -- that branch is THIS server's own
+ * shared data, correct only for a request naming nothing at all (the bare
+ * operator dashboard, unchanged pre-#3325 behavior). Without this, an
+ * ungrouped project's panel shows this install's own roadmap/reports-hub
+ * content under that project's name -- the exact cross-project mix-up #3345
+ * exists to prevent, caught in review for `_v6LoadRoadmapData` and
+ * generalized here to its siblings with the identical shape. #4330
+ * (Architect A-6828-W1-4330-1 c): a request naming only a group or a fleet
+ * whose group has no shared folder went through the same door, because this
+ * asked for a `projectId`; it now holds for every named scope, so the name
+ * is older than what it tests, and is kept because the catalog of #4310
+ * reads through the same functions.
+ * @param {{projectId?: (number|null), groupId?: (string|null), fleetId?: (string|null), sharedDir?: (string|null)}} scope
  * @returns {boolean}
  */
 function _v6ScopedToProjectWithNoGroup(scope) {
-  return Boolean(scope) && scope.projectId != null && !scope.sharedDir;
+  return Boolean(scope) && (scope.projectId != null || scope.groupId != null || scope.fleetId != null) && !scope.sharedDir;
+}
+
+/**
+ * The checkout whose `CHANGELOG.md`, `version.json` and git tags answer for
+ * `scope` (#4330): the named project's own path when it resolved one, this
+ * install's own checkout only for a request naming nothing, and `null` for a
+ * request that names a group or fleet but resolved no project path -- such
+ * a request used to read THIS checkout's files and tags as if they were that
+ * fleet's (the same door {@link _v6ScopedToProjectWithNoGroup} closes for the
+ * shared-folder files).
+ * @param {{projectId?: (number|null), groupId?: (string|null), fleetId?: (string|null), projectPath?: (string|null)}} [scope]
+ * @returns {string|null}
+ */
+function _v6ScopeCheckoutRoot(scope = {}) {
+  if (scope && scope.projectPath) return scope.projectPath;
+  const named = Boolean(scope) && (scope.projectId != null || scope.groupId != null || scope.fleetId != null);
+  return named ? null : __dirname;
 }
 
 /**
@@ -13099,6 +13185,41 @@ function _v6RoadmapSyncStatusPaths(scope = {}) {
 }
 
 /**
+ * The Sprint Reports Hub's `index.html` for a scope: the fleet's own under
+ * `scope.sharedDir`, else this server's, and null for a project in no group
+ * ({@link _v6ScopedToProjectWithNoGroup}), as every reader of that folder must
+ * have it.
+ * @param {{projectId?: (number|null), sharedDir?: (string|null)}} [scope]
+ * @returns {string|null}
+ */
+function _v6ReportsHubPath(scope = {}) {
+  if (_v6ScopedToProjectWithNoGroup(scope)) return null;
+  return scope.sharedDir
+    ? path.join(scope.sharedDir, 'sprint-reports', 'index.html')
+    : (process.env.TANGLECLAW_SPRINT_REPORTS_HUB_PATH || SPRINT_REPORTS_HUB_DEFAULT_PATH);
+}
+
+/**
+ * The names of the directories next to a scope's hub page that hold a page of
+ * their own (#4310). Empty when the folder cannot be read. The caller picks
+ * the report directories out of them.
+ * @param {{projectId?: (number|null), sharedDir?: (string|null)}} [scope]
+ * @returns {string[]}
+ */
+function _v6ReportDirs(scope = {}) {
+  const hubPath = _v6ReportsHubPath(scope);
+  if (!hubPath) return [];
+  const root = path.dirname(hubPath);
+  let entries;
+  try {
+    entries = fs.readdirSync(root, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  return entries.filter((e) => e.isDirectory() && fs.existsSync(path.join(root, e.name, 'index.html'))).map((e) => e.name);
+}
+
+/**
  * The Sprint Reports Hub's own `index.html` text, or null when this machine
  * cannot read it (#3166) -- same degrade-gracefully contract as
  * {@link _v6LoadRoadmapSyncStatus}, including its #3345 no-install-fallback
@@ -13110,10 +13231,8 @@ function _v6RoadmapSyncStatusPaths(scope = {}) {
  */
 function _v6LoadReportsHubHtml(scope = {}) {
   try {
-    if (_v6ScopedToProjectWithNoGroup(scope)) throw new Error('no reports-hub path for this scope');
-    const hubPath = scope.sharedDir
-      ? path.join(scope.sharedDir, 'sprint-reports', 'index.html')
-      : (process.env.TANGLECLAW_SPRINT_REPORTS_HUB_PATH || SPRINT_REPORTS_HUB_DEFAULT_PATH);
+    const hubPath = _v6ReportsHubPath(scope);
+    if (!hubPath) throw new Error('no reports-hub path for this scope');
     return fs.readFileSync(hubPath, 'utf8');
   } catch {
     return null;
@@ -13143,10 +13262,8 @@ function _v6LoadSprintReportHtml(version, scope = {}) {
   const { SPRINT_VERSION_RE } = require('./lib/native-sprint-tracker');
   if (typeof version !== 'string' || version === 'current' || !SPRINT_VERSION_RE.test(version)) return null;
   try {
-    if (_v6ScopedToProjectWithNoGroup(scope)) throw new Error('no reports-hub path for this scope');
-    const reportsHubPath = scope.sharedDir
-      ? path.join(scope.sharedDir, 'sprint-reports', 'index.html')
-      : (process.env.TANGLECLAW_SPRINT_REPORTS_HUB_PATH || SPRINT_REPORTS_HUB_DEFAULT_PATH);
+    const reportsHubPath = _v6ReportsHubPath(scope);
+    if (!reportsHubPath) throw new Error('no reports-hub path for this scope');
     const dir = `v${version.replace(/^v/, '')}`;
     return fs.readFileSync(path.join(path.dirname(reportsHubPath), dir, 'index.html'), 'utf8');
   } catch {
@@ -13266,6 +13383,35 @@ function _v6LoadLaneQueueSprintData(version, scope = {}) {
 }
 
 /**
+ * The sprint a scope's report is about when no car of the current one is on
+ * record (#4310): the one its `LANE_QUEUE.md` names, else the newest release
+ * its reports folder, its roadmap or its own checkout shows as shipped. Null
+ * when none of them names one. A request for no project or fleet at all does
+ * not read this server's own checkout: its releases are TangleClaw's, not a
+ * sprint of whoever runs it.
+ * @param {{projectId?: (number|null), projectPath?: (string|null), sharedDir?: (string|null)}} [scope]
+ * @returns {string|null} `vX.Y.Z`.
+ */
+function _v6CurrentSprintVersion(scope = {}) {
+  const nativeSprintTracker = require('./lib/native-sprint-tracker');
+  const { listHubReports } = require('./lib/v6/sprint-report-validator-v3');
+  const { newestVersion } = require('./lib/v6/sprint-report-sources');
+  let declared = null;
+  try {
+    const laneQueuePath = _v6LaneQueuePath(scope);
+    if (laneQueuePath) declared = nativeSprintTracker.declaredSprintVersion(fs.readFileSync(laneQueuePath, 'utf8'));
+  } catch { /* no lane queue for this scope -- the newest release answers */ }
+  if (declared) return declared;
+  const shipped = _v6LoadRoadmapData(scope);
+  const roadmapReleases = shipped.source === 'fallback' ? [] : shipped.data.releases;
+  return newestVersion([
+    ...listHubReports(_v6LoadReportsHubHtml(scope), _v6ReportDirs(scope)).map((r) => r.dir),
+    ...roadmapReleases.filter((r) => r && /^(?:shipped|released)$/i.test(String(r.status))).map((r) => String(r.version)),
+    ...(scope.projectPath ? _v6ShippedVersions(scope) : [])
+  ]);
+}
+
+/**
  * True when semver `a` is strictly newer than semver `b` (`vX.Y.Z` or
  * `X.Y.Z`, either side) — major, then minor, then patch; any missing or
  * non-numeric segment reads as `0` rather than throwing, since a sprint
@@ -13382,22 +13528,33 @@ function _v6SprintKaizen(scope = {}, version) {
 }
 
 /**
+ * The public address of a scope's Sprint Reports Hub: the GitHub Pages site of
+ * the repository its own roadmap names (`https://<owner>.github.io/<repo>/reports/`),
+ * or null when it names none. One fleet's reports are never linked under
+ * another's repository (#4310).
+ * @param {object} scope
+ * @returns {string|null} Ends in `/`.
+ */
+function _v6ReportsHubUrl(scope) {
+  const repo = _v6LoadRoadmapData(scope).repo;
+  const m = typeof repo === 'string' ? /^([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+)$/.exec(repo) : null;
+  return m ? `https://${m[1].toLowerCase()}.github.io/${m[2]}/reports/` : null;
+}
+
+/**
  * The Sprint Reports Hub, one version's report, and the roadmap, as links for
- * the resolved scope (#3465). The hub is the GitHub Pages site of the repo the
- * scope's own roadmap names (`https://<owner>.github.io/<repo>/reports/`, the
- * same address the reports catalog already links hub reports under), and the
- * roadmap is that repo on GitHub. All null when the scope's roadmap names no repo.
+ * the resolved scope (#3465). The hub is {@link _v6ReportsHubUrl}, the address
+ * the reports catalog links its reports under too, and the roadmap is the
+ * scope's repo on GitHub. All null when the scope's roadmap names no repo.
  * @param {object} scope
  * @param {string} [version]
  * @returns {{reportsHub: (string|null), versionReport: (string|null), roadmap: (string|null)}}
  */
 function _v6SprintReportLinks(scope, version) {
-  const repo = _v6LoadRoadmapData(scope).repo;
-  const m = typeof repo === 'string' ? /^([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+)$/.exec(repo) : null;
-  if (!m) return { reportsHub: null, versionReport: null, roadmap: null };
-  const hub = `https://${m[1].toLowerCase()}.github.io/${m[2]}/reports/`;
+  const hub = _v6ReportsHubUrl(scope);
+  if (!hub) return { reportsHub: null, versionReport: null, roadmap: null };
   const v = typeof version === 'string' && /^v?\d+\.\d+\.\d+$/.test(version) ? `v${version.replace(/^v/, '')}` : null;
-  return { reportsHub: hub, versionReport: v ? `${hub}${v}/` : null, roadmap: `https://github.com/${repo}` };
+  return { reportsHub: hub, versionReport: v ? `${hub}${v}/` : null, roadmap: `https://github.com/${_v6LoadRoadmapData(scope).repo}` };
 }
 
 /**
@@ -13494,8 +13651,10 @@ async function _v6SprintGithubActivity(scope = {}) {
       // for the current sprint and the board never disagree about which
       // source (a stale persisted run, or the newer LANE_QUEUE.md) is current.
       if (version === 'current') {
-        return _v6ChooseSprintDataSource(nativeSprintTracker.sprintDataFromWaveRuns(waveRuns(), 'current', scope),
+        const data = _v6ChooseSprintDataSource(nativeSprintTracker.sprintDataFromWaveRuns(waveRuns(), 'current', scope),
           _v6LoadLaneQueueSprintData('current', scope), true);
+        // #4310: with no car on record the report still names its sprint.
+        return data.version ? data : { ...data, version: _v6CurrentSprintVersion(scope) };
       }
       const waveRunsData = nativeSprintTracker.sprintDataFromWaveRuns(waveRuns(), version, scope);
       const waveCars = waveRunsData && Array.isArray(waveRunsData.cars) ? waveRunsData.cars : [];
@@ -13570,11 +13729,12 @@ async function _v6SprintGithubActivity(scope = {}) {
   if (_v6RoadmapSyncStatusPaths({}).some((p) => fs.existsSync(p)) || fs.existsSync(syncStatusPath) || fs.existsSync(reportsHubPath)) {
     sprintWaveDeps.getSyncStatus = (scope) => _v6LoadRoadmapSyncStatus(scope);
     sprintWaveDeps.getReportsHubHtml = (scope) => _v6LoadReportsHubHtml(scope);
-    // #3175 (Ruling A871): same mount-time guard as the two deps above --
-    // wired only when this machine can actually reach the shared
-    // `sprint-reports/` checkout a version's report would live under.
-    sprintWaveDeps.getSprintReportHtml = (version, scope) => _v6LoadSprintReportHtml(version, scope);
   }
+  // #3175 (Ruling A871), outside the guard above since #4310: a scoped fleet
+  // keeps its reports under its own shared directory, whether or not this
+  // machine has the default one. The sync verdict reads a report only beside a
+  // status source, so this alone raises no "roadmap sync degraded" anywhere.
+  sprintWaveDeps.getSprintReportHtml = (version, scope) => _v6LoadSprintReportHtml(version, scope);
   // #3737/#3749 (Arc A6815-G0-R3 ACCEPT; PRR-B Round 2/3 on PR #3751): the
   // real, repo-wide live roadmap feed -- `GET /api/roadmap-feed` already
   // runs this exact default unwired (lib/routes/sprint-wave-routes.js
@@ -15404,4 +15564,4 @@ if (require.main === module) {
 }
 
 
-module.exports = { _routePatterns, createServer, _recoveryGateProbeFor, _operatorProofOf, serverProtocol, _setInstallPriorUse, warnUnbindablePortEnv, handleRequest, handleUpgrade, route, matchRoute, jsonResponse, errorResponse, parseBody, parseQuery, reqUrl, MAX_BODY_SIZE, MESSAGE_BODY_LIMIT_BYTES, _setRestartScheduler, _setCutoverSpawner, _recoveryFailures, _openclawProxyHeaders, _openclawWsRequestLines, _hostIsAllowed, _servedHostsOrEmpty, _sharedDocWatchers: sharedDocWatchers, _sharedDocDebounceTimers: docDebounceTimers, _activityObserver: activityObserver, _exchangeCaller: exchangeCaller, _checkPublicAssets, _setPublicDir, _resetTailscaleOriginCacheForTest, _sanitizeOpenclawDirectHeaders, OPENCLAW_DIRECT_CF_HEADERS, _v6PinnedLookup, _v6LaneQueuePath, _v6LoadLaneQueueSprintData, _v6IsNewerSemver, _v6ChooseSprintDataSource, _v6ScopedToProjectWithNoGroup, _v6InferProjectGroup, _v6GroupEvidence, _v6ReadRoadmapCached, _v6RoadmapCache, _v6RoadmapCacheStats, _v6RoadmapSyncStatusPaths, _v6LoadRoadmapData, _v6LoadRoadmapSyncStatus, _v6SprintKaizen, _v6SprintKaizenScopeIds, _v6SprintReportLinks, _v6CharterReadCaller };
+module.exports = { _routePatterns, createServer, _recoveryGateProbeFor, _operatorProofOf, serverProtocol, _setInstallPriorUse, warnUnbindablePortEnv, handleRequest, handleUpgrade, route, matchRoute, jsonResponse, errorResponse, parseBody, parseQuery, reqUrl, MAX_BODY_SIZE, MESSAGE_BODY_LIMIT_BYTES, _setRestartScheduler, _setCutoverSpawner, _recoveryFailures, _openclawProxyHeaders, _openclawWsRequestLines, _hostIsAllowed, _servedHostsOrEmpty, _sharedDocWatchers: sharedDocWatchers, _sharedDocDebounceTimers: docDebounceTimers, _activityObserver: activityObserver, _exchangeCaller: exchangeCaller, _checkPublicAssets, _setPublicDir, _resetTailscaleOriginCacheForTest, _sanitizeOpenclawDirectHeaders, OPENCLAW_DIRECT_CF_HEADERS, _v6PinnedLookup, _v6LaneQueuePath, _v6LoadLaneQueueSprintData, _v6IsNewerSemver, _v6ChooseSprintDataSource, _v6ScopedToProjectWithNoGroup, _v6ScopeCheckoutRoot, _v6DocsReleaseVersions, _v6InferProjectGroup, _v6GroupEvidence, _v6ReadRoadmapCached, _v6RoadmapCache, _v6RoadmapCacheStats, _v6RoadmapSyncStatusPaths, _v6LoadRoadmapData, _v6LoadRoadmapSyncStatus, _v6SprintKaizen, _v6SprintKaizenScopeIds, _v6SprintReportLinks, _v6ReportsCatalog, _v6CurrentSprintVersion, _v6CharterReadCaller };

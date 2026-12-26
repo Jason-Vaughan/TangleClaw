@@ -130,6 +130,22 @@ describe('the card reports a running wrap from the run registry (#1034)', () => 
       assert.deepEqual(unknown.incomplete, ['active', 'wrapping']);
     });
 
+    it('carries a stopped wrap that waits for an answer, on both session shapes, for its own session only (#4312)', () => {
+      projects._internal.wrapRun = () => ({
+        runId: 'r1', running: false, stale: false, sessionId: 7, startedAt: 1, finishedAt: 5, outcome: 'blocked', setAside: false,
+        result: { ok: false, pipelineResult: { blockedAt: 'changelog-update', results: [{ stepId: 'changelog-update', output: { files: ['a secret name'] } }] } }
+      });
+      assert.equal(projects._wrapState('demo'), false, 'it is not wrapping any more');
+      const stop = projects._wrapBlocked('demo', 7);
+      assert.deepEqual(stop, { runId: 'r1', step: 'changelog-update', since: 5, failed: false }, 'no reason text and no file names');
+      assert.equal(projects._wrapBlocked('demo', 8), null);
+      assert.equal(projects._liveSession(ROW, false, stop).wrapBlocked, stop);
+      assert.equal(projects._unknownSession(ROW, 'read-timed-out', false, stop).wrapBlocked, stop);
+      assert.equal(projects._liveSession(ROW, false).wrapBlocked, null);
+      projects._internal.wrapRun = () => { throw new Error('registry exploded'); };
+      assert.equal(projects._wrapBlocked('demo', 7), null);
+    });
+
     it('leaves incomplete empty when the wrap state WAS established', () => {
       const live = projects._liveSession(ROW, false);
       assert.deepEqual(live.incomplete, [], 'an established "no wrap" is not a gap');
@@ -344,9 +360,9 @@ describe('the card reports a running wrap from the run registry (#1034)', () => 
       const enrich = liftBody(src, 'async function enrichProject(project, facts, context)');
       assert.match(enrich, /_wrapState\(project\.name\)/,
         'enrichProject must read the wrap state');
-      assert.match(enrich, /_liveSession\(activeSession, wrapping\)/,
+      assert.match(enrich, /_liveSession\(activeSession, wrapping, wrapBlocked\)/,
         'the live projection must receive it — without this the pinwheel silently stops');
-      assert.match(enrich, /_unknownSession\(activeSession, verdict\.cause, wrapping\)/,
+      assert.match(enrich, /_unknownSession\(activeSession, verdict\.cause, wrapping, wrapBlocked\)/,
         'and so must the unknown projection');
     });
 
