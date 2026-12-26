@@ -891,7 +891,9 @@ read by those alone, never by the loose ` · ` rule. Codex declares them for `0.
 both draw a full-width rule, a status row that says `Ready`, then `  ← for agents · ? for shortcuts`,
 to which Codex may add its warning counter at the right (`⚠ 1 warning · f2 to view`). 0.180.0 opens
 and resumes with the rule and a shorter footer alone. Its effort `persistent` is not listed: it draws
-a longer mark there, and what such a session does between turns has not been measured.
+a longer mark there, and what such a session does between turns has not been measured. The approval
+mode in the status row is `never` or `Ask for approval`; 0.180.0 also draws `Approve for me`, which is
+not declared yet, so a session that shows it is held as `pane_not_ready` (#4317).
 
 An entry may hold nothing but `footerPattern`, `borderPattern`, `statusPatterns`, `efforts`,
 `turnEnd` and `evidence`. A version is never read by another version's entry.

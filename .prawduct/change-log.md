@@ -41,6 +41,19 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 <!-- Older entries live in .prawduct/change-log-archive/YYYY-MM.md, moved there verbatim by `prawduct-hook archive-change-log`. -->
 
+## 2026-12-26 — v6.8.26 is live, exit records
+
+<!-- prawduct: type=docs | scope=release-v6826 -->
+
+- Published at 04:51Z and live since 04:51:38Z on `031d5923bd76e30839b9d952c8e79e777f345a55`, the merge of #4314.
+- The measured hour, 05:05Z to 06:05Z, was accepted without a rollback, with two limits not met. The server paused
+  twice for a second or more (1,144 and 1,010 ms, 0.06 % of the hour), both times at the start of a Codex session (#4150).
+  The first Codex session did not start by itself, because its status line showed "Approve for me" (#4317).
+- Met: no server error in 11,450 answers of the server and 9,874 of the proxy, usage totals within 0.25 s, both pauses
+  named, and hands-free starts on Codex 0.180.0 (second session), Grok 1.0.116 and Claude, each woken by a message.
+- The hour was quiet, with no test run on the machine, so it does not show how the server behaves under load (#4238, #4239).
+- The guides and the release index now name the known issue. The release text had claimed more than that.
+
 ## 2026-12-26 — v6.8.26 release cut, W-REL
 
 <!-- prawduct: type=chore | scope=release-v6826 -->
