@@ -206,10 +206,16 @@ describe('the wake signature is declared in the engine profile (#1255)', () => {
           for (const [version, entry] of Object.entries(value)) {
             const compiled = derived.restRows[version];
             // The rows around a turn are compiled only where the entry declares them.
-            const keys = entry.turnEnd === undefined ? ['footerRe'] : ['footerRe', 'turnRowRe', 'endRowRes'];
+            const keys = ['footerRe'];
+            if (entry.borderPattern !== undefined) keys.push('borderRe');
+            if (entry.statusPatterns !== undefined) keys.push('statusPatterns', 'efforts');
+            if (entry.turnEnd !== undefined) keys.push('turnRowRe', 'endRowRes');
             assert.deepEqual(Object.keys(compiled), keys, `${id}.restRows.${version} derives the compiled patterns it declares and nothing else`);
             assert.ok(compiled.footerRe instanceof RegExp);
             assert.equal(compiled.footerRe.source, entry.footerPattern, `${id}.restRows.${version}: the compiled pattern must be the declared one`);
+            assert.equal(compiled.borderRe && compiled.borderRe.source, entry.borderPattern, `${id}.restRows.${version}.borderPattern`);
+            assert.deepEqual(compiled.statusPatterns, entry.statusPatterns, `${id}.restRows.${version}.statusPatterns`);
+            assert.deepEqual(compiled.efforts, entry.efforts, `${id}.restRows.${version}.efforts`);
             if (entry.turnEnd !== undefined) {
               assert.equal(compiled.turnRowRe.source, new RegExp(entry.turnEnd.turnRowPattern).source, `${id}.restRows.${version}.turnEnd.turnRowPattern`);
               assert.deepEqual(compiled.endRowRes.map((re) => re.source), entry.turnEnd.endRowPatterns.map((p) => new RegExp(p).source), `${id}.restRows.${version}.turnEnd.endRowPatterns`);
@@ -834,11 +840,11 @@ describe('restRows: what an exact engine version draws below its composer (#2059
     assert.equal('restRows' in derive(wellFormed()).probe, false);
   });
 
-  it('the bundled Codex profile declares exactly 0.161.0, 0.162.0 and 0.178.0, each with its own dated measurement, and nothing for 0.156.1', () => {
+  it('the bundled Codex profile declares exactly 0.161.0, 0.162.0, 0.178.0 and 0.180.0, each with its own dated measurement, and nothing for 0.156.1', () => {
     const declared = block('codex').restRows;
-    assert.deepEqual(Object.keys(declared), ['0.161.0', '0.162.0', '0.178.0']);
+    assert.deepEqual(Object.keys(declared), ['0.161.0', '0.162.0', '0.178.0', '0.180.0']);
     for (const [version, row] of Object.entries(declared)) {
-      const expectedKeys = version === '0.178.0' ? ['footerPattern', 'evidence'] : ['footerPattern', 'turnEnd', 'evidence'];
+      const expectedKeys = version === '0.178.0' || version === '0.180.0' ? ['footerPattern', 'borderPattern', 'statusPatterns', 'efforts', 'evidence'] : ['footerPattern', 'turnEnd', 'evidence'];
       assert.deepEqual(Object.keys(row), expectedKeys);
       for (const evidence of [row.evidence, row.turnEnd?.evidence].filter(Boolean)) {
         assert.match(evidence.verifiedOn, /^\d{4}-\d{2}-\d{2}$/);
@@ -853,10 +859,10 @@ describe('restRows: what an exact engine version draws below its composer (#2059
     // own restRows entries. 0.178.0 is verified too (#3776, Architect Ruling
     // A6817-3776-R1), but for an entirely independent reason: a reused
     // #3735/A6815-1 compat-probe receipt against the protocol, never the
-    // restRows declaration checked here.
+    // restRows declaration checked here. 0.180.0 (#4269) likewise: its own receipt.
     const verified = bundled().find((b) => b.profile.id === 'codex').profile.capabilities.startupControl.verifiedVersions;
     for (const version of Object.keys(declared)) {
-      const expectVerified = version === '0.178.0';
+      const expectVerified = version === '0.178.0' || version === '0.180.0';
       assert.equal(verified.includes(version), expectVerified, `${version}'s verified-ness`);
     }
   });

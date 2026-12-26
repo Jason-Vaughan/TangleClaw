@@ -126,6 +126,14 @@
     </div>
   </header>
 
+  <!-- Reload banner (#4242). Hidden until the server reports a version other
+       than the one this page was loaded with. Outside .main-scroll, so both
+       views show it. Only its button reloads the page. -->
+  <div id="reloadPageBanner" class="orphan-banner hidden" role="status">
+    <span class="orphan-banner-text" id="reloadPageBannerText"></span>
+    <button type="button" class="btn btn-small orphan-banner-btn" id="reloadPageBtn">Reload</button>
+  </div>
+
   <div class="main-scroll">
   <!-- Project Master Panel (expandable) — chunk G slice 2 (#331). The chat
        surface IS the terminal: an attach-only ttyd iframe onto the reserved

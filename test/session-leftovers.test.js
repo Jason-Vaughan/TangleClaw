@@ -14,7 +14,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { execFileSync } = require('node:child_process');
+const { execFile, execFileSync } = require('node:child_process');
 const { setLevel } = require('../lib/logger');
 
 setLevel('error');
@@ -24,6 +24,7 @@ const doubles = require('./_exec-results');
 const store = require('../lib/store');
 const leftovers = require('../lib/session-leftovers');
 const launchBaseline = require('../lib/launch-baseline');
+const branchRetireSafety = require('../lib/branch-retire-safety');
 const { initRepo } = require('./_temp-repo');
 
 const SHA = 'a'.repeat(40);
@@ -682,6 +683,237 @@ describe('session leftovers (#1544)', () => {
       const a = await leftovers.probe(project, session, null, { strict: true });
       assert.equal(a.state, 'left-work', JSON.stringify(a));
       assert.deepEqual(a.changedWorktrees, [fs.realpathSync(newWt)]);
+    });
+  });
+
+  describe('commits the trunk already has as the same change, strict mode (#4260)', () => {
+    const TRUNKS = ['main', 'origin/main'];
+    const REASON = 'same change already in the trunk';
+    let repo;
+    let session;
+    const git = (...args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+    const put = (file, text) => fs.writeFileSync(path.join(repo, file), text);
+    const probe = (trunkRefs = TRUNKS) => leftovers.probe(project, session, null, { strict: true, trunkRefs });
+
+    /**
+     * Commit one file's new content on the current branch.
+     * @param {string} file
+     * @param {string} text
+     * @returns {string} The commit id
+     */
+    function commit(file, text) {
+      put(file, text);
+      git('add', file);
+      git('commit', '-q', '-m', `change ${file}`);
+      return git('rev-parse', 'HEAD');
+    }
+
+    /**
+     * Start a session on a repository whose main is pushed to a bare origin.
+     * Its history is dated well before the session.
+     * @returns {void}
+     */
+    function start() {
+      repo = fs.realpathSync(project.path);
+      const origin = fs.mkdtempSync(path.join(storeDir, 'origin-'));
+      initRepo(origin, ['--bare', '-b', 'main']);
+      initRepo(repo, ['-b', 'main']);
+      git('config', 'user.email', 't@example.com');
+      git('config', 'user.name', 'T');
+      put('code.txt', 'if (a) {\n  b();\n}\n');
+      git('add', '.');
+      const old = '2020-01-01T00:00:00Z';
+      execFileSync('git', ['commit', '-q', '-m', 'first'], { cwd: repo, stdio: 'ignore', env: { ...process.env, GIT_AUTHOR_DATE: old, GIT_COMMITTER_DATE: old } });
+      git('remote', 'add', 'origin', origin);
+      git('push', '-q', 'origin', 'main');
+      session = sessionThat('active', launchBaseline.capture(repo));
+    }
+
+    /**
+     * What a rebase leaves behind: `make` commits on `branch`, then the trunk
+     * moves on, takes the same commits as new ones, and is pushed.
+     * @param {string} branch
+     * @param {() => void} make
+     * @param {string} [trunk]
+     * @returns {string} The kept branch's tip
+     */
+    function keptAfterRebase(branch, make, trunk = 'main') {
+      const base = git('rev-parse', 'HEAD');
+      git('switch', '-q', '-c', branch);
+      make();
+      const tip = git('rev-parse', 'HEAD');
+      git('switch', '-q', trunk);
+      commit(`other-${branch.replace(/\W/g, '-')}.txt`, 'the trunk moved on\n');
+      git('cherry-pick', `${base}..${tip}`);
+      git('push', '-q', 'origin', trunk);
+      return tip;
+    }
+
+    beforeEach(() => start());
+
+    it('passes over a kept branch whose commits all landed again on the trunk, and names each one', async () => {
+      let first;
+      const tip = keptAfterRebase('keep/before-rebase', () => { first = commit('a.txt', 'a\n'); commit('b.txt', 'b\n'); });
+      const a = await probe();
+      assert.equal(a.state, 'clean', JSON.stringify(a));
+      assert.equal(a.unpushedOnBranches, 0);
+      assert.deepEqual(a.commitsOnBranches, []);
+      assert.deepEqual(new Set(a.sameChangeInTrunk.map((c) => c.commit)), new Set([first, tip]));
+      for (const c of a.sameChangeInTrunk) assert.deepEqual([c.where, c.reason], ['branch keep/before-rebase', REASON]);
+      assert.equal(a.trunkCompareProblem, null);
+      assert.equal(git('rev-parse', 'keep/before-rebase'), tip, 'the branch is left as it was');
+
+      // What finalize passes over is no permission to delete: the branch check does not know about it.
+      const check = await branchRetireSafety.assess({ repo, branch: 'keep/before-rebase', execFile });
+      assert.equal(check.verdict, 'preserve', JSON.stringify(check.reasons));
+    });
+
+    it('counts and names a commit that never landed, beside one that did', async () => {
+      const landed = keptAfterRebase('keep/half', () => commit('a.txt', 'a\n'));
+      git('switch', '-q', 'keep/half');
+      const only = commit('only-here.txt', 'x\n');
+      git('switch', '-q', 'main');
+      const a = await probe();
+      assert.equal(a.state, 'left-work');
+      assert.equal(a.unpushedOnBranches, 1);
+      assert.deepEqual(a.commitsOnBranches, [{ where: 'branch keep/half', commit: only }]);
+      assert.deepEqual(a.sameChangeInTrunk.map((c) => c.commit), [landed]);
+    });
+
+    it('never judges by name: a keep/* branch holding the only copy is work', async () => {
+      git('switch', '-q', '-c', 'keep/only-copy');
+      const only = commit('a.txt', 'a\n');
+      git('switch', '-q', 'main');
+      const a = await probe();
+      assert.equal(a.state, 'left-work');
+      assert.deepEqual(a.commitsOnBranches, [{ where: 'branch keep/only-copy', commit: only }]);
+    });
+
+    it('counts a commit whose change was altered on its way into the trunk', async () => {
+      git('switch', '-q', '-c', 'keep/altered');
+      const kept = commit('a.txt', 'one\n');
+      git('switch', '-q', 'main');
+      commit('a.txt', 'one, resolved differently\n');
+      git('push', '-q', 'origin', 'main');
+      const a = await probe();
+      assert.deepEqual(a.commitsOnBranches, [{ where: 'branch keep/altered', commit: kept }]);
+      assert.deepEqual(a.sameChangeInTrunk, []);
+    });
+
+    it('counts a merge commit, even when both its sides landed', async () => {
+      const landed = keptAfterRebase('keep/merged', () => commit('a.txt', 'a\n'));
+      git('switch', '-q', 'keep/merged');
+      git('merge', '-q', '--no-ff', '-m', 'bring the trunk in', 'main');
+      const merge = git('rev-parse', 'HEAD');
+      git('switch', '-q', 'main');
+      const a = await probe();
+      assert.equal(a.state, 'left-work');
+      const counted = a.commitsOnBranches.map((c) => c.commit);
+      assert.ok(counted.includes(merge), JSON.stringify(a));
+      // The trunk now sits inside the branch, so git has nothing to compare the
+      // landed commit with, and it counts too: the safe side.
+      assert.ok(counted.includes(landed), JSON.stringify(a));
+    });
+
+    it('uses only the remote trunk: a local main that has the change does not stand in for it', async () => {
+      git('switch', '-q', '-c', 'keep/local-only');
+      const kept = commit('a.txt', 'a\n');
+      git('switch', '-q', 'main');
+      commit('other.txt', 'x\n');
+      git('cherry-pick', kept);
+      const local = await probe();
+      assert.equal(local.state, 'left-work');
+      assert.equal(local.unpushed, 2, 'HEAD\'s own count is as before');
+      assert.deepEqual(local.sameChangeInTrunk, []);
+      // A local branch NAMED origin/main is a local branch still.
+      git('branch', 'origin/main', 'main');
+      assert.deepEqual((await probe()).sameChangeInTrunk, []);
+    });
+
+    it('does not pass over a commit HEAD itself holds', async () => {
+      const landed = keptAfterRebase('keep/head', () => commit('a.txt', 'a\n'));
+      git('switch', '-q', 'keep/head');
+      const a = await probe();
+      assert.equal(a.unpushed, 1);
+      assert.deepEqual(a.sameChangeInTrunk, []);
+      assert.deepEqual(a.commitsOnBranches.map((c) => c.commit), [landed]);
+    });
+
+    it('compares with the trunk by whatever name it has', async () => {
+      git('branch', '-m', 'main', 'master');
+      git('push', '-q', 'origin', 'master');
+      const landed = keptAfterRebase('keep/on-master', () => commit('a.txt', 'a\n'), 'master');
+      const a = await probe(['master', 'origin/master']);
+      assert.equal(a.state, 'clean', JSON.stringify(a));
+      assert.deepEqual(a.sameChangeInTrunk.map((c) => c.commit), [landed]);
+    });
+
+    it('names a tag and a detached worktree as what they are', async () => {
+      const tagged = keptAfterRebase('gone', () => commit('a.txt', 'a\n'));
+      git('tag', 'kept', tagged);
+      git('branch', '-q', '-D', 'gone');
+      const wt = path.join(path.dirname(repo), `detached-${seq}`);
+      git('worktree', 'add', '-q', '--detach', wt, 'origin/main');
+      const inTree = (...args) => execFileSync('git', args, { cwd: wt, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+      inTree('commit', '-q', '--allow-empty', '-m', 'on a detached HEAD');
+      const a = await probe();
+      assert.deepEqual(a.sameChangeInTrunk, [{ where: 'tag kept', commit: tagged, reason: REASON }]);
+      assert.deepEqual(a.commitsOnBranches, [{ where: 'a worktree HEAD', commit: inTree('rev-parse', 'HEAD') }]);
+    });
+
+    it('counts everything, and says why, without a remote trunk ref or when git cannot compare', async () => {
+      const landed = keptAfterRebase('keep/before-rebase', () => commit('a.txt', 'a\n'));
+      for (const refs of [undefined, [], ['main', 'master']]) {
+        const none = await leftovers.probe(project, session, null, { strict: true, trunkRefs: refs });
+        assert.equal(none.unpushedOnBranches, 1);
+        assert.match(none.trunkCompareProblem, /no remote trunk ref/);
+      }
+      for (const failure of [doubles.exited('fatal: bad object', 128), doubles.stopped()]) {
+        leftovers._internal.exec = (file, args, options) => (args[0] === 'cherry' ? Promise.resolve(failure) : realExec(file, args, options));
+        const broken = await probe();
+        assert.equal(broken.state, 'left-work');
+        assert.deepEqual(broken.commitsOnBranches.map((c) => c.commit), [landed]);
+        assert.deepEqual(broken.sameChangeInTrunk, []);
+        assert.match(broken.trunkCompareProblem, /git cherry/);
+      }
+    });
+
+    it('DOCUMENTED LIMIT: git compares neither spaces nor line numbers, and one empty commit equals another', async () => {
+      commit('list.txt', 'same\n'.repeat(40));
+      git('push', '-q', 'origin', 'main');
+      const at = (n) => Array.from({ length: 40 }, (_, i) => (i === n ? 'NEW\n' : 'same\n')).join('');
+      git('switch', '-q', '-c', 'keep/limits');
+      commit('code.txt', 'if (a) {\n  c();\n}\n');
+      commit('list.txt', at(10));
+      git('commit', '-q', '--allow-empty', '-m', 'empty here');
+      git('switch', '-q', 'main');
+      commit('code.txt', 'if (a) {\n        c();\n}\n');
+      commit('list.txt', at(30));
+      git('commit', '-q', '--allow-empty', '-m', 'empty there');
+      git('push', '-q', 'origin', 'main');
+      const a = await probe();
+      assert.equal(a.state, 'clean', JSON.stringify(a));
+      assert.equal(a.sameChangeInTrunk.length, 3, 'accepted because the branch stays and every one is named');
+    });
+
+    it('tells a changed binary file and a changed file mode apart', async () => {
+      git('switch', '-q', '-c', 'keep/exact');
+      fs.writeFileSync(path.join(repo, 'x.bin'), Buffer.from([0, 1, 2, 3]));
+      git('add', 'x.bin');
+      git('commit', '-q', '-m', 'binary');
+      put('run.sh', 'x\n');
+      fs.chmodSync(path.join(repo, 'run.sh'), 0o755);
+      git('add', 'run.sh');
+      git('commit', '-q', '-m', 'mode');
+      git('switch', '-q', 'main');
+      fs.writeFileSync(path.join(repo, 'x.bin'), Buffer.from([0, 1, 2, 4]));
+      git('add', 'x.bin');
+      git('commit', '-q', '-m', 'binary');
+      commit('run.sh', 'x\n');
+      git('push', '-q', 'origin', 'main');
+      const a = await probe();
+      assert.equal(a.unpushedOnBranches, 2, JSON.stringify(a));
+      assert.deepEqual(a.sameChangeInTrunk, []);
     });
   });
 
