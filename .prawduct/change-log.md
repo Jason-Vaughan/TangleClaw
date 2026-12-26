@@ -41,6 +41,16 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 <!-- Older entries live in .prawduct/change-log-archive/YYYY-MM.md, moved there verbatim by `prawduct-hook archive-change-log`. -->
 
+## 2026-12-26 — v6.8.28 release cut, W-REL
+
+<!-- prawduct: type=chore | scope=release-v6828 -->
+
+- Compiled 8 changelog fragments, bumped `version.json` to 6.8.28, and wrote the release records.
+- The known-issue line above the release list stays: Codex in the launch mode Interactive still has no network access
+  with Codex's standard settings (#4344).
+- The release document names what is still open: pauses of about half a second when a Codex session starts, longer ones
+  at the start of a Fleet Coordinator (#4339) and while the disk is busy (#4238).
+
 ## 2026-12-26 — Recognise more forms of secrets in the support scrubber (part 3), v6.8.28 W2 PR #4356
 
 <!-- prawduct: type=fix | scope=scrubber-forms-4252 -->
