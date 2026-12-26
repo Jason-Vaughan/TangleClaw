@@ -3640,6 +3640,7 @@ async function init() {
   wireVersionCheck();
   await loadProjects();
   consumeLaunchQueryParam();
+  consumeFleetSettingsQueryParam();
   // Opening the dashboard is a real measurement, not a cache read. A release
   // published since the server's last periodic check was previously invisible
   // until that timer next fired — a whole interval of a page that had been

@@ -610,6 +610,7 @@
           relaunchWait: typeof memberActionsOpt.relaunchWaitOf === 'function' ? memberActionsOpt.relaunchWaitOf(m.role) : null,
           status: (memberActionsOpt.status && memberActionsOpt.status.get(memberKey)) || null,
           engineId: typeof memberActionsOpt.engineIdOf === 'function' ? memberActionsOpt.engineIdOf(m.seatId) : null,
+          groups: typeof memberActionsOpt.groupsOf === 'function' ? memberActionsOpt.groupsOf(m.seatId) : [],
           portal: typeof memberActionsOpt.portal === 'function' ? memberActionsOpt.portal : null
         } : null;
         // #3205: every row's actions, regardless of lifecycle state — Rename
@@ -2854,18 +2855,36 @@
   const WIZARD_ENGINES = Object.freeze(['claude', 'codex', 'antigravity', 'aider', 'grok']);
 
   /**
+   * The fleets that decide a project's engine (#4264), from the page's shared helper.
+   * @param {object|null} project - A `GET /api/projects` row.
+   * @returns {Array<{id: string, name: string}>}
+   */
+  function managingFleets(project) {
+    return typeof global.tcManagingFleets === 'function' ? global.tcManagingFleets(project) : [];
+  }
+
+  /**
    * The inline, direct engine picker (#3153): a `<select>` an operator can
    * change right from the chat control bar, a sidebar row, or an overview
    * card, without opening the full Settings modal. `id` lets the same
    * markup be reused across those three places without colliding.
+   *
+   * For a seat whose engine its fleet decides (#4264) it is a button that
+   * names the engine and opens Fleet Settings for that seat.
    * @param {string} id
-   * @param {{engine?: {id?: string}|null}|null} project
+   * @param {{name?: string, engine?: {id?: string}|null, groups?: object[]}|null} project
    * @param {string} label
    * @returns {string} HTML.
    */
   function engineSelectMarkup(id, project, label) {
     const current = (project && project.engine && project.engine.id) || 'claude';
     const name = (project && project.name) || '';
+    const fleets = managingFleets(project);
+    if (fleets.length) {
+      const text = `Engine of ${name}: ${current}. Change it in Fleet Settings of ${global.tcFleetNames(fleets)}`;
+      return `<button type="button" id="${escapeHtml(id)}" class="btn btn-secondary btn-small v6-engine-select" data-action="open-fleet-seat"
+      aria-label="${escapeHtml(text)}" title="${escapeHtml(text)}">${escapeHtml(current)} ⚙</button>`;
+    }
     const options = WIZARD_ENGINES.map((e) => `<option value="${e}"${current === e ? ' selected' : ''}>${e}</option>`).join('');
     return `<select id="${escapeHtml(id)}" class="btn btn-secondary btn-small v6-engine-select" data-action="change-chat-engine" data-project="${escapeHtml(name)}"
       aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}">${options}</select>`;
@@ -8846,7 +8865,7 @@
       + 'box-shadow:0 6px 18px rgba(0,0,0,0.35);';
     return `<div id="${popoverId}" class="v6-member-actions-popover" style="${popoverStyle}" role="menu" aria-label="${escapeHtml(`Quick actions for ${role}`)}">
       <div class="v6-member-actions-list" style="display:flex;flex-wrap:wrap;gap:4px;">${actions}</div>
-      ${engineSelectMarkup(`v6MemberActionsEngine-${idSuffix}`, { engine: ctx.engineId ? { id: ctx.engineId } : null, name: role }, `Switch engine for ${role}`)}
+      ${engineSelectMarkup(`v6MemberActionsEngine-${idSuffix}`, { engine: ctx.engineId ? { id: ctx.engineId } : null, name: role, groups: ctx.groups }, `Switch engine for ${role}`)}
       ${waitMarkup}${statusMarkup}
     </div>`;
   }
@@ -14158,6 +14177,7 @@
    *   onSendChat?: (text: string) => void, onChangeDelegate?: (nodeId: string, projectId: string) => void,
    *   onRefreshChat?: () => void, onOpenProjectSettings?: (projectName: string) => void,
    *   onChangeEngine?: (projectName: string, engine: string) => void,
+   *   onConfigureFleetSeat?: (groupId: string, name: string, projectId: number) => void,
    *   onAttachFiles?: (files: Array<object>) => void, onRemoveAttachment?: (index: number) => void,
    *   onStartSession?: (projectName?: string) => void, onStartFleet?: (memberNames?: string[]) => void, onTreeLinkClick?: (hash: string) => void,
    *   onRenameProject?: (oldName: string, newName: string, opts?: {confirmOrphanRisk: boolean}) => void,
@@ -15325,7 +15345,7 @@
             if (start && typeof options.onStartSession === 'function') {
               start.addEventListener('click', () => options.onStartSession(m.role));
             }
-            wireMemberActionsRow(idSuffix, memberKey, m.role);
+            wireMemberActionsRow(idSuffix, memberKey, m.role, projectRows.get(String(m.seatId)));
           });
         });
       });
@@ -15457,9 +15477,10 @@
      * @param {string} idSuffix
      * @param {string} memberKey
      * @param {string} role
+     * @param {object|undefined} row - The seat's project row.
      * @returns {void}
      */
-    function wireMemberActionsRow(idSuffix, memberKey, role) {
+    function wireMemberActionsRow(idSuffix, memberKey, role, row) {
       const stop = (evt) => {
         if (evt && typeof evt.stopPropagation === 'function') evt.stopPropagation();
         if (evt && typeof evt.preventDefault === 'function') evt.preventDefault();
@@ -15534,13 +15555,35 @@
         if (wait) wait.stopped = true;
         render();
       });
-      const engineSelect = doc.getElementById(`v6MemberActionsEngine-${idSuffix}`);
-      if (engineSelect && typeof options.onChangeEngine === 'function') {
-        engineSelect.addEventListener('change', (evt) => {
+      wireEngineControl(`v6MemberActionsEngine-${idSuffix}`, role, row);
+    }
+
+    /**
+     * Wire what {@link engineSelectMarkup} drew: a picker that changes the
+     * engine, or the button to the settings of the fleet that decides it (#4264).
+     * @param {string} id
+     * @param {string} name - The project's name.
+     * @param {object|null|undefined} row - The row it was drawn from.
+     * @returns {void}
+     */
+    function wireEngineControl(id, name, row) {
+      const control = doc.getElementById(id);
+      const [fleet] = managingFleets(row);
+      if (!control) return;
+      if (fleet) {
+        control.addEventListener('click', (evt) => {
+          // Inside a sidebar row this would also follow the row's own link.
           if (evt && typeof evt.stopPropagation === 'function') evt.stopPropagation();
-          options.onChangeEngine(role, String((evt && evt.target && evt.target.value) || ''));
+          if (evt && typeof evt.preventDefault === 'function') evt.preventDefault();
+          if (typeof options.onConfigureFleetSeat === 'function') options.onConfigureFleetSeat(fleet.id, fleet.name, row.id);
         });
+        return;
       }
+      if (typeof options.onChangeEngine !== 'function') return;
+      control.addEventListener('change', (evt) => {
+        if (evt && typeof evt.stopPropagation === 'function') evt.stopPropagation();
+        options.onChangeEngine(name, String((evt && evt.target && evt.target.value) || ''));
+      });
     }
 
     /**
@@ -16416,12 +16459,7 @@
           if (settings && typeof options.onOpenProjectSettings === 'function') {
             settings.addEventListener('click', () => options.onOpenProjectSettings(name));
           }
-          const engine = doc.getElementById(`v6OverviewEngine-${idSuffix}`);
-          if (engine && typeof options.onChangeEngine === 'function') {
-            engine.addEventListener('change', (evt) => {
-              options.onChangeEngine(name, String((evt && evt.target && evt.target.value) || ''));
-            });
-          }
+          wireEngineControl(`v6OverviewEngine-${idSuffix}`, name, row);
         });
       });
     }
@@ -17043,12 +17081,7 @@
         }
       });
       // #3153: the inline engine picker — direct, no Settings modal needed.
-      const engineSelect = doc.getElementById('v6ChatEngineSelect');
-      if (engineSelect && project && typeof options.onChangeEngine === 'function') {
-        engineSelect.addEventListener('change', (evt) => {
-          options.onChangeEngine(String(project.name || ''), String((evt && evt.target && evt.target.value) || ''));
-        });
-      }
+      if (project) wireEngineControl('v6ChatEngineSelect', String(project.name || ''), project);
     }
 
     /**
@@ -18683,6 +18716,7 @@
                 const row = projectRows.get(String(seatId));
                 return (row && row.engine && row.engine.id) || null;
               },
+              groupsOf: (seatId) => (projectRows.get(String(seatId)) || {}).groups || [],
               portal: (html) => memberActionsLayer.push(html)
             },
             fleetGroup: (fleet) => resolveFleetGroup(fleet, (id) => projectRows.get(String(id)))

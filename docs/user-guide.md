@@ -426,6 +426,28 @@ does not leave a truncated carrier. TangleClaw refuses a read-only target and fo
 chain to its final file rather than replacing a link; a symlink loop is refused. Fix the file's
 permissions or link target before retrying an engine-setting change.
 
+**A fleet decides its seats' engine, model, effort and launch mode (#4264).** A project group whose
+**⚙ Fleet Settings** have been saved is a governed fleet, and you change these four values of its
+seats there. A seat's Project Settings show them read-only, name the fleet and have a button that
+opens Fleet Settings with that seat selected. The engine pickers in the chat header, in the sidebar
+and on the Overview become the same button, and the session page's settings link there. A project
+that is only in a shared-document group keeps its own pickers.
+
+In Fleet Settings, select the seats and choose the values from lists. The engine decides which models
+and launch modes are listed, and the model which efforts. **— unchanged —** leaves a value as each
+seat has it, and **engine default** clears it. Choosing another engine starts model, effort and launch
+mode over. A launch mode that carries a warning, and that no picker would show at launch, asks once
+more and names the seats. A seat in two governed fleets can be changed in either: the last change
+counts, and the page names the other fleet before you apply. A project that leaves a fleet keeps its
+values, and its own settings can change them again.
+
+Archived projects are left out of the seat list. **Show archived** lists them; they cannot be
+selected.
+
+Some changes come from elsewhere and are not locked: a session changing its own project, a fleet
+coordinator or a delegate acting within its grant, and the move away from a retired model in Global
+Settings.
+
 **Release mode and group authority.** Project Settings offers **Agent** (cut when release checks
 pass), **Operator** (pause the wrap for your Cut or Hold choice), and **Off** (the project handles
 versioning itself). An unconfigured project starts in Operator mode. The old `auto` and `ask`

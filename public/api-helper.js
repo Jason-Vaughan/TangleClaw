@@ -2749,6 +2749,7 @@
    * @param {object} opts
    * @param {function(object): string} opts.options - The picker's `<option>` markup for a newer answer.
    * @param {function(): Promise<object|null>} opts.read - Has the list read again; null when that failed.
+   * @param {function(): string} [opts.chosen] - The chosen model id, where the picker also has choices that are no model.
    * @param {function} [opts.onNew] - Called once a newer list is shown.
    * @returns {void}
    */
@@ -2761,7 +2762,7 @@
     const from = line('div', 'form-hint');
     from.setAttribute('role', 'status');
     const paint = (failure) => {
-      why.textContent = tcModelNotOfferedText(shown, select.value);
+      why.textContent = tcModelNotOfferedText(shown, opts.chosen ? opts.chosen() : select.value);
       why.hidden = !why.textContent;
       from.textContent = `${tcModelSourceText(shown)}${failure}`;
     };
@@ -7732,6 +7733,27 @@
   }
 
   /**
+   * The fleets that decide a project's engine, model, effort and launch mode
+   * (#4264): the ones it is a seat of that have saved fleet settings. Empty for
+   * every other project, which sets those itself.
+   * @param {object|null} project - A project as `GET /api/projects` answers it.
+   * @returns {Array<{id: string, name: string}>}
+   */
+  function tcManagingFleets(project) {
+    return project && Array.isArray(project.groups) ? project.groups.filter((g) => g && g.governed === true) : [];
+  }
+
+  /**
+   * Names for a sentence: `"A"`, `"A" and "B"`, `"A", "B" and "C"`.
+   * @param {Array<{id: string, name: string}>} fleets
+   * @returns {string} Plain text.
+   */
+  function tcFleetNames(fleets) {
+    const names = fleets.map((f) => `"${f.name || f.id}"`);
+    return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+  }
+
+  /**
    * The launch modes one engine of the picker roster offers, in the shape the
    * Master status payload lists them.
    * @param {object[]} engines - The picker roster (`state.engines`).
@@ -8253,6 +8275,8 @@
   global.tcProvenancePatch = tcProvenancePatch;
   global.tcLaunchModeForEngine = tcLaunchModeForEngine;
   global.tcLaunchModePatch = tcLaunchModePatch;
+  global.tcManagingFleets = tcManagingFleets;
+  global.tcFleetNames = tcFleetNames;
   global.tcMasterEngineModes = tcMasterEngineModes;
   global.tcMasterLaunchModeView = tcMasterLaunchModeView;
   global.tcProvenancePreview = tcProvenancePreview;

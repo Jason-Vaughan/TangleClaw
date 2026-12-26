@@ -276,6 +276,7 @@ const callers = require('./lib/routes/_callers');
 callers._bind({ _gateIdentity, _isSameOriginClear, _isSameOriginRead, _refuseDuringFallback });
 const { _callerProjectId, _operatorProofOf, _requireOperatorPageRead, _requireOperatorWrite, _requireOperatorWriteExcludingLaunchBinding, coordinatorGateRefused, _hasDelegatedLifecycleAuthority } = callers;
 const fleetProvisioner = require('./lib/fleet-provisioner');
+const fleetSuccession = require('./lib/fleet-succession');
 
 // The OpenClaw connection, tunnel and approval routes live in their own module
 // with the proxy helpers the request and upgrade dispatchers below still call;
@@ -6063,6 +6064,25 @@ route('PATCH', '/api/projects/:name', async (req, res, params, body) => {
     return errorResponse(res, 400, 'Request body must be a JSON object', 'BAD_REQUEST');
   }
 
+  // Fleet Settings is the one place where the operator sets a fleet seat's
+  // engine, model, effort and launch mode (#4264). A session or the Master
+  // admitted above acts under its own grant, so this asks about everyone else,
+  // on every branch: a rename that also carries an engine changes the engine.
+  if (![sharedDocsAccess.KINDS.PROJECT, sharedDocsAccess.KINDS.MASTER].includes(sharedDocsAccess.resolveAccess(req).kind)) {
+    const seat = projects.getProjectRow(params.name);
+    let managed = null;
+    try {
+      managed = seat ? fleetSuccession.fleetManagedRefusal(seat, body) : null;
+    } catch (err) {
+      if (err.code !== projects.PROJECT_CONFIG_UNREADABLE) throw err;
+      return errorResponse(res, 409, err.message, projects.PROJECT_CONFIG_UNREADABLE);
+    }
+    if (managed) {
+      log.info('Refused a change to a fleet-managed seat value', { project: params.name, fields: managed.fields });
+      return errorResponse(res, 409, managed.message, 'FLEET_MANAGED', { fields: managed.fields, fleets: managed.fleets });
+    }
+  }
+
   // Audit trail (#3455): the pre-update engine/model/defaultLaunchMode, read
   // before the write below changes them — `admitted` is the target project's
   // row as `getProjectRow` returned it at admission time, already the exact
@@ -7793,10 +7813,10 @@ route('GET', '/api/groups/:id/members', (req, res, params) => {
     return errorResponse(res, 404, `Group "${params.id}" not found`, 'NOT_FOUND');
   }
   const memberIds = store.projectGroups.listMembers(params.id);
-  // Enrich with project names
+  // Enrich with project names, and whether each is archived (#4264)
   const members = memberIds.map(pid => {
     const proj = store.projects.get(pid);
-    return proj ? { id: pid, name: proj.name, path: proj.path } : { id: pid, name: null, path: null };
+    return proj ? { id: pid, name: proj.name, path: proj.path, archived: proj.archived } : { id: pid, name: null, path: null, archived: false };
   });
   jsonResponse(res, 200, { members });
 });

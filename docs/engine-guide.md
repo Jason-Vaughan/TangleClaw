@@ -2169,6 +2169,8 @@ When adding a new engine, verify that its generated config includes all of the f
 
 You can change a project's engine at any time from the project settings on the landing page or the session settings modal. The change takes effect on the next session launch — TangleClaw regenerates the config file in the new engine's format.
 
+For a seat of a governed fleet, the engine is changed in the fleet's **⚙ Fleet Settings** (#4264), and the project's settings lead there.
+
 No data is lost when switching engines. Session history and learnings are engine-independent.
 
 One setting does not follow the project to the new engine: the **default launch mode** (#2189). A launch mode is a choice about one engine. Several engines name a mode `bypassPermissions`, and each means something different by it (Codex's removes the sandbox as well as the approvals), so a mode chosen for the old engine is not treated as chosen for the new one. Changing the engine resets the default launch mode to Interactive unless the same save chooses a mode for the new engine, and the save says when it did. Choosing Bypass for the new engine while the launch-mode picker is hidden asks for the confirmation again.

@@ -8481,6 +8481,18 @@ p.v6-history-secret {
   border-bottom: 1px solid var(--border, #333);
   white-space: nowrap;
 }
+.fleet-managed-values {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px 12px;
+  margin: 0 0 8px;
+}
+.fleet-managed-values dt { font-size: 0.82em; opacity: 0.75; }
+.fleet-managed-values dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+/* The default link blue is unreadable on the dark card. */
+#settingsEngineHint a { color: var(--primary-text); }
+#fleetArchivedToggle { margin-top: 6px; }
+#fleetBulkNotes > div { margin-bottom: 8px; }
 .fleet-rules-list { margin: 6px 0 8px; padding-left: 20px; }
 .fleet-rule-row {
   display: flex;

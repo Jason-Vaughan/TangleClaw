@@ -12,7 +12,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const { liftDeclaration } = require('./helpers/lift');
+const { liftDeclaration, loadEsc } = require('./helpers/lift');
 
 const SESSION_CSS = fs.readFileSync(path.join(__dirname, '..', 'public', 'session.css'), 'utf8');
 const SESSION_HTML = fs.readFileSync(path.join(__dirname, '..', 'public', 'session.html'), 'utf8');
@@ -75,6 +75,37 @@ describe('#960 #selectBtn and its select-mode machinery are gone (Operator Decis
     assert.doesNotMatch(API_HELPER_JS, /function tcParseSelectMarker\(/);
     assert.doesNotMatch(API_HELPER_JS, /global\.tcSelectModeMouse/);
     assert.doesNotMatch(API_HELPER_JS, /global\.tcParseSelectMarker/);
+  });
+});
+
+describe('#4264 the session page and a seat whose fleet decides its engine', () => {
+  /**
+   * What the settings dialog's Engine part shows for a project.
+   * @param {object[]} groups - The project's groups.
+   * @returns {{disabled: boolean, hint: string}}
+   */
+  function engineShown(groups) {
+    const blank = () => ({ style: {}, classList: { add: () => {} } });
+    const els = {};
+    const shared = require('./_api-helper-globals')();
+    const ctx = vm.createContext({
+      document: { getElementById: (id) => els[id] || (els[id] = blank()) },
+      sessionState: { project: { id: 11, name: 'Lane A', engine: { id: 'codex' }, groups }, engines: [], pollInterval: 5000 },
+      buildEngineOptions: () => '', renderAccountGroup: () => {}, encodeURIComponent, esc: loadEsc(),
+      tcManagingFleets: shared.tcManagingFleets, tcFleetNames: shared.tcFleetNames
+    });
+    vm.runInContext(`${liftDeclaration(SESSION_JS, 'function openSettings(')}\nopenSettings();`, ctx);
+    return { disabled: els.settingsEngine.disabled, hint: els.settingsEngineHint.innerHTML };
+  }
+
+  it('shows the engine locked, with the fleet and a link to that seat in Fleet Settings', () => {
+    const shown = engineShown([{ id: 'g&1', name: 'Site <B>', governed: true }, { id: 'g2', name: 'Papers', governed: false }]);
+    assert.equal(shown.disabled, true);
+    assert.match(shown.hint, /The Fleet Settings of &quot;Site &lt;B&gt;&quot; decide this seat's engine\. <a href="\/\?fleetSettings=g%261&amp;seat=11">Change it in Fleet Settings<\/a>/);
+  });
+
+  it('leaves the picker to a project no fleet decides', () => {
+    assert.deepEqual(engineShown([{ id: 'g2', name: 'Papers', governed: false }]), { disabled: false, hint: 'Takes effect on next session' });
   });
 });
 

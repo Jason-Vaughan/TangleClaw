@@ -3800,6 +3800,13 @@ function openSettings() {
   const engineSelect = document.getElementById('settingsEngine');
   const currentEngine = sessionState.project ? (sessionState.project.engine ? sessionState.project.engine.id : '') : '';
   engineSelect.innerHTML = buildEngineOptions(sessionState.engines, currentEngine);
+  // #4264: a seat's fleet decides its engine, so it is shown here and changed in Fleet Settings.
+  const fleets = tcManagingFleets(sessionState.project);
+  engineSelect.disabled = fleets.length > 0;
+  document.getElementById('settingsEngineHint').innerHTML = fleets.length
+    ? `The Fleet Settings of ${esc(tcFleetNames(fleets))} decide this seat's engine. ${fleets.map((f) =>
+      `<a href="/?fleetSettings=${encodeURIComponent(f.id)}&amp;seat=${encodeURIComponent(sessionState.project.id)}">Change it in Fleet Settings${fleets.length === 1 ? '' : ` of ${esc(f.name || f.id)}`}</a>`).join(' ')}`
+    : 'Takes effect on next session';
 
   // Poll interval
   document.getElementById('pollInterval').value = String(sessionState.pollInterval);

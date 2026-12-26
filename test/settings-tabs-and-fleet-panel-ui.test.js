@@ -14,6 +14,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { liftDeclaration, liftBody, loadEsc } = require('./helpers/lift');
+const shared = require('./_api-helper-globals')();
 
 const UI_PATH = path.join(__dirname, '..', 'public', 'ui.js');
 const INDEX_PATH = path.join(__dirname, '..', 'public', 'index.html');
@@ -64,7 +65,8 @@ function loadPanel(o) {
   const opts = o || {};
   const elements = Object.assign({}, opts.elements || {});
   const calls = [];
-  const document = {
+  const sourced = [];
+  const document = opts.document || {
     getElementById: (id) => elements[id] || null,
     querySelectorAll: (sel) => (sel === '#fleetSettingsBody .fleet-roster-check' ? (opts.rosterChecks || []) : []),
     querySelector: () => null,
@@ -84,22 +86,29 @@ function loadPanel(o) {
   const state = Object.assign({ projects: [], engines: [{ id: 'claude', name: 'Claude Code' }] }, opts.state || {});
   const buildEngineOptions = () => '<option value="claude">Claude Code</option>';
   const reloads = { projects: 0 };
-  const loadProjects = () => { reloads.projects += 1; };
+  const loadProjects = () => { reloads.projects += 1; if (opts.onReload) opts.onReload(state); };
   const source = `${helperBlock()}
     return {
       isFleetSeat, renderFleetAuthoritySection, describeSeatSuccessionRole, fetchFleetSettings, loadFleetAuthority,
       renderFleetRulesReadOnly, renderInheritedRulesStack, loadInheritedGlobalRules, renderAdvancedReadOnlySection,
       buildFleetSettingsModel, renderFleetSettingsPanel, readFleetChainForm, readFleetBulkForm, saveFleetSettings,
       applyFleetBulkConfig, handleFleetSettingsEvent, fleetGovernanceWrite, paintFleetSettings,
+      handleFleetSettingsChange, openFleetSettings, closeFleetSettings, renderFleetManagedSettings, handleSettingsFleetEvent,
+      consumeFleetSettingsQueryParam, FLEET_BULK_DEFAULT,
       FLEET_FAILOVER_OPTIONS, FLEET_BULK_FIELDS,
       setState: (st) => { fleetSettingsState = st; },
       getState: () => fleetSettingsState
     };`;
   const tcCsrfToken = () => (opts.csrf === undefined ? null : opts.csrf);
   const fns = new Function('document', 'api', 'tcOperatorProofHeaders', 'tcCsrfToken', 'state', 'esc', 'buildEngineOptions', 'loadProjects',
-    'closeSettings', 'toggleRules', 'settingsTarget', source)(
-    document, api, tcOperatorProofHeaders, tcCsrfToken, state, esc, buildEngineOptions, loadProjects, () => {}, () => {}, null);
-  return { fns, calls, elements, reloads, api };
+    'closeSettings', 'toggleRules', 'settingsTarget', 'ENGINES_API_BASE', 'tcBuildModelOptions', 'tcHonoredLaunchModes',
+    'tcResolveEngineProfile', 'tcManagingFleets', 'tcFleetNames', 'tcShowModelSource', '_modelsNotShownHtml', '_readModelsAgain',
+    'location', 'history', source)(
+    document, api, tcOperatorProofHeaders, tcCsrfToken, state, esc, buildEngineOptions, loadProjects, () => {}, () => {}, opts.settingsTarget || null,
+    '/api/engines', shared.tcBuildModelOptions, shared.tcHonoredLaunchModes, shared.tcResolveEngineProfile, shared.tcManagingFleets,
+    shared.tcFleetNames, (...a) => sourced.push(a), (answer) => `<div>The models cannot be shown (${esc(answer.errors.join('; '))}).</div>`,
+    opts.readAgain || (async () => null), opts.location, opts.history);
+  return { fns, calls, elements, reloads, api, state, sourced };
 }
 
 const MEMBERS = [{ id: 11, name: 'Lane A' }, { id: 12, name: 'Lane B' }, { id: 13, name: 'Lane <C>' }];
@@ -734,6 +743,360 @@ describe('#3463 Fleet Settings panel', () => {
     p.fns.handleFleetSettingsEvent({ target: { closest: () => target('fleet-remove-rule', { 'data-index': '0' }) } });
     assert.deepEqual(p.fns.getState().rules, ['New rule']);
     assert.equal(p.calls.length, 0);
+  });
+});
+
+/**
+ * A document that holds the Fleet Settings panel as the page draws it: every
+ * control in the markup exists, a select takes only a value it offers, and a
+ * redrawn part replaces its controls.
+ * @returns {object} The document, with `at(id)` for a control and `box(id)` for a seat's tick box.
+ */
+function panelDocument() {
+  const nodes = new Map();
+  let focused = null;
+  const node = (id, tag, attrs, inner) => {
+    const n = el({ id, attrs, disabled: ' disabled' in attrs, isConnected: true });
+    let html = '';
+    let value = attrs.value || '';
+    n.options = [...inner.matchAll(/<option value="([^"]*)"([^>]*)>([^<]*)/g)].map((m) => ({ value: m[1], flags: m[2], text: m[3] }));
+    if (tag === 'select') {
+      const first = n.options.find((o) => / selected/.test(o.flags)) || n.options[0];
+      value = first ? first.value : '';
+    }
+    Object.defineProperty(n, 'value', { get: () => value, set: (v) => { value = tag === 'select' && !n.options.some((o) => o.value === v) ? '' : v; } });
+    Object.defineProperty(n, 'innerHTML', { get: () => html, set: (v) => { html = v; parse(v); } });
+    n.focus = () => { focused = n; };
+    n.scrollIntoView = () => {};
+    n.addEventListener = () => {};
+    n.contains = () => true;
+    html = inner;
+    return n;
+  };
+  const parse = (html) => {
+    for (const m of html.matchAll(/<(select|input|textarea|button|div|h4)\b([^>]*)>/g)) {
+      const attrs = Object.fromEntries([...m[2].matchAll(/([\w-]+)="([^"]*)"/g)].map((a) => [a[1], a[2]]));
+      if (/ disabled/.test(m[2])) attrs[' disabled'] = true;
+      const id = attrs.id || (attrs['data-member-id'] && `box${attrs['data-member-id']}`);
+      if (!id) continue;
+      const end = m[1] === 'select' ? html.indexOf('</select>', m.index) : m.index + m[0].length;
+      nodes.set(id, node(id, m[1], attrs, html.slice(m.index + m[0].length, end)));
+    }
+  };
+  const body = node('fleetSettingsBody', 'div', {}, '');
+  nodes.set('fleetSettingsBody', body);
+  Object.defineProperty(body, 'innerHTML', { get: () => body.drawn || '', set: (v) => { nodes.clear(); nodes.set('fleetSettingsBody', body); body.drawn = v; parse(v); } });
+  const boxes = () => [...nodes.values()].filter((n) => n.attrs.class === 'fleet-roster-check');
+  const permanent = { fleetSettingsModal: el(), fleetSettingsTitle: el(), fleetSettingsSaveBtn: el() };
+  return {
+    at: (id) => nodes.get(id) || null,
+    box: (id) => nodes.get(`box${id}`) || null,
+    getElementById: (id) => nodes.get(id) || permanent[id] || null,
+    querySelectorAll: boxes,
+    querySelector: (sel) => { const m = /data-member-id="(\d+)"/.exec(sel); return m ? nodes.get(`box${m[1]}`) || null : null; },
+    get activeElement() { return focused; }
+  };
+}
+
+describe('Fleet Settings decides a seat\'s engine, model, effort and launch mode (#4264)', () => {
+  const settle = async () => { for (let i = 0; i < 6; i += 1) await new Promise((resolve) => setImmediate(resolve)); };
+  const ENGINES = [
+    { id: 'claude', name: 'Claude Code', launchModes: { default: { label: 'Normal' }, bypass: { label: 'Bypass', warning: 'It asks nothing.' }, off: { label: 'Off', disabled: true } } },
+    { id: 'codex', name: 'Codex', launchModes: { default: { label: 'Normal' }, fullAuto: { label: 'Full auto' } } }
+  ];
+  const MODELS = {
+    claude: { state: 'ok', source: null, models: [{ id: 'opus', label: 'Opus', available: true }, { id: 'old', label: 'Old', available: false }] },
+    codex: { state: 'ok', source: null, models: [{ id: 'sol', label: 'Sol', available: true }, { id: 'luna', label: 'Luna', available: true }] },
+    aider: { state: 'none', source: null, models: [] }
+  };
+  const level = (id) => ({ id, label: id });
+  const EFFORT = {
+    '/api/engines/claude/effort': { state: 'ok', perModel: false, levels: [level('high')] },
+    '/api/engines/claude/effort?model=opus': { state: 'ok', perModel: false, levels: [level('high')] },
+    '/api/engines/codex/effort': { state: 'ok', perModel: true, levels: [] },
+    '/api/engines/codex/effort?model=sol': { state: 'ok', perModel: true, levels: [level('ultra')] },
+    '/api/engines/codex/effort?model=luna': { state: 'ok', perModel: true, levels: [level('low')] },
+    '/api/engines/aider/effort': { state: 'none', perModel: false, levels: [] }
+  };
+  const seat = (id, engine, more) => ({ id, name: `Lane ${id}`, engine: { id: engine, name: engine }, groups: [{ id: 'g1', name: 'Core', governed: true }], ...more });
+
+  /**
+   * The panel, opened over seats 11 and 12 on Claude, 13 on Codex and an archived 14.
+   * @param {object} [o] - `revision`, `projects`, `bulk(body)` for the answer to an apply, `seatId`, `hold` of a URL to answer later.
+   * @returns {Promise<object>}
+   */
+  async function open(o) {
+    const opts = o || {};
+    const document = panelDocument();
+    const sent = [];
+    const held = {};
+    const projects = opts.projects || [seat(11, 'claude', { model: 'opus' }), seat(12, 'claude', { model: 'opus' }), seat(13, 'codex', { model: 'luna' })];
+    const p = loadPanel(Object.assign({
+      document, state: { projects, engines: ENGINES }, settingsTarget: 'Lane 11',
+      answer: (url, req) => {
+        if (held[url]) return held[url];
+        if (/\/bulk-config$/.test(url)) { const body = JSON.parse(req.body); sent.push(body); return opts.bulk ? opts.bulk(body, p) : { ok: true, code: 'APPLIED', results: [] }; }
+        if (/\/settings$/.test(url)) return req && req.method === 'PATCH' ? { ok: true, settings: { revision: 1, fleetRules: [] } } : read({ settings: { revision: opts.revision === undefined ? 4 : opts.revision } });
+        if (/\/members$/.test(url)) return { members: [11, 12, 13].map((id) => ({ id, name: `Lane ${id}`, archived: false })).concat({ id: 14, name: 'Lane 14', archived: true }) };
+        const models = /engines\/(\w+)\/models$/.exec(url);
+        return models ? MODELS[models[1]] : EFFORT[url] || null;
+      }
+    }, opts.panel || {}));
+    const page = {
+      ...p, document, sent, held, at: document.at,
+      html: () => document.at('fleetSettingsBody').innerHTML,
+      offers: (id) => document.at(id).options.filter((x) => !/ disabled/.test(x.flags)).map((x) => x.value),
+      pick: async (id, value) => { document.at(id).value = value; p.fns.handleFleetSettingsChange({ target: document.at(id) }); await settle(); },
+      tick: async (...ids) => {
+        for (const id of ids) document.box(id).checked = !document.box(id).checked;
+        p.fns.handleFleetSettingsChange({ target: { classList: { contains: (c) => c === 'fleet-roster-check' } } });
+        await settle();
+      },
+      press: async (action) => { p.fns.handleFleetSettingsEvent({ target: { closest: () => ({ disabled: false, getAttribute: () => action }) } }); await settle(); }
+    };
+    await p.fns.openFleetSettings('g1', 'Core', opts.seatId);
+    await settle();
+    return page;
+  }
+
+  it('each picker offers what the one before it allows, and no model, effort or mode has to be typed', async () => {
+    const p = await open();
+    const own = p.fns.FLEET_BULK_DEFAULT;
+    assert.deepEqual(['fleetBulkModel', 'fleetBulkEffort', 'fleetBulkLaunchMode'].map(p.offers), [['', own], ['', own], ['', 'default']], 'nothing is known yet');
+    await p.pick('fleetBulkEngine', 'claude');
+    assert.deepEqual(['fleetBulkModel', 'fleetBulkEffort', 'fleetBulkLaunchMode'].map(p.offers), [['', own, 'opus'], ['', own, 'high'], ['', 'default', 'bypass']],
+      'neither an unavailable model nor a disabled mode');
+    assert.doesNotMatch(p.html(), /<input type="text"/);
+  });
+
+  it('with the engine unchanged, the lists are those of the engine and model that all ticked seats share', async () => {
+    const p = await open();
+    await p.tick(11, 12);
+    assert.ok(p.offers('fleetBulkModel').includes('opus'));
+    await p.tick(13);
+    assert.deepEqual(p.offers('fleetBulkModel'), ['', p.fns.FLEET_BULK_DEFAULT], 'two engines share no list');
+    await p.tick(11, 12);
+    assert.deepEqual([p.offers('fleetBulkModel').slice(2), p.offers('fleetBulkEffort').slice(2)], [['sol', 'luna'], ['low']], 'the effort levels are those of its stored model');
+  });
+
+  it('another engine starts model, effort and mode over; another model the effort', async () => {
+    const p = await open();
+    await p.pick('fleetBulkEngine', 'claude');
+    await p.pick('fleetBulkModel', 'opus');
+    p.at('fleetBulkEffort').value = 'high';
+    p.at('fleetBulkLaunchMode').value = 'bypass';
+    p.document.at('fleetBulkEngine').options.push({ value: 'codex', flags: '', text: 'Codex' });
+    await p.pick('fleetBulkEngine', 'codex');
+    assert.deepEqual(['fleetBulkModel', 'fleetBulkEffort', 'fleetBulkLaunchMode'].map((id) => p.at(id).value), ['', '', '']);
+    await p.pick('fleetBulkModel', 'sol');
+    p.at('fleetBulkEffort').value = 'ultra';
+    await p.pick('fleetBulkModel', 'luna');
+    assert.deepEqual([p.at('fleetBulkEffort').value, p.offers('fleetBulkEffort').slice(2)], ['', ['low']]);
+  });
+
+  it('an answer for an engine that was left meanwhile is dropped, and a read that failed offers no picker', async () => {
+    const p = await open();
+    let late;
+    p.held['/api/engines/claude/models'] = new Promise((resolve) => { late = resolve; });
+    await p.pick('fleetBulkEngine', 'claude');
+    assert.equal(p.at('fleetBulkModel').disabled, true, 'locked while the list is read');
+    await p.pick('fleetBulkEngine', '');
+    late(MODELS.claude);
+    await settle();
+    assert.deepEqual(p.offers('fleetBulkModel'), ['', p.fns.FLEET_BULK_DEFAULT]);
+    delete p.held['/api/engines/claude/models'];
+    MODELS.claude.state = 'invalid';
+    MODELS.claude.errors = ['broken'];
+    try { await p.pick('fleetBulkEngine', 'claude'); } finally { MODELS.claude.state = 'ok'; delete MODELS.claude.errors; }
+    assert.match(p.at('fleetBulkModelField').innerHTML, /cannot be shown \(broken\)/);
+    assert.doesNotMatch(p.at('fleetBulkModelField').innerHTML, /<select/);
+  });
+
+  it('a late answer for an engine or a model that was left does not undo the choice made since', async () => {
+    const p = await open();
+    const late = {};
+    const hold = (url) => { p.held[url] = new Promise((resolve) => { late[url] = resolve; }); };
+    p.at('fleetBulkEngine').options.push({ value: 'codex', flags: '', text: 'Codex' });
+    hold('/api/engines/claude/models');
+    hold('/api/engines/codex/effort?model=sol');
+    await p.pick('fleetBulkEngine', 'claude');
+    await p.pick('fleetBulkEngine', 'codex');
+    await p.pick('fleetBulkModel', 'sol');
+    late['/api/engines/claude/models'](MODELS.claude);
+    await settle();
+    assert.equal(p.at('fleetBulkModel').value, 'sol', 'the list of the engine that was left redraws nothing');
+    await p.pick('fleetBulkModel', 'luna');
+    p.at('fleetBulkEffort').value = 'low';
+    late['/api/engines/codex/effort?model=sol'](EFFORT['/api/engines/codex/effort?model=sol']);
+    await settle();
+    assert.deepEqual([p.at('fleetBulkEffort').value, p.offers('fleetBulkEffort').slice(2)], ['low', ['low']]);
+  });
+
+  it('"unchanged" sends nothing, and "engine default" sends null', async () => {
+    const p = await open();
+    await p.tick(11);
+    await p.press('fleet-bulk-apply');
+    assert.deepEqual([p.sent, p.fns.getState().status], [[], 'Fill in at least one field to apply.']);
+    p.at('fleetBulkModel').value = p.fns.FLEET_BULK_DEFAULT;
+    p.at('fleetBulkLaunchMode').value = 'default';
+    await p.press('fleet-bulk-apply');
+    assert.deepEqual(p.sent, [{ config: { model: null, defaultLaunchMode: 'default' }, memberIds: [11] }]);
+  });
+
+  it('a redraw keeps the ticks and what is filled in; an apply starts the fields over, keeps the ticks and shows the new values', async () => {
+    const p = await open({ panel: { onReload: (state) => { state.projects[0].model = null; } } });
+    await p.tick(11);
+    p.at('fleetBulkModel').value = 'opus';
+    p.at('fleetRuleInput').value = 'half a rule';
+    await p.press('fleet-toggle-archived');
+    assert.deepEqual([p.document.box(11).checked, p.document.box(12).checked, p.at('fleetBulkModel').value, p.at('fleetRuleInput').value], [true, false, 'opus', 'half a rule']);
+    await p.press('fleet-bulk-apply');
+    assert.deepEqual([p.document.box(11).checked, p.at('fleetBulkModel').value, p.at('fleetRuleInput').value], [true, '', 'half a rule']);
+    assert.match(p.html(), /<td>Lane 11<\/td>\s*<td>claude<\/td>\s*<td>—<\/td>/);
+    assert.match(p.html(), /Applied to 1 seat\./);
+  });
+
+  it('archived seats are out of the table until they are asked for, and cannot be ticked', async () => {
+    const p = await open();
+    assert.doesNotMatch(p.html(), /Lane 14<\/td>|Lane 14 \(archived\)/);
+    assert.match(p.html(), /aria-expanded="false">Show archived \(1\)</);
+    await p.press('fleet-toggle-archived');
+    assert.match(p.html(), /<td>Lane 14 \(archived\)<\/td>[\s\S]*aria-expanded="true">Hide archived \(1\)</);
+    assert.equal(p.document.box(14).disabled, true);
+  });
+
+  it('seats that would launch into a warned mode unseen are named, with the warning, before they are confirmed', async () => {
+    const refusal = { failures: [{ projectId: 12, name: 'Lane 12', error: 'resend', needsConfirm: true }] };
+    const p = await open({
+      bulk: (body, panel) => {
+        if (body.confirmBypassHidden) return { ok: true, code: 'APPLIED', results: [] };
+        panel.api.lastBody = refusal;
+        return null;
+      },
+      panel: { lastErrorCode: 'BULK_CONFIG_REJECTED' }
+    });
+    await p.tick(11, 12);
+    p.at('fleetBulkLaunchMode').value = 'bypass';
+    await p.press('fleet-bulk-apply');
+    const box = p.html().slice(p.html().indexOf('id="fleetHiddenConfirm"'));
+    assert.match(box, /Let 1 seat launch without showing this warning\?[\s\S]*<p>Lane 12<\/p>\s*<p class="launch-mode-warning">Bypass: It asks nothing\.<\/p>/);
+    assert.equal(p.at('fleetBulkEngine').disabled, true, 'nothing changes under the question');
+    await p.press('fleet-hidden-cancel');
+    assert.deepEqual([p.sent.length, p.fns.getState().status, p.at('fleetBulkLaunchMode').value, p.document.box(12).checked], [1, 'Nothing was changed.', 'bypass', true]);
+    await p.press('fleet-bulk-apply');
+    await p.press('fleet-hidden-confirm');
+    assert.deepEqual(p.sent.at(-1), { config: { defaultLaunchMode: 'bypass' }, memberIds: [11, 12], confirmBypassHidden: [12] });
+    refusal.failures.push({ projectId: 11, name: 'Lane 11', error: 'no such mode' });
+    p.at('fleetBulkLaunchMode').value = 'bypass';
+    await p.press('fleet-bulk-apply');
+    assert.equal(p.fns.getState().status, 'Not applied: Lane 11: no such mode', 'nothing to confirm while another seat is refused');
+  });
+
+  it('names the other fleet of a ticked seat before anything is applied', async () => {
+    const both = [{ id: 'g1', name: 'Core', governed: true }, { id: 'g2', name: 'Site <B>', governed: true }, { id: 'g3', name: 'Papers', governed: false }];
+    const projects = () => [seat(11, 'claude', { groups: both }), seat(12, 'claude')];
+    let p = await open({ projects: projects() });
+    await p.tick(12);
+    assert.equal(p.at('fleetBulkNotes').innerHTML, '');
+    await p.tick(11);
+    assert.match(p.at('fleetBulkNotes').innerHTML, /Also a seat of the fleet &quot;Site &lt;B&gt;&quot;: Lane 11\. Both fleets can set these values, and the last change counts\./);
+    p = await open({ projects: projects(), revision: 0 });
+    await p.tick(11);
+    assert.match(p.at('fleetBulkNotes').innerHTML, /The Fleet Settings of &quot;Site &lt;B&gt;&quot; decide [^.]*Lane 11\. Change them there\./, 'a group without saved settings may not');
+  });
+
+  it('a fleet without saved settings says what makes it decide, and its first save reads the seats again', async () => {
+    const p = await open({ revision: 0 });
+    assert.match(p.html(), /has no saved settings yet[^<]*can also be changed in its Project Settings\. Choose a Primary Decider above and save/);
+    p.at('fleetPrimaryDecider').value = '11';
+    await p.press('fleet-save');
+    assert.equal(p.reloads.projects, 1);
+    assert.match(p.html(), /are changed here\. Their Project Settings only show them\./);
+    await p.press('fleet-save');
+    assert.equal(p.reloads.projects, 1, 'a later save changes no seat');
+  });
+
+  it('opened for one seat, it ticks that seat and goes to the pickers', async () => {
+    let p = await open({ seatId: 12 });
+    assert.deepEqual([11, 12, 13].map((id) => p.document.box(id).checked), [false, true, false]);
+    assert.ok(p.offers('fleetBulkModel').includes('opus'));
+    assert.equal(p.document.activeElement.id, 'fleetBulkEngine');
+    p = await open({ seatId: 14 });
+    assert.deepEqual([11, 12, 13].map((id) => p.document.box(id).checked), [false, false, false], 'an archived seat is not in the table');
+  });
+
+  it('the address of the session page opens the panel once, for that seat', async () => {
+    const history = { replaceState: (a, b, url) => { history.url = url; } };
+    const p = await open({ panel: { history, location: { search: '?fleetSettings=g1&seat=13&theme=dark', pathname: '/', hash: '#/x' } } });
+    p.fns.closeFleetSettings();
+    p.fns.consumeFleetSettingsQueryParam();
+    await settle();
+    assert.equal(history.url, '/?theme=dark#/x');
+    assert.deepEqual([p.fns.getState().name, p.document.box(13).checked], ['Core', true]);
+  });
+
+  it('the model list is read again in place, and "engine default" is not taken for a model', async () => {
+    const newer = { state: 'ok', source: null, models: [{ id: 'new', label: 'New', available: true }] };
+    const p = await open({ panel: { readAgain: async (id) => (id === 'claude' ? newer : null) } });
+    MODELS.claude.source = { kind: 'cli' };
+    await p.pick('fleetBulkEngine', 'claude');
+    const [select, , , opts] = p.sourced.at(-1);
+    select.value = p.fns.FLEET_BULK_DEFAULT;
+    assert.equal(opts.chosen(), '');
+    assert.match(opts.options(newer), /<option value="\(engine default\)" selected>[\s\S]*value="new"/);
+    assert.equal(await opts.read(), newer);
+    assert.equal(p.fns.getState().lists.models, newer, 'and stays after a redraw');
+  });
+
+  describe('in Project Settings', () => {
+    const project = (more) => seat(11, 'claude', { model: 'opus', effort: null, defaultLaunchMode: 'bypass', ...more });
+
+    it('only a group with saved Fleet Settings decides', () => {
+      const groups = [{ id: 'g1', governed: true }, { id: 'g2', governed: false }, { id: 'g3' }, null];
+      assert.equal(shared.tcManagingFleets({ groups }).map((g) => g.id).join(), 'g1');
+      assert.deepEqual([shared.tcManagingFleets({}).length, shared.tcManagingFleets(null).length], [0, 0]);
+    });
+
+    it('shows the four values as text, who decides them, and a button there for this seat', () => {
+      const { fns } = loadPanel({ state: { projects: [], engines: ENGINES } });
+      const html = fns.renderFleetManagedSettings(project());
+      assert.deepEqual([...html.matchAll(/<dt>([^<]*)<\/dt><dd>([^<]*)</g)].map((m) => m.slice(1)),
+        [['Engine', 'claude'], ['Model', 'opus'], ['Reasoning effort', 'Engine default'], ['Default launch mode', 'Bypass']]);
+      assert.match(html, /The Fleet Settings of &quot;Core&quot; decide these four values/);
+      assert.match(html, /data-action="open-fleet-seat" data-group-id="g1">⚙ Change in Fleet Settings</);
+      assert.doesNotMatch(html, /<(select|input)/);
+    });
+
+    it('the button opens the fleet with this seat ticked; the Fleet tab\'s own opens it with none', async () => {
+      const p = await open();
+      const click = async (action) => {
+        p.fns.closeFleetSettings();
+        p.fns.handleSettingsFleetEvent({ preventDefault() {}, target: { closest: () => ({ getAttribute: (n) => (n === 'data-action' ? action : 'g1') }) } });
+        await settle();
+        return p.document.box(11).checked;
+      };
+      assert.deepEqual([await click('open-fleet-seat'), await click('open-fleet-settings')], [true, false]);
+    });
+
+    it('openSettings draws them in place of the pickers for a managed seat only, and a save then sends no engine', () => {
+      const body = liftBody(UI_SRC, 'function openSettings(');
+      assert.match(body, /const fleetManaged = tcManagingFleets\(project\)\.length > 0;/);
+      assert.match(body, /\$\{fleetManaged \? `<input type="hidden" id="settingsEngine"[\s\S]*?renderFleetManagedSettings\(project\)[\s\S]*?` : `<label class="form-label" for="settingsEngine">/);
+      assert.match(body, /if \(!fleetManaged\) renderModelEffortPicker\(initialSelection\.engine/);
+      assert.match(liftBody(UI_SRC, 'async function doSaveSettings('), /if \(engineEl\.type === 'hidden'\) delete body\.engine;/);
+    });
+
+    it('the launch mode part keeps only the picker switch', () => {
+      const container = el();
+      const draw = new Function('document', 'state', 'esc', 'tcResolveEngineProfile', 'tcHonoredLaunchModes',
+        `${liftDeclaration(UI_SRC, 'function renderLaunchModeSettings(')}; return renderLaunchModeSettings;`)(
+        { getElementById: () => container }, { engines: ENGINES }, esc, shared.tcResolveEngineProfile, shared.tcHonoredLaunchModes);
+      draw('claude', 'bypass', false, null, null, true);
+      assert.doesNotMatch(container.innerHTML, /settingsDefaultLaunchMode/);
+      assert.match(container.innerHTML, /id="settingsShowLaunchPicker"/);
+      draw('claude', 'bypass', false, null, null);
+      assert.match(container.innerHTML, /settingsDefaultLaunchMode/);
+    });
   });
 });
 

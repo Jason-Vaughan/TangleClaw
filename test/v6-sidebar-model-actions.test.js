@@ -213,6 +213,28 @@ describe('the quick-action popover (#3606)', () => {
     assert.deepEqual(changed, [['TC-Lane-A', 'codex']]);
   });
 
+  it('the engine of a seat whose fleet decides it is a button that opens Fleet Settings for that seat, in the sidebar and on the Overview (#4264)', () => {
+    const opened = [];
+    const changed = [];
+    const groups = [{ id: 'g0', name: 'Papers', governed: false }, { id: 'g1', name: 'Site <B>', governed: true }];
+    const row = Object.assign({}, LIVE_ROW, { groups, engine: { id: 'codex' } });
+    const m = mountShell({ tree: TWO_GROUP_TREE, initialHash: '#/overview', onChangeEngine: (...a) => changed.push(a), onConfigureFleetSeat: (...a) => opened.push(a) });
+    Object.assign(m.G, require('./_api-helper-globals')());
+    m.shell.setProjects([row, OFFLINE_ROW]);
+    m.shell.setEngineHealth({ claude: { status: 'operational' } });
+    m.shell.setDetail({ kind: 'overview', view: { tree: TWO_GROUP_TREE, projects: [row, OFFLINE_ROW] } });
+    m.doc.getElementById('v6MemberActionsTrigger-m0-0-0').dispatch('click');
+    for (const id of ['v6MemberActionsEngine-m0-0-0', 'v6OverviewEngine-11']) {
+      assert.match(m.root.innerHTML, new RegExp(`<button type="button" id="${id}"[^>]*data-action="open-fleet-seat"\\s*aria-label="Engine of TC-Lane-A: codex\\. Change it in Fleet Settings of &quot;Site &lt;B&gt;&quot;"[^>]*>codex ⚙<`));
+      m.doc.getElementById(id).dispatch('click');
+      assert.deepEqual(opened.pop(), ['g1', 'Site <B>', 11], id);
+    }
+    assert.match(m.root.innerHTML, /<select id="v6OverviewEngine-21"/, 'a project no fleet decides keeps its picker');
+    m.doc.getElementById('v6OverviewEngine-21').value = 'aider';
+    m.doc.getElementById('v6OverviewEngine-21').dispatch('change');
+    assert.deepEqual(changed, [['Medusa-PM', 'aider']]);
+  });
+
   it('the first click on Wrap, Wrap & Relaunch, Kill or Kill & Relaunch sends nothing and opens the page\'s dialog (#4182)', async () => {
     const sent = [];
     const p = popover({ kill: async () => sent.push('kill'), start: async () => sent.push('start'), relaunchAfterWrap: async () => sent.push('relaunch') });
