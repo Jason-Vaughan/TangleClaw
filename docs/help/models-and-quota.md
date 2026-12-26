@@ -4,7 +4,7 @@ Which model a session runs, how much reasoning effort it uses, and how TangleCla
 
 ## Choosing a model
 
-A launch can name a model and an effort for itself; without one the project's own `model` and `effort` apply. The global `defaultModel` and `defaultEffort` come last, and only for a session that runs the global default engine. The Project Master can be pinned to its own through the `master` settings. `null` lets the engine choose. Model ids are the provider's own (for example `claude-fable-5-1`). TangleClaw refuses an id the engine does not offer: the settings routes answer 400, and a launch is refused before it starts where the engine's model list can be read by then.
+A launch can name a model and an effort for itself; without one the project's own `model` and `effort` apply. The global `defaultModel` and `defaultEffort` come last, and only for a session that runs the global default engine. Admin-PM can be pinned to its own through the `master` settings. `null` lets the engine choose. Model ids are the provider's own (for example `claude-fable-5-1`). TangleClaw refuses an id the engine does not offer: the settings routes answer 400, and a launch is refused before it starts where the engine's model list can be read by then.
 
 ## Usage windows
 

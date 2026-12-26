@@ -4,11 +4,11 @@ The two surfaces that reach an operator away from the desk: the Advisor's second
 
 ## The Advisor
 
-The Advisor (Morpheus) is a second global role beside the Project Master, always zero-privilege: tool-stripped at launch, with its own filesystem sandbox, never able to launch, kill or wrap a session. Ask it for a read of the fleet, never for an action.
+The Advisor (Morpheus) is a second global role beside Admin-PM, the Admin Fleet's lead seat, always zero-privilege: tool-stripped at launch, with its own filesystem sandbox, never able to launch, kill or wrap a session. Ask it for a read of the fleet, never for an action.
 
 ## The Discord operator bridge
 
-The bridge is off by default. Enabling it lets the Discord helper deliver the operator's messages to the Project Master and post typed server notices back: work blocked and unblocked, an operator-needed exchange, a waiting decision, an idle fleet, a silent lane, and the helper's own connection. A reply typed in Discord is conversation; it approves nothing.
+The bridge is off by default. Enabling it lets the Discord helper deliver the operator's messages to Admin-PM and post typed server notices back: work blocked and unblocked, an operator-needed exchange, a waiting decision, an idle fleet, a silent lane, and the helper's own connection. A reply typed in Discord is conversation; it approves nothing.
 
 ## Waiting on YOU decisions
 

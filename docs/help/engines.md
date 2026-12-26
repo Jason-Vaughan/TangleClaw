@@ -4,7 +4,7 @@ An engine is the AI coding tool a session runs: Claude Code, Codex, Aider, Antig
 
 ## Change the default engine
 
-The global `defaultEngine` setting names the engine new projects start with and the engine the Project Master follows when it pins none. Change the default engine from Settings in the dashboard, or with `PATCH /api/config` and a body of `{"defaultEngine": "codex"}`. The default is used only when that engine is installed; otherwise TangleClaw substitutes the first installed engine, by id, and logs the substitution. `PATCH /api/config` refuses an id that matches no engine profile; one written into the file by hand is kept, so that the typo is reported by name.
+The global `defaultEngine` setting names the engine new projects start with and the engine Admin-PM follows when it pins none. Change the default engine from Settings in the dashboard, or with `PATCH /api/config` and a body of `{"defaultEngine": "codex"}`. The default is used only when that engine is installed; otherwise TangleClaw substitutes the first installed engine, by id, and logs the substitution. `PATCH /api/config` refuses an id that matches no engine profile; one written into the file by hand is kept, so that the typo is reported by name.
 
 ## Choosing an engine per project
 
