@@ -418,8 +418,10 @@
       // Without a label, as where a fleet decides the value, the first term names it: all the text at once would run together.
       const caption = (opts && opts.caption) || `Here it is: ${(name || (labelOf(el) || el.querySelector('dt') || el).textContent || '').trim().replace(/\s+/g, ' ').slice(0, 60)}`;
       current = { el, bar: captionBar(el, caption) };
-      const control = [el, ...Array.from(el.querySelectorAll('select, input, textarea, button'))]
-        .find((c) => /^(SELECT|INPUT|TEXTAREA|BUTTON)$/.test(c.tagName) && !c.disabled && drawn(c));
+      // The ? stands before a field whose label is above it: it is only the choice where nothing else can be used.
+      const controls = [el, ...Array.from(el.querySelectorAll('select, input, textarea, button'))]
+        .filter((c) => /^(SELECT|INPUT|TEXTAREA|BUTTON)$/.test(c.tagName) && !c.disabled && drawn(c));
+      const control = controls.find((c) => !c.classList.contains('tc-help-btn')) || controls[0];
       if (control) control.focus({ preventScroll: true });
       return { ok: true };
     }
@@ -805,8 +807,10 @@
     if (answer.state === 'error') return `<p class="tc-help-error" role="alert">${esc(answer.message)}</p>`;
     const entry = (answer.data.entries || []).find((e) => e.scope === scope);
     if (!entry) return '<p class="tc-help-note">There is no help for this setting yet.</p>';
+    // A projects folder can be anywhere, so its value is marked rather than left to the patterns.
+    const mark = (k) => (entry.key === 'projectsDir' && k === 'Now' ? ' data-tc-private' : '');
     return `<p>${inlineMarks(esc(entry.shortHelp || entry.summary))}</p>
-      <dl>${settingFacts(entry).map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
+      <dl>${settingFacts(entry).map(([k, v]) => `<div><dt>${esc(k)}</dt><dd${mark(k)}>${esc(v)}</dd></div>`).join('')}</dl>
       ${entry.help ? `<button type="button" class="btn btn-compact" data-help-cite="${esc(entry.help)}">Full guide</button>` : ''}`;
   }
 
@@ -857,7 +861,7 @@
         <div class="tc-help-body" id="${prefix}Body" aria-live="polite"></div>
         <div class="tc-help-foot">
           <button type="button" class="tc-help-switch" role="switch" id="${prefix}Privacy" data-help-privacy aria-checked="${privacy.on()}" aria-describedby="${prefix}PrivacyNote"><span>Hide private details for screen sharing</span><span class="toggle-switch" aria-hidden="true"></span></button>
-          <p class="tc-help-note" id="${prefix}PrivacyNote">Covers folder paths, account and machine names, email addresses, and tailnet and home network addresses on this page. It does not cover terminals, pictures or the browser's address bar.</p>
+          <p class="tc-help-note" id="${prefix}PrivacyNote">Covers folder paths, account and machine names, email addresses, and tailnet and home network addresses on this page. It does not cover terminals, pictures or the browser's address bar. It can miss some, so look over the page before you share it.</p>
         </div>`;
       const find = (sel) => el.querySelector(sel);
       const search = find('input');

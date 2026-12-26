@@ -367,7 +367,7 @@ function degradedTooltip(record) {
 function renderUnreadableBadge(project) {
   const unreadable = tcUnreadableNotice(project);
   if (!unreadable) return '';
-  return `<span class="badge badge-unreadable" title="${degradedTooltip(unreadable)}">&#9888; unreadable</span>`;
+  return `<span class="badge badge-unreadable" data-tc-private-title title="${degradedTooltip(unreadable)}">&#9888; unreadable</span>`;
 }
 
 /**
@@ -1286,14 +1286,14 @@ function renderSessionHealthDetail(project) {
   const label = '<span class="detail-label">Last session</span>';
   if (!h.status) {
     return `<div class="detail-row detail-row-warn">${label}<span class="detail-value">`
-      + `<span class="detail-unknown">could not be read: ${esc(h.reason || 'no reason given')}</span></span></div>`;
+      + `<span class="detail-unknown" data-tc-private>could not be read: ${esc(h.reason || 'no reason given')}</span></span></div>`;
   }
   const ended = `${h.status}${h.endedAt ? ` ${strandedTime(h.endedAt)}` : ''}${sessionEndCause(h)}`;
   let body;
   if (h.state === 'checking') {
     body = `${esc(ended)}; <span class="detail-unknown">checking the project folder…</span>`;
   } else if (h.state === 'unknown') {
-    body = `${esc(ended)}; <span class="detail-unknown">can't tell whether it left work: ${esc(h.reason || 'no reason given')}</span>`;
+    body = `${esc(ended)}; <span class="detail-unknown" data-tc-private>can't tell whether it left work: ${esc(h.reason || 'no reason given')}</span>`;
   } else if (h.state === 'clean') {
     body = esc(`${ended}; nothing left uncommitted or unpushed (checked ${strandedTime(h.checkedAt)})`);
   } else {
@@ -1360,7 +1360,7 @@ function renderCardDetail(project) {
   const unreadable = tcUnreadableNotice(project);
   const unreadableRow = unreadable
     ? `<div class="detail-row detail-row-warn"><span class="detail-label">Folder</span>`
-      + `<span class="detail-value"><span class="detail-unknown">${esc(unreadable.why)}</span>`
+      + `<span class="detail-value"><span class="detail-unknown" data-tc-private>${esc(unreadable.why)}</span>`
       + (unreadable.remedy ? ` <span class="detail-remedy">${esc(unreadable.remedy)}</span>` : '')
       + `</span></div>`
     : '';
@@ -2335,7 +2335,7 @@ function pathHealthBadgeHtml(project) {
   // real FDA failure would otherwise render as "missing" and claim the
   // directory isn't a git repo, when it was never actually inspected.
   if (project.unreadable) {
-    return `<span style="color:var(--danger)">&#10007; Unreadable: ${esc(project.unreadable)}${project.unreadableHint ? ` — ${esc(project.unreadableHint)}` : ''}</span>`;
+    return `<span data-tc-private style="color:var(--danger)">&#10007; Unreadable: ${esc(project.unreadable)}${project.unreadableHint ? ` — ${esc(project.unreadableHint)}` : ''}</span>`;
   }
   const pathBadge = project.exists === false
     ? `<span style="color:var(--danger)">&#10007; Path missing</span>`
@@ -2829,7 +2829,7 @@ async function readProjectForSettings(name, options) {
   body.innerHTML = `
     <div id="settingsUnread" role="alert">
       <p>This project's settings could not be read, so they are not shown and cannot be saved here.</p>
-      ${row ? `<div class="form-hint">${esc(row.path || '')}</div><div class="form-hint">${pathHealthBadgeHtml(row)}</div>`
+      ${row ? `<div class="form-hint" data-tc-private>${esc(row.path || '')}</div><div class="form-hint">${pathHealthBadgeHtml(row)}</div>`
     : `<div class="form-hint">${esc(api.lastError || 'The server did not answer.')}</div>`}
       <button type="button" class="btn btn-small" data-action="settings-read-again">Try again</button>
     </div>`;

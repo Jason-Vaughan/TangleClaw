@@ -22,6 +22,7 @@ const INDEX = fs.readFileSync(path.join(PUBLIC, 'index.html'), 'utf8');
 const UI = fs.readFileSync(path.join(PUBLIC, 'ui.js'), 'utf8');
 const CSS = fs.readFileSync(path.join(PUBLIC, 'style.css'), 'utf8');
 const LANDING = fs.readFileSync(path.join(PUBLIC, 'landing.js'), 'utf8');
+const HISTORY = fs.readFileSync(path.join(PUBLIC, 'history-drawer.js'), 'utf8');
 
 // ── A small DOM ──
 
@@ -140,7 +141,8 @@ function page(o = {}) {
     <div class="modal-backdrop" id="globalSettingsModal"><div role="dialog"><button data-gs-category="security" data-tc-tab="global.security">Security</button><div id="globalSettingsBody"></div></div></div>`;
   const $ = (s) => doc.querySelector(s);
   const log = [];
-  const open = (id, body, html) => { $(id).classList.add('open'); $(body).innerHTML = html; };
+  // As in a browser, what watches the page has seen a window (and put the ? into it) before anything else goes on.
+  const open = (id, body, html) => { $(id).classList.add('open'); $(body).innerHTML = html; doc.flush(); };
   const dash = {
     current: null, projects: () => o.projects || [{ id: 7, name: 'Alpha' }, { id: 8, name: 'Beta' }], settingsProject: () => dash.current,
     openGlobalSettings: () => { log.push('open global'); open('#globalSettingsModal', '#globalSettingsBody', '<section data-gs-category="general"><div class="form-group" data-tc-setting="theme"><label class="form-label" for="t">Theme</label><select id="t"><option>dark</option></select></div><div class="form-group" data-tc-setting="chimeMuted"><label class="gs-toggle-label"><span>Mute</span><input id="c"></label></div></section><section data-gs-category="engines"><div id="card" class="form-group" data-tc-setting="defaultEngine"><label class="form-label">Engine</label><select></select><div id="late"></div></div></section>'); },
@@ -466,7 +468,8 @@ describe('#3486 Show me', () => {
     assert.deepEqual(el.scrolled, { block: 'center', behavior: 'auto' }, 'no glide for someone who asked for less motion');
     assert.equal(p.$('.tc-spotlight-caption span').textContent, '<b>here</b>');
     assert.ok(p.$('.tc-spotlight-caption').closest('[role="dialog"]'));
-    assert.equal(p.doc.activeElement, p.$('#t'));
+    assert.equal(p.$('#t').previousElementSibling.getAttribute('aria-label'), 'Help for Theme', 'the ? stands before the field');
+    assert.equal(p.doc.activeElement.id, 't', 'and the field has the keyboard all the same');
     await p.ui.spotlight.show('chimeMuted');
     assert.deepEqual([p.doc.querySelectorAll('.tc-spotlight').length, p.doc.querySelectorAll('.tc-spotlight-caption').length, p.log.filter((l) => l === 'open global').length], [1, 1, 1], 'one ring at a time, and an open window is not drawn again over your edits');
     assert.equal(p.$('.tc-spotlight-caption span').textContent, 'Here it is: Mute');
@@ -499,6 +502,12 @@ describe('#3486 Show me', () => {
     };
     assert.deepEqual(await p.ui.spotlight.show('project.engine', { project: 'Beta' }), { ok: true });
     assert.equal(p.$('.tc-spotlight-caption span').textContent, 'Here it is: Engine');
+  });
+
+  it('gives the keyboard to the ? only where the setting itself cannot be used', async () => {
+    const p = page(); p.dash.openGlobalSettings(); p.$('#t').setAttribute('disabled', '');
+    assert.deepEqual(await p.ui.spotlight.show('theme'), { ok: true });
+    assert.equal(p.doc.activeElement.getAttribute('aria-label'), 'Help for Theme');
   });
 
   it('will not replace a window that may hold unsaved typing', async () => {
@@ -608,7 +617,7 @@ describe('#3486 the privacy mask', () => {
     assert.equal(p.$('#helpPrivacy').getAttribute('aria-checked'), 'true');
     p.$('#helpPrivacy').click();
     assert.ok(!p.ui.privacy.on() && p.$('#helpPrivacy').getAttribute('aria-checked') === 'false' && !p.$('#helpBtn').classList.contains('is-private'));
-    assert.match(p.$('#helpPrivacyNote').textContent, /does not cover terminals, pictures or the browser's address bar/);
+    assert.match(p.$('#helpPrivacyNote').textContent, /does not cover terminals, pictures or the browser's address bar\. It can miss some, so look over the page before you share it\.$/);
   });
 
   it('covers the whole element where the browser has no highlights', () => {
@@ -661,6 +670,44 @@ describe('#3486 the privacy mask', () => {
     }
     p.ui.privacy.set(true);
     assert.equal(p.$('#ocVer-c1').getAttribute('title'), '•••');
+  });
+
+  it('marks the projects folder in its explanation, wherever it is, and no other value', () => {
+    const draw = (entry) => { const p = page(); return put(p, help.settingMarkup({ state: 'ok', data: { entries: [{ ...THEME, ...entry }] } }, 'global')); };
+    const FOLDER = '/srv/projects';
+    assert.deepEqual(help.findPrivate(FOLDER, []), [], 'the patterns do not know this one');
+    const now = showing(draw({ key: 'projectsDir', value: FOLDER, default: '~/Projects' }), FOLDER);
+    assert.deepEqual(now.map((n) => [n.tagName, n.hasAttribute('data-tc-private')]), [['DD', true]]);
+    assert.equal(draw({}).querySelectorAll('[data-tc-private]').length, 0);
+  });
+
+  it('marks the folder of a project that could not be read, and every reason that names it', async () => {
+    const FOLDER = '/srv/projects/garden';
+    const why = `timed out after 5000ms reading ${FOLDER}`;
+    const row = { name: 'Garden', path: FOLDER, settingsUnread: true, exists: false, unreadable: why };
+    const p = page();
+    const spot = put(p, '<b id="settingsTitleText"></b><b id="settingsStatusBadge"></b><div id="historyDrill"></div><div id="card"></div>');
+    const nothing = () => '';
+    const names = ['function degradedTooltip(', 'function renderUnreadableBadge(', 'function renderCardDetail(', 'function renderSessionHealthDetail(', 'function pathHealthBadgeHtml(', 'async function readProjectForSettings('];
+    const ui = run(p, `${names.map((n) => liftDeclaration(UI, n)).join('\n')}\n${liftDeclaration(HISTORY, 'function safeSid(')}\n${liftDeclaration(HISTORY, 'function highlight(')}\n${liftDeclaration(HISTORY, 'async function openHistorySession(')}`, {
+      tcUnreadableNotice: globalThis.tcUnreadableNotice, strandedTime: nothing, sessionEndCause: nothing, renderSessionDetail: nothing, renderAwarenessDetail: nothing, renderStrandedDetail: nothing, renderStrandedGithubDetail: nothing,
+      renderGitDetail: nothing, renderNextActionRow: nothing, formatTagList: nothing, _setSettingsFormReady: nothing, _clearSettingsSaveStatus: nothing, _showSettingsDialog: nothing, historyTarget: 'g',
+      api: async (url) => (url.startsWith('/api/projects/') ? row : { uploads: [], uploadsUnreadable: why })
+    });
+    p.doc.getElementById('historyDrill').scrollIntoView = nothing;
+    put(p, '<input id="historySearchInput">');
+    const health = [{ status: 'crashed', state: 'unknown', reason: `the project folder is missing (${FOLDER})` }, { reason: why }];
+    p.$('#card').innerHTML = ui.renderUnreadableBadge(row) + health.map((sessionHealth) => ui.renderCardDetail({ ...row, sessionHealth })).join('');
+    await ui.readProjectForSettings('Garden', {});
+    await ui.openHistorySession('s1');
+    for (const [where, root, times] of [['card', p.$('#card'), 4], ['settings', p.$('#settingsBody'), 2], ['history', p.$('#historyDrill'), 1]]) {
+      const els = showing(root, FOLDER);
+      assert.equal(els.length, times, where);
+      assert.deepEqual(els.filter((n) => !n.closest('[data-tc-private]')).map((n) => n.textContent), [], where);
+    }
+    p.ui.privacy.set(true);
+    assert.deepEqual(spot.all.map((n) => n.getAttribute('title') || '').filter((title) => title.includes(FOLDER)), [], 'nor does a tooltip say it');
+    assert.equal(p.$('.badge-unreadable').getAttribute('title'), '•••');
   });
 
   it('covers the signed-in name when it arrives after a reload with the mask on', () => {

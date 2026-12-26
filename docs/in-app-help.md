@@ -55,9 +55,10 @@ over text, dots in fields and tooltips. The choice is kept in this browser, and 
 outlined while it is on.
 
 The fields and lines that are known to hold such details are always covered: the
-signed-in name, project and shared folders, and the host, SSH user, key and folder
-of an OpenClaw connection. In other text it covers what it can recognise, so look
-over the page before you share it. It does not cover:
+signed-in name, project and shared folders, the reason a project's folder could
+not be read, and the host, SSH user, key and folder of an OpenClaw connection. In
+other text it covers what it can recognise, so look over the page before you
+share it. It does not cover:
 
 - terminals, because they draw their own text
 - pictures
