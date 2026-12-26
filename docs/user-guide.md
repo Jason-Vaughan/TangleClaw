@@ -1035,7 +1035,12 @@ folder are never read, because an audience needs no account.
   why there are none.
 - **Without a network.** A copy is kept in `~/.tangleclaw/tanglelens/reports/`. If the site does not
   answer, that copy stays in use, and the line says so and gives its date.
-- **A report that is no longer public.** It leaves the answers and the folder at the next loading.
+- **A report that is no longer public.** It leaves the answers and the folder at the next loading: when its
+  own page is gone, or when the site's list of reports no longer names it among the newest 12.
+- **If the list itself is missing or empty.** No report leaves for that reason. Each kept report is asked
+  for at its own address, and the line says that the list could not be read. If the whole site is away, the
+  copy stays in use, with its date in the line. If the site was taken down for good, delete the folder and
+  restart TangleClaw: the reports are also held in memory, so deleting the folder alone is not enough.
 - **Files you put into that folder.** They are never used: each report is checked against the list and
   the checksum of what was fetched.
 

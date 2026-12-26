@@ -229,11 +229,55 @@ describe('the reports TangleLens reads (#4340)', () => {
     assert.deepEqual(versions(reports), ['v6.8.10'], 'the hub no longer links the other');
     assert.deepEqual(files(), ['list.json', 'v6.8.10']);
 
-    site.answers[SITE] = 404;
+    site.answers[`${SITE}v6.8.10/`] = 410;
     const status = await reports.load();
     assert.equal(status.message, 'The public site has no published reports.');
     assert.deepEqual(versions(reports), []);
     assert.deepEqual(files(), ['list.json']);
+  });
+
+  it('is not emptied by a hub page that is missing or lists nothing', async () => {
+    const site = twoReports();
+    const reports = server(site);
+    await reports.load();
+    const both = '2 published reports (v6.8.9 to v6.8.10), read 2026-12-26';
+    for (const answer of [404, 410, '<p>Back in a minute.</p>', hub(['/reports/v6.8.10/', './metrics/'])]) {
+      site.answers[SITE] = answer;
+      clock += 60 * 60 * 1000;
+      site.asked.length = 0;
+      const status = await reports.load();
+      assert.deepEqual(versions(reports), ['v6.8.10', 'v6.8.9']);
+      assert.equal(status.message, `The list of reports on the public site could not be read. In use: ${both} ${new Date(clock).toISOString().slice(11, 16)} UTC.`);
+      assert.deepEqual(site.asked.map((call) => call.url), [SITE, `${SITE}v6.8.10/`, `${SITE}v6.8.9/`], 'each kept page is asked at its own address');
+      const restarted = server(publicSite({}));
+      await restarted.restore();
+      assert.deepEqual(versions(restarted), ['v6.8.10', 'v6.8.9'], 'and after a restart');
+    }
+    site.answers[`${SITE}v6.8.10/`] = 404;
+    await reports.load();
+    assert.deepEqual(versions(reports), ['v6.8.9'], 'only the page that is gone leaves');
+    const restarted = server(publicSite({}));
+    await restarted.restore();
+    assert.deepEqual(versions(restarted), ['v6.8.9']);
+  });
+
+  it('keeps its copy while the whole site is away', async () => {
+    await server(twoReports()).load();
+    clock += 60 * 60 * 1000;
+    const kept = 'The list of reports on the public site could not be read. In use: 2 published reports (v6.8.9 to v6.8.10), read 2026-12-26 12:00 UTC.';
+    for (const answers of [{}, { [`${SITE}v6.8.9/`]: 503 }]) {
+      const reports = server(publicSite(answers));
+      const status = await reports.load();
+      assert.deepEqual([status.message, status.loadedAt], [kept, '2026-12-26T12:00:00.000Z']);
+      assert.deepEqual(versions(reports), ['v6.8.10', 'v6.8.9']);
+      const restarted = server(publicSite({}));
+      await restarted.restore();
+      assert.deepEqual(versions(restarted), ['v6.8.10', 'v6.8.9']);
+    }
+    fs.rmSync(dir, { recursive: true });
+    const status = await server(publicSite({})).load();
+    assert.equal(status.message, 'The list of reports on the public site could not be read. No reports are loaded.');
+    assert.equal(fs.existsSync(dir), false, 'nothing was read, so nothing is written');
   });
 
   it('keeps a report whose page gives no usable answer, and says so', async () => {
@@ -266,15 +310,17 @@ describe('the reports TangleLens reads (#4340)', () => {
     const site = twoReports();
     const reports = server(site);
     await reports.load();
-    fs.writeFileSync(path.join(dir, 'list.json.left-over.tmp'), 'half');
-    fs.writeFileSync(path.join(dir, 'notes.txt'), 'not ours');
+    const half = `.${crypto.randomUUID()}.tmp`;
+    for (const name of [`list.json${half}`, `v6.8.10.0123456789abcdef.html${half}`]) fs.writeFileSync(path.join(dir, name), 'half');
+    const foreign = ['notes.txt', 'notes.tmp', `notes${half}`, 'list.json.old.tmp', 'v6.8.10.html'];
+    for (const name of foreign) fs.writeFileSync(path.join(dir, name), 'not ours');
     site.answers[`${SITE}v6.8.10/`] = page('The sprint closed 20 issues.');
     await reports.load();
     assert.match(engine.query(reports.index(), { question: 'sprint closed issues', reportId: 'v6.8.10' }).body.answerMarkdown, /20 issues/);
     const names = fs.readdirSync(dir);
-    assert.equal(names.filter((name) => name.startsWith('v6.8.10.')).length, 1, 'the older page is gone');
-    assert.equal(names.some((name) => name.endsWith('.tmp')), false);
-    assert.ok(names.includes('notes.txt'), 'a file this module did not write stays');
+    assert.equal(names.filter((name) => /^v6\.8\.10\.[0-9a-f]{16}\.html$/.test(name)).length, 1, 'the older page is gone');
+    assert.equal(names.length, 3 + foreign.length, 'and both halves');
+    for (const name of foreign) assert.ok(names.includes(name), `${name}: a file this module did not write stays`);
   });
 
   it('loads by itself at most once in ten minutes, and always on the button', async () => {
