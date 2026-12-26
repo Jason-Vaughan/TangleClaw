@@ -51,7 +51,7 @@
       "key": "defaultEngine",
       "scope": "global",
       "title": "Default engine",
-      "summary": "Preferred engine for new projects and for the Project Master when it pins none. Used only when that engine is installed; otherwise the first installed engine is substituted and the substitution is logged. Change the default engine from Settings or with PATCH /api/config.",
+      "summary": "Preferred engine for new projects and for Admin-PM when it pins none. Used only when that engine is installed; otherwise the first installed engine is substituted and the substitution is logged. Change the default engine from Settings or with PATCH /api/config.",
       "type": "string",
       "exposure": "ui",
       "secret": false,
@@ -101,8 +101,8 @@
     {
       "key": "master",
       "scope": "global",
-      "title": "Project Master settings",
-      "summary": "The fleet-wide Project Master: accessLevel (read-only, suggest, write), a pinned engine/model/effort, its launch mode and the engine that mode was chosen for, its scope, and whether it starts at boot. accessLevel is the switch that grants a persistent agent write access. It also holds the Master's own access token (apiToken), which no settings route returns.",
+      "title": "Admin Fleet Settings",
+      "summary": "The Admin Fleet, led by Admin-PM: accessLevel (read-only, suggest, write), a pinned engine/model/effort, its launch mode and the engine that mode was chosen for, its scope, and whether it starts at boot. accessLevel is the switch that grants a persistent agent write access. It also holds Admin-PM's own access token (apiToken), which no settings route returns.",
       "type": "object",
       "exposure": "ui",
       "secret": false,
@@ -111,7 +111,7 @@
         "GET /api/config",
         "PATCH /api/config"
       ],
-      "help": "help-fleets-and-roles#the-project-master",
+      "help": "help-fleets-and-roles#the-admin-fleet",
       "uiSurface": "public/api-helper.js",
       "default": {
         "accessLevel": "read-only",
