@@ -2512,6 +2512,14 @@ function openSettings(name, options) {
             <div class="form-hint">Auto-start this project's sessions on the Medusa switchboard so inbound messages badge in the banner without a manual toggle. Off by default; the banner control is always available as a per-session override.</div>
           </div>
           <div id="settingsMedusaWakeContainer"></div>
+          <div class="form-group">
+            <label class="gs-toggle-label">
+              <span>Accept the folder-trust dialog at launch</span>
+              <input type="checkbox" id="settingsAcceptFolderTrust" ${initialAcceptFolderTrustChecked ? 'checked' : ''}>
+              <span class="toggle-switch"></span>
+            </label>
+            <div class="form-hint">Only the Operator decides this. When it is on, TangleClaw answers the engine's first-run "Do you trust this folder?" dialog for this project. Before the engine starts, and again the moment this is turned on, TangleClaw writes the engine's own trust record for the folder, so the dialog is not drawn; if the engine still draws it, TangleClaw sends the engine's declared answer only after positively seeing that dialog, never blind. A project created in TangleClaw starts with this on; a seat a fleet coordinator provisions starts with the coordinator's own setting; an attached repository starts with it off, whatever its files say. Turning it off stops TangleClaw from answering, and leaves a trust record it already wrote in the engine's file. Accepting lets the folder's own hooks, MCP servers and permission rules run, so turn it off for a repository you do not trust.</div>
+          </div>
         </div>`)}
       ${settingsCard('Fleet & Authority', 'fleet', `
         <div class="form-group">
@@ -2574,14 +2582,6 @@ function openSettings(name, options) {
           <div id="settingsProjectMapContainer"></div>
           <div id="settingsEvalAuditContainer"></div>
           <div id="settingsSubagentParallelizationContainer"></div>
-          <div class="form-group">
-            <label class="gs-toggle-label">
-              <span>Accept the folder-trust dialog at launch</span>
-              <input type="checkbox" id="settingsAcceptFolderTrust" ${initialAcceptFolderTrustChecked ? 'checked' : ''}>
-              <span class="toggle-switch"></span>
-            </label>
-            <div class="form-hint">Answer the engine's first-run "Do you trust this folder?" dialog for this project. Before the engine starts, and again the moment this is turned on, TangleClaw writes the engine's own trust record for the folder, so the dialog is not drawn; if the engine still draws it, TangleClaw sends the engine's declared answer only after positively seeing that dialog, never blind. A project created in TangleClaw or provisioned as a fleet seat starts with this on; an attached repository starts with it off. Accepting lets the folder's own hooks, MCP servers and permission rules run, so turn it off for a repository you do not trust.</div>
-          </div>
           <div class="form-group">
             <label class="gs-toggle-label">
               <span>Mark generated files with this project's name</span>
@@ -4079,9 +4079,17 @@ const FLEET_FAILOVER_OPTIONS = [
   ['auto-when-offline-or-rotating', 'Automatic — pass the baton down the chain when its holder is offline or rotating']
 ];
 /** The bulk seat fields `bulk-config` accepts (`lib/fleet-succession.js#BULK_CONFIG_FIELDS`). */
-const FLEET_BULK_FIELDS = ['engine', 'model', 'effort', 'defaultLaunchMode'];
+const FLEET_BULK_FIELDS = ['engine', 'model', 'effort', 'defaultLaunchMode', 'acceptFolderTrust'];
+/** Each bulk field's control. */
+const FLEET_BULK_IDS = {
+  engine: 'fleetBulkEngine', model: 'fleetBulkModel', effort: 'fleetBulkEffort',
+  defaultLaunchMode: 'fleetBulkLaunchMode', acceptFolderTrust: 'fleetBulkFolderTrust'
+};
 
-/** The open panel's state: `{groupId, name, read, members, rules, saving, status}`, or null while closed. */
+/**
+ * The open panel's state: `{groupId, name, read, members, rules, saving, status, trustConfirm}`, or null while closed.
+ * `trustConfirm` holds a bulk apply that waits for its confirmation: `{config, memberIds, changes, chain}`.
+ */
 let fleetSettingsState = null;
 
 /**
@@ -4103,8 +4111,31 @@ function buildFleetSettingsModel(groupId, name, read, members, error) {
     rules: settings && Array.isArray(settings.fleetRules) ? settings.fleetRules.slice() : [],
     error: (!read || !Array.isArray(members)) ? (error || 'the fleet settings could not be read') : null,
     saving: false,
-    status: null
+    status: null,
+    trustConfirm: null
   };
+}
+
+/**
+ * The step before a bulk apply that changes folder trust: how many of the
+ * chosen seats change, which ones, and what that means.
+ * @param {{config: object, memberIds: number[], changes: string[]}} pending
+ * @returns {string} HTML.
+ */
+function renderFleetTrustConfirm(pending) {
+  const on = pending.config.acceptFolderTrust === true;
+  const n = pending.changes.length;
+  const others = Object.keys(pending.config).length > 1;
+  return `
+      <div class="fleet-settings-section" id="fleetTrustConfirm" role="group" aria-labelledby="fleetTrustConfirmTitle">
+        <p id="fleetTrustConfirmTitle"><strong>Turn folder trust ${on ? 'on' : 'off'} for ${n} seat${n === 1 ? '' : 's'}?</strong></p>
+        <p>${esc(pending.changes.join(', '))}</p>
+        <p class="form-hint form-group">${on
+    ? 'TangleClaw then answers the engine\'s "Do you trust this folder?" question for them. That lets each folder\'s own hooks, MCP servers and permission rules run.'
+    : 'A launch then stops if the engine asks whether to trust the folder. A trust record already written stays in the engine\'s file.'}${others ? ` The other fields you filled in apply to all ${pending.memberIds.length} selected seats.` : ''}</p>
+        <button type="button" class="btn btn-small btn-primary" data-action="fleet-trust-confirm">Turn ${on ? 'on' : 'off'} for ${n} seat${n === 1 ? '' : 's'}</button>
+        <button type="button" class="btn btn-small" data-action="fleet-trust-cancel">Cancel</button>
+      </div>`;
 }
 
 /**
@@ -4133,7 +4164,8 @@ function renderFleetChainPicker(id, label, selected, members, disabled) {
  */
 function renderFleetSettingsPanel(model) {
   const settings = model.read && model.read.settings ? model.read.settings : {};
-  const locked = Boolean(model.error) || model.saving;
+  // While a bulk apply waits for its confirmation nothing else may change under it.
+  const locked = Boolean(model.error) || model.saving || Boolean(model.trustConfirm);
   const backups = Array.isArray(settings.backupDeciderIds) ? settings.backupDeciderIds : [];
   const byId = new Map(model.members.map((m) => [m.id, m]));
   const nameOf = (id) => (byId.get(id) && byId.get(id).name) || `Project ${id}`;
@@ -4151,6 +4183,7 @@ function renderFleetSettingsPanel(model) {
           <td>${esc(p.model || '—')}</td>
           <td>${esc(p.effort || '—')}</td>
           <td>${esc(p.defaultLaunchMode || 'default')}</td>
+          <td>${typeof p.acceptFolderTrust === 'boolean' ? (p.acceptFolderTrust ? 'on' : 'off') : '—'}</td>
         </tr>`;
   }).join('');
   const rules = model.rules.map((r, i) => `
@@ -4186,8 +4219,8 @@ function renderFleetSettingsPanel(model) {
       <h4 id="fleetRosterHeading">Members</h4>
       <div class="fleet-roster-scroll">
         <table class="fleet-roster-table">
-          <thead><tr><th scope="col"><span class="sr-only">Select</span></th><th scope="col">Seat</th><th scope="col">Engine</th><th scope="col">Model</th><th scope="col">Effort</th><th scope="col">Launch mode</th></tr></thead>
-          <tbody>${rosterRows || '<tr><td colspan="6" class="form-hint">This fleet has no members.</td></tr>'}</tbody>
+          <thead><tr><th scope="col"><span class="sr-only">Select</span></th><th scope="col">Seat</th><th scope="col">Engine</th><th scope="col">Model</th><th scope="col">Effort</th><th scope="col">Launch mode</th><th scope="col">Folder trust</th></tr></thead>
+          <tbody>${rosterRows || '<tr><td colspan="7" class="form-hint">This fleet has no members.</td></tr>'}</tbody>
         </table>
       </div>
       <div class="fleet-bulk-grid">
@@ -4199,8 +4232,11 @@ function renderFleetSettingsPanel(model) {
           <input type="text" class="form-input" id="fleetBulkEffort" placeholder="unchanged" autocomplete="off"${locked ? ' disabled' : ''}></div>
         <div class="form-group"><label class="form-label" for="fleetBulkLaunchMode">Launch mode</label>
           <input type="text" class="form-input" id="fleetBulkLaunchMode" placeholder="unchanged" autocomplete="off"${locked ? ' disabled' : ''}></div>
+        <div class="form-group"><label class="form-label" for="fleetBulkFolderTrust">Folder trust</label>
+          <select class="form-select" id="fleetBulkFolderTrust"${locked ? ' disabled' : ''}><option value="">— unchanged —</option><option value="on">On</option><option value="off">Off</option></select></div>
       </div>
       <button type="button" class="btn btn-small" data-action="fleet-bulk-apply"${locked ? ' disabled' : ''}>Apply to selected seats</button>
+      ${model.trustConfirm ? renderFleetTrustConfirm(model.trustConfirm) : ''}
     </section>
     <section class="fleet-settings-section" aria-labelledby="fleetRulesHeading">
       <h4 id="fleetRulesHeading">Fleet Rules</h4>
@@ -4239,14 +4275,28 @@ function readFleetChainForm() {
  * @returns {object}
  */
 function readFleetBulkForm() {
-  const ids = { engine: 'fleetBulkEngine', model: 'fleetBulkModel', effort: 'fleetBulkEffort', defaultLaunchMode: 'fleetBulkLaunchMode' };
   const config = {};
   for (const field of FLEET_BULK_FIELDS) {
-    const el = document.getElementById(ids[field]);
+    const el = document.getElementById(FLEET_BULK_IDS[field]);
     const v = el ? String(el.value || '').trim() : '';
-    if (v) config[field] = v;
+    if (v) config[field] = field === 'acceptFolderTrust' ? v === 'on' : v;
   }
   return config;
+}
+
+/**
+ * Put a bulk form and its chosen seats back after a repaint, so a cancelled
+ * confirmation loses nothing the operator filled in.
+ * @param {{config: object, memberIds: number[]}} pending
+ * @returns {void}
+ */
+function _restoreFleetBulkForm(pending) {
+  for (const [field, value] of Object.entries(pending.config)) {
+    const el = document.getElementById(FLEET_BULK_IDS[field]);
+    if (el) el.value = field === 'acceptFolderTrust' ? (value ? 'on' : 'off') : value;
+  }
+  document.querySelectorAll('#fleetSettingsBody .fleet-roster-check')
+    .forEach((el) => { el.checked = pending.memberIds.includes(Number(el.getAttribute('data-member-id'))); });
 }
 
 /**
@@ -4261,7 +4311,7 @@ function paintFleetSettings() {
   // under the same rule as every control inside it: while a read or write is
   // in flight, and after a failed read.
   const save = document.getElementById('fleetSettingsSaveBtn');
-  if (save) save.disabled = Boolean(fleetSettingsState.saving || fleetSettingsState.error);
+  if (save) save.disabled = Boolean(fleetSettingsState.saving || fleetSettingsState.error || fleetSettingsState.trustConfirm);
 }
 
 /**
@@ -4337,7 +4387,7 @@ function closeFleetSettings() {
  */
 async function saveFleetSettings() {
   const st = fleetSettingsState;
-  if (!st || st.error || st.saving) return;
+  if (!st || st.error || st.saving || st.trustConfirm) return;
   const patch = Object.assign(readFleetChainForm(), {
     fleetRules: st.rules.slice(),
     expectedRevision: st.read && st.read.settings ? st.read.settings.revision : 0
@@ -4363,19 +4413,69 @@ async function saveFleetSettings() {
 }
 
 /**
- * Apply the bulk seat form to the checked members (#3463). The server
- * validates every seat first and applies none if any is refused; a partial
- * apply (207) names each seat that did not take it.
+ * Read the bulk seat form and the checked members (#3463), and apply it. One
+ * that changes a seat's folder trust first shows which seats change and waits
+ * for the confirmation.
  * @returns {Promise<void>}
  */
 async function applyFleetBulkConfig() {
   const st = fleetSettingsState;
-  if (!st || st.error || st.saving) return;
+  if (!st || st.error || st.saving || st.trustConfirm) return;
   const memberIds = Array.from(document.querySelectorAll('#fleetSettingsBody .fleet-roster-check'))
     .filter((el) => el.checked).map((el) => Number(el.getAttribute('data-member-id')));
   const config = readFleetBulkForm();
   if (!memberIds.length) { st.status = 'Select at least one seat to configure.'; paintFleetSettings(); return; }
   if (!Object.keys(config).length) { st.status = 'Fill in at least one field to apply.'; paintFleetSettings(); return; }
+  if (config.acceptFolderTrust !== undefined) {
+    // A seat whose value is not known here counts as one that changes.
+    const changes = st.members.filter((m) => memberIds.includes(m.id)
+      && (state.projects.find((x) => x.id === m.id) || {}).acceptFolderTrust !== config.acceptFolderTrust)
+      .map((m) => m.name || `Project ${m.id}`);
+    if (changes.length) {
+      const chain = readFleetChainForm();
+      st.trustConfirm = { config, memberIds, changes, chain };
+      st.status = null;
+      paintFleetSettings();
+      _restoreFleetChainForm(chain);
+      _restoreFleetBulkForm(st.trustConfirm);
+      const confirm = document.querySelector('#fleetTrustConfirm [data-action="fleet-trust-confirm"]');
+      if (confirm) confirm.focus();
+      return;
+    }
+  }
+  await sendFleetBulkConfig(config, memberIds);
+}
+
+/**
+ * Answer the folder-trust confirmation: send the apply that waited, or put
+ * the filled form back.
+ * @param {boolean} yes
+ * @returns {Promise<void>}
+ */
+async function answerFleetTrustConfirm(yes) {
+  const st = fleetSettingsState;
+  const pending = st && st.trustConfirm;
+  if (!pending) return;
+  st.trustConfirm = null;
+  if (yes) { await sendFleetBulkConfig(pending.config, pending.memberIds); return; }
+  st.status = 'Nothing was changed.';
+  paintFleetSettings();
+  _restoreFleetChainForm(pending.chain);
+  _restoreFleetBulkForm(pending);
+  const apply = document.querySelector('#fleetSettingsBody [data-action="fleet-bulk-apply"]');
+  if (apply) apply.focus();
+}
+
+/**
+ * Send one bulk apply and say what became of it. The server validates every
+ * seat first and applies none if any is refused; a partial apply (207) names
+ * each seat that did not take it, and a seat's warnings are shown beside it.
+ * @param {object} config
+ * @param {number[]} memberIds
+ * @returns {Promise<void>}
+ */
+async function sendFleetBulkConfig(config, memberIds) {
+  const st = fleetSettingsState;
   st.saving = true;
   st.status = 'Applying…';
   paintFleetSettings();
@@ -4390,6 +4490,8 @@ async function applyFleetBulkConfig() {
   } else {
     st.status = `Applied to ${memberIds.length} seat${memberIds.length === 1 ? '' : 's'}.`;
   }
+  const noted = res && Array.isArray(res.results) ? res.results.filter((r) => r.ok && Array.isArray(r.warnings) && r.warnings.length) : [];
+  if (noted.length) st.status += ` Note: ${noted.map((r) => `${r.name || r.projectId}: ${r.warnings.join(' ')}`).join(' ')}`;
   paintFleetSettings();
   if (typeof loadProjects === 'function') loadProjects();
 }
@@ -4407,6 +4509,8 @@ function handleFleetSettingsEvent(e) {
   if (action === 'fleet-close') closeFleetSettings();
   else if (action === 'fleet-save') saveFleetSettings();
   else if (action === 'fleet-bulk-apply') applyFleetBulkConfig();
+  else if (action === 'fleet-trust-confirm') answerFleetTrustConfirm(true);
+  else if (action === 'fleet-trust-cancel') answerFleetTrustConfirm(false);
   else if (action === 'fleet-add-rule' && st && !st.error) {
     const input = document.getElementById('fleetRuleInput');
     const text = input ? input.value.trim() : '';

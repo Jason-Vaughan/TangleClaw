@@ -5730,6 +5730,14 @@ route('POST', '/api/projects/import', async (req, res, _params, body) => {
     const engineId = importDefaultEngine;
 
     try {
+      // The Operator decides folder trust, so a value the files came with is
+      // not taken over; decided before the project can be launched.
+      const trust = projects.decideFolderTrustForExistingFolder(projPath, false);
+      if (!trust.ok) {
+        warnings.push(`"${name}": ${trust.error}`);
+        continue;
+      }
+      if (trust.note) warnings.push(`"${name}": ${trust.note}`);
       const created = store.projects.create({
         name,
         path: projPath,
@@ -5908,8 +5916,8 @@ const MASTER_PROVISIONING_PATCH_ALLOWLIST = Object.freeze([
 
 route('PATCH', '/api/projects/:name', async (req, res, params, body) => {
   // A project's own session may change its settings; only the operator may
-  // change another project's, rename one (#1752), or choose its launch recovery
-  // mode (#1937, below). A rename moves the
+  // change another project's, rename one (#1752), choose its launch recovery
+  // mode (#1937, below), or decide its folder trust (#4267). A rename moves the
   // project's directory and changes the identity every live binding was
   // issued against, so it is more than that project's configuration.
   const renaming = body && typeof body === 'object' && body.name !== undefined && body.name !== params.name;
@@ -5922,6 +5930,10 @@ route('PATCH', '/api/projects/:name', async (req, res, params, body) => {
   const launchBlock = body && typeof body === 'object' ? body.launchSequence : undefined;
   const choosingRecoveryMode = Boolean(launchBlock) && typeof launchBlock === 'object'
     && Object.prototype.hasOwnProperty.call(launchBlock, 'recoveryMode');
+  // Folder trust lets the folder's own hooks, MCP servers and permission rules
+  // run. Refused on presence too, whatever else the request carries.
+  const decidingFolderTrust = Boolean(body) && typeof body === 'object'
+    && Object.prototype.hasOwnProperty.call(body, 'acceptFolderTrust');
   let admitted;
   let coordinatorReconfigure = false;
   let auditCoordinatorProjectId = null;
@@ -5942,6 +5954,8 @@ route('PATCH', '/api/projects/:name', async (req, res, params, body) => {
     admitted = operatorProjectCaller(req, res, 'rename a project');
   } else if (choosingRecoveryMode) {
     admitted = operatorProjectCaller(req, res, 'choose a project\'s launch recovery mode');
+  } else if (decidingFolderTrust) {
+    admitted = operatorProjectCaller(req, res, 'decide a project\'s folder trust');
   } else {
     // Architect Ruling A683-3455-1: a route-LOCAL policy, narrower than
     // `sharedDocsAccess.canChangeProject`'s own grants (left untouched for

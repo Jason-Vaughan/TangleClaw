@@ -135,6 +135,36 @@ describe('projects — launchSession folder-trust & model-selection dialogs', ()
       }
     });
 
+    it('answers no dialog for a folder that is never trusted, and still answers one for an ordinary folder (#4267)', async () => {
+      const name = 'aft-launch-broad';
+      projects.createProject({ name, engine: 'claude' });
+      const ordinary = store.projects.getByName(name).path;
+      const home = path.join(tmpDir, 'home');
+      fs.mkdirSync(home, { recursive: true });
+      const realHome = process.env.HOME;
+      const real = { getByName: store.projects.getByName, load: store.projectConfig.load };
+      const kinds = { 'the home folder': home, 'the disk root': '/', 'the projects folder': projectsDir, 'a folder above it': tmpDir, 'an ordinary folder': ordinary };
+      process.env.HOME = home;
+      try {
+        for (const [kind, folder] of Object.entries(kinds)) {
+          sentKeys = [];
+          startupDialog.watch = async (args) => {
+            store.projects.getByName = (n) => (n === name ? { ...real.getByName(n), path: folder } : real.getByName(n));
+            store.projectConfig.load = (dir, opts) => (dir === folder ? { ...real.load(ordinary, opts), acceptFolderTrust: true } : real.load(dir, opts));
+            try { args.onDialog(TRUST_DIALOG); } finally { Object.assign(store.projects, { getByName: real.getByName }); store.projectConfig.load = real.load; }
+            return { outcome: 'answered', meaning: 'x', dialog: TRUST_DIALOG, waitedMs: 1 };
+          };
+          const result = sessions.launchSession(name, {});
+          assert.equal(result.error, null, result.error);
+          await settleAcceptSends();
+          sessions.killSession(name, 'test cleanup');
+          assert.deepEqual(sentKeys.map((k) => k.key), kind === 'an ordinary folder' ? ['Down', 'Enter'] : [], kind);
+        }
+      } finally {
+        if (realHome === undefined) delete process.env.HOME; else process.env.HOME = realHome;
+      }
+    });
+
     it('withholds a later staggered key once the session has ended, never sending it to a pane this launch no longer owns (PRR-B, PR #2712)', async () => {
       const name = 'aft-launch-killed-midway';
       projects.createProject({ name, engine: 'claude' });

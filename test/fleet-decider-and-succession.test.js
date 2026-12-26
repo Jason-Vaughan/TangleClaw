@@ -539,6 +539,32 @@ describe('lib/routes/v6-fleets.js — governance routes', () => {
   });
 });
 
+describe('bulk-config: folder trust (#4267)', () => {
+  it('is turned on only for seats the request names, changes only those, and hands each seat\'s warnings back', async (t) => {
+    freshStore();
+    t.after(cleanup);
+    const { groupId, ids } = fleet(3);
+    const url = `/api/v6/fleets/${groupId}/bulk-config`;
+    const applied = [];
+    const r = router({ successionDeps: { applySeatUpdate: async (p, u) => { applied.push([p.id, u]); return { ok: true, errors: [], warnings: [`note for ${p.id}`] }; } } });
+    let res = await call(r, 'POST', url, { config: { acceptFolderTrust: true } });
+    assert.equal(res.statusCode, 400);
+    assert.match(res.body.error, /needs memberIds/);
+    res = await call(r, 'POST', url, { config: { acceptFolderTrust: 'on' }, memberIds: ids });
+    assert.equal(res.statusCode, 422, 'the real seat validator runs first');
+    assert.deepEqual(applied, []);
+
+    res = await call(r, 'POST', url, { config: { acceptFolderTrust: true }, memberIds: [ids[0], ids[2]] });
+    assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+    assert.deepEqual(applied.splice(0), [[ids[0], { acceptFolderTrust: true }], [ids[2], { acceptFolderTrust: true }]]);
+    assert.deepEqual(res.body.results.map((seat) => seat.warnings), [[`note for ${ids[0]}`], [`note for ${ids[2]}`]]);
+
+    res = await call(r, 'POST', url, { config: { acceptFolderTrust: false } });
+    assert.equal(res.statusCode, 200, 'off may go to every seat');
+    assert.deepEqual(applied.map(([id, u]) => [id, u.acceptFolderTrust]), ids.map((id) => [id, false]));
+  });
+});
+
 describe('bulk-config: a member whose apply throws', () => {
   it('is recorded as that member\'s failure; earlier and later members still apply; 207 PARTIAL_APPLY and the audit name exactly which changed', async (t) => {
     freshStore();

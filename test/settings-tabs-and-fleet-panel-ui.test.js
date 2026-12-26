@@ -67,6 +67,7 @@ function loadPanel(o) {
   const document = {
     getElementById: (id) => elements[id] || null,
     querySelectorAll: (sel) => (sel === '#fleetSettingsBody .fleet-roster-check' ? (opts.rosterChecks || []) : []),
+    querySelector: () => null,
     createElement: () => el(),
     body: { appendChild() {} }
   };
@@ -170,12 +171,12 @@ describe('#3463 the Edit Session modal has four tabs', () => {
   it('puts each existing field in the tab #3463 names, keeping every id', () => {
     const want = {
       engine: ['settingsEngine', 'settingsGeneratedConfigContainer', 'settingsModelEffortContainer', 'settingsAiderContainer',
-        'settingsLaunchModeContainer', 'settingsSilentPrimeContainer', 'settingsMedusa"', 'settingsMedusaWakeContainer'],
+        'settingsLaunchModeContainer', 'settingsSilentPrimeContainer', 'settingsMedusa"', 'settingsMedusaWakeContainer', 'settingsAcceptFolderTrust'],
       fleet: ['settingsRoleBadge', 'settingsFleetAuthority', 'settingsSiblingAuthority'],
       rules: ['settingsInheritedRules', 'renderProjectRulesSection(project)', 'settingsReleaseMode', 'settingsWrapKeepRunning'],
       advanced: ['settingsName', 'settingsPathBadge', 'settingsTags', 'settingsVersionFilePath', 'settingsFeatureIndexContainer',
         'settingsProjectMapContainer', 'settingsEvalAuditContainer', 'settingsSubagentParallelizationContainer',
-        'settingsAcceptFolderTrust', 'settingsProvenance', 'renderAdvancedReadOnlySection(project)']
+        'settingsProvenance', 'renderAdvancedReadOnlySection(project)']
     };
     for (const [cat, ids] of Object.entries(want)) {
       const src = tabSource(cat);
@@ -187,18 +188,18 @@ describe('#3463 the Edit Session modal has four tabs', () => {
     }
   });
 
-  it('the folder-trust hint says what the switch writes, when it starts on and what accepting allows, in that order, with neither stale claim (#3932)', () => {
-    const src = tabSource('advanced');
+  it('the folder-trust hint says who decides, what the switch writes, when it starts on, what turning it off leaves and what accepting allows, in that order, with neither stale claim (#3932, #4267)', () => {
+    const src = tabSource('engine');
     const at = src.indexOf('id="settingsAcceptFolderTrust"');
-    assert.ok(at > -1, 'the switch is on the advanced tab');
+    assert.ok(at > -1, 'the switch is on the engine tab');
     const hintAt = src.indexOf('<div class="form-hint">', at);
     const hint = src.slice(hintAt, src.indexOf('</div>', hintAt));
-    const does = hint.indexOf('writes the engine\'s own trust record');
-    const on = hint.indexOf('created in TangleClaw or provisioned as a fleet seat starts with this on');
-    const caution = hint.indexOf('hooks, MCP servers and permission rules run');
-    assert.ok(does > -1 && on > does && caution > on, 'what it does, then when it is on, then the caution');
+    const order = ['Only the Operator decides this', 'writes the engine\'s own trust record', 'created in TangleClaw starts with this on',
+      'leaves a trust record it already wrote', 'hooks, MCP servers and permission rules run'].map((claim) => hint.indexOf(claim));
+    assert.ok(order[0] > -1 && order.every((at, i) => i === 0 || at > order[i - 1]), `each is said, in order: ${order}`);
     for (const claim of ['Before the engine starts', 'the moment this is turned on', 'only after positively seeing that dialog',
-      'an attached repository starts with it off', 'turn it off for a repository you do not trust']) {
+      'a seat a fleet coordinator provisions starts with the coordinator\'s own setting',
+      'an attached repository starts with it off, whatever its files say', 'turn it off for a repository you do not trust']) {
       assert.ok(hint.includes(claim), `the hint says: ${claim}`);
     }
     for (const stale of ['Off by default', 'never writes the engine\'s own trust file', 'created and manages']) {
@@ -596,6 +597,7 @@ describe('#3463 Fleet Settings panel', () => {
       fleetBulkModel: el({ value: v.model || '' }),
       fleetBulkEffort: el({ value: v.effort || '' }),
       fleetBulkLaunchMode: el({ value: v.mode || '' }),
+      fleetBulkFolderTrust: el({ value: v.trust || '' }),
       fleetSettingsBody: el()
     };
   }
@@ -621,7 +623,79 @@ describe('#3463 Fleet Settings panel', () => {
     assert.deepEqual(JSON.parse(p.calls[0].opts.body), { config: { engine: 'claude', effort: 'high' }, memberIds: [11, 13] });
     assert.equal(p.fns.getState().status, 'Applied to 2 seats.');
     assert.equal(p.reloads.projects, 1, 'the dashboard re-reads the seats it just changed');
-    assert.deepEqual(p.fns.FLEET_BULK_FIELDS, ['engine', 'model', 'effort', 'defaultLaunchMode']);
+    assert.deepEqual(p.fns.FLEET_BULK_FIELDS, ['engine', 'model', 'effort', 'defaultLaunchMode', 'acceptFolderTrust']);
+  });
+
+  describe('folder trust for several seats (#4267)', () => {
+    const press = (p, action) => p.fns.handleFleetSettingsEvent({ target: { closest: () => ({ disabled: false, getAttribute: () => action }) } });
+    const settle = () => new Promise((resolve) => setImmediate(resolve));
+    const SEATS = [{ id: 11, acceptFolderTrust: true }, { id: 12, acceptFolderTrust: false }];
+
+    /** The panel with a filled bulk form over seats 11 (on), 12 (off) and 13 (not known here). */
+    const panel = (form, checks, answer) => {
+      const p = loadPanel({
+        elements: Object.assign(bulkEls(form), chainEls({ primary: '13', b1: '', b2: '', policy: 'manual' })), rosterChecks: checks, state: { projects: SEATS },
+        answer: answer || (() => ({ ok: true, code: 'APPLIED', results: [] }))
+      });
+      p.fns.setState(p.fns.buildFleetSettingsModel('g1', 'Core', read(), MEMBERS, null));
+      return p;
+    };
+
+    it('shows each seat\'s value, and leaves the choice unchanged until one is made', () => {
+      const p = panel({}, []);
+      const html = p.fns.renderFleetSettingsPanel(p.fns.getState());
+      const cell = (name) => html.slice(html.indexOf(`<td>${name}</td>`), html.indexOf('</tr>', html.indexOf(`<td>${name}</td>`))).match(/<td>([^<]*)<\/td>\s*$/)[1];
+      assert.deepEqual([cell('Lane A'), cell('Lane B'), cell('Lane &lt;C&gt;')], ['on', 'off', '—']);
+      assert.match(html, /id="fleetBulkFolderTrust"><option value="">— unchanged —<\/option><option value="on">On<\/option><option value="off">Off<\/option>/);
+    });
+
+    it('names the seats that change and sends nothing until it is confirmed', async () => {
+      const checks = [check(11, true), check(12, true), check(13, true)];
+      const p = panel({ trust: 'on', effort: 'high' }, checks);
+      press(p, 'fleet-bulk-apply');
+      await settle();
+      assert.equal(p.calls.length, 0);
+      const html = p.elements.fleetSettingsBody.innerHTML;
+      assert.match(html, /Turn folder trust on for 2 seats\?/);
+      assert.match(html, /<p>Lane B, Lane &lt;C&gt;<\/p>/);
+      assert.match(html, /hooks, MCP servers and permission rules run/);
+      assert.match(html, /apply to all 3 selected seats/);
+      assert.match(html, /data-action="fleet-bulk-apply" disabled/, 'nothing changes under the question');
+      await p.fns.saveFleetSettings();
+      await p.fns.applyFleetBulkConfig();
+      assert.equal(p.calls.length, 0);
+
+      press(p, 'fleet-trust-confirm');
+      await settle();
+      assert.deepEqual(p.calls.map((c) => JSON.parse(c.opts.body)), [{ config: { effort: 'high', acceptFolderTrust: true }, memberIds: [11, 12, 13] }]);
+      assert.equal(p.fns.getState().status, 'Applied to 3 seats.');
+      assert.doesNotMatch(p.elements.fleetSettingsBody.innerHTML, /fleetTrustConfirm/);
+    });
+
+    it('cancelling sends nothing and keeps what was filled in', async () => {
+      const checks = [check(11, true), check(12, false)];
+      const p = panel({ trust: 'off', model: 'opus' }, checks);
+      press(p, 'fleet-bulk-apply');
+      await settle();
+      assert.match(p.elements.fleetSettingsBody.innerHTML, /Turn folder trust off for 1 seat\?[\s\S]*A trust record already written stays/);
+      p.elements.fleetBulkFolderTrust.value = '';
+      p.elements.fleetBulkModel.value = '';
+      checks.forEach((c) => { c.checked = false; });
+      press(p, 'fleet-trust-cancel');
+      await settle();
+      assert.equal(p.calls.length, 0);
+      assert.equal(p.fns.getState().status, 'Nothing was changed.');
+      assert.deepEqual([p.elements.fleetBulkFolderTrust.value, p.elements.fleetBulkModel.value, p.elements.fleetPrimaryDecider.value], ['off', 'opus', '13']);
+      assert.deepEqual(checks.map((c) => c.checked), [true, false]);
+    });
+
+    it('asks nothing when no chosen seat changes, and shows what the server added for a seat', async () => {
+      const p = panel({ trust: 'on' }, [check(11, true)], () => ({ ok: true, code: 'APPLIED', results: [{ projectId: 11, name: 'Lane A', ok: true, errors: [], warnings: ['The trust file was not changed.'] }] }));
+      press(p, 'fleet-bulk-apply');
+      await settle();
+      assert.equal(p.calls.length, 1);
+      assert.equal(p.fns.getState().status, 'Applied to 1 seat. Note: Lane A: The trust file was not changed.');
+    });
   });
 
   it('a partial apply names each seat that did not take it', async () => {

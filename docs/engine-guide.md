@@ -654,17 +654,25 @@ banner.
 **TangleClaw answers a project's folder-trust dialog only when that project's `acceptFolderTrust`
 setting is on.** Accepting the dialog lets the folder's own hooks, MCP servers and permission rules
 run, which is the operator's decision, so the setting belongs to one project and never to the whole
-install. It is off unless something turns it on. Creating a project in TangleClaw does, unless told
-otherwise (#3342), and so does provisioning a fleet seat (#3331). Attaching a repository does not.
+install. Only the Operator decides it (#4267): the settings route refuses every other caller that names
+it. Creating a project in TangleClaw turns it on, unless told otherwise (#3342), and so does a fleet
+seat the Operator adds. A seat a fleet coordinator provisions takes the setting of the coordinator's
+own project. An attached or imported repository starts with it off, whatever its own `project.json`
+says.
 
 - **Off:** TangleClaw types nothing into the dialog by itself, and writes nothing to the engine's
-  own trust files.
+  own trust files. Turning it off removes nothing from them: a record already written stays.
+  Claude Code and Codex apply their own record for a repository to its subfolders and linked worktrees
+  too, so a worktree seat may not be asked even with the setting off (measured with Claude Code 2.1.358
+  and Codex 0.180.0).
 - **On:** the launch writes the engine's own trust record for the folder before the pane starts
   (#3702, `lib/folder-trust.js`, recorded as `launch.folder_trust_preseeded`). Saving the setting
   writes it too, at once (#3741, recorded as `project.folder_trust_preseeded`). If the dialog is
   still drawn, TangleClaw sends the `acceptKeys` the engine's profile declares, and only after it
   has positively seen that exact `trust_required` dialog in this session (#2168,
   `lib/sessions.js#_acceptsFolderTrust`, recorded as `launch.folder_trust_accepted`).
+- **Never:** the home folder, the disk root, the projects folder and every folder above one of them.
+  TangleClaw writes no trust record and answers no dialog for one, whatever the setting says.
 
 Every other startup dialog is left to the operator. The files and the rules for writing them are in
 `docs/configuration-reference.md`, `acceptFolderTrust`.

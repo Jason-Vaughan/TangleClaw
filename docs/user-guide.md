@@ -1459,9 +1459,14 @@ default option is "No, exit" and one Enter would end the session. The session st
 blocker `trust_required` while it waits.
 
 Whether TangleClaw answers is the per-project setting **Accept the folder-trust dialog at launch** in
-the project's **Settings**. It is off unless something turns it on: a project created in TangleClaw
-or provisioned as a fleet seat starts with it on, and an attached repository starts with it off. The
-moment you turn it on, and again before each launch of Claude Code, Codex, Grok or Antigravity,
+the project's **Settings**, on the **Engine & Launch** tab. Only you, the Operator, decide it. A project
+created in TangleClaw and a seat you add to a fleet start with it on. A seat a fleet coordinator
+provisions starts with the coordinator's own setting, and an attached or imported repository starts
+with it off, whatever its own files say. To set it for several seats at once, open **⚙ Fleet
+Settings**, select the seats and choose **Folder trust**: a confirmation names the seats that change.
+It cannot be turned on for your home folder, the disk root or the projects folder.
+
+The moment you turn it on, and again before each launch of Claude Code, Codex, Grok or Antigravity,
 TangleClaw writes the engine's own record that you trust the folder, so the dialog is not drawn at
 all (#3702, #3741). Claude Code's `~/.claude.json` and Codex's `config.toml` are written only when
 they already exist and can be read; Grok's `trusted_folders.toml` and Antigravity's
@@ -1474,6 +1479,11 @@ dialog is positively visible in that live session. It checks again before each k
 completed acceptance as `launch.folder_trust_accepted`. Other startup dialogs still need your
 answer. Use this setting only for a folder whose contents you trust: accepting lets its hooks, MCP
 servers and permission rules run.
+
+If the engine's file could not be written when you turned it on, the save says why. Turning it off
+stops TangleClaw from answering and leaves a record it already wrote in the engine's file. Claude Code
+and Codex apply their own record for a repository to its subfolders and linked worktrees too, so a
+worktree seat may not be asked even with the setting off.
 
 - With the setting off, open the session and answer the dialog in the terminal. Choose "Yes, I trust
   this folder" only for a folder whose contents you trust.

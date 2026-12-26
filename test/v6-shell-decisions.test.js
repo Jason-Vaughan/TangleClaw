@@ -679,6 +679,24 @@ describe('v6 Settings holds each project\'s folder-trust switch (#3741)', () => 
     assert.match(m.root.innerHTML, /id="v6FolderTrust-1" checked>[\s\S]*?role="status">Saved</);
   });
 
+  it('a save that stands shows what the server added to it, beside the switch or, after leaving Settings, as a notice (#4267)', async () => {
+    const answer = { ok: true, warnings: ['The engine\'s own trust file was <not> changed.'] };
+    const m = await mountSettings(() => answer);
+    m.flip(1, true);
+    await flush();
+    assert.match(m.root.innerHTML, /id="v6FolderTrust-1" checked>[\s\S]*?role="status">Saved\. The engine(?:'|&#39;)s own trust file was &lt;not&gt; changed\.</);
+
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    const away = await mountSettings(async () => { await gate; return answer; });
+    away.flip(1, true);
+    away.win.location.hash = '#/overview';
+    await away.live.handleRoute({ view: 'overview' });
+    release();
+    await flush();
+    assert.deepEqual(away.notices, [['warn', 'Folder trust for My Site was saved. The engine\'s own trust file was <not> changed.']]);
+  });
+
   it('a refused save puts the switch back and says why', async () => {
     const m = await mountSettings(() => null);
     m.flip(1, true);

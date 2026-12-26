@@ -31,8 +31,16 @@ describe('lib/project-authority-settings — AUTHORITY_TIERS and OPERATOR_AUTHOR
     assert.deepEqual(pinnedKeys, ['launchSequence.recoveryMode']);
   });
 
-  it('classifies every other DEFAULT_PROJECT_CONFIG top-level setting as project-owned — verified against server.js, which gates only a rename and recoveryMode to the operator', () => {
-    const topLevelKeys = Object.keys(projectConfig.DEFAULT_PROJECT_CONFIG).filter((k) => k !== 'rules' && k !== 'launchSequence');
+  it('classifies acceptFolderTrust, and only it, as operator-decided (#4267): the Operator decides folder trust', () => {
+    const keys = Object.entries(pas.OPERATOR_AUTHORITY_SETTINGS)
+      .filter(([, entry]) => entry.tier === pas.AUTHORITY_TIERS.OPERATOR_DECIDED)
+      .map(([key]) => key);
+    assert.deepEqual(keys, ['acceptFolderTrust']);
+  });
+
+  it('classifies every other DEFAULT_PROJECT_CONFIG top-level setting as project-owned — verified against server.js, which gates only a rename, recoveryMode and acceptFolderTrust to the operator', () => {
+    const topLevelKeys = Object.keys(projectConfig.DEFAULT_PROJECT_CONFIG)
+      .filter((k) => k !== 'rules' && k !== 'launchSequence' && k !== 'acceptFolderTrust');
     for (const key of topLevelKeys) {
       assert.equal(pas.authorityTierOf(key), pas.AUTHORITY_TIERS.PROJECT_OWNED, `${key} must be classified project-owned`);
     }
@@ -47,12 +55,13 @@ describe('lib/project-authority-settings — AUTHORITY_TIERS and OPERATOR_AUTHOR
     }
   });
 
-  it('acceptFolderTrust, defaultLaunchMode, showLaunchModePicker, and releaseMode are project-owned, not operator-gated — correcting a dispatch assumption against the real admission logic', () => {
-    // These four were initially named "operator-PATCH-gated" in a dispatch;
+  it('defaultLaunchMode, showLaunchModePicker, and releaseMode are project-owned, not operator-gated — correcting a dispatch assumption against the real admission logic', () => {
+    // These three were initially named "operator-PATCH-gated" in a dispatch;
     // server.js's PATCH /api/projects/:name admits every one of them through
     // ownProjectCaller, the same as any other project-owned setting. Only a
-    // rename and launchSequence.recoveryMode go through operatorProjectCaller.
-    for (const key of ['acceptFolderTrust', 'defaultLaunchMode', 'showLaunchModePicker', 'releaseMode']) {
+    // rename, launchSequence.recoveryMode and acceptFolderTrust go through
+    // operatorProjectCaller.
+    for (const key of ['defaultLaunchMode', 'showLaunchModePicker', 'releaseMode']) {
       assert.equal(pas.authorityTierOf(key), pas.AUTHORITY_TIERS.PROJECT_OWNED, key);
     }
   });
@@ -77,7 +86,7 @@ describe('lib/project-authority-settings — resolveProjectAuthoritySettings (#1
   it('reads a project-owned setting straight from the loaded config, with no authority resolution of its own', () => {
     const projConfig = { acceptFolderTrust: true, releaseMode: 'agent' };
     const resolved = pas.resolveProjectAuthoritySettings(projConfig, null, {});
-    assert.deepEqual(resolved.acceptFolderTrust, { tier: pas.AUTHORITY_TIERS.PROJECT_OWNED, value: true });
+    assert.deepEqual(resolved.acceptFolderTrust, { tier: pas.AUTHORITY_TIERS.OPERATOR_DECIDED, value: true });
     assert.deepEqual(resolved.releaseMode, { tier: pas.AUTHORITY_TIERS.PROJECT_OWNED, value: 'agent' });
   });
 
