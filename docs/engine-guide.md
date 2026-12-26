@@ -1729,12 +1729,18 @@ launch panel names the reason and the operator may **Fire** at any time.
 attempts (every 4 seconds, at most 10, at most 45 seconds). After that nothing is sent on a guess. Once
 the launch is past its unready window (10 minutes unless the project sets another), the unready monitor asks
 `launch-bootstrap.js`'s `recoverUnready` at every tick, which **looks**: at the first tick, 15 seconds
-later, then once a minute, for as long as the launch is unread. A look asks the launch gate once and
+later, then once a minute, counted from the start of the look before, for as long as the launch is
+unread. A look asks the launch gate once and
 then what would refuse a fire (the adapter's optional `sendBlocker`, the checks `fire` makes before it
 sends); it sends nothing and writes no fire row by itself.
 
-- Ready and nothing in the way: one fire, key `launch-<sequence>-r<revision>-look-a<N>`. Three of them
-  refused in a row end the sending until a look has found the session not ready in between.
+- Ready and nothing in the way: one fire, key `launch-<sequence>-r<revision>-look-a<N>`. Three of them in
+  a row that did not start the session (refused, or the turn failed) end the sending until a look has
+  found the session not ready in between. After failed turns the same text can stand in the session up to
+  three times in a row.
+- A turn of the start text that was stopped in the pane (`interrupted`), whoever fired it: nothing is sent
+  by itself any more for this launch, whatever the session does meanwhile, and one row says so. Only what
+  a person asks for (Fire by hand, `retry-kickoff`) sends it again.
 - Not ready, or a fire would be refused: one blocked row with that reason code (key
   `launch-<sequence>-waiting-<N>-…`), one activity entry and one log line. The same reason is not
   recorded again, after a restart of the server either; at most 10 such rows are written per launch.

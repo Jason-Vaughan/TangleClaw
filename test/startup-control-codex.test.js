@@ -469,6 +469,57 @@ describe('Codex startupControl adapter', () => {
           assert.equal((await ask({ absentOn: [], witness: SHOWN })).reasonCode, 'trust_required');
         });
 
+        it('what the operator does about a refusal is said in full, in any folder, and stays whole in the launch panel', async () => {
+          const { _waitingText } = require('../lib/launch-bootstrap');
+          const realProfile = codex._seams.wakeProfile;
+          const NOT_SHOWN = { shown: false, dialog: null, why: 'the composer holds typed text' };
+          const MEASURED = { absentOn: ['0.156.1'] };
+          const dialogs = require('../data/engines/codex.json').launch.guardedDialogs;
+          assert.ok(dialogs.length >= 3);
+          // Name, whether the folder is marked untrusted or has no entry, what the pane is asked with, where the way out begins.
+          const cases = [
+            ['marked untrusted', true, { ...MEASURED, witness: SHOWN }, 'To change that, set trust_level'],
+            ['a version on which no prompt is established', false, { absentOn: [], witness: SHOWN }, 'To grant trust, add this folder'],
+            ['no way to look at the pane', false, MEASURED, 'To grant trust, add this folder'],
+            ['no pane on record', false, { ...MEASURED, witness: SHOWN, state: {} }, 'To grant trust, add this folder'],
+            ['no starting patterns', false, { ...MEASURED, witness: SHOWN, profile: () => undefined }, 'This does not clear by itself: restore those two fields'],
+            ['a witness that fails', false, { ...MEASURED, witness: async () => { throw new Error('tmux'); } }, 'Fire again once the pane shows'],
+            ['typed text', false, { ...MEASURED, witness: async () => NOT_SHOWN }, 'Fire again once it is.'],
+            ['a pane of another launch', false, { ...MEASURED, witness: async () => ({ ...NOT_SHOWN, lasting: true }) }, 'This does not clear by itself: relaunch the session.'],
+            ['an unknown status row', false, { ...MEASURED, witness: async () => ({ ...NOT_SHOWN, row: 'w'.repeat(300) }) }, 'If the composer is empty: Add this folder'],
+            ...dialogs.map((d) => [`the ${d.id} dialog`, false, { ...MEASURED, witness: async () => ({ shown: false, dialog: d }) }, d.humanAction])
+          ];
+          const folders = [PROJECT_PATH, `/private/tmp/${'a-long-folder/'.repeat(9)}project`, `/private/tmp/${'a-very-long-folder/'.repeat(24)}project`];
+          assert.deepEqual(folders.map((f) => f.length), [26, 146, 476]);
+          try {
+            for (const [name, untrusted, { state = LAUNCH_PANE, profile = realProfile, ...exception }, begins] of cases) {
+              const said = new Set();
+              for (const folder of folders) {
+                const thread = { id: THREAD, cwd: folder, status: { type: 'idle' }, path: '/x/rollout.jsonl' };
+                await serve({ ...(untrusted ? { 'config/read': () => ({ config: { projects: { [folder]: { trust_level: 'untrusted' } } } }) } : NO_ENTRY), 'thread/read': () => ({ thread }) });
+                store.getDb().prepare('DELETE FROM startup_control_channels').run();
+                channel(state);
+                codex._seams.wakeProfile = profile;
+                const { reason } = await ask(exception, { project: { ...project, path: folder } });
+                server.close();
+                server = null;
+                assert.ok(reason.includes(begins), `${name}, ${folder.length}: ${reason}`);
+                assert.match(reason, /\.$/, `${name}, ${folder.length}: ends with a whole sentence`);
+                const wayOut = reason.slice(reason.indexOf(begins));
+                said.add(wayOut);
+                for (const gaveUp of [false, true]) {
+                  const text = _waitingText(reason, null, gaveUp);
+                  assert.ok(text.length <= 500, `${name}, ${folder.length}`);
+                  assert.ok(text.includes(` ${wayOut} It `), `${name}, ${folder.length}: ${text}`);
+                }
+              }
+              assert.equal(said.size, 1, `${name}: the same way out, however long the folder's path is`);
+            }
+          } finally {
+            codex._seams.wakeProfile = realProfile;
+          }
+        });
+
         it('a session with no channel, or a channel of another launch, is a blocker too', async () => {
           assert.equal((await ask()).reasonCode, 'channel_unavailable');
           await serve();

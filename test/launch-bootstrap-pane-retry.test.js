@@ -636,6 +636,10 @@ describe('bounded native pane_not_ready retry (#3581)', () => {
  */
 describe('recoverUnready: looks that write nothing, and one fire when the session is ready (#4317)', () => {
   const TICK_MS = 15_000;
+  /** What asking the gate takes: two reads of the pane, a second apart. */
+  const READ_MS = 1200;
+  /** How late every other tick of the monitor comes. */
+  const LATE_MS = 40;
   const NOT_READY = Object.freeze({ answer: 'not-ready', unavailable: false, observation: 'the pane was not seen at an empty composer: the composer holds typed text', remedy: 'Press Fire startup prompt.', whole: null });
   const UNREADABLE = Object.freeze({ answer: 'unknown', unavailable: true, observation: 'the pane could not be read', remedy: null, whole: null });
   const SIGNED_OUT = Object.freeze({ reasonCode: 'auth_required', reason: 'Codex is signed out' });
@@ -648,6 +652,7 @@ describe('recoverUnready: looks that write nothing, and one fire when the sessio
   let sequenceRow;
   let refusal;
   let clockMs;
+  let late;
   let onSend;
 
   beforeEach(() => {
@@ -661,13 +666,14 @@ describe('recoverUnready: looks that write nothing, and one fire when the sessio
     sequenceRow = { id: SEQUENCE_ID, sessionId: 42, projectId: 7, cursor: 0, readyAt: null };
     refusal = null;
     clockMs = 1_700_000_000_000;
+    late = false;
     onSend = () => SENT;
     Object.assign(launchBootstrap._internal, {
       getSequence: () => (sequenceRow ? { ...sequenceRow } : null),
       getSession: (sid) => ({ id: sid, engineId: 'codex' }),
       getProject: () => ({ id: 7, name: 'TangleClaw-Builder1' }),
       currentPrompt: () => ({ revision: 3 }),
-      launchGate: async () => gate,
+      launchGate: async () => { clockMs += READ_MS; return gate; },
       sendBlocker: async () => blocker,
       controlCheck: () => refusal,
       logActivity: (entry) => activity.push(entry),
@@ -697,15 +703,20 @@ describe('recoverUnready: looks that write nothing, and one fire when the sessio
 
   /**
    * One tick of the monitor, waited for to its end, a retry loop it armed included.
+   * The clock runs on while the gate is asked, and the next tick comes on the
+   * monitor's own beat, however long that took. Every other tick is a little late,
+   * as a timer's are, so the one after it follows sooner than 15 seconds.
    * @returns {Promise<string>} What the call answered the monitor.
    */
   async function tick() {
+    const began = clockMs;
     const code = launchBootstrap.recoverUnready(42);
     const look = launchBootstrap._looks.get(SEQUENCE_ID);
     if (look && look.done) await look.done;
     const retry = launchBootstrap._retryState.get(SEQUENCE_ID);
     if (retry) await retry.done;
-    clockMs += TICK_MS;
+    clockMs = began + TICK_MS + (late ? LATE_MS : -LATE_MS);
+    late = !late;
     return code;
   }
 
@@ -853,6 +864,104 @@ describe('recoverUnready: looks that write nothing, and one fire when the sessio
     assert.match(rows[0].reason, /the pane changed\. It has tried several times in a row and tries again only after the session has changed\. Once this is cleared, Fire startup prompt sends it at once\.$/);
   });
 
+  /**
+   * A fire of this launch whose turn a person stopped in the pane.
+   * @param {string} idempotencyKey - Which fire: the launch's first, one after a look, or one by hand.
+   * @returns {object}
+   */
+  const stoppedFire = (idempotencyKey) => ({ sequenceId: SEQUENCE_ID, idempotencyKey, outcome: 'interrupted', reasonCode: 'turn_interrupted', reason: 'stopped' });
+  const FIRES = ['launch-100-r3', 'launch-100-r3-look-a2', 'by-hand-1'];
+  const STOPPED_ROW = 'The start text was stopped in the pane, so TangleClaw does not send it again. Fire startup prompt sends it.';
+
+  it('a turn that a person stopped ends the sending at once, whoever fired it: an hour of ready is no send and one row', async () => {
+    gate = { answer: 'ready' };
+    for (const key of FIRES) {
+      launchBootstrap.reset();
+      sent = 0;
+      activity = [];
+      rows = [stoppedFire(key)];
+      await wait(60);
+      assert.equal(sent, 0, key);
+      assert.equal(rows.length, 2, key);
+      assert.deepEqual([rows[0].outcome, rows[0].reasonCode, rows[0].reason], ['blocked', 'turn_interrupted', STOPPED_ROW]);
+      assert.deepEqual(activity.map((a) => a.detail.outcome), ['stopped']);
+    }
+    rows = [{ ...stoppedFire('launch-99-r3'), sequenceId: SEQUENCE_ID - 1 }];
+    await wait(2);
+    assert.equal(sent, 1, 'a turn stopped in an earlier launch of the session says nothing about this one');
+  });
+
+  it('neither a session that was busy in between nor a restart of the server lifts that', async () => {
+    for (const key of FIRES) {
+      launchBootstrap.reset();
+      sent = 0;
+      rows = [stoppedFire(key)];
+      for (let i = 0; i < 6; i++) {
+        gate = i % 2 ? { answer: 'ready' } : NOT_READY;
+        await wait(5);
+        if (i === 3) launchBootstrap.reset();
+      }
+      assert.equal(sent, 0, key);
+      assert.deepEqual(rows.map((r) => r.reason), [STOPPED_ROW, 'stopped'], key);
+    }
+    // Stopped after the recovery had said that it was waiting: a not-ready look is the newest row then.
+    launchBootstrap.reset();
+    rows = [];
+    gate = NOT_READY;
+    await wait(5);
+    rows = [rows[0], stoppedFire('launch-100-r3-look-a1')];
+    gate = { answer: 'ready' };
+    await wait(10);
+    assert.equal(sent, 0);
+    assert.equal(rows[0].reason, STOPPED_ROW);
+  });
+
+  it('a turn stopped while a look or a retry round is under way sends nothing either', async () => {
+    launchBootstrap._internal.sendBlocker = async () => { if (rows.length === 0) rows = [stoppedFire('by-hand-1')]; return null; };
+    gate = { answer: 'ready' };
+    assert.equal(await tick(), 'look-scheduled');
+    assert.deepEqual([sent, rows.length], [0, 1]);
+    await wait(2);
+    assert.deepEqual([sent, rows.length, rows[0].reason], [0, 2, STOPPED_ROW]);
+
+    launchBootstrap.reset();
+    activity = [];
+    rows = [];
+    gate = UNREADABLE;
+    launchBootstrap._internal.setTimeout = (fn) => { if (rows.length === 0) rows = [stoppedFire('by-hand-1')]; setImmediate(fn); return {}; };
+    await tick();
+    assert.equal(sent, 0);
+    assert.deepEqual(activity.map((a) => a.detail.outcome), ['stopped'], 'the round ended without an attempt');
+  });
+
+  it('only a person sends it again: a retry they ask for goes out, and the recovery stays out of it', async () => {
+    gate = { answer: 'ready' };
+    rows = [stoppedFire('launch-100-r3')];
+    await wait(5);
+    assert.equal(sent, 0);
+    onSend = () => ({ status: 202, body: { fire: { id: 9, outcome: 'interrupted', reasonCode: 'turn_interrupted', reason: 'stopped' } } });
+    assert.equal(launchBootstrap.retryKickoff(42), 'retry-scheduled');
+    await launchBootstrap._retryState.get(SEQUENCE_ID).done;
+    assert.equal(sent, 1);
+    await wait(30);
+    assert.equal(sent, 1);
+  });
+
+  it('every other way a send can end without starting the session counts towards the three', async () => {
+    gate = { answer: 'ready' };
+    // Each outcome that leaves a launch free for another fire, and one nobody has declared yet: no list decides what counts.
+    for (const outcome of ['blocked', 'failed', 'unsupported', 'denied', 'a-later-outcome']) {
+      launchBootstrap.reset();
+      rows = [];
+      sent = 0;
+      onSend = () => ({ status: 202, body: { fire: { id: 5, outcome, reasonCode: 'turn_failed', reason: `it ended ${outcome}` } } });
+      await wait(60);
+      assert.equal(sent, launchBootstrap.READY_ATTEMPT_LIMIT, outcome);
+      assert.equal(rows.length, launchBootstrap.READY_ATTEMPT_LIMIT + 1, outcome);
+      assert.ok(rows[0].reason.includes(`it ended ${outcome}. It has tried several times in a row`), rows[0].reason);
+    }
+  });
+
   it('a look that found the session not ready in between starts that count again, after a restart too, and the whole stays bounded', async () => {
     const refusedOnce = () => ({ status: 409, body: { code: 'STARTUP_FIRE_BLOCKED', fire: { id: 5, outcome: 'blocked', reasonCode: 'pane_not_ready', reason: 'the pane changed' } } });
     gate = { answer: 'ready' };
@@ -909,6 +1018,29 @@ describe('recoverUnready: looks that write nothing, and one fire when the sessio
     assert.deepEqual([asked, sent], [1, 1]);
   });
 
+  it('whole sentences at the end of a finding are kept for as long as its first words still fit', () => {
+    const { _waitingText } = launchBootstrap;
+    const max = launchBootstrap._internal.reasonMax();
+    for (const gaveUp of [false, true]) {
+      const around = _waitingText('', null, gaveUp).length;
+      // What is left for the finding, less its first 40 characters and the full stop and space before the way out.
+      const longest = max - around - 40 - 2;
+      assert.ok(longest >= 250, `${longest}`);
+      for (let length = 2; length <= longest; length++) {
+        const wayOut = `D${'o'.repeat(length - 1)}`;
+        const text = _waitingText(`The start ${'x'.repeat(600)}. ${wayOut}.`, null, gaveUp);
+        assert.equal(text.length, max, `${length}`);
+        assert.ok(text.includes(`… ${wayOut}. It `), `${length}: ${text}`);
+        assert.ok(text.includes(': The start xxxxx'), `${length}: ${text}`);
+      }
+      const tooLong = _waitingText(`The start ${'x'.repeat(600)}. ${'o'.repeat(longest + 1)}`, null, gaveUp);
+      assert.equal(tooLong.length, max);
+      assert.ok(tooLong.includes(`: The start ${'x'.repeat(30)}`), 'a last sentence with no room leaves the start of the finding');
+      const both = _waitingText(`${'x'.repeat(600)}. Do this first. Then do that`, null, gaveUp);
+      assert.ok(both.includes('… Do this first. Then do that. It '), both);
+    }
+  });
+
   it('the longest finding is cut, never what the operator does about it', async () => {
     gate = { ...NOT_READY, observation: 'x'.repeat(900) };
     await tick();
@@ -916,6 +1048,7 @@ describe('recoverUnready: looks that write nothing, and one fire when the sessio
     assert.match(rows[0].reason, /…\. It goes on looking.*Press Fire startup prompt\.$/);
 
     // The refusal of a folder marked untrusted, as the live test drew it: its last sentence is the way out.
+    // Every refusal, in the adapter's own words: test/startup-control-codex.test.js, "stays whole in the launch panel".
     gate = { answer: 'ready' };
     const folder = `/private/${'a-long-folder/'.repeat(8)}project`;
     blocker = {
@@ -926,7 +1059,7 @@ describe('recoverUnready: looks that write nothing, and one fire when the sessio
     await wait(2);
     assert.equal(rows[0].reasonCode, 'trust_required');
     assert.equal(rows[0].reason.length, launchBootstrap._internal.reasonMax());
-    assert.match(rows[0].reason, /… To change that, set trust_level = "trusted" on that entry in Codex's config\.toml; then Fire again\. It goes on looking/);
+    assert.match(rows[0].reason, /has an entry for \/private\/a-long-folder\/.*… .* To change that, set trust_level = "trusted" on that entry in Codex's config\.toml; then Fire again\. It goes on looking/);
   });
 
   it('a session or project that is gone, and a store that cannot be read, are answered, not thrown', () => {

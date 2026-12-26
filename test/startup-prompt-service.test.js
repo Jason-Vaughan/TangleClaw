@@ -387,6 +387,15 @@ describe('startup prompt service: fire', () => {
     const op = await svc.fire(req(OPERATOR, { paneGate: { ready: false, reason: 'spoofed' } }), d);
     assert.equal(op.status, 200, 'the operator\'s fire has no pane gate; the field is the launch caller\'s alone');
     assert.equal(adapterCalls, 2);
+
+    // A person's fire goes out after a turn that was stopped in the pane, with the recovery's own row on top (#4317).
+    d = deps({ adapters: { fake: adapter }, getEngine: (id) => ({ id, capabilities: { startupControl: block } }) });
+    d._fires.push(
+      { id: 90, idempotencyKey: 'launch-100-r1', sequenceId: 100, promptRevision: 1, outcome: 'interrupted', reasonCode: 'turn_interrupted', sessionId: 10 },
+      { id: 91, idempotencyKey: 'launch-100-waiting-1-0a-end', sequenceId: 100, promptRevision: 1, outcome: 'blocked', reasonCode: 'turn_interrupted', sessionId: 10 }
+    );
+    assert.equal((await svc.fire(req(OPERATOR), d)).status, 200);
+    assert.equal(adapterCalls, 3);
   });
 
   describe('what the adapter is given for a folder with no trust entry (#2186)', () => {
