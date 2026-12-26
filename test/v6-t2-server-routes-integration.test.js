@@ -1462,6 +1462,12 @@ describe('v6 Train 2 server routes (#2982, #2983, #2984, #2985, #1151, #2986, #2
       assert.equal(body.roadmapSource, 'fallback', 'must not read this install\'s own real roadmap2-data.json');
       assert.deepEqual(body.snapshot.releases, { active: [], planned: [], shipped: [] },
         'must not inherit this install\'s own ~86 real releases');
+      // #4330: a named scope whose roadmap names no repository takes no live
+      // feed, and the answer says so; no `gh-<N>` car of this install's own
+      // repository may stand on this project's board.
+      assert.deepEqual(body.feed, { repo: null, reason: 'no-repo-named' });
+      assert.deepEqual(Object.keys(body.dispatch).filter((id) => /^gh-\d+$/.test(id)), [],
+        'must not show this install\'s own GitHub issues as the unrelated project\'s cars');
     });
   });
 

@@ -7925,6 +7925,16 @@ p.v6-history-secret {
   font-size: 0.9em;
   color: var(--text-muted);
 }
+/* The stage counts sit in their own span, which the parent's gap never
+   reaches, so "Unassigned: 1" ran into "In Progress: 3" (#4330): the same
+   gap inside. A gap and no drawn separator, so a count that wraps onto a
+   second line at 320px starts clean. */
+.v6-sprint-cars-summary-stages {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
 /* A compact per-car row of gate pills — forward styling for whichever
    future markup embeds one (e.g. inside a .sprint-wave-card, Section 3's
    own "larger alternative" option). */
@@ -8185,6 +8195,30 @@ p.v6-history-secret {
   margin: 10px 0;
   padding: 0;
   list-style: none;
+}
+/* #4310: the reports list. One line per report, its version as a label of its
+   own beside the title; on a narrow screen the label goes under a long title. */
+.sprint-report-cards {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.sprint-report-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--v6-outline, #3d444d);
+  overflow-wrap: anywhere;
+}
+.sprint-report-version {
+  flex: none;
+  padding: 1px 8px;
+  border: 1px solid var(--v6-outline, #3d444d);
+  border-radius: 999px;
+  font-size: 0.85em;
+  white-space: nowrap;
 }
 .sprint-kaizen-items,
 .sprint-kaizen-gate0-feed {
