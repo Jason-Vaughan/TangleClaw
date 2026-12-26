@@ -153,6 +153,59 @@ describe('a wrong number is never verified (#4341)', () => {
     }
   });
 
+  /**
+   * Ask an index of reports made for one test.
+   * @param {Object<string, Object<string, string>>} reports
+   * @param {function(function(string, object=): object): void} check - Gets a function that asks one question.
+   * @returns {void}
+   */
+  const withReports = (reports, check) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tanglelens-own-'));
+    try {
+      writeReports(root, reports);
+      const own = engine.buildIndex(root);
+      check((question, scope = {}) => engine.query(own, { question, ...scope }).body);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  };
+
+  it('reads what is written in one piece as that piece, not as its first digits', () => {
+    const pieces = [
+      ['4.02h', [4, 2]], ['13,227ms', [13, 227]], ['1.4s', [1, 4]], ['6.8.26a', [6, 26]], ['340µs', [340]], ['.5', [5]],
+      ['14:43Z', [14, 43]], ['14:43', [14, 43]], ['2026-12-26', [2026, 12, 26]], ['18-20', [18, 20]], ['18–20', [18, 20]],
+      ["13'227", [13, 227]], ['13’227', [13, 227]], ['13_227', [13, 227]], ['4275,4276', [4275, 4276]], ['1,2,3', [1, 2, 3, 123]]
+    ];
+    const reports = Object.fromEntries(pieces.map(([piece], at) => [`r${at}`, { overview: `Builders closed 70 issues, marked ${piece} here.` }]));
+    withReports(reports, (own) => pieces.forEach(([piece, parts], at) => {
+      const scope = { reportId: `r${at}` };
+      for (const part of parts) assert.equal(own(`Were ${part} issues closed?`, scope).epistemicStatus, 'unverified', `${part} in ${piece}`);
+      assert.equal(own('Were 70 issues closed?', scope).epistemicStatus, 'verified', `70 beside ${piece}`);
+      assert.equal(own(`Were issues marked ${piece}?`, scope).epistemicStatus, 'verified', piece);
+    }));
+  });
+
+  it('compares short words too, as whole words, and leaves out only common ones', () => {
+    withReports({ 'v6.8.26': { overview: 'The sprint closed 18 issues after the decision.' }, 'v6.8.27': { overview: 'The QA group closed 12 issues.' } }, (own) => {
+      assert.equal(own('Were 12 QA issues closed?').epistemicStatus, 'verified');
+      for (const word of ['QA', 'UI', 'CI', 'PR']) assert.equal(own(`Were 18 ${word} issues closed?`).epistemicStatus, 'inferred', word);
+      assert.equal(own('CI?').epistemicStatus, 'unverified', '"ci" stands only in "decision"');
+      assert.equal(own('Is it so that a sprint closed 18 of the issues?').epistemicStatus, 'verified');
+    });
+  });
+
+  it('verifies a named version only by its own report, and cites that report first', () => {
+    const others = Object.fromEntries([22, 23, 24, 25].map((patch) => [`v6.8.${patch}`, { ahead: 'In v6.8.27 the sprint closed 3 issues.' }]));
+    withReports({ ...others, 'v6.8.27': { velocity: 'The sprint closed 3 issues.' }, 'v6.8.28': { velocity: 'The sprint closed 6 issues, against 3 in v6.8.27.' } }, (own) => {
+      assert.equal(own('Were 6 issues closed in v6.8.27?').epistemicStatus, 'inferred', 'the 6 belong to v6.8.28');
+      assert.equal(own('Were 6 issues closed in v6.8.28?').epistemicStatus, 'verified');
+      assert.equal(own('Were 3 issues closed in v6.8.27?', { reportId: 'v6.8.28' }).epistemicStatus, 'inferred', 'asked of another report');
+      const right = own('Were 3 issues closed in v6.8.27?');
+      assert.equal(right.epistemicStatus, 'verified');
+      assert.equal(right.citations[0].evidenceId, 'report_section:v6.8.27:velocity');
+    });
+  });
+
   it('answers a named version from its own report and refuses an unknown one', () => {
     for (const version of ['v6.8.25', '6.8.25']) {
       const known = ask(`Were pull requests merged in ${version}?`);
