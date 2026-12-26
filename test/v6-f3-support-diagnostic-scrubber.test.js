@@ -416,7 +416,9 @@ function assertRedacted(text, value) {
 describe('credential key names', () => {
   const JOINED = ['GITHUB_TOKEN', 'DB_PASSWORD', 'serviceToken', 'authToken', 'x-api-key', 'PGPASSWORD', 'authtoken', 'STRIPE_SECRET_KEY',
     'passphrase', 'SSH_PASSPHRASE', 'privateKey', 'AWS_SECRET_ACCESS_KEY', 'credentials', 'credential', 'Proxy-Authorization',
-    'DB_PASSWORD_PROD', 'password_hash', 'passwordHash', 'secret_id', 'SECRET_KEY_BASE', 'passphrase-old'];
+    'DB_PASSWORD_PROD', 'password_hash', 'passwordHash', 'secret_id', 'SECRET_KEY_BASE', 'passphrase-old',
+    'DB_PASSWORD2', 'password1', 'token2', 'API_KEY_2', 'GITHUB_TOKEN_PROD', 'API_KEY_STAGING_2', 'dbPasswordProd', 'accessTokenDev', 'credentials-test',
+    'DB_PASS', 'MYSQL_PWD', 'passwords', 'secrets', 'signing_key', 'encryptionKey', '_auth'];
   const VALUE = 'two words';
 
   /** `text` as it reads after being written into `depth` levels of JSON strings. */
@@ -479,7 +481,9 @@ describe('credential key names', () => {
 
   it('ordinary words and figures stay', () => {
     for (const plain of ['tokens: 200', 'max_tokens=4096', '{"inputTokens":17,"tokens":200}', 'token_count: 12', 'tokenizer: fast', 'secretary: Ann',
-      'secretariat = open', 'passwordless: true', 'monkey: 1', 'keyboard=us', 'the token was refused', 'PWD=/srv/app', 'cookies: 3']) {
+      'secretariat = open', 'passwordless: true', 'monkey: 1', 'keyboard=us', 'the token was refused', 'PWD=/srv/app', 'cookies: 3',
+      'OLDPWD=/srv', 'cd /srv; PWD=/srv/app', 'password reset', '# Secrets', '## Secrets\n\ntext', 'Two-pass: x', 'let _pass = 1', 'compass: north', 'basic_auth: on', 'token_limit: 5', 'token_production_count: 5',
+      'tokens2: 4', 'tokens: | a | b |']) {
       assert.equal(scrub(plain), plain);
       assert.deepEqual(findSecrets(plain), [], plain);
     }
@@ -495,6 +499,111 @@ describe('credential key names', () => {
   it('Cookie and Set-Cookie headers lose their whole value', () => {
     for (const header of ['Cookie', 'cookie', 'Set-Cookie']) assert.equal(scrub(`${header}: a=${made(12)}; theme=dark`), `${header}: [REDACTED]`);
     assertRedacted(JSON.stringify({ headers: { 'set-cookie': `sid=${made(16)}; Path=/` } }), made(16));
+  });
+});
+
+describe('credentials that no `name: value` holds on one line', () => {
+  const VALUE = made(12);
+  /** Each `[text, what scrub makes of it]`; `V` stands for the value. */
+  const cases = (list) => {
+    for (const [text, expected] of list) {
+      assert.equal(scrub(text.replaceAll('V', VALUE)), expected, text);
+      assertRedacted(text.replaceAll('V', VALUE), VALUE);
+      if (expected.includes('\n')) continue;
+      const bundle = buildBundle({ logLines: [text.replaceAll('V', VALUE), 'next'] }, { includeLogs: true, now: NOW });
+      assert.deepEqual(bundle.logLines, [expected, 'next'], 'the bundle keeps the whole line');
+    }
+  };
+
+  it('a command-line flag loses the whole next word', () => cases([
+    ['run --password V now', 'run --password [REDACTED] now'],
+    ['--db-token-2 V', '--db-token-2 [REDACTED]'],
+    ['--password "a V" now', '--password [REDACTED] now'],
+    ["--token 'a'\"b V\"c\\ V now", '--token [REDACTED] now'],
+    ['--token "a V', '--token [REDACTED]'],
+    ['--token "a \\" V" now', '--token [REDACTED] now'],
+    ['--token \\\n  V now', '--token \\\n  [REDACTED] now'],
+    ['{"cmd":"run --token \\"a V\\" now"}', '{"cmd":"run --token [REDACTED]'],
+    ['--token secret=a V', '--token [REDACTED]'],
+    [`--token ${'gh' + 'p'}_${made(20)}'V'`, '--token [REDACTED]']
+  ]));
+
+  it('a flag behind a flag is not its value', () => cases([
+    ['--password --token V', '--password --token [REDACTED]'],
+    ['--password \\\n  --token V', '--password \\\n  --token [REDACTED]'],
+    ['"--password","--token","V"', '"--password","--token",[REDACTED]'],
+    ["'--password', '--token', 'V'", "'--password', '--token', [REDACTED]"]
+  ]));
+
+  it('a list of arguments loses the one behind the flag, as JSON and as Node prints it', () => cases([
+    ['["--token","V","x"]', '["--token",[REDACTED],"x"]'],
+    ["[ '--token', 'V', 'x' ]", "[ '--token', [REDACTED], 'x' ]"],
+    ["[\n  '--token',\n  'V',\n  'x'\n]", "[\n  '--token',\n  [REDACTED],\n  'x'\n]"],
+    ["['--token', 'V", "['--token', [REDACTED]"],
+    ['{"args":"[\\"--token\\",\\"V\\"]"}', '{"args":"[\\"--token\\",[REDACTED]"}']
+  ]));
+
+  it('an XML element with its closing tag', () => cases([
+    ['<password>V</password>', '<password>[REDACTED]</password>'],
+    ['<db:Password kind="a">\n  V x\n</db:Password> <a>b</a>', '<db:Password kind="a">\n  [REDACTED]\n</db:Password> <a>b</a>'],
+    ['"<token>V<\\/token>"', '"<token>[REDACTED]<\\/token>"']
+  ]));
+
+  it('a YAML block goes up to the first line that is not indented deeper', () => cases([
+    ['a: 1\npassword: |\n  one\n\n  V\nother: 1', 'a: 1\npassword: [REDACTED]\nother: 1'],
+    ['  token: >-2 # note\r\n    one\r\n   V\r\n  other: 1', '  token: [REDACTED]\r\n  other: 1'],
+    ['  token: |\nV\n  other: 1', '  token: [REDACTED]\n  other: 1'],
+    ['- password: |\n    V\n  user: me\n- user: you', '- password: [REDACTED]\n- user: you'],
+    ['password: !!str |\n  V\n  V', 'password: [REDACTED]'],
+    ['password: #V\n  V\nother: 1', 'password: [REDACTED]\nother: 1'],
+    ['password: # note\n\n  V', 'password: [REDACTED]'],
+    ['password: #V', 'password: [REDACTED]']
+  ]));
+
+  it('a password in a URL may hold a slash', () => cases([
+    ['postgres://me:a/V@db/main', 'postgres://[REDACTED]@db/main'],
+    ['https://me:/V/@host/x', 'https://[REDACTED]@host/x']
+  ]));
+
+  it('Pwd in a database connection string', () => cases([
+    ['Server=db;Pwd=V', 'Server=db;Pwd=[REDACTED]'],
+    ['Server=db;Uid=me;Pwd=V;Encrypt=1', 'Server=db;Uid=me;Pwd=[REDACTED];Encrypt=1'],
+    ['Data Source=db; pwd = "a;V"', 'Data Source=db; pwd = [REDACTED]'],
+    ['{"db":"Server=db;Pwd=V;Encrypt=1"}', '{"db":"Server=db;Pwd=[REDACTED];Encrypt=1"}']
+  ]));
+
+  it('the user and password of a curl command, on every line it is carried on to', () => cases([
+    ['curl -u me:V https://host.example/x', 'curl -u [REDACTED] https://host.example/x'],
+    ["curl -s \\\n  -H 'a: b' \\\r\n  -u 'me:a V' x", "curl -s \\\n  -H 'a: b' \\\r\n  -u [REDACTED] x"],
+    ['curl -sSume:V x', 'curl -sSu[REDACTED] x'],
+    ['curl --user=me:V -U you:V x', 'curl --user=[REDACTED] -U [REDACTED] x'],
+    ['curl --proxy-user "me:V" x', 'curl --proxy-user [REDACTED] x']
+  ]));
+
+  it('a key name joined to a token keeps its value from being left', () => {
+    for (const shape of [`${'gh' + 'p'}_${made(20)}`, `${'github' + '_pat'}_${made(20)}`, `${'s' + 'k'}-${made(20)}`, `${'xo' + 'xb'}-${made(20)}`]) {
+      for (const key of ['api_key', 'API_KEY_2', 'password_hash', 'my-token']) assertRedacted(`${shape}_${key}="two words"`, 'two words');
+      assert.equal(scrub(`${shape}_api_key="two words"`), '[REDACTED]_api_key="[REDACTED]"');
+      assertRedacted(`${shape}_count=5`, made(20));
+    }
+    assert.equal(scrub(`${'s' + 'k'}-${made(20)}-secret-abc now`), '[REDACTED] now', 'no separator behind it, so the whole word is token');
+  });
+
+  it('what merely looks similar stays', () => {
+    for (const plain of ['--token-limit 5', '--password-file a.txt', '--token', '--password --verbose', 'a--token b', '--tokens 5', '"--token-limit","5"', '<token> x </b>', 'https://<token>@host/',
+      '<tokens>5</tokens>', 'http://host:8080/a@b', 'http://[::1]:80/a@b', 'docker run -u 1000:1000 x', 'curl -o a:b x', 'curl -u me x', 'curl x\n-u 1000:1000']) {
+      assert.equal(scrub(plain), plain);
+      assert.deepEqual(findSecrets(plain), [], plain);
+    }
+  });
+
+  it('a line that ends where a value would begin does not block the report', () => {
+    for (const line of ['--token', "'--token',", '"--token",', '--password ', 'password: |', 'token: #', '<token>', 'curl x \\', 'Server=a;Pwd=', '--token \\']) {
+      const bundle = buildBundle({ logLines: [line, 'next', '</token>'] }, { includeLogs: true, now: NOW });
+      const { body } = previewIssue(bundle, 'org/repo');
+      assert.equal(scrub(body), body, line);
+      assert.equal(bundle.logLines[1], 'next');
+    }
   });
 });
 
@@ -567,6 +676,14 @@ describe('credential shapes', () => {
     assert.ok(!out.includes(value) && !out.includes('me '), out);
   });
 
+  it('scrub repeats its rules until nothing is left', () => {
+    const value = made(20);
+    const text = `https://\\a@b.example:${value}@host/x`;
+    const once = DETECTORS.reduce((t, d) => t.replace(d.pattern, d.replace), text);
+    assert.ok(once.includes(value), 'one pass is not enough for this text');
+    assertRedacted(text, value);
+  });
+
   it('every address in one run of characters is redacted', () => {
     const out = scrub('one@example.com.x@example.org,two@example.net');
     assert.ok(!/one|two|@/.test(out), out);
@@ -585,7 +702,12 @@ describe('scrubbing takes time in proportion to the text', () => {
     'deep escaped quotes': 'token\\\\\\":\\\\\\"', 'open quotes': 'token="\'', 'other open quotes': 'secret=\'\\"', 'escaped escapes': 'token=\\"\\\\', 'redacted values': 'token=[REDACTED] ',
     'URL starts': 'http://a', 'URL users': '://a:', 'query marks': '?', 'query fields': '&a.key', 'block starts': '-----BEGIN ', 'block names': '-----BEGIN PRIVATE KEY',
     'block ends': '-----BEGIN PRIVATE KEY----------END A', 'bearer words': 'Bearer ', 'short prefixes': 'tskey-', 'bot names': 'M-', 'bot numbers': '123456:', 'hosts': 'a.ts.net.', 'near hosts': 'a.ts.nets.',
-    'homes': '/Users/', 'escaped values before keys': 'token=\\"a"token:', 'escaped keys': 'token=\\"token:"', 'segments': 'eyJaaaaaaaa.aaaaaaaa.', 'URL pairs': '://a:b@c"', 'URL names': '://a@', 'keys at line ends': 'token:\n', 'lines of keys': 'a token: b token:\n', 'keys before empty lines': 'token:\n\n\n\n', 'joined tokens': 'tskey-_a', 'tokens before names': 'xoxb-aaaaaaaaaa_', 'phones': '415-555-', 'webhooks': 'hooks.slack.com/'
+    'homes': '/Users/', 'escaped values before keys': 'token=\\"a"token:', 'escaped keys': 'token=\\"token:"', 'segments': 'eyJaaaaaaaa.aaaaaaaa.', 'URL pairs': '://a:b@c"', 'URL names': '://a@', 'keys at line ends': 'token:\n', 'lines of keys': 'a token: b token:\n', 'keys before empty lines': 'token:\n\n\n\n', 'joined tokens': 'tskey-_a', 'tokens before names': 'xoxb-aaaaaaaaaa_', 'phones': '415-555-', 'webhooks': 'hooks.slack.com/',
+    'stages': 'token_test', 'numbered names': 'password1', 'flags': '--token ', 'open flags': '--token "', 'flags carried on': '--token \\\n', 'flags and backslashes': '--token \\', 'dashes': '--',
+    'argument lists': '"--token",', 'argument values': '"--token","a",', 'elements': '<token>', 'elements with text': '<token>a ', 'elements with attributes': '<token a="', 'closed elements': '<token>a</tokens>',
+    'blocks': 'token: |\n', 'blocks with lines': 'token: |\n  a\n\n', 'block marks': 'token: | ', 'comments': 'token: #', 'tags': 'token: !a ', 'indents': '  \n', 'commands': 'curl ', 'command users': 'curl -u ',
+    'users': '-u ', 'user pairs': '-u a:', 'commands carried on': 'curl \\\n', 'connection fields': 'Server=a;Pwd=', 'open connection fields': 'pwd=;', 'URL passwords': '://a:b/', 'tokens before keys': `${'gh' + 'p'}_aaaaaaaaaa_api_key`,
+    'tokens before separators': `${'s' + 'k'}-aaaaaaaaaa_=`
   };
 
   for (const [name, piece] of Object.entries(PIECES)) {
