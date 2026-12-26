@@ -24,6 +24,7 @@ const vm = require('node:vm');
 const { liftDeclaration, loadEsc } = require('./helpers/lift');
 const { makeDocument, withIdParsingInnerHTML } = require('./_mini-dom');
 const { setLevel } = require('../lib/logger');
+require('../public/api-helper.js'); // the lifted Advisor card calls its helpers
 
 setLevel('error');
 

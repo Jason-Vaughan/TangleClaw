@@ -611,7 +611,67 @@
   }
 
   /**
-   * The leases table.
+   * What the Mint form gets from an earlier lease (#4254). The form is a fresh
+   * mint, so the versions are judged against the trusted base as it is NOW, not
+   * the one the old lease was minted on: only forward patches of it stay in.
+   * Whatever could not be carried over is said in `remarks`, never dropped
+   * silently, and its field is left for the Operator.
+   * @param {object} lease - A row of the leases route
+   * @returns {{approver: string, versions: string[], uses: string, ttl: string, remarks: string[]}}
+   */
+  function renewalFields(lease) {
+    const remarks = [];
+    const seat = seatOptions('approver').find((o) => o.value === String(lease.approverProjectId));
+    const seatName = lease.approverProjectName || `Project ${lease.approverProjectId}`;
+    if (!seat && state.seatsError) remarks.push('The seat list cannot be read, so no approver was filled in.');
+    else if (!seat) remarks.push(`${seatName} is not in the seat list any more: choose an approver seat.`);
+    else if (seat.disabled) remarks.push(`${seatName} cannot approve now (${seat.title.split(' · ').pop()}): choose another approver seat.`);
+
+    const parse = (v) => { const m = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(String(v)); return m ? m.slice(1).map(Number) : null; };
+    const old = Array.isArray(lease.allowedVersions) ? lease.allowedVersions : [];
+    const baseText = state.trustedBase && state.trustedBase.version;
+    const base = parse(baseText);
+    let versions = [];
+    if (!base) {
+      remarks.push('The trusted base cannot be read, so no version was filled in.');
+    } else {
+      const ahead = (v) => { const p = parse(v); return Boolean(p) && p[0] === base[0] && p[1] === base[1] && p[2] > base[2]; };
+      versions = old.filter(ahead);
+      const left = old.filter((v) => !ahead(v));
+      if (left.length) remarks.push(`Left out, not a forward patch of the trusted base ${baseText}: ${left.join(', ')}.`);
+      if (!versions.length) remarks.push('No version is left: type the ones this lease should allow.');
+    }
+
+    const hours = Math.round((Date.parse(lease.expiresAt) - Date.parse(lease.createdAt)) / 3600000);
+    const ttl = hours > 0 ? Math.min(hours, 720) : 24;
+    if (!(hours > 0)) remarks.push('How long the old lease ran cannot be read, so the TTL is the usual 24 hours.');
+    return { approver: seat && !seat.disabled ? seat.value : '', versions, uses: String(lease.maxUses || 1), ttl: String(ttl), remarks };
+  }
+
+  /**
+   * Fill the Mint form from an earlier lease and take the Operator there. It
+   * sends nothing: the Operator checks the form and presses Mint, which makes a
+   * new lease with its own request id. The old lease is not touched.
+   * @param {string} leaseId
+   * @returns {void}
+   */
+  function renew(leaseId) {
+    const lease = state.leases.find((l) => l.leaseId === leaseId);
+    if (!lease || state.pending) return;
+    const f = renewalFields(lease);
+    ui.mintApprover.value = f.approver;
+    ui.mintVersions.value = f.versions.join(', ');
+    ui.mintUses.value = f.uses;
+    ui.mintTtl.value = f.ttl;
+    ui.renewHint.textContent = [`Filled in from lease ${leaseId}. Nothing has been sent: check the form, then press Mint lease.`, ...f.remarks].join(' ');
+    paintVersionsHint();
+    // The card, not a field: focusing a field would open a phone's keyboard over it.
+    if (typeof ui.mintCard.focus === 'function') ui.mintCard.focus();
+  }
+
+  /**
+   * The leases table. Renew has a column of its own, on every row: a lease that
+   * is used up, expired or revoked is the usual one to renew.
    * @returns {string}
    */
   function leasesHtml() {
@@ -625,11 +685,12 @@
         <td>${esc(l.uses)} / ${esc(l.maxUses)} (${esc(l.remainingUses)} left)</td>
         <td data-expires="${esc(l.expiresAt)}">${esc(formatCountdown(l.expiresAt))}</td>
         <td>${l.state === 'active' ? `<button type="button" class="btn" data-action="revoke" data-lease-id="${esc(l.leaseId)}"${state.pending ? ' disabled' : ''}>${state.pending === `revoke:${l.leaseId}` ? 'Revoking…' : 'Revoke lease'}</button>` : esc(l.revokedAt ? `revoked ${l.revokedAt}${l.revokeReason ? ` — ${l.revokeReason}` : ''}` : '—')}</td>
+        <td><button type="button" class="btn" data-action="renew" data-lease-id="${esc(l.leaseId)}" aria-label="Renew lease ${esc(l.leaseId)}" title="Fill the Mint form from this lease; nothing is sent"${state.pending ? ' disabled' : ''}>Renew</button></td>
       </tr>
-      <tr><td colspan="7">${auditHtml(l)}</td></tr>`).join('');
+      <tr><td colspan="8">${auditHtml(l)}</td></tr>`).join('');
     return `
       <div class="rl-table-wrap"><table aria-label="Release leases">
-        <thead><tr><th>Lease</th><th>Approver seat</th><th>Base</th><th>Allowed versions</th><th>Uses</th><th>Expiry (UTC)</th><th></th></tr></thead>
+        <thead><tr><th>Lease</th><th>Approver seat</th><th>Base</th><th>Allowed versions</th><th>Uses</th><th>Expiry (UTC)</th><th></th><th></th></tr></thead>
         <tbody>${rows}</tbody>
       </table></div>`;
   }
@@ -742,11 +803,13 @@
     ui.mintBtn = make(doc, 'button', { type: 'button', className: 'btn btn-primary', 'data-action': 'mint', text: 'Mint lease' });
     ui.mintHint = make(doc, 'div', { className: 'rl-hint', 'data-rl': 'mint-hint' });
     ui.versionsHint = make(doc, 'div', { className: 'rl-hint', 'data-rl': 'versions-preview', 'aria-live': 'polite' });
-    ui.mintCard = make(doc, 'div', { className: 'rl-card', 'data-rl': 'mint' }, [
+    ui.renewHint = make(doc, 'div', { className: 'rl-notice', 'data-rl': 'renew-hint', role: 'status', 'aria-live': 'polite' });
+    ui.mintCard = make(doc, 'div', { className: 'rl-card', 'data-rl': 'mint', role: 'group', 'aria-label': 'Mint a Release Lease', tabindex: '-1' }, [
       make(doc, 'div', { className: 'rl-row' }, [
         make(doc, 'strong', { text: 'Mint a Release Lease' }),
         make(doc, 'span', { style: 'font-size:12px;', text: '(Operator only; forward patches of the trusted base, same major and minor)' })
       ]),
+      ui.renewHint,
       make(doc, 'div', { className: 'rl-row' }, [
         labelled(doc, 'Approver seat (lane)', ui.mintApprover),
         labelled(doc, 'Allowed versions (comma-separated, vX.Y.Z)', ui.mintVersions),
@@ -903,6 +966,7 @@
       mint: [ui.mintApprover, ui.mintVersions, ui.mintNote]
     }[action] || [];
     for (const node of fields) if (node) node.value = '';
+    if (action === 'mint') ui.renewHint.textContent = '';
   }
 
   /**
@@ -1000,6 +1064,7 @@
       }, `Release lease minted for ${approver ? approver.name : `seat ${approverProjectId}`}.`);
       return;
     }
+    if (action === 'renew') { renew(button.getAttribute('data-lease-id')); return; }
     if (action === 'revoke') {
       const leaseId = button.getAttribute('data-lease-id');
       write(`revoke:${leaseId}`, ROUTES.revoke(leaseId), 'POST', { reason: 'revoked from the dashboard' }, `Lease ${leaseId} revoked.`);

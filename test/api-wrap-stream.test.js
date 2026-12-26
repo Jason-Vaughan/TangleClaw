@@ -269,6 +269,8 @@ describe('GET /api/sessions/:project/wrap/stream/:runId (#185)', () => {
     let releaseSecond;
     const firstGate = new Promise((resolve) => { releaseFirst = resolve; });
     const secondGate = new Promise((resolve) => { releaseSecond = resolve; });
+    let emitted;
+    const allEmitted = new Promise((resolve) => { emitted = resolve; });
     const blockedResult = {
       ok: false,
       blockedAt: 'changelog-update',
@@ -284,6 +286,7 @@ describe('GET /api/sessions/:project/wrap/stream/:runId (#185)', () => {
       options.onStepEvent({ type: 'run-start', steps: [{ stepId: 'open-pr-check', kind: 'pr-check' }, { stepId: 'changelog-update', kind: 'ai-content' }] });
       options.onStepEvent({ type: 'step-start', stepId: 'open-pr-check', kind: 'pr-check' });
       options.onStepEvent({ type: 'step-done', stepId: 'open-pr-check', kind: 'pr-check', status: 'done', output: null, blockers: [], halted: false });
+      emitted();
       await firstGate;
       options.onStepEvent({ type: 'step-start', stepId: 'changelog-update', kind: 'ai-content' });
       await secondGate;
@@ -295,6 +298,7 @@ describe('GET /api/sessions/:project/wrap/stream/:runId (#185)', () => {
     const runId = await awaitRunId();
 
     // Subscribe AFTER three events have already been emitted.
+    await allEmitted;
     const stream = await openStream(server, STREAM(runId));
     assert.equal(stream.status, 200);
     assert.match(stream.headers['content-type'], /^text\/event-stream/);
@@ -460,9 +464,12 @@ describe('GET /api/sessions/:project/wrap/stream/:runId (#185)', () => {
       store.sessions.start({ projectId, engineId: 'claude', tmuxSession: 'wrap-stream-log' });
       let release;
       const gate = new Promise((resolve) => { release = resolve; });
+      let emitted;
+      const allEmitted = new Promise((resolve) => { emitted = resolve; });
       wrapPipelineMod.runWrapPipeline = async (_name, options) => {
         options.onStepEvent({ type: 'run-start', steps: [] });
         options.onStepEvent({ type: 'step-start', stepId: 'commit', kind: 'commit' });
+        emitted();
         await gate;
         return { ok: true, blockedAt: null, results: [], commitSha: null, summary: null, error: null };
       };
@@ -472,6 +479,7 @@ describe('GET /api/sessions/:project/wrap/stream/:runId (#185)', () => {
         const runId = await awaitRunId();
         // Subscribing AFTER two events have been emitted, so the replay depth
         // is a number the line has to have actually computed.
+        await allEmitted;
         const stream = await openStream(server, STREAM(runId));
         await stream.until((st) => st.frames.length >= 2, 'the two replayed frames');
         release();
@@ -529,12 +537,15 @@ describe('GET /api/sessions/:project/wrap/stream/:runId (#185)', () => {
     store.sessions.start({ projectId, engineId: 'claude', tmuxSession: 'wrap-stream-circular' });
     let release;
     const gate = new Promise((resolve) => { release = resolve; });
+    let emitted;
+    const allEmitted = new Promise((resolve) => { emitted = resolve; });
     wrapPipelineMod.runWrapPipeline = async (_name, options) => {
       const circular = { stepId: 'commit', kind: 'commit', status: 'done' };
       circular.output = circular; // JSON.stringify throws on this
       options.onStepEvent({ type: 'run-start', steps: [] });
       options.onStepEvent({ type: 'step-done', ...circular });
       options.onStepEvent({ type: 'step-start', stepId: 'after', kind: 'commit' });
+      emitted();
       await gate;
       return { ok: true, blockedAt: null, results: [], commitSha: null, summary: null, error: null };
     };
@@ -542,6 +553,7 @@ describe('GET /api/sessions/:project/wrap/stream/:runId (#185)', () => {
     const postPromise = wrapAndSettle();
     const runId = await awaitRunId();
     // Subscribing after the emits, so all three arrive through REPLAY.
+    await allEmitted;
     const stream = await openStream(server, STREAM(runId));
     await stream.until((st) => st.frames.some((f) => f.event === 'step-start'), 'the frame after the unserializable one');
     release();

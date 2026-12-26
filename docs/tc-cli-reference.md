@@ -283,13 +283,14 @@ Optional `workload set` metadata:
 A project the Operator has granted "Fleet Coordinator / Decider" authority
 (#2937) may provision its own `<Prefix>-*` sibling fleet without a repeated
 per-project Operator approval. See `lib/fleet-provisioner.js`'s module doc
-for what provisioning deliberately does NOT do on its own authority
-(bind `control_assignments`; author startup-rule content) and why.
+for what provisioning does on its own authority (bind each new sibling's
+control assignment and shared group), what it deliberately does NOT do
+(author startup-rule content), and why.
 
 | Command | What it does |
 | --- | --- |
 | `tc fleet coordinator <project-id> <on\|off>` | Turns a project's Fleet Coordinator / Decider authority on or off. Operator only — the server enforces this. |
-| `tc fleet provision --member <name>[:<engine>] [--member <name>[:<engine>] ...]` | A Fleet Coordinator's own delegated self-service: clones, registers and configures each named `<Prefix>-*` sibling from this project's own git remote. Reports a `pendingControlBinds` list — those still need an Operator-run control-assignment bind; this never happens automatically. |
+| `tc fleet provision --member <name>[:<engine>] [--member <name>[:<engine>] ...]` | A Fleet Coordinator's own delegated self-service: clones, registers and configures each named `<Prefix>-*` sibling from this project's own git remote, then binds its control assignment and adds it to the `<Prefix>-Shared` group. That group must exist with this project in it, and only the Operator can create it: without it the call is refused (409 `SHARED_GROUP_UNRESOLVED`) before anything is created, also for siblings that already exist. A 4xx answer is something you or the Operator can clear; a 5xx is a failure. |
 | `tc fleet lifecycle status [--project <id>]` | The effective governed fleet-lifecycle policy (#3604), per-setting provenance (`default`/configured/`invalid`-and-fallen-back) and warnings, the current overdue-refresh fence verdict, and the active coordinator role, for one project. Defaults to the pane's own `TANGLECLAW_PROJECT_ID`; `--project <id>` reads another project's (operator only — the server enforces this). |
 | `tc fleet lifecycle audit` | The same status, read-only, for every existing project at once — an audit view for existing fleets adopting the default-enforced lifecycle policy, never a bulk migration or auto-clear of them. Operator only. |
 | `tc fleet lifecycle defer --key <idempotency-key> --reason "<why>" [--duration-ms <n>] [--evidence-ref <ref>]` | An explicit, policy-bounded, audited deferral of an open overdue-refresh dispatch fence (#3604's one escape valve) for the pane's own project. `rotate`/`resume` (`tc rotation`) stays the live fence-lift path for actually completing a rotation; this never starts, advances or completes one. Refuses (409) when nothing is due, when the caller holds no live `architect`/`project-manager` coordinator role, or when `--duration-ms` exceeds the resolved policy's cap. A reused `--key` with the SAME request replays idempotently; with a genuinely different one, 409s. |

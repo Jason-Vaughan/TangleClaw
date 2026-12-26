@@ -90,6 +90,7 @@ describe('delivery disposition — every reason the monitor can give has a class
     assert.deepEqual([d.classifyReason('wake-not-opted-in').class, d.classifyReason('wake-not-opted-in').nextAction], ['configuration', 'enable-wake']);
     assert.deepEqual([d.classifyReason('unprofiled-engine').class, d.classifyReason('unprofiled-engine').nextAction], ['configuration', 'read-by-hand']);
     assert.deepEqual([d.classifyReason('engine-channel-absent').class, d.classifyReason('engine-channel-absent').nextAction], ['configuration', 'relaunch-recipient']);
+    assert.deepEqual([d.classifyReason('engine-version-mismatch').class, d.classifyReason('engine-version-mismatch').nextAction], ['configuration', 'relaunch-recipient']);
   });
 
   it('a thread that has only just gone idle is waited out: the settling hold ends by itself', () => {

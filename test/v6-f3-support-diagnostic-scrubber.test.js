@@ -10,10 +10,11 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
+const fs = require('node:fs');
 
 const {
-  BUNDLE_SCHEMA, MAX_LOG_LINES, MAX_LOG_LINE, MAX_CODES, CONSENT_SCOPE, GENERIC_SUBMIT_ERROR, DETECTORS,
-  scrub, findSecrets, buildBundle, previewIssue, submitIssue
+  BUNDLE_SCHEMA, MAX_LOG_LINES, MAX_LOG_LINE, MAX_CODES, CONSENT_SCOPE, GENERIC_SUBMIT_ERROR, DETECTORS, FORMS,
+  scrub, scrubKnown, fieldKnown, findSecrets, buildBundle, previewIssue, submitIssue
 } = require('../lib/v6/f3-support-diagnostic-scrubber');
 
 const NOW = 1_800_000_000_000;
@@ -51,9 +52,10 @@ describe('constants', () => {
   });
 
   it('every detector has a unique name and a global pattern', () => {
-    const names = DETECTORS.map((d) => d.name);
+    const all = [...DETECTORS, ...FORMS];
+    const names = all.map((d) => d.name);
     assert.equal(new Set(names).size, names.length);
-    assert.ok(DETECTORS.every((d) => d.pattern.global));
+    assert.ok(all.every((d) => d.pattern.global));
   });
 });
 
@@ -416,7 +418,10 @@ function assertRedacted(text, value) {
 describe('credential key names', () => {
   const JOINED = ['GITHUB_TOKEN', 'DB_PASSWORD', 'serviceToken', 'authToken', 'x-api-key', 'PGPASSWORD', 'authtoken', 'STRIPE_SECRET_KEY',
     'passphrase', 'SSH_PASSPHRASE', 'privateKey', 'AWS_SECRET_ACCESS_KEY', 'credentials', 'credential', 'Proxy-Authorization',
-    'DB_PASSWORD_PROD', 'password_hash', 'passwordHash', 'secret_id', 'SECRET_KEY_BASE', 'passphrase-old'];
+    'DB_PASSWORD_PROD', 'password_hash', 'passwordHash', 'secret_id', 'SECRET_KEY_BASE', 'passphrase-old',
+    'DB_PASSWORD2', 'password1', 'token2', 'API_KEY_2', 'GITHUB_TOKEN_PROD', 'API_KEY_STAGING_2', 'dbPasswordProd', 'accessTokenDev', 'credentials-test',
+    'GITHUB_TOKEN_CI', 'API_KEY_QA', 'token_v2', 'accessTokenV2', 'MYSQL_PWD_CI', 'token_prod_v2',
+    'DB_PASS', 'MYSQL_PWD', 'passwords', 'secrets', 'signing_key', 'encryptionKey', '_auth'];
   const VALUE = 'two words';
 
   /** `text` as it reads after being written into `depth` levels of JSON strings. */
@@ -479,7 +484,9 @@ describe('credential key names', () => {
 
   it('ordinary words and figures stay', () => {
     for (const plain of ['tokens: 200', 'max_tokens=4096', '{"inputTokens":17,"tokens":200}', 'token_count: 12', 'tokenizer: fast', 'secretary: Ann',
-      'secretariat = open', 'passwordless: true', 'monkey: 1', 'keyboard=us', 'the token was refused', 'PWD=/srv/app', 'cookies: 3']) {
+      'secretariat = open', 'passwordless: true', 'monkey: 1', 'keyboard=us', 'the token was refused', 'PWD=/srv/app', 'cookies: 3',
+      'OLDPWD=/srv', 'cd /srv; PWD=/srv/app', 'password reset', '# Secrets', '## Secrets\n\ntext', 'Two-pass: x', 'let _pass = 1', 'compass: north', 'basic_auth: on', 'token_limit: 5', 'token_production_count: 5',
+      'tokens2: 4', 'tokens: | a | b |']) {
       assert.equal(scrub(plain), plain);
       assert.deepEqual(findSecrets(plain), [], plain);
     }
@@ -495,6 +502,377 @@ describe('credential key names', () => {
   it('Cookie and Set-Cookie headers lose their whole value', () => {
     for (const header of ['Cookie', 'cookie', 'Set-Cookie']) assert.equal(scrub(`${header}: a=${made(12)}; theme=dark`), `${header}: [REDACTED]`);
     assertRedacted(JSON.stringify({ headers: { 'set-cookie': `sid=${made(16)}; Path=/` } }), made(16));
+  });
+});
+
+describe('credentials that no `name: value` holds on one line', () => {
+  const VALUE = made(12);
+  /** Each `[text, what scrub makes of it]`; `V` stands for the value. */
+  const cases = (list) => {
+    for (const [text, expected] of list) {
+      assert.equal(scrub(text.replaceAll('V', VALUE)), expected, text);
+      assertRedacted(text.replaceAll('V', VALUE), VALUE);
+      if (expected.includes('\n')) continue;
+      const bundle = buildBundle({ logLines: [text.replaceAll('V', VALUE), 'next'] }, { includeLogs: true, now: NOW });
+      assert.deepEqual(bundle.logLines, [expected, 'next'], 'the bundle keeps the whole line');
+    }
+  };
+
+  it('a field named value beside one that holds a credential name', () => cases([
+    ['{"name":"DB_PASSWORD","value":"V"}', '{"name":"DB_PASSWORD","value":"[REDACTED]"}'],
+    ['[{"name":"A","value":"1"},{"name":"API_KEY_2","value":"a \\"V\\" b"},{"name":"B","value":"2"}]', '[{"name":"A","value":"1"},{"name":"API_KEY_2","value":"[REDACTED]"},{"name":"B","value":"2"}]'],
+    ['{"value":"V","name":"DB_PASSWORD"}', '{"value":"[REDACTED]","name":"DB_PASSWORD"}'],
+    ['{"key":"token","a":1,"b":null,"c":true,"value":"V"}', '{"key":"token","a":1,"b":null,"c":true,"value":"[REDACTED]"}'],
+    ["[ { name: 'DB_PASSWORD', value: 'V' } ]", "[ { name: 'DB_PASSWORD', value: '[REDACTED]' } ]"],
+    ['<add key="password" value="V"/>', '<add key="password" value="[REDACTED]"/>'],
+    ['<add value="V" key="password"/>', '<add value="[REDACTED]" key="password"/>'],
+    ["{ name: 'DB_PASSWORD', value: 'a V", "{ name: 'DB_PASSWORD', value: '[REDACTED]"],
+    ['{"name":"DB_PASSWORD","value":"it\'s `V`","b":1}', '{"name":"DB_PASSWORD","value":"[REDACTED]","b":1}'],
+    ['value=V name=DB_PASSWORD', 'value=[REDACTED] name=DB_PASSWORD'],
+    ['"{\\n  \\"name\\": \\"DB_PASSWORD\\",\\n  \\"value\\": \\"V\\"\\n}"', '"{\\n  \\"name\\": \\"DB_PASSWORD\\",\\n  \\"value\\": \\"[REDACTED]\\"\\n}"'],
+    ['name=DB_PASSWORD value=a V', 'name=DB_PASSWORD value=[REDACTED]'],
+    ['{"log":"{\\"name\\":\\"DB_PASSWORD\\",\\"value\\":\\"V\\"}","b":1}', '{"log":"{\\"name\\":\\"DB_PASSWORD\\",\\"value\\":\\"[REDACTED]\\"}","b":1}'],
+    ['{\n  "name": "DB_PASSWORD",\n  "value": "V"\n}', '{\n  "name": "DB_PASSWORD",\n  "value": "[REDACTED]"\n}'],
+    ['- name: DB_PASSWORD\n  value: a V\n- name: B\n  value: 2', '- name: DB_PASSWORD\n  value: [REDACTED]\n- name: B\n  value: 2'],
+    ['- name: "DB_PASSWORD"\n  value: "V"\n', '- name: "DB_PASSWORD"\n  value: "[REDACTED]"\n'],
+    ['- name: DB_PASSWORD\n  value: |\n    a\n\n    V\n- name: B', '- name: DB_PASSWORD\n  value: [REDACTED]\n- name: B'],
+    ['{"name":"DB_PASSWORD","value":"a V', '{"name":"DB_PASSWORD","value":"[REDACTED]']
+  ]));
+
+  it('the same field names in capitals, and as CloudFormation writes them', () => {
+    for (const form of [(v) => `{"Name": "/db/password", "Type": "SecureString", "Value": "${v}", "Version": 3}`, (v) => `[{"ParameterKey":"DbPassword","ParameterValue":"${v}"}]`]) {
+      assert.equal(scrub(form(VALUE)), form('[REDACTED]'));
+      assertRedacted(form(VALUE), VALUE);
+    }
+  });
+
+  it('a number as such a value goes too', () => {
+    assert.equal(scrub('{"name":"password","value":4711,"b":1}'), '{"name":"password","value":[REDACTED],"b":1}');
+  });
+
+  it('a value left open does not take the next key with it', () => {
+    const out = scrub(`{"name":"token","value":'a", "password": "it's ${VALUE}"}`);
+    assert.ok(!out.includes(VALUE), out);
+  });
+
+  it('a value beside any other name stays', () => {
+    for (const plain of ['{"name":"token_count","value":"5"}', '{"name":"HOST","value":"db"}', '{"name":"DB_PASSWORD","value":null}', '{"name":"DB_PASSWORD","valueFrom":"x"}',
+      '{"name":"DB_PASSWORD"},{"value":"5"}', '{"name":"DB_PASSWORD","a":{"value":"5"}}', '{"name":"token","a":1,"b":2,"c":3,"d":4,"value":"5"}',
+      '- name: DB_PASSWORD\n- value: 5', '- name: my-secret\n  spec:\n    value: 5', '<add key="host" value="db"/>', '{"username":"password","value":"5"}', '{"name":"token","name":"b","value":"5"}']) {
+      assert.equal(scrub(plain), plain);
+      assert.deepEqual(findSecrets(plain), [], plain);
+    }
+  });
+
+  it('of what is joined behind a password word that a token ran into, only a known end stays', () => {
+    const github = `${'gh' + 'p'}_${made(12)}`;
+    const other = `${'s' + 'k'}-${made(12)}`;
+    const value = 'Zq7xW';
+    for (const text of [`${github}password_${value}: x`, `${github}password_pwd${value}me: x`, `${other}--password--token${value}=x`, `${other}secret-${value}: y`,
+      `${other}_token=${value}`, `${other}password${value}=x`]) assertRedacted(text, value);
+    assert.equal(scrub(`${github}password_${value}: x`), '[REDACTED]password[REDACTED]: [REDACTED]');
+    assert.equal(scrub(`${github}_password_2: x`), '[REDACTED]_password_2: [REDACTED]');
+  });
+
+  it('a flag that sets a named field', () => cases([
+    ['helm x --set auth.password V now', 'helm x --set auth.password [REDACTED] now'],
+    ['--set-string db.token "a V" now', '--set-string db.token [REDACTED] now'],
+    ['--set a.password b>--token V', '--set a.password [REDACTED]--token [REDACTED]'],
+    ['--set a.password curl -u me:V', '--set a.password [REDACTED] -u [REDACTED]'],
+    ['--set auth.password=V', '--set auth.password=[REDACTED]']
+  ]));
+
+  it('a command-line flag loses the whole next word', () => cases([
+    ['run --password V now', 'run --password [REDACTED] now'],
+    ['--db-token-2 V', '--db-token-2 [REDACTED]'],
+    ['--password "a V" now', '--password [REDACTED] now'],
+    ["--token 'a'\"b V\"c\\ V now", '--token [REDACTED] now'],
+    ['--token "a V', '--token [REDACTED]'],
+    ['--token "a \\" V" now', '--token [REDACTED] now'],
+    ['--token \\\n  V now', '--token \\\n  [REDACTED] now'],
+    ['{"cmd":"run --token \\"a V\\" now"}', '{"cmd":"run --token [REDACTED]'],
+    ['--token secret=a V', '--token [REDACTED]'],
+    [`--token ${'gh' + 'p'}_${made(20)}'V'`, '--token [REDACTED]']
+  ]));
+
+  it('a flag behind a flag is not its value', () => cases([
+    ['--password --token V', '--password --token [REDACTED]'],
+    ['--password \\\n  --token V', '--password \\\n  --token [REDACTED]'],
+    ['"--password","--token","V"', '"--password","--token",[REDACTED]'],
+    ["'--password', '--token', 'V'", "'--password', '--token', [REDACTED]"]
+  ]));
+
+  it('a list of arguments loses the one behind the flag, as JSON and as Node prints it', () => cases([
+    ['["--token","V","x"]', '["--token",[REDACTED],"x"]'],
+    ["[ '--token', 'V', 'x' ]", "[ '--token', [REDACTED], 'x' ]"],
+    ["[\n  '--token',\n  'V',\n  'x'\n]", "[\n  '--token',\n  [REDACTED],\n  'x'\n]"],
+    ["['--token', 'V", "['--token', [REDACTED]"],
+    ['{"args":"[\\"--token\\",\\"V\\"]"}', '{"args":"[\\"--token\\",[REDACTED]"}']
+  ]));
+
+  it('an XML element with its closing tag', () => cases([
+    ['<password>V</password>', '<password>[REDACTED]</password>'],
+    ['<db:Password kind="a">\n  V x\n</db:Password> <a>b</a>', '<db:Password kind="a">\n  [REDACTED]\n</db:Password> <a>b</a>'],
+    ['"<token>V<\\/token>"', '"<token>[REDACTED]<\\/token>"'],
+    ['<password><![CDATA[a <b> V]]></password> x', '<password>[REDACTED]</password> x'],
+    ['<token>V --set a.password b</token>', '<token>[REDACTED]</token>'],
+    ['<password a="1">\n<![CDATA[V\nV', '<password a="1">\n[REDACTED]']
+  ]));
+
+  it('a YAML block goes up to the first line that is not indented deeper', () => cases([
+    ['a: 1\npassword: |\n  one\n\n  V\nother: 1', 'a: 1\npassword: [REDACTED]\nother: 1'],
+    ['  token: >-2 # note\r\n    one\r\n   V\r\n  other: 1', '  token: [REDACTED]\r\n  other: 1'],
+    ['  token: |\nV\n  other: 1', '  token: [REDACTED]\n  other: 1'],
+    ['- password: |\n    V\n  user: me\n- user: you', '- password: [REDACTED]\n- user: you'],
+    ['password: !!str |\n  V\n  V', 'password: [REDACTED]'],
+    ['password: #V\n  V\nother: 1', 'password: [REDACTED]\nother: 1'],
+    ['password: # note\n\n  V', 'password: [REDACTED]'],
+    ['password: #V', 'password: [REDACTED]']
+  ]));
+
+  it('a password in a URL may hold a slash', () => cases([
+    ['postgres://me:a/V@db/main', 'postgres://[REDACTED]@db/main'],
+    ['https://me:/V/@host/x', 'https://[REDACTED]@host/x']
+  ]));
+
+  it('Pwd in a database connection string', () => cases([
+    ['Server=db;Pwd=V', 'Server=db;Pwd=[REDACTED]'],
+    ['Server=db;Uid=me;Pwd=V;Encrypt=1', 'Server=db;Uid=me;Pwd=[REDACTED];Encrypt=1'],
+    ['Data Source=db; pwd = "a;V"', 'Data Source=db; pwd = [REDACTED]'],
+    ['{"db":"Server=db;Pwd=V;Encrypt=1"}', '{"db":"Server=db;Pwd=[REDACTED];Encrypt=1"}']
+  ]));
+
+  it('the user and password of a curl command, on every line it is carried on to', () => cases([
+    ['curl -u me:V https://host.example/x', 'curl -u [REDACTED] https://host.example/x'],
+    ["curl -s \\\n  -H 'a: b' \\\r\n  -u 'me:a V' x", "curl -s \\\n  -H 'a: b' \\\r\n  -u [REDACTED] x"],
+    ['curl -sSume:V x', 'curl -sSu[REDACTED] x'],
+    ['curl.exe -u me:V x', 'curl.exe -u [REDACTED] x'],
+    ['curl --user=me:V -U you:V x', 'curl --user=[REDACTED] -U [REDACTED] x'],
+    ['curl --proxy-user "me:V" x', 'curl --proxy-user [REDACTED] x']
+  ]));
+
+  it('a key name joined to a token keeps its value from being left', () => {
+    for (const shape of [`${'gh' + 'p'}_${made(20)}`, `${'github' + '_pat'}_${made(20)}`, `${'s' + 'k'}-${made(20)}`, `${'xo' + 'xb'}-${made(20)}`]) {
+      for (const key of ['api_key', 'API_KEY_2', 'password_hash', 'my-token']) assertRedacted(`${shape}_${key}="two words"`, 'two words');
+      assert.equal(scrub(`${shape}_api_key="two words"`), '[REDACTED]_api_key="[REDACTED]"');
+      assertRedacted(`${shape}_count=5`, made(20));
+    }
+    assert.equal(scrub(`${'s' + 'k'}-${made(20)}-secret-abc now`), '[REDACTED] now', 'no separator behind it, so the whole word is token');
+  });
+
+  it('what merely looks similar stays', () => {
+    for (const plain of ['--token-limit 5', '--password-file a.txt', '--token', '--password --verbose', 'a--token b', '--tokens 5', '"--token-limit","5"', '<token> x </b>', 'https://<token>@host/',
+      '<tokens>5</tokens>', 'http://host:8080/a@b', 'http://[::1]:80/a@b', 'docker run -u 1000:1000 x', 'curl -o a:b x', 'curl -u me x', '--set a.password', '--set a.token_count 5', '--reset a.password now', '<tokens><![CDATA[5]]></tokens>', 'curl x\n-u 1000:1000']) {
+      assert.equal(scrub(plain), plain);
+      assert.deepEqual(findSecrets(plain), [], plain);
+    }
+  });
+
+  it('a line that ends where a value would begin does not block the report', () => {
+    for (const line of ['<token>', '{"name":"token"}', 'the password', 'curl x \\', 'Server=a;Pwd=']) {
+      const bundle = buildBundle({ logLines: [line, 'next', '</token>'] }, { includeLogs: true, now: NOW });
+      const { body } = previewIssue(bundle, 'org/repo');
+      assert.equal(scrub(body), body, line);
+      assert.equal(bundle.logLines[1], 'next');
+    }
+  });
+});
+
+describe('a text of several lines, one log entry for each', () => {
+  /** The log entries of a bundle, which is also previewed and must be stable. */
+  const kept = (lines) => {
+    const bundle = buildBundle({ logLines: lines }, { includeLogs: true, now: NOW });
+    const { body } = previewIssue(bundle, 'org/repo');
+    assert.equal(scrub(body), body);
+    return bundle.logLines;
+  };
+  const GONE = '[REDACTED]';
+  const VALUE = made(12);
+
+  it('the entry behind a key, a flag or a block mark goes', () => {
+    for (const line of ['password:', 'a DB_PASS =', '{"token":', '--token', "'--token',", '"--token",', '--password ', '--token \\', '--set auth.password', 'password: |', 'token: !t >-2 # note', 'token: #', 'x\npassword:\n']) {
+      assert.deepEqual(kept([line, 'two words', 'after']).slice(1), [GONE, 'after'], line);
+      assert.deepEqual(kept([line, '', '  ', 'two words', 'after']).slice(3), [GONE, 'after'], line);
+    }
+  });
+
+  it('an entry with several lines goes whole, and one that is a key itself opens the next', () => {
+    assert.deepEqual(kept(['password:', 'one\ntwo', 'after']).slice(1), [GONE, 'after']);
+    assert.deepEqual(kept(['password:', 'token:', 'two words', 'after']).slice(1), [GONE, GONE, 'after']);
+  });
+
+  it('the end of the raw entry counts, not the end of what is kept', () => {
+    assert.deepEqual(kept([`${'x '.repeat(MAX_LOG_LINE)}password:`, 'two words', 'after']).slice(1), [GONE, 'after']);
+    assert.deepEqual(kept([`a password: ${'x '.repeat(MAX_LOG_LINE)}`, 'two words']).slice(1), ['two words']);
+  });
+
+  it('behind a block mark every entry goes that is indented deeper than the key', () => {
+    assert.deepEqual(kept(['  password: |', '    one', '', '     two', '    three', '  other: 1', '    four']).slice(1), [GONE, '', GONE, GONE, '  other: 1', '    four']);
+    assert.deepEqual(kept(['password: |', 'one', ' two', 'three']).slice(1), [GONE, GONE, 'three']);
+    assert.deepEqual(kept(['password: |', '  a: 1', '  token:', '   b', '  c', 'd']).slice(1), [GONE, GONE, GONE, GONE, 'd']);
+    assert.deepEqual(kept(['password: |', '  token: |', '    b', '  c', 'd']).slice(1), [GONE, GONE, GONE, 'd']);
+  });
+
+  it('a name in one entry and its value in one of the next three', () => {
+    assert.deepEqual(kept(['{', '  "name": "DB_PASSWORD",', '  "value": "two words",', '  "b": 1', '}', '"value": "x"']),
+      ['{', '  "name": "DB_PASSWORD",', `  "value": "${GONE}",`, '  "b": 1', '}', '"value": "x"']);
+    assert.deepEqual(kept(['12:00 "Name": "/db/password",', '12:00 "Type": "a",', '', '12:00 "Tier": "b",', '12:00 "Value": "two words"']).at(-1), `12:00 "Value": "${GONE}"`);
+    assert.deepEqual(kept(['- name: DB_PASSWORD', '  value: two words', '- name: B', '  value: x']), ['- name: DB_PASSWORD', `  value: ${GONE}`, '- name: B', '  value: x']);
+    assert.deepEqual(kept(['- name: DB_PASSWORD', '  value: |', '    two', '    words', '- name: B']).slice(2), [GONE, GONE, '- name: B']);
+    assert.deepEqual(kept(['- name: DB_PASSWORD', '  value:', '    two words', 'after']).slice(2), [GONE, 'after']);
+    assert.deepEqual(kept(['"name": "token",', '"value": "",']), ['"name": "token",', '"value": "",']);
+    assert.deepEqual(kept(['name: token', 'password:', 'value: a']).at(-1), GONE);
+    assert.deepEqual(kept(['{"name":"token","type":"a",', '"value":"two words"}']), ['{"name":"token","type":"a",', `"value":"${GONE}"}`]);
+  });
+
+  it('a value left open does not take the next key of its entry with it', () => {
+    for (const line of ["value: 'cut, password: 'two words'", 'value="cut password="two words"', `"value":'a", "password": "it's two words"}`]) {
+      const [, out] = kept(['"name":"token",', line]);
+      assert.ok(!/two|words|cut/.test(out), out);
+    }
+  });
+
+  it('such a value over several lines of one entry goes whole', () => {
+    const key = (kind) => `-----BEGIN ${kind}PRIVATE KEY-----\n${VALUE}\n-----END ${kind}PRIVATE KEY-----`;
+    for (const [name, value] of [['"name": "private_key",', `"value": "${key('RSA ')}"`], ['- name: private_key', `  value: ${key('')}`], ['name: token', `value: Bearer\n${VALUE}`],
+      ['name: token', `value: password:\n${VALUE}`], ['name: token', `value: x --password \\\n${VALUE}`], ['name: token', `value: curl \\\n -u me:${VALUE}`],
+      ['name: token', `value: |\n  a\n  ${VALUE}`], ['name: token', `value: a\n${VALUE}\nb`], ['name: token', `value: "a\n${VALUE}"`], ['name: token', `value:\n  ${VALUE}`],
+      ['name: token', `value: ${'gh' + 'p'}_${made(20)}\nx ${VALUE}`], ['name: token', `value: "password": "\n${VALUE}`]]) {
+      const [, out, after] = kept([name, value, 'after']);
+      assert.ok(!out.includes(VALUE) && /value"?:/.test(out), out);
+      assert.equal(after, 'after');
+    }
+  });
+
+  it('a setting does not take the name of the key behind it', () => {
+    for (const line of [`--set a.password password: b\n${VALUE}`, `--set a.password "x"password": "\n${VALUE}`]) assert.ok(!kept([line])[0].includes(VALUE), line);
+  });
+
+  it('what stands behind a value that closes stays', () => {
+    assert.equal(kept(['"name": "token",', '"value": "two words",\n"b": 1'])[1], `"value": "${GONE}",\n"b": 1`);
+    assert.equal(kept(['"name": "token",', '"value": 4711, "b": 1'])[1], `"value": ${GONE}, "b": 1`);
+    assert.equal(kept(['name: token', 'value: null\nb: 1'])[1], 'value: null\nb: 1');
+  });
+
+  it('the search for the value ends at a closing brace, at the next name and after three entries', () => {
+    for (const between of [['}'], ['"name": "B",'], ['a: 1', 'b: 2', 'c: 3']]) {
+      assert.equal(kept(['"name": "DB_PASSWORD",', ...between, '"value": "x"']).at(-1), '"value": "x"');
+    }
+  });
+
+  it('entries behind any other line stay', () => {
+    for (const line of ['tokens:', '--token-limit', 'the password', 'token_count:', 'password: x', '--token x', '- name: HOST', 'token: null }']) {
+      assert.deepEqual(kept([line, 'two words', 'value: x']).slice(1), ['two words', 'value: x'], line);
+    }
+  });
+
+  it('a quote left open in one entry does not block the report', () => {
+    for (const line of ['"name":"token","a":"x', '"name":"token', "name: 'token", '"name":"token",a=`x', '<token a', 'value=#\n"value":"']) {
+      for (const next of ['value: x', '"value": "x"', 'name: A_TOKEN', '"name": "token"', 'b><![CDATA[x']) assert.equal(kept([line, next, 'after']).at(-1), 'after');
+    }
+  });
+
+  it('an entry that is no text is taken as one', () => {
+    assert.deepEqual(kept([null, 5, undefined]), ['', '5', '']);
+  });
+});
+
+describe('the two lists of rules', () => {
+  /** Texts in which rules of both lists meet. */
+  const MIXED = [
+    'GITHUB_TOKEN_CI=abc mysql --password \\\nVq0z', 'token_v2=abc curl \\\n -u me:Vq0z', '{"name":"token","value":\'a", "password": "it\'s Vq0z"}', '<password><![CDATA[curl ]]> -u me:Vq0z',
+    '--set a.password b>--password Vq0z', 'token_v2: |\npassword: Vq0z', '{"value":"a password=Vq0z","name":"API_KEY"}', 'https://me:Vq0z@host/ token_ci=x', '"--token-ci","a","--password","Vq0z"',
+    '- name: DB_PASSWORD\n  value: Bearer Vq0z tail', 'curl.exe -u me:Vq0z password_v2=Bearer Vq1z', `${'gh' + 'p'}_${made(12)}password_Vq0z: x`, 'mail me@host.example token_ci: 10.0.0.1'
+  ];
+
+  /**
+   * Whether `text` is `base` with parts taken out: every piece of it between
+   * placeholders stands in `base`, in the same order.
+   * @param {string} text
+   * @param {string} base
+   * @returns {boolean}
+   */
+  const isCutFrom = (text, base) => {
+    let at = 0;
+    return text.split('[REDACTED]').every((piece) => {
+      const found = base.indexOf(piece, at);
+      at = found + piece.length;
+      return found >= 0;
+    });
+  };
+
+  it('the first list is the one the second was compared with', () => {
+    const source = fs.readFileSync(require.resolve('../lib/v6/f3-support-diagnostic-scrubber'), 'utf8');
+    const code = source.slice(source.indexOf('const NAME_ENDS ='), source.indexOf('/** What a rule puts in the place of a value')).replace(/\/\*\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, '').replace(/\s*\n\s*/g, '\n');
+    assert.equal(crypto.createHash('sha256').update(code).digest('hex'), 'bcdbdd7f3a4578a2b0e148646b809df2cbe0cf3a5d0bc113da7cacc678110403',
+      'A rule in DETECTORS, or a constant it uses, has changed. That is allowed. Compare the old scrubber with the new one on random texts first (scrub() and buildBundle(), no value may stay that the old one took), then put the new hash here. A NEW rule belongs in FORMS.');
+  });
+
+  it('a rule of the second list only removes', () => {
+    for (const f of FORMS) {
+      if (typeof f.replace === 'string') assert.equal(f.replace, '$<front>[REDACTED]', f.name);
+      else assert.equal(f.name, 'curl-exe-user');
+    }
+  });
+
+  it('scrub() gives what the second list makes of the result of the first', () => {
+    for (const text of MIXED) {
+      const known = scrubKnown(text);
+      assert.equal(scrub(text), scrub(known), text);
+      assert.ok(isCutFrom(scrub(text), known), `${scrub(text)} | ${known}`);
+      assert.equal(scrub(scrub(text)), scrub(text), text);
+      assert.deepEqual(findSecrets(scrub(text)), [], text);
+    }
+  });
+
+  it('a bundle holds nothing of an entry that the first list alone takes', () => {
+    const entries = [...MIXED, '"name": "token",', '"value": "a password=Vq0z"', 'password:', 'token: Vq0z', '- name: DB_PASSWORD', '  value: Bearer\nVq0z', `${'x '.repeat(MAX_LOG_LINE)}password:`, 'Vq0z'];
+    const { logLines } = buildBundle({ logLines: entries }, { includeLogs: true, now: NOW });
+    logLines.forEach((line, i) => assert.ok(isCutFrom(line, fieldKnown(entries[i], '', MAX_LOG_LINE)), `${line} | ${entries[i]}`));
+    assert.doesNotMatch(logLines.join('\n'), /Vq\dz/);
+  });
+
+  it('a name whose value is gone already stays beside a value of the second list', () => {
+    for (const [text, out] of [['token_ci=abc password=x y', 'token_ci=[REDACTED] password=[REDACTED]'], ['token_ci=abc mysql --password x', 'token_ci=[REDACTED] --password [REDACTED]'],
+      ['--set a.password b>--password x', '--set a.password [REDACTED]--password [REDACTED]'], ['token_v2: |\npassword: x', 'token_v2: [REDACTED]\npassword: [REDACTED]'],
+      ['--set a.password {"a":"b",c;--password x', '--set a.password [REDACTED];--password [REDACTED]'], ['--set a.password "a b --token x', '--set a.password [REDACTED] --token [REDACTED]'],
+      ['curl.exe -u me:a;password=x y', 'curl.exe -u [REDACTED];password=[REDACTED]'], ['--set a.password \\"a --token x', '--set a.password [REDACTED] --token [REDACTED]'],
+      ['name=token value=a password="x y"', 'name=token value=[REDACTED] password="[REDACTED]"']]) assert.equal(scrub(text), out);
+  });
+
+  it('a name with one of the newer ends counts in every form', () => {
+    for (const [text, out] of [['token_ci: |\n  a\n  b\nnext', 'token_ci: [REDACTED]\nnext'], ['["--token-ci","a b","x"]', '["--token-ci","[REDACTED]","x"]'], ['--token-ci a b', '--token-ci [REDACTED] b'],
+      ['token_v12=x', 'token_v12=[REDACTED]'], ['token_ci_2=x', 'token_ci_2=[REDACTED]'], ['token_ci=true love', 'token_ci=[REDACTED]'], ['curl.exe -u "me a:b" x', 'curl.exe -u [REDACTED] x']]) assert.equal(scrub(text), out);
+    for (const text of ['--token-ci --verbose', '"--token-ci","--verbose"', 'token_ci: null', 'curl.exe -u me x', '{"value":null,"name":"token"}']) assert.equal(scrub(text), text);
+  });
+
+  it('a value that closes goes whole, one that does not ends in front of the next name', () => {
+    for (const [text, out] of [["token_ci='a password=\"x\" b' c", "token_ci='[REDACTED]' c"], ["token_ci='a password=\"x\"", "token_ci='[REDACTED] password=\"[REDACTED]\""],
+      ['token_ci: |\n  password: x\n  b\nnext', 'token_ci: [REDACTED]\nnext'], ['token_ci=a ["--password","x"]', 'token_ci=[REDACTED] ["--password",[REDACTED]]'],
+      ['token_ci=a <password>x</password>', 'token_ci=[REDACTED] <password>[REDACTED]</password>'], ['token_ci=a {"name":"password","value":"x"}', 'token_ci=[REDACTED]","value":"[REDACTED]"}'],
+      ['<password><![CDATA[a password=x', '<password>[REDACTED] password=[REDACTED]']]) assert.equal(scrub(text), out);
+  });
+
+  it('a value in one entry and a name in the next do not block the report', () => {
+    for (const line of ['"value": "a', '"value": "a password=x', "value: 'a", 'value: a']) {
+      assert.equal(buildBundle({ logLines: [line, 'name: token'] }, { includeLogs: true, now: NOW }).logLines[1], 'name: token');
+    }
+  });
+
+  it('a placeholder is not a value', () => {
+    for (const text of ['token_ci=[REDACTED]', 'token_ci="[REDACTED]"', '{"name":"token","value":"[REDACTED]","b":1}', '{"name":"token","value":[REDACTED],"b":1}', 'name: token\nvalue: [REDACTED_PRIVATE_KEY]', '--token-ci [REDACTED] now', '"--token-ci","[REDACTED]"', 'token_ci=[REDACTED] password=[REDACTED]']) {
+      assert.equal(scrub(text), text);
+      assert.deepEqual(findSecrets(text), [], text);
+    }
+  });
+
+  it('a text that still changes at the last pass goes as a whole', () => {
+    const [last] = FORMS.slice(-1);
+    const real = last.replace;
+    let n = 0;
+    last.replace = () => `token_ci=${n += 1}`;
+    try { assert.equal(scrub('token_ci=x'), '[REDACTED]'); } finally { last.replace = real; }
+    assert.equal(scrub('token_ci=x'), 'token_ci=[REDACTED]');
   });
 });
 
@@ -567,6 +945,14 @@ describe('credential shapes', () => {
     assert.ok(!out.includes(value) && !out.includes('me '), out);
   });
 
+  it('scrub repeats its rules until nothing is left', () => {
+    const value = made(20);
+    const text = `https://\\a@b.example:${value}@host/x`;
+    const once = DETECTORS.reduce((t, d) => t.replace(d.pattern, d.replace), text);
+    assert.ok(once.includes(value), 'one pass is not enough for this text');
+    assertRedacted(text, value);
+  });
+
   it('every address in one run of characters is redacted', () => {
     const out = scrub('one@example.com.x@example.org,two@example.net');
     assert.ok(!/one|two|@/.test(out), out);
@@ -585,7 +971,14 @@ describe('scrubbing takes time in proportion to the text', () => {
     'deep escaped quotes': 'token\\\\\\":\\\\\\"', 'open quotes': 'token="\'', 'other open quotes': 'secret=\'\\"', 'escaped escapes': 'token=\\"\\\\', 'redacted values': 'token=[REDACTED] ',
     'URL starts': 'http://a', 'URL users': '://a:', 'query marks': '?', 'query fields': '&a.key', 'block starts': '-----BEGIN ', 'block names': '-----BEGIN PRIVATE KEY',
     'block ends': '-----BEGIN PRIVATE KEY----------END A', 'bearer words': 'Bearer ', 'short prefixes': 'tskey-', 'bot names': 'M-', 'bot numbers': '123456:', 'hosts': 'a.ts.net.', 'near hosts': 'a.ts.nets.',
-    'homes': '/Users/', 'escaped values before keys': 'token=\\"a"token:', 'escaped keys': 'token=\\"token:"', 'segments': 'eyJaaaaaaaa.aaaaaaaa.', 'URL pairs': '://a:b@c"', 'URL names': '://a@', 'keys at line ends': 'token:\n', 'lines of keys': 'a token: b token:\n', 'keys before empty lines': 'token:\n\n\n\n', 'joined tokens': 'tskey-_a', 'tokens before names': 'xoxb-aaaaaaaaaa_', 'phones': '415-555-', 'webhooks': 'hooks.slack.com/'
+    'homes': '/Users/', 'escaped values before keys': 'token=\\"a"token:', 'escaped keys': 'token=\\"token:"', 'segments': 'eyJaaaaaaaa.aaaaaaaa.', 'URL pairs': '://a:b@c"', 'URL names': '://a@', 'keys at line ends': 'token:\n', 'lines of keys': 'a token: b token:\n', 'keys before empty lines': 'token:\n\n\n\n', 'joined tokens': 'tskey-_a', 'tokens before names': 'xoxb-aaaaaaaaaa_', 'phones': '415-555-', 'webhooks': 'hooks.slack.com/',
+    'stages': 'token_test', 'numbered names': 'password1', 'flags': '--token ', 'open flags': '--token "', 'flags carried on': '--token \\\n', 'flags and backslashes': '--token \\', 'dashes': '--',
+    'argument lists': '"--token",', 'argument values': '"--token","a",', 'elements': '<token>', 'elements with text': '<token>a ', 'elements with attributes': '<token a="', 'closed elements': '<token>a</tokens>',
+    'blocks': 'token: |\n', 'blocks with lines': 'token: |\n  a\n\n', 'block marks': 'token: | ', 'comments': 'token: #', 'tags': 'token: !a ', 'indents': '  \n', 'commands': 'curl ', 'command users': 'curl -u ',
+    'users': '-u ', 'user pairs': '-u a:', 'commands carried on': 'curl \\\n', 'connection fields': 'Server=a;Pwd=', 'open connection fields': 'pwd=;', 'URL passwords': '://a:b/', 'tokens before keys': `${'gh' + 'p'}_aaaaaaaaaa_api_key`,
+    'named values': '"name":"token","value":"a",', 'names without a value': '"name":"token",', 'open named values': "name:'token',value:'\\\\\"", 'values without a name': '"value":"a",', 'open values': "value:'\"", 'values in one word': 'value:', 'values and marks': 'value=;', 'fields behind a name': 'name=token a=1 b=2 c=3 ', 'names in one word': 'name=password-', 'YAML items': '- name: token\n  value: |\n    a\n',
+    'sections': '<token><![CDATA[', 'closed sections': '<token><![CDATA[a]]>', 'set flags': '--set a.token ', 'long set flags': '--set token.token.token.', 'new names': 'token_v2=', 'new names in one line': 'token_v2=a ', 'new names in quotes': 'token_v2="a', 'new blocks': 'token_v2: |\n', 'new flags': '--token-ci ', 'new argument lists': '"--token-ci",', 'Windows commands': 'curl.exe -u me: ', 'done values': 'token_v2=[REDACTED] ', 'open sections before a done value': '<token><![CDATA[ password=[REDACTED]', 'blanks behind a field': 'value:        ',
+    'joined password words': `${'s' + 'k'}-aaaaaaaaaapassword-secret_=`, 'gaps': 'value ,\\n', 'tokens before separators': `${'s' + 'k'}-aaaaaaaaaa_=`
   };
 
   for (const [name, piece] of Object.entries(PIECES)) {
