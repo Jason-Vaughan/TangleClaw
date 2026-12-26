@@ -2600,6 +2600,7 @@ function confirmContinuityLaunch() {
 }
 
 function proceedWithLaunchModeCheck(name, project, continuityMode) {
+  if (project && project.settingsUnread) return launchUnreadProject(name, continuityMode);
   if (project && project.showLaunchModePicker === false) {
     return doLaunchProject(name, null, continuityMode);
   }
@@ -2612,6 +2613,20 @@ function proceedWithLaunchModeCheck(name, project, continuityMode) {
   }
 
   doLaunchProject(name, null, continuityMode);
+}
+
+/**
+ * Launch a project whose settings the dashboard's list does not hold (#4300):
+ * read the project first, so that the picker starts from what is stored. If it
+ * cannot be read, the launch names no mode and the server uses the stored one.
+ * @param {string} name - Project name
+ * @param {string|null} continuityMode - Continuity choice to carry into launch
+ * @returns {Promise<void>}
+ */
+async function launchUnreadProject(name, continuityMode) {
+  const row = await api(`/api/projects/${encodeURIComponent(name)}`);
+  if (row && !row.settingsUnread) proceedWithLaunchModeCheck(name, row, continuityMode);
+  else doLaunchProject(name, null, continuityMode);
 }
 
 /**
@@ -3130,7 +3145,10 @@ function openWrapModal(name, hooks) {
   // session open. #1708: reset to the project's setting, which is what a wrap
   // started anywhere else inherits.
   const wrapProject = (state.projects || []).find((p) => p.name === name);
-  document.getElementById('wrapKeepRunning').checked = Boolean(wrapProject && wrapProject.wrapKeepSessionRunning === true);
+  const keepEl = document.getElementById('wrapKeepRunning');
+  keepEl.checked = Boolean(wrapProject && wrapProject.wrapKeepSessionRunning === true);
+  // The box cannot show a setting that was not read (#4300).
+  keepEl._tcUnread = Boolean(wrapProject && wrapProject.settingsUnread);
   const pwGroup = document.getElementById('wrapPasswordGroup');
   if (state.config && state.config.deleteProtected) {
     pwGroup.classList.remove('hidden');
@@ -3259,8 +3277,12 @@ async function confirmWrap() {
   }
   // #1558 / #1708 — the dialog's answer, sent either way: the operator saw the
   // box, pre-ticked from the project setting, so an untick is a choice too.
-  // A wrap that is followed by a relaunch (#4182) always ends its session.
-  options.keepSessionRunning = wrapHooks && wrapHooks.relaunch ? false : document.getElementById('wrapKeepRunning').checked;
+  // A wrap that is followed by a relaunch (#4182) always ends its session. A box
+  // that could not show the setting and is still unticked is no choice (#4300):
+  // the server then uses the project's own setting.
+  const keepEl = document.getElementById('wrapKeepRunning');
+  if (wrapHooks && wrapHooks.relaunch) options.keepSessionRunning = false;
+  else if (keepEl.checked || !keepEl._tcUnread) options.keepSessionRunning = keepEl.checked;
   if (wrapHooks && wrapHooks.auto) options.auto = true;
   if (Object.keys(options).length > 0) body.options = options;
 

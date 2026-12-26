@@ -632,3 +632,60 @@ describe('projects facts-cache / dir-scanner serialization (#3404)', () => {
     });
   });
 });
+
+describe('a row says when its settings were not read (#4300)', () => {
+  let tmpDir;
+  const configOf = (name) => path.join(tmpDir, 'projects', name, '.tangleclaw', 'project.json');
+  const STORED = {
+    engine: 'claude', acceptFolderTrust: true, medusaEnabled: true, medusaWake: true, silentPrime: true,
+    releaseMode: 'agent', versionFilePath: 'v.json', model: 'opus', defaultLaunchMode: 'plan', wrapKeepSessionRunning: true
+  };
+
+  before(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-settings-unread-'));
+    store._setBasePath(path.join(tmpDir, 'tangleclaw'));
+    store.init();
+    const config = store.config.load();
+    config.projectsDir = path.join(tmpDir, 'projects');
+    store.config.save(config);
+    for (let i = 10; i < 22; i += 1) {
+      fs.mkdirSync(path.dirname(configOf(`P${i}`)), { recursive: true });
+      fs.writeFileSync(configOf(`P${i}`), `${JSON.stringify(STORED, null, 2)}\n`);
+      store.projects.create({ name: `P${i}`, path: path.join(tmpDir, 'projects', `P${i}`), engine: 'claude' });
+    }
+  });
+
+  after(() => {
+    store.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  beforeEach(() => { projects._resetFactsCache(); });
+
+  it('the rows a cold list does not wait for are marked; the ones it read, and a single read, are not', async () => {
+    const list = await projects.listProjects({ archived: true });
+    assert.equal(list.length, 12);
+    assert.ok(list.slice(projects.ARCHIVED_COLD_AWAITED).every((p) => p.settingsUnread), 'not waited for');
+    for (const p of list) assert.equal(p.acceptFolderTrust, !p.settingsUnread, `${p.name}: only a marked row holds a default`);
+    assert.deepEqual((await projects.listProjects({})).map((p) => [p.settingsUnread, p.acceptFolderTrust]), list.map(() => [false, true]));
+    projects._resetFactsCache();
+    const last = await projects.getProject(list.at(-1).name);
+    assert.deepEqual([last.settingsUnread, last.acceptFolderTrust, last.releaseMode], [false, true, 'agent']);
+  });
+
+  it('a project whose folder is gone is marked in the list and in its own answer', async () => {
+    store.projects.create({ name: 'Gone', path: path.join(tmpDir, 'projects', 'Gone'), engine: 'claude' });
+    assert.equal((await projects.getProject('Gone')).settingsUnread, true);
+    assert.equal((await projects.listProjects({})).find((p) => p.name === 'Gone').settingsUnread, true);
+  });
+
+  it('a save of one setting leaves the rest of project.json as it was, byte for byte', async () => {
+    const was = fs.readFileSync(configOf('P21'), 'utf8');
+    const first = await projects.updateProject('P21', { medusaWake: false });
+    assert.deepEqual(first.errors, []);
+    const once = fs.readFileSync(configOf('P21'), 'utf8');
+    assert.deepEqual({ ...JSON.parse(once), medusaWake: true }, { ...JSON.parse(once), ...JSON.parse(was) });
+    assert.deepEqual((await projects.updateProject('P21', { tags: ['x'] })).errors, []);
+    assert.equal(fs.readFileSync(configOf('P21'), 'utf8'), once, 'tags are not kept in the file');
+  });
+});

@@ -2277,6 +2277,14 @@ async function confirmKill() {
 // ── Settings Modal ──
 
 let settingsTarget = null;
+/**
+ * The project as read when the open Settings form was drawn, or null while
+ * there is no form. A save is compared with this and never with
+ * `state.projects`, which a refresh replaces while the dialog is open (#4300).
+ */
+let settingsRow = null;
+/** The dialog's read under way, so that one overtaken by a new opening or a close draws nothing. */
+let settingsReading = null;
 
 /**
  * Whether this open of the Settings modal is the Create flow's draft/setup
@@ -2338,21 +2346,28 @@ function pathHealthBadgeHtml(project) {
  * while adding this). Keeping declarations brace-free in the parameter list
  * is a cheap, permanent way to never trip that landmine for this function.
  *
+ * The form is drawn from the project read for it, not from the dashboard's
+ * list, whose rows can stand for a project that was not read yet (#4300).
+ *
  * @param {string} name - Project name.
  * @param {object} [options]
  * @param {boolean} [options.offerLaunch] - Show "Save & Launch" (#1304),
  *   for the Create flow's draft/setup step.
- * @returns {void}
+ * @param {object} [options.row] - The project as just read. Without it, it is
+ *   read first and this runs again with it.
+ * @returns {Promise<void>|undefined} The read, when there is one.
  */
 function openSettings(name, options) {
   options = options || {};
   settingsTarget = name;
   settingsOfferLaunch = Boolean(options.offerLaunch);
   document.getElementById('settingsSaveLaunchBtn').classList.toggle('hidden', !settingsOfferLaunch);
-  const project = state.projects.find(p => p.name === name);
-  if (!project) return;
+  if (!state.projects.some(p => p.name === name)) return;
+  if (!options.row) return readProjectForSettings(name, options);
+  const project = options.row;
+  settingsRow = project;
+  _setSettingsFormReady(true);
   _clearSettingsSaveStatus();
-  const modal = document.getElementById('settingsModal');
   document.getElementById('settingsTitleText').textContent = `Project Settings — ${name}`;
   // #3214: a status badge beside the title, in the sticky header bar that
   // stays on screen while #settingsBody scrolls underneath it (see this
@@ -2774,6 +2789,59 @@ function openSettings(name, options) {
     });
   }
 
+  _showSettingsDialog();
+}
+
+/**
+ * Read one project for its Settings form, then draw the form (#4300). Without
+ * an answer, or with one that says the settings were not read, there is no
+ * form and nothing to save: the dialog says so and offers to try again.
+ * @param {string} name - Project name.
+ * @param {object} options - As for {@link openSettings}.
+ * @returns {Promise<void>}
+ */
+async function readProjectForSettings(name, options) {
+  const reading = settingsReading = {};
+  settingsRow = null;
+  _setSettingsFormReady(false);
+  _clearSettingsSaveStatus();
+  document.getElementById('settingsTitleText').textContent = `Project Settings — ${name}`;
+  document.getElementById('settingsStatusBadge').textContent = '';
+  const body = document.getElementById('settingsBody');
+  body.innerHTML = '<div class="form-hint" role="status">Reading this project\'s settings…</div>';
+  _showSettingsDialog();
+  const row = await api(`/api/projects/${encodeURIComponent(name)}`);
+  if (reading !== settingsReading) return;
+  if (row && !row.settingsUnread) {
+    openSettings(name, Object.assign({}, options, { row }));
+    return;
+  }
+  body.innerHTML = `
+    <div id="settingsUnread" role="alert">
+      <p>This project's settings could not be read, so they are not shown and cannot be saved here.</p>
+      ${row ? `<div class="form-hint">${esc(row.path || '')}</div><div class="form-hint">${pathHealthBadgeHtml(row)}</div>`
+    : `<div class="form-hint">${esc(api.lastError || 'The server did not answer.')}</div>`}
+      <button type="button" class="btn btn-small" data-action="settings-read-again">Try again</button>
+    </div>`;
+}
+
+/**
+ * Turn the parts of the Settings dialog that need a form on or off: the tabs
+ * and both Save buttons.
+ * @param {boolean} ready
+ * @returns {void}
+ */
+function _setSettingsFormReady(ready) {
+  document.getElementById('settingsCategoryRail').classList.toggle('hidden', !ready);
+  for (const id of ['settingsSaveBtn', 'settingsSaveLaunchBtn']) document.getElementById(id).disabled = !ready;
+}
+
+/**
+ * Show the Settings dialog and put the focus into it.
+ * @returns {void}
+ */
+function _showSettingsDialog() {
+  const modal = document.getElementById('settingsModal');
   // #3834: focus goes into the dialog as it opens, so the first Escape closes
   // it (the page's shared modal keys act only on the dialog holding focus),
   // and `closeSettings` puts it back on the control that opened it.
@@ -3731,6 +3799,8 @@ function closeSettings() {
   const back = opener && !opener.isConnected && opener.id ? document.getElementById(opener.id) : opener;
   if (back && typeof back.focus === 'function') back.focus({ preventScroll: true });
   settingsTarget = null;
+  settingsRow = null;
+  settingsReading = null;
   settingsOfferLaunch = false;
   settingsAiderBaseline = null;
   document.getElementById('settingsSaveLaunchBtn').classList.add('hidden');
@@ -3949,11 +4019,14 @@ function renderFleetManagedSettings(project) {
   const engine = project.engine || null;
   const mode = project.defaultLaunchMode || 'default';
   const modeConfig = (tcResolveEngineProfile(state.engines, engine ? engine.id : '', engine) || {}).launchModes || {};
+  // The engine comes from the database; the others are unknown on a row whose
+  // settings were not read (#4300).
+  const shown = (value) => (project.settingsUnread ? 'Not known yet' : value);
   const values = [
     ['Engine', engine ? engine.name : 'none'],
-    ['Model', project.model || 'Engine default'],
-    ['Reasoning effort', project.effort || 'Engine default'],
-    ['Default launch mode', (modeConfig[mode] && modeConfig[mode].label) || mode]
+    ['Model', shown(project.model || 'Engine default')],
+    ['Reasoning effort', shown(project.effort || 'Engine default')],
+    ['Default launch mode', shown((modeConfig[mode] && modeConfig[mode].label) || mode)]
   ];
   return `
       <dl class="fleet-managed-values">${values.map(([label, value]) => `<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>
@@ -4331,17 +4404,19 @@ function renderFleetSettingsPanel(model) {
     `<option value="${v}"${v === (settings.failoverPolicy || 'manual') ? ' selected' : ''}>${esc(label)}</option>`).join('');
   const archived = model.members.filter((m) => m.archived).length;
   const rosterRows = model.members.filter((m) => !m.archived || model.archivedShown).map((m) => {
-    const p = state.projects.find((x) => x.id === m.id) || {};
+    const p = state.projects.find((x) => x.id === m.id) || { settingsUnread: true };
     const engine = p.engine && p.engine.id ? p.engine.id : '—';
+    // A row whose settings were not read holds defaults, not this seat's values (#4300).
+    const shown = (value) => esc(p.settingsUnread ? '—' : value);
     return `
         <tr>
           <td><input type="checkbox" class="fleet-roster-check" data-member-id="${esc(m.id)}" aria-label="Select ${esc(m.name || `Project ${m.id}`)}"${locked || m.archived ? ' disabled' : ''}></td>
           <td>${esc(m.name || `Project ${m.id}`)}${m.archived ? ' (archived)' : ''}</td>
           <td>${esc(engine)}</td>
-          <td>${esc(p.model || '—')}</td>
-          <td>${esc(p.effort || '—')}</td>
-          <td>${esc(p.defaultLaunchMode || 'default')}</td>
-          <td>${typeof p.acceptFolderTrust === 'boolean' ? (p.acceptFolderTrust ? 'on' : 'off') : '—'}</td>
+          <td>${shown(p.model || '—')}</td>
+          <td>${shown(p.effort || '—')}</td>
+          <td>${shown(p.defaultLaunchMode || 'default')}</td>
+          <td>${shown(typeof p.acceptFolderTrust === 'boolean' ? (p.acceptFolderTrust ? 'on' : 'off') : '—')}</td>
         </tr>`;
   }).join('');
   const rules = model.rules.map((r, i) => `
@@ -4788,6 +4863,12 @@ async function reloadFleetSeats(st) {
   const managed = document.getElementById('settingsFleetManaged');
   const project = managed ? state.projects.find((p) => p.name === settingsTarget) : null;
   if (project && tcManagingFleets(project).length) {
+    if (!project.settingsUnread) {
+      // The form's own copy follows, for these values only: the rest of the
+      // form still stands against what it was drawn from (#4300).
+      const { engine, model, effort, defaultLaunchMode, groups } = project;
+      settingsRow = Object.assign({}, settingsRow, { engine, model, effort, defaultLaunchMode, groups });
+    }
     managed.innerHTML = renderFleetManagedSettings(project);
     document.getElementById('settingsEngine').value = project.engine ? project.engine.id : '';
   }
@@ -4812,8 +4893,9 @@ async function applyFleetBulkConfig() {
   if (!Object.keys(config).length) { st.status = 'Fill in at least one field to apply.'; paintFleetSettings(); return; }
   if (config.acceptFolderTrust !== undefined) {
     // A seat whose value is not known here counts as one that changes.
+    const known = (id) => state.projects.find((x) => x.id === id && !x.settingsUnread) || {};
     const changes = st.members.filter((m) => memberIds.includes(m.id)
-      && (state.projects.find((x) => x.id === m.id) || {}).acceptFolderTrust !== config.acceptFolderTrust)
+      && known(m.id).acceptFolderTrust !== config.acceptFolderTrust)
       .map((m) => m.name || `Project ${m.id}`);
     if (changes.length) {
       st.trustConfirm = { config, memberIds, changes, form };
@@ -4949,7 +5031,9 @@ function handleSettingsFleetEvent(e) {
   const target = e.target.closest('[data-action]');
   if (!target) return;
   const action = target.getAttribute('data-action');
-  if (action === 'open-fleet-settings' || action === 'open-fleet-seat') {
+  if (action === 'settings-read-again') {
+    openSettings(settingsTarget, { offerLaunch: settingsOfferLaunch });
+  } else if (action === 'open-fleet-settings' || action === 'open-fleet-seat') {
     e.preventDefault();
     const groupId = target.getAttribute('data-group-id');
     const project = state.projects.find((p) => p.name === settingsTarget);
@@ -7060,12 +7144,13 @@ async function saveSettings(launchAfter = false) {
 }
 
 /**
- * Execute the settings save.
+ * Execute the settings save. Only what differs from the project the form was
+ * drawn from is sent (#4300).
  * @param {boolean} [launchAfter] - See `saveSettings`.
  * @returns {Promise<void>}
  */
 async function doSaveSettings(launchAfter = false) {
-  if (!settingsTarget) return;
+  if (!settingsTarget || !settingsRow) return;
   const newName = document.getElementById('settingsName').value.trim();
   const engineEl = document.getElementById('settingsEngine');
   const body = {
@@ -7125,8 +7210,7 @@ async function doSaveSettings(launchAfter = false) {
   // below: a project that never chose keeps "never chose" (null) through saves
   // of unrelated settings, and its wraps keep saying "default", not "project".
   const keepRunningEl = document.getElementById('settingsWrapKeepRunning');
-  const keepProject = state.projects.find((p) => p.name === settingsTarget);
-  if (keepRunningEl && keepProject && keepRunningEl.checked !== (keepProject.wrapKeepSessionRunning === true)) {
+  if (keepRunningEl && keepRunningEl.checked !== (settingsRow.wrapKeepSessionRunning === true)) {
     body.wrapKeepSessionRunning = keepRunningEl.checked;
   }
   // Medusa idle-gated wake opt-in (MED-2K9P v2 T2). The inert branch renders no
@@ -7150,7 +7234,7 @@ async function doSaveSettings(launchAfter = false) {
   const provenanceEl = document.getElementById('settingsProvenance');
   const provenanceTemplateEl = document.getElementById('settingsProvenanceTemplate');
   if (provenanceEl && provenanceTemplateEl) {
-    const storedProvenance = (state.projects.find(p => p.name === settingsTarget) || {}).provenanceWatermark || null;
+    const storedProvenance = settingsRow.provenanceWatermark || null;
     const provenancePatch = tcProvenancePatch(storedProvenance, provenanceEl.checked, provenanceTemplateEl.value);
     if (provenancePatch) body.provenanceWatermark = provenancePatch;
   }
@@ -7165,7 +7249,7 @@ async function doSaveSettings(launchAfter = false) {
   // server's eyes-open guard on unrelated saves (tags, toggles, …). The mode is
   // the exception when the engine changes: `tcLaunchModePatch` says why it is
   // always sent then.
-  const project2 = state.projects.find(p => p.name === settingsTarget);
+  const project2 = settingsRow;
   const launchModeEl = document.getElementById('settingsDefaultLaunchMode');
   const showPickerEl = document.getElementById('settingsShowLaunchPicker');
   const modePatch = project2 ? tcLaunchModePatch(project2, body.engine, launchModeEl ? launchModeEl.value : null) : undefined;
@@ -7198,6 +7282,7 @@ async function doSaveSettings(launchAfter = false) {
   // decides it (#4264): the settings above are judged against it, and it is
   // not sent.
   if (engineEl.type === 'hidden') delete body.engine;
+  dropUnchangedSettings(body, settingsRow);
   // Eyes-open guard (client half — the server enforces the same rule): hiding
   // the picker while the effective default mode carries a warning removes the
   // red warning from the launch flow, so route through an explicit confirm.
@@ -7227,6 +7312,36 @@ async function doSaveSettings(launchAfter = false) {
   }
 
   await _submitSettings(body, launchAfter);
+}
+
+/**
+ * Take out of a settings save every value the form always reads that is still
+ * what the project holds, so that a save changes only what was changed (#4300).
+ * @param {object} body - The PATCH body, changed in place.
+ * @param {object} row - The project the form was drawn from.
+ * @returns {void}
+ */
+function dropUnchangedSettings(body, row) {
+  const sections = Array.isArray(row.wrapSections) ? WRAP_SECTION_NAMES.filter((n) => row.wrapSections.includes(n)) : null;
+  const stored = {
+    engine: row.engine ? row.engine.id : '',
+    tags: row.tags || [],
+    silentPrime: row.silentPrime === true,
+    featureIndexEnabled: row.featureIndexEnabled === true,
+    projectMapEnabled: row.projectMapEnabled === true,
+    releaseMode: row.releaseMode || 'operator',
+    versionFilePath: row.versionFilePath || '',
+    medusaEnabled: row.medusaEnabled === true,
+    acceptFolderTrust: row.acceptFolderTrust === true,
+    medusaWake: row.medusaWake === true,
+    subagentParallelizationEnabled: row.subagentParallelizationEnabled === true,
+    wrapSections: sections && sections.length < WRAP_SECTION_NAMES.length ? sections : null
+  };
+  for (const [key, value] of Object.entries(stored)) {
+    if (key in body && JSON.stringify(body[key]) === JSON.stringify(value)) delete body[key];
+  }
+  const audited = Boolean(row.evalAudit && row.evalAudit.storedEnabled);
+  if (body.evalAuditMode && body.evalAuditMode.enabled === audited) delete body.evalAuditMode;
 }
 
 /**
@@ -7269,7 +7384,7 @@ function _clearSettingsSaveStatus() {
  * doSaveSettings and the bypass-hidden confirm path. A server rejection
  * (validation, or the eyes-open guard tripping on stale two-tab state) keeps
  * the modal OPEN and surfaces the error, instead of silently closing as if
- * the save succeeded.
+ * the save succeeded. A form without a change sends nothing and closes.
  * @param {object} body - PATCH body for /api/projects/:name
  * @param {boolean} [launchAfter] - See `saveSettings` (#1304).
  */
@@ -7278,7 +7393,8 @@ async function _submitSettings(body, launchAfter = false) {
   // Captured before closeSettings() nulls settingsTarget — body.name wins
   // if this save included a rename, since that's the project's name now.
   const launchName = (body && body.name) || settingsTarget;
-  const res = await apiMutate(`/api/projects/${encodeURIComponent(settingsTarget)}`, 'PATCH', body);
+  const res = Object.keys(body).length
+    ? await apiMutate(`/api/projects/${encodeURIComponent(settingsTarget)}`, 'PATCH', body) : {};
   if (!res) {
     const status = _settingsSaveStatusEl();
     if (status) {
