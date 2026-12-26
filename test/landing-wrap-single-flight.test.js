@@ -141,7 +141,7 @@ describe('UI-3B8N dashboard wrap trigger is single-flight', () => {
 describe('dashboard wrap waits for the run it started and names a failure (POST answers 202)', () => {
   const vm = require('node:vm');
   const landing = fs.readFileSync(path.join(__dirname, '..', 'public', 'landing.js'), 'utf8');
-  const decl = 'async function awaitDashboardWrapFailure(name, runId)';
+  const decl = 'async function awaitDashboardWrapFailure(name, runId, noteStop)';
   const fnSrc = `${decl} ${liftBody(landing, decl)}`;
 
   /**
@@ -163,8 +163,9 @@ describe('dashboard wrap waits for the run it started and names a failure (POST 
       }
     });
     vm.runInContext(`${fnSrc}\nthis.f = awaitDashboardWrapFailure;`, ctx);
-    const answer = await ctx.f('demo', 'r1');
-    return { answer, polls };
+    const stops = [];
+    const answer = await ctx.f('demo', 'r1', (stop) => stops.push(stop));
+    return { answer, polls, stops };
   }
 
   it('the confirm handler waits on the run the 202 names before closing', () => {
@@ -180,6 +181,14 @@ describe('dashboard wrap waits for the run it started and names a failure (POST 
     ]);
     assert.equal(out.answer, null, 'a blocked report lives on the session page; the modal closes');
     assert.equal(out.polls, 3);
+  });
+
+  it('tells a caller that asks about a run that stopped and waits for an answer (#4312)', async () => {
+    const stop = { runId: 'r1', step: 'test', since: 5, failed: false };
+    const out = await drive([{ runId: 'r1', running: false, wrapBlocked: stop, result: { ok: false, pipelineResult: { blockedAt: 'test' } } }]);
+    assert.deepEqual([out.answer, out.stops], [null, [stop]]);
+    const done = await drive([{ runId: 'r1', running: false, wrapBlocked: null, result: { ok: true, pipelineResult: {} } }]);
+    assert.deepEqual([done.answer, done.stops], [null, []]);
   });
 
   it('names the error of a run that failed without a report', async () => {

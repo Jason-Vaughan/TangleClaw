@@ -2536,6 +2536,7 @@
           }
           if (hb && hb.retryReady) return toggle('Ready: Retry', 'Wrap blocked; the session finished its fix — show the report');
           if (hb && hb.state === 'quiet') return toggle('Check terminal', 'Wrap blocked; the session went quiet without finishing — show the report');
+          if (result.error && !result.pipelineResult) return toggle('Wrap failed', 'Wrap failed — show the report');
           return toggle('Wrap blocked', 'Wrap blocked — show the report');
         }
         return toggle('Wrapped', 'Wrap finished — show the report');
