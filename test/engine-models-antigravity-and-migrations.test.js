@@ -582,8 +582,16 @@ describe('the bundled profiles — models/defaults/migrations audit (#3440)', ()
     }
   });
 
-  it('every other engine (claude, codex, grok, aider) still has no migrations entries — nothing else has been retired', () => {
-    for (const id of ['claude', 'codex', 'grok', 'aider']) {
+  it('Codex retires gpt-5.6-sol: refused with its date and successor where it is stored, never replaced on its own (#4265)', () => {
+    const codex = bundled('codex');
+    assert.deepEqual(codex.migrations, { 'gpt-5.6-sol': { retiredOn: '2026-12-23', replaceWith: 'gpt-6.2-sol' } });
+    const retired = { retired: true, replaceWith: 'gpt-6.2-sol', retiredOn: '2026-12-23' };
+    assert.deepEqual(models.resolveModelRetirementForLaunch(codex, 'gpt-5.6-sol'), { ...retired, action: 'prompt' });
+    assert.deepEqual(models.resolveModelRetirementForLaunch(codex, 'gpt-5.6-sol', { autoRemap: true, tier: 'minimum' }), { ...retired, action: 'auto-remap' });
+  });
+
+  it('every other engine (claude, grok, aider) still has no migrations entries — nothing else has been retired', () => {
+    for (const id of ['claude', 'grok', 'aider']) {
       assert.deepEqual(bundled(id).migrations, {}, id);
     }
   });

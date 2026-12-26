@@ -2216,7 +2216,7 @@ An engine profile that can be launched with a chosen model declares how. A profi
 ```json
 "models": {
   "flag": "--model",
-  "offered": ["gpt-5.6-sol", "gpt-6-luna"],
+  "offered": ["gpt-6.2-sol", "gpt-6-luna"],
   "roster": { "source": "codex-models-cache", "maxAgeHours": 168 }
 }
 ```

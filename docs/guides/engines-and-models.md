@@ -16,7 +16,7 @@ with a `models` block:
 ```json
 "models": {
   "flag": "--model",
-  "offered": ["gpt-5.6-sol", "gpt-6-luna"],
+  "offered": ["gpt-6.2-sol", "gpt-6-luna"],
   "deny": { "gpt-example": "Why TangleClaw never offers it." },
   "roster": { "source": "codex-models-cache", "maxAgeHours": 168 }
 }

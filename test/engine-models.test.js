@@ -780,12 +780,13 @@ describe('#2188 engine-models', () => {
       assert.deepEqual(engines.validateProfile(bundled('codex')).errors, []);
     });
 
-    it('Codex offers the two trial models and nothing else', () => {
+    it('Codex comes with the default the Operator chose and one more model (#4265)', () => {
       const codex = bundled('codex');
       assert.deepEqual(models.selectionState(codex), { state: 'ok' });
-      assert.deepEqual(codex.models.offered, ['gpt-5.6-sol', 'gpt-6-luna']);
+      assert.deepEqual(codex.models.offered, ['gpt-6.2-sol', 'gpt-6-luna']);
       assert.equal(codex.models.flag, '--model');
-      assert.equal(codex.defaults.standard, 'gpt-5.6-sol', '#3672 standard lanes use the quota-conscious default');
+      const { standard, lightweight, minimum } = codex.defaults;
+      assert.deepEqual([standard, lightweight, minimum], ['gpt-6.2-sol', 'gpt-6.2-sol', 'gpt-6.2-sol'], 'one default for every tier, as before (#3672)');
       assert.ok(codex.models.offered.includes('gpt-6-luna'), 'gpt-6-luna remains available for explicit opt-in');
     });
 
