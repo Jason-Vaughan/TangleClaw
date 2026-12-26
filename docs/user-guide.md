@@ -191,6 +191,7 @@ That line also says what the server was doing, for example
   that the server had nothing to do because its process or the computer stood still, and `unknown`
   that the pause could not be matched to its work.
 - `step` is there when most of the pause was the launch of a session: the step that took longest.
+  Time that a launch spends waiting for its engine without holding up the server belongs to no step.
 - `databaseMs` is how long the server waited for its database, and `databaseCall` the kind of the
   longest call: `begin`, `commit`, `read`, `write` or `other`. A long `begin` points to another
   program that has the database locked. A long `commit` is either the disk or another program that
@@ -200,6 +201,11 @@ That line also says what the server was doing, for example
 The line never holds an address, a project's name or the text of a database statement. To turn the
 naming off, start the server with `TANGLECLAW_PAUSE_NAMES=off`; the line then says
 `during=not-recorded`.
+
+Each Codex session that starts with its own app-server also writes a line
+`startupControl channel started for a launch`, with how long three parts of the start took in
+milliseconds: `versionMs` to find Codex's version and that TangleClaw supports it, `startMs` to start
+the app-server, and `socketMs` until it could be reached.
 
 In the Fleet View this panel is not shown, so the footer's Health names each condition that has fired,
 for example `degraded (low disk space)`; open Classic View for the details and the fix. Health turns

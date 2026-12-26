@@ -2,6 +2,7 @@
 
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
+const serverPauses = require('../lib/server-pauses');
 const { runBlocking, runAwaiting } = require('../lib/launch-waits');
 
 /**
@@ -72,11 +73,36 @@ describe('launch waits (#4150)', () => {
       assert.deepEqual(seen, ['one', 'cleaned up']);
     });
 
-    it('says when it lets the thread go and when the steps have it again', async () => {
+    it('says when it lets the thread go', async () => {
       const seen = [];
-      const around = { leave: () => seen.push('leave'), enter: () => seen.push('enter') };
-      await runAwaiting(steps([later('one'), { blocking: () => 'two' }], seen), around);
-      assert.deepEqual(seen, ['leave', 'enter', 'one', 'two', 'cleaned up']);
+      await runAwaiting(steps([later('one'), { blocking: () => 'two' }], seen), () => seen.push('leave'));
+      assert.deepEqual(seen, ['leave', 'one', 'two', 'cleaned up']);
+    });
+
+    it('ends the launch step for as long as the thread is let go, also when steps drive other steps', async (t) => {
+      let step = null;
+      t.mock.method(serverPauses, 'step', (name) => { const ended = step; step = name; return ended; });
+      const seen = [];
+      const wait = { awaiting: async () => { seen.push(['asked in', step]); await null; seen.push(['waits in', step]); } };
+      const fails = { awaiting: async () => { await null; throw new Error('no'); } };
+      function* inner() {
+        yield wait;
+        seen.push(['inner goes on in', step]);
+        try { yield fails; } catch { seen.push(['inner is told in', step]); }
+      }
+      function* outer() {
+        serverPauses.step('first');
+        yield { awaiting: () => runAwaiting(inner()) };
+        seen.push(['outer goes on in', step]);
+        serverPauses.step('second');
+        yield wait;
+        seen.push(['outer ends in', step]);
+      }
+      await runAwaiting(outer());
+      assert.deepEqual(seen, [
+        ['asked in', 'first'], ['waits in', null], ['inner goes on in', 'first'], ['inner is told in', 'first'], ['outer goes on in', 'first'],
+        ['asked in', 'second'], ['waits in', null], ['outer ends in', 'second']
+      ]);
     });
   });
 });

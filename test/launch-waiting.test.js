@@ -13,7 +13,25 @@ const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
-const { setLevel } = require('../lib/logger');
+const childProcess = require('node:child_process');
+
+/** The processes that held the thread while `on`: the start of each command. tmux is answered here and never run. */
+const holding = { on: false, commands: [] };
+
+// Before the product is loaded, which takes these functions out of the module once.
+for (const name of ['execFileSync', 'execSync', 'spawnSync']) {
+  const run = childProcess[name];
+  childProcess[name] = (command, ...rest) => {
+    if (!holding.on) return run(command, ...rest);
+    const words = [...String(command).split(' '), ...(Array.isArray(rest[0]) ? rest[0] : [])];
+    holding.commands.push(words.slice(0, 5).join(' '));
+    if (words[0] !== 'tmux') return run(command, ...rest);
+    if (words[1] === 'has-session') throw new Error('no such session');
+    return name === 'spawnSync' ? { status: 0, stdout: '', stderr: '' } : '';
+  };
+}
+
+const { setLevel, setConsoleStream } = require('../lib/logger');
 
 setLevel('error');
 
@@ -24,11 +42,14 @@ const codex = require('../lib/startup-control-codex');
 const launchBootstrap = require('../lib/launch-bootstrap');
 const launchKickoff = require('../lib/launch-kickoff');
 const sessionHierarchy = require('../lib/session-hierarchy');
+const serverPauses = require('../lib/server-pauses');
 const sessions = require('../lib/sessions');
 const { createServer } = require('../server');
 const { standInCodexLogin } = require('./_codex-launchable');
 const { operatorHeaders, bindProject } = require('./_shared-docs-callers');
+const { uniqueSessionName } = require('./_tmux-session-names');
 
+const realTmux = { ...tmux };
 require('./_tmux-guard').installTmuxGuard();
 require('./helpers/background-tmux').throughStandIns();
 
@@ -123,11 +144,11 @@ describe('a launch that waits for its engine (#4150)', () => {
   /**
    * A project of its own.
    * @param {string} [engine]
+   * @param {string} [name]
    * @returns {object}
    */
-  function newProject(engine = 'codex') {
+  function newProject(engine = 'codex', name = `waiting-${counter + 1}`) {
     counter += 1;
-    const name = `waiting-${counter}`;
     const dir = path.join(tempDir, 'projects', name);
     fs.mkdirSync(dir, { recursive: true });
     return store.projects.create({ name, path: dir, engine });
@@ -271,6 +292,65 @@ describe('a launch that waits for its engine (#4150)', () => {
     tmux.hasSession = () => { throw new Error('tmux broke'); };
     assert.throws(() => sessions.launchSession(newProject().name), /^Error: tmux broke$/);
     assert.deepEqual([machine.signals, records()], [[[-machine.spawned[0].pid, 'SIGTERM']], []]);
+  });
+
+  describe('says what it does', () => {
+    it('step by step, and is at none while it waits', async (t) => {
+      const seen = [];
+      let step = null;
+      t.mock.method(serverPauses, 'step', (name) => {
+        const ended = step;
+        step = name;
+        if (name !== null && name !== seen.at(-1)) seen.push(name);
+        return ended;
+      });
+      const launch = await underway(newProject());
+      assert.equal(step, null);
+      await launch.finish();
+      assert.equal(step, null);
+      assert.deepEqual(seen.slice(seen.indexOf('snapshot')), ['snapshot', 'engine admission', 'channel version', 'channel start',
+        'channel socket', 'isolation check', 'tmux check', 'engine session files and folder trust', 'tmux create', 'session row', 'after create']);
+    });
+
+    it('and how long the version, the start and the socket of its server took', async () => {
+      const lines = [];
+      setConsoleStream({ write: (line) => { lines.push(line); return true; } });
+      setLevel('info');
+      try {
+        const launch = await underway(newProject());
+        await new Promise((resolve) => { setTimeout(resolve, 60); });
+        await launch.finish();
+      } finally {
+        setLevel('error');
+        setConsoleStream(null);
+      }
+      const line = lines.find((text) => text.includes('startupControl channel started for a launch'));
+      const [, , , socketMs] = /versionMs=(\d+) startMs=(\d+) socketMs=(\d+)/.exec(line);
+      assert.ok(Number(socketMs) >= 50, line);
+    });
+  });
+
+  // Each one stops the server for as long as it runs. A launch that needs one more should ask before it starts
+  // (`lib/launch-warmup.js`), join two questions, or wait without holding the thread; the limit is what it needs today.
+  it('starts at most 15 processes that hold the thread', async () => {
+    const project = newProject('codex', uniqueSessionName('waiting-count'));
+    const git = (...args) => childProcess.execFileSync('git', ['-C', project.path, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args]);
+    git('init', '-q');
+    git('commit', '-q', '--allow-empty', '-m', 'first');
+    Object.assign(tmux, { createSession: realTmux.createSession, hasSession: realTmux.hasSession, killSession: realTmux.killSession, probeSession: realTmux.probeSession });
+    // Its own birth is asked once in the life of a server, not once for each launch.
+    codex._seams.psBirth = (pid) => { if (pid !== process.pid) holding.commands.push('ps'); return `birth of ${pid}`; };
+    holding.commands = [];
+    holding.on = true;
+    let result;
+    try {
+      const launch = await underway(project);
+      result = await launch.finish();
+    } finally {
+      holding.on = false;
+    }
+    assert.ok(result.session, result.error);
+    assert.ok(holding.commands.length <= 15, `${holding.commands.length} processes:\n${holding.commands.join('\n')}`);
   });
 
   describe('before it creates a pane it looks again', () => {
