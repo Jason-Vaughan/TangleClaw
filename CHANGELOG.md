@@ -4,6 +4,16 @@ All notable changes to TangleClaw are documented in this file.
 
 ## [Unreleased]
 
+## [6.8.27] - 2026-12-26
+
+Known limits, and what to do before and after installing: [the v6.8.27 release document](https://github.com/Jason-Vaughan/TangleClaw/blob/v6.8.27/docs/releases/v6.8.27.md).
+
+### Fixed
+- Starting a Codex session holds the server about 70 ms less: waiting for its app-server no longer starts a process per look. Pauses of about a second at such a start are still possible (#4150).
+- A Fleet Coordinator, a session with delegated lifecycle authority or the Project Master that sets a launch mode with a warning on a project whose launch mode picker is off now gets one refusal that says only the Operator can allow it. Before, it was told to resend with `confirmBypassHidden`, which was then refused too (#4316).
+- A Codex 0.180.0 session whose status line shows "Approve for me" now starts by itself; v6.8.26 held every such session, which is every Interactive session in a folder Codex trusts. The "untrusted" line is known now as well; a session in a folder marked untrusted is still not sent to, and says so. A launch that is not ready no longer collects a new round of failed attempts every minute for as long as it is open: TangleClaw looks once a minute, sends the start text when the session is ready, and says once in Launch readiness that it is waiting, why, and what you can do. A start text that you stop in the pane is not sent again by itself in that launch; **Fire startup prompt** still sends it. A row in Codex's status line that TangleClaw does not know is named in that message (#4317).
+- The first project list after a server restart comes within about 4 seconds; it took 14.9 seconds for 145 projects. Projects with a running session are read first. A row that is not read yet says so and fills in by itself, and a first folder walk that takes longer is shown as still under way. A project you have just saved is read before all others. The Medusa symbol and the Fleet Settings pickers no longer show default values for a row that is not read yet (#4319, #4306).
+
 ## [6.8.26] - 2026-12-26
 
 Known limits, and what to do before and after installing: [the v6.8.26 release document](https://github.com/Jason-Vaughan/TangleClaw/blob/v6.8.26/docs/releases/v6.8.26.md).
