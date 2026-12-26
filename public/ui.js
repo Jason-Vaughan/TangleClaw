@@ -2942,28 +2942,13 @@ async function renderModelEffortPicker(engineId, selectedModel, selectedEffort, 
   // or — the bug this fixes — a `null` from a later `getElementById` that
   // only finds the live tree). Return quietly; nothing to paint for.
   if (!_modelEffortStillCurrent(containerId, myGeneration, containerId, container)) return;
-  const modelsData = modelsResp && modelsResp.state === 'ok' ? modelsResp : { models: [] };
-
-  const optionsHtml = (items, selected) => {
-    const opts = ['<option value="">None (engine default)</option>'];
-    let sawSelected = selected === null || selected === '';
-    for (const it of items) {
-      if (it.id === selected) sawSelected = true;
-      const label = it.available ? it.label : `${it.label} (unavailable: ${it.reason || 'not confirmed'})`;
-      opts.push(`<option value="${esc(it.id)}" ${it.id === selected ? 'selected' : ''}>${esc(label)}</option>`);
-    }
-    // The stored value may name something this engine no longer offers (a
-    // roster change, a switch away and back) — shown rather than silently
-    // dropped from the selector, consistent with #2188 condition 1 ("known
-    // but not launchable is shown as unavailable with its reason, never a
-    // working choice" — here, not even known, so the clearest honest label).
-    if (!sawSelected && selected) {
-      opts.push(`<option value="${esc(selected)}" selected>${esc(selected)} (not offered by this engine)</option>`);
-    }
-    return opts.join('');
-  };
-
-  if (modelsData.models.length === 0) {
+  // Without an answer there is no control at all, so a save leaves the stored
+  // model alone: a select that showed "engine default" would clear it (#4265).
+  if (!modelsResp || modelsResp.state === 'invalid') {
+    container.innerHTML = _modelsNotShownHtml(modelsResp);
+    return;
+  }
+  if (modelsResp.models.length === 0) {
     // #3214 Ruling A921: no model axis today ALSO means no effort axis —
     // Claude and Codex both declare `models`, Antigravity and Aider declare
     // neither (lib/engines.js's ENGINE_EFFORT comment: Antigravity's own
@@ -2985,10 +2970,12 @@ async function renderModelEffortPicker(engineId, selectedModel, selectedEffort, 
       </div>`;
     return;
   }
+  const optionsHtml = (answer, selected) => tcBuildModelOptions(answer, selected, esc, 'None (engine default)');
   container.innerHTML = `
     <div class="form-group">
       <label class="form-label" for="${esc(modelSelectId)}">Model</label>
-      <select class="form-select" id="${esc(modelSelectId)}">${optionsHtml(modelsData.models, selectedModel)}</select>
+      <select class="form-select" id="${esc(modelSelectId)}">${optionsHtml(modelsResp, selectedModel)}</select>
+      <div id="${esc(modelSelectId)}Source"></div>
       <div class="form-hint">Applies to the next launch; a running session is unaffected.</div>
     </div>
     <div id="${esc(effortContainerId)}"></div>`;
@@ -3006,6 +2993,32 @@ async function renderModelEffortPicker(engineId, selectedModel, selectedEffort, 
   modelEl.addEventListener('change', (e) => {
     renderEffortPicker(engineId, e.target.value || null, null, ids);
   });
+  tcShowModelSource(modelEl, document.getElementById(`${modelSelectId}Source`), modelsResp, {
+    options: (answer) => optionsHtml(answer, modelEl.value),
+    read: () => _readModelsAgain(engineId),
+    onNew: () => {
+      if (!document.getElementById(effortSelectId)) renderEffortPicker(engineId, modelEl.value || null, modelEl.value === selectedModel ? selectedEffort : null, ids);
+    }
+  });
+}
+
+/**
+ * What stands in place of a model picker when there is no list to pick from (#4265).
+ * @param {{errors: string[]}|null} answer - From `GET /api/engines/:id/models`: broken settings, or no answer at all.
+ * @returns {string} HTML
+ */
+function _modelsNotShownHtml(answer) {
+  const reason = answer ? answer.errors.join('; ') : api.lastError || 'no answer';
+  return `<div class="form-hint form-hint--caveat">The models cannot be shown (${esc(reason)}). What is stored stays as it is.</div>`;
+}
+
+/**
+ * Have the server read an engine's own model list again (#4265).
+ * @param {string} engineId
+ * @returns {Promise<object|null>} The new answer of `GET /api/engines/:id/models`, null when it failed.
+ */
+function _readModelsAgain(engineId) {
+  return apiMutate(`${ENGINES_API_BASE}/${encodeURIComponent(engineId)}/models/refresh`, 'POST', {});
 }
 
 /**
@@ -7076,14 +7089,19 @@ async function _loadEngineModelEffortPanel(engineId) {
     panel.innerHTML = '<div class="form-hint">No model roster for this engine.</div>';
     return;
   }
-  const modelOptions = models.models.map((m) => `<option value="${esc(m.id)}"${m.available ? '' : ' disabled'}>${esc(m.label)}${m.available ? '' : ' (unavailable)'}</option>`).join('');
   panel.innerHTML = `
     <label class="form-label" for="gsEngineModelSelect">Model</label>
-    <select class="form-select" id="gsEngineModelSelect">${modelOptions}</select>
+    <select class="form-select" id="gsEngineModelSelect">${tcBuildModelOptions(models, null, esc, null)}</select>
+    <div id="gsEngineModelSelectSource"></div>
     <div id="gsEngineEffortBody"></div>`;
   const modelSelect = document.getElementById('gsEngineModelSelect');
   const loadEffort = () => _loadEngineEffortSelector(engineId, modelSelect.value);
   modelSelect.addEventListener('change', loadEffort);
+  tcShowModelSource(modelSelect, document.getElementById('gsEngineModelSelectSource'), models, {
+    options: (answer) => tcBuildModelOptions(answer, modelSelect.value, esc, null),
+    read: () => _readModelsAgain(engineId),
+    onNew: loadEffort
+  });
   loadEffort();
 }
 
@@ -7132,7 +7150,10 @@ function _loadGlobalDefaultsCard() {
     <div class="form-hint">The model/effort below apply only when a project has no engine of its own that disagrees — picking a different engine here resets them.</div>
     <div id="gsDefaultModelEffortBody"></div>`;
   const engineSelect = document.getElementById('gsDefaultEngine');
-  const loadPicker = () => _renderModelEffortPicker('gsDefaultModelEffortBody', 'gsDefault', engineSelect.value, c.defaultModel || null, c.defaultEffort || null);
+  const loadPicker = () => {
+    const kept = engineSelect.value === (c.defaultEngine || ''); // the stored pair belongs to the stored engine
+    _renderModelEffortPicker('gsDefaultModelEffortBody', 'gsDefault', engineSelect.value, (kept && c.defaultModel) || null, (kept && c.defaultEffort) || null);
+  };
   engineSelect.addEventListener('change', loadPicker);
   loadPicker();
 }
@@ -7172,18 +7193,47 @@ async function _renderModelEffortPicker(bodyId, idPrefix, engineId, currentModel
   // closed, or `bodyId` been re-rendered under a newer call, while that
   // fetch was in flight.
   if (!_modelEffortStillCurrent(bodyId, myGeneration, bodyId, body)) return;
-  const rows = models && Array.isArray(models.models) ? models.models : [];
-  const modelOptions = '<option value="">(engine default)</option>'
-    + rows.map((m) => `<option value="${esc(m.id)}"${m.id === currentModel ? ' selected' : ''}${m.available ? '' : ' disabled'}>${esc(m.label)}${m.available ? '' : ' (unavailable)'}</option>`).join('');
+  if (!models || models.state === 'invalid') { // no control, so a save leaves the stored model alone (#4265)
+    body.innerHTML = _modelsNotShownHtml(models);
+    return;
+  }
   body.innerHTML = `
     <label class="form-label" for="${idPrefix}Model">Model</label>
-    <select class="form-select" id="${idPrefix}Model">${modelOptions}</select>
+    <select class="form-select" id="${idPrefix}Model">${tcBuildModelOptions(models, currentModel, esc)}</select>
+    <div id="${idPrefix}ModelSource"></div>
     <div id="${idPrefix}EffortBody"></div>`;
   const modelSelect = document.getElementById(`${idPrefix}Model`);
   if (!modelSelect) return;
   const loadEffort = (keepCurrent) => _renderEffortSelect(idPrefix, engineId, modelSelect.value, keepCurrent ? currentEffort : null);
   modelSelect.addEventListener('change', () => loadEffort(false));
+  tcShowModelSource(modelSelect, document.getElementById(`${idPrefix}ModelSource`), models, {
+    options: (answer) => tcBuildModelOptions(answer, modelSelect.value, esc),
+    read: () => _readModelsAgain(engineId),
+    onNew: () => { if (!document.getElementById(`${idPrefix}Effort`)) loadEffort(modelSelect.value === currentModel); }
+  });
   await loadEffort(true);
+}
+
+/**
+ * What a default card has to send of its model and effort (#4265): what is on
+ * the page and differs from what is stored. Sent unchanged, a stored model that
+ * cannot be confirmed just now would have the server refuse everything else in
+ * the same save. A new model without an effort control clears the stored
+ * effort, which was chosen for the old one.
+ * @param {string} idPrefix - The picker's, as given to `_renderModelEffortPicker`.
+ * @param {{model: (string|null), effort: (string|null)}} stored
+ * @returns {{model: (string|null|undefined), effort: (string|null|undefined)}} Only the fields to send.
+ */
+function _changedModelAndEffort(idPrefix, stored) {
+  const modelEl = document.getElementById(`${idPrefix}Model`);
+  const effortEl = document.getElementById(`${idPrefix}Effort`);
+  const changed = {};
+  if (!modelEl) return changed;
+  if ((modelEl.value || null) !== (stored.model || null)) changed.model = modelEl.value || null;
+  const kept = 'model' in changed ? null : stored.effort || null;
+  const effort = effortEl ? effortEl.value || null : kept;
+  if (effort !== (stored.effort || null)) changed.effort = effort;
+  return changed;
 }
 
 /**
@@ -7211,8 +7261,8 @@ async function _renderEffortSelect(idPrefix, engineId, modelId, currentEffort) {
     body.innerHTML = '';
     return;
   }
-  const effortOptions = '<option value="">(model default)</option>'
-    + levels.map((lvl) => `<option value="${esc(lvl.id)}"${lvl.id === currentEffort ? ' selected' : ''}${lvl.available ? '' : ' disabled'}>${esc(lvl.label)}${lvl.available ? '' : ' (unavailable)'}</option>`).join('');
+  // Like the model: a stored level that is not offered now stays, marked (#4265).
+  const effortOptions = tcBuildModelOptions({ models: levels }, currentEffort, esc, '(model default)');
   body.innerHTML = `
     <label class="form-label" for="${idPrefix}Effort">Reasoning effort</label>
     <select class="form-select" id="${idPrefix}Effort">${effortOptions}</select>`;
@@ -7279,12 +7329,15 @@ async function _loadSunsetAlertsBanner() {
       if (!opening || slot.dataset.loaded) return;
       slot.dataset.loaded = '1';
       const models = await api(`/api/engines/${encodeURIComponent(a.engineId)}/models`);
-      const rows = models && Array.isArray(models.models) ? models.models : [];
-      const modelOpts = rows.map((m) => `<option value="${esc(m.id)}"${m.available ? '' : ' disabled'}>${esc(m.label)}${m.available ? '' : ' (unavailable)'}</option>`).join('');
+      const options = (answer, chosen) => tcBuildModelOptions(answer, chosen, esc, null);
       slot.innerHTML = `
-        <select class="form-select" id="gsSunsetLiveSwitchModel${i}">${modelOpts}</select>
+        <select class="form-select" id="gsSunsetLiveSwitchModel${i}" aria-label="New model">${options(models, null)}</select>
+        <div id="gsSunsetLiveSwitchModel${i}Source"></div>
         <button type="button" class="btn btn-small" id="gsSunsetLiveSwitchApply${i}">Apply</button>
         <div class="form-hint" id="gsSunsetLiveSwitchHint${i}" aria-live="polite"></div>`;
+      const picker = document.getElementById(`gsSunsetLiveSwitchModel${i}`);
+      tcShowModelSource(picker, document.getElementById(`${picker.id}Source`), models,
+        { options: (answer) => options(answer, picker.value), read: () => _readModelsAgain(a.engineId) });
       document.getElementById(`gsSunsetLiveSwitchApply${i}`).addEventListener('click', async () => {
         const hint = document.getElementById(`gsSunsetLiveSwitchHint${i}`);
         const model = document.getElementById(`gsSunsetLiveSwitchModel${i}`).value;
@@ -7377,12 +7430,9 @@ async function _loadAdvisorQuickConfigCard() {
   const saveBtn = document.getElementById('gsAdvisorModelPresetSaveBtn');
   saveBtn.addEventListener('click', async () => {
     const hint = document.getElementById('gsAdvisorModelPresetHint');
-    const modelSel = document.getElementById('gsAdvisorModel');
-    const effortSel = document.getElementById('gsAdvisorEffort');
-    const result = await apiMutate('/api/advisor/settings', 'POST', {
-      model: (modelSel && modelSel.value) || null,
-      effort: (effortSel && effortSel.value) || null
-    });
+    const changed = _changedModelAndEffort('gsAdvisor', settings);
+    const result = await apiMutate('/api/advisor/settings', 'POST', changed);
+    if (result) Object.assign(settings, changed);
     hint.textContent = result
       ? `Saved — takes effect on the Advisor's next launch.${result.warning ? ` ${result.warning}` : ''}`
       : (api.lastError || 'Could not save.');
@@ -8439,10 +8489,10 @@ async function saveGlobalSettings() {
   // leaving it alone -- only send either field once its own select exists,
   // the same "send only a real choice" reasoning the launch-mode picker
   // elsewhere in this file already applies.
-  const defaultModelSelect = document.getElementById('gsDefaultModel');
-  const defaultEffortSelect = document.getElementById('gsDefaultEffort');
-  if (defaultModelSelect) patch.defaultModel = defaultModelSelect.value || null;
-  if (defaultEffortSelect) patch.defaultEffort = defaultEffortSelect.value || null;
+  const storedDefaults = state.config || {};
+  const changed = _changedModelAndEffort('gsDefault', { model: storedDefaults.defaultModel, effort: storedDefaults.defaultEffort });
+  if ('model' in changed) patch.defaultModel = changed.model;
+  if ('effort' in changed) patch.defaultEffort = changed.effort;
 
   // Send this ONLY when the operator actually moved the switch.
   //
