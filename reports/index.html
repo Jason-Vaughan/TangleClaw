@@ -413,20 +413,20 @@
         </div>
         <div class="kpi-card">
           <div class="kpi-label">Latest Release Report</div>
-          <div class="kpi-val" style="color:var(--green);">v6.8.26</div>
-          <div class="kpi-sub">Tag <code>v6.8.26 @ 031d5923</code> (<code>PR #4314</code>, autonomous Rule #541 Release Lease cut <code>2/5</code>) · 20 product PRs + <code>W-REC</code> + <code>W-REL</code> · Milestone <code>#174</code> closed (<code>0</code> open) · Gate 4 closed, 2 limits missed (<code>A-6826-G4-FINAL</code> accepted, stays live).</div>
+          <div class="kpi-val" style="color:var(--green);">v6.8.27</div>
+          <div class="kpi-sub">Tag <code>v6.8.27 @ c4a53ecb</code> (<code>PR #4333</code>, autonomous Rule #541 Release Lease cut <code>3/5</code>) · 4 product PRs + <code>W-REC</code> + <code>W-REL</code> · Milestone <code>#175</code> closed (<code>0</code> open) · Gate 4 closed, 2 limits missed (<code>A-6827-G4-FINAL</code> accepted, stays live).</div>
         </div>
       </div>
       <!-- Quick Report Picker Bar Inside Hero -->
       <div style="margin-top:1.25rem;padding:0.95rem 1.15rem;background:rgba(15,23,42,0.92);border:1px solid var(--cyan);border-radius:12px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.85rem;">
         <div>
-          <div style="font-size:0.78rem;text-transform:uppercase;letter-spacing:0.05em;color:var(--cyan);font-weight:700;">Interactive Report Picker (88 Releases &amp; Train Retrospectives)</div>
-          <div style="font-size:0.86rem;color:#cbd5e1;">Select any release or multi-version train retrospective from <code>v6.6.5</code> back to <code>v5.34.0</code>:</div>
+          <div style="font-size:0.78rem;text-transform:uppercase;letter-spacing:0.05em;color:var(--cyan);font-weight:700;">Interactive Report Picker (89 Releases &amp; Train Retrospectives)</div>
+          <div style="font-size:0.86rem;color:#cbd5e1;">Select any release or multi-version train retrospective from <code>v6.8.27</code> back to <code>v5.34.0</code>:</div>
         </div>
         <div style="display:flex;align-items:center;gap:0.6rem;flex-wrap:wrap;flex:1;max-width:560px;justify-content:flex-end;">
           <select id="hero-report-picker" aria-label="Quick Report Picker" onchange="if(this.value)window.location.href=this.value" style="flex:1;min-width:260px;background:var(--bg-card);color:var(--text);border:1px solid var(--border-hi);border-radius:10px;padding:0.55rem 0.8rem;font-size:0.9rem;font-weight:600;cursor:pointer;">
-          <option value="./v6.8.27/">📡 [Live Sprint] v6.8.27 — Live Wave &amp; Gate Tracker</option>
-          <option value="./v6.8.26/" selected>🟢 [Latest Release] v6.8.26 — New Codex and Grok Versions, Model Lists and a Log That Explains Pauses (Gate 4 closed, 2 limits missed)</option>
+          <option value="./v6.8.27/" selected>🟢 [Latest Release] v6.8.27 — A Faster First Project List, and a First Step for Codex (Gate 4 closed, 2 limits missed)</option>
+          <option value="./v6.8.26/">📄 [Shipped] v6.8.26 — New Codex and Grok Versions, Model Lists and a Log That Explains Pauses (Gate 4 closed, 2 limits missed)</option>
           <option value="./v6.8.25/">📄 [Shipped] v6.8.25 — Correct Token Counts, Orderly Test Runs and Small Fixes (Gate 4 closed, 2 limits missed)</option>
           <option value="./v6.8.24/">📄 [Shipped] v6.8.24 — A Server That Types Without Stopping, Launches That Always Begin, and Phone Layouts (Gate 4 closed, 1 limit missed)</option>
           <option value="./v6.8.23/">📄 v6.8.23 — Availability, First Autonomous Release Lease &amp; Wave 9 Bugfix</option>
@@ -556,35 +556,28 @@
     </section>
 
     <div class="report-list">
-      <!-- LIVE_SPRINT_CARD_START -->
-      <article class="report-card" style="border-color:rgba(56,189,248,0.65);background:linear-gradient(135deg,rgba(15,23,42,0.96),rgba(14,116,144,0.18));">
-        <div class="report-header">
-          <div>
-            <span class="badge badge-cyan">● Live Sprint In Progress · Updated 2026-12-26 12:38 UTC</span>
-            <h2 class="report-title"><a href="./v6.8.27/">TangleClaw <code>v6.8.27</code> — Live Wave &amp; Gate Tracker</a></h2>
-          </div>
-          <span class="badge badge-purple">4/4 Cars Merged · 0 In Review</span>
-        </div>
-        <p style="color:#cbd5e1; margin:0;">
-          <strong>Live Sprint Telemetry (Measured by the Sprint Observer from GitHub):</strong> Current Sprint: v6.8.27, a patch: Codex sessions start by themselves again, a clear message for launch modes, a faster first project list, shorter pauses at a launch. All 4 changes are on main; the release is in its final checks.
-          Current wave status: <code>4 of 4 opened pull requests are merged and 3 of 4 issues are closed. All feature pull requests and the records update are merged. The release pull request is open.</code>.
-          Open the live interactive report below to inspect real-time car progress, Builder/PRR lane assignments, and gate statuses as waves progress.
-        </p>
-        <div class="meta-pills">
-          <span class="badge badge-cyan">4 Chartered Wave Rows</span>
-          <span class="badge badge-green">4 Merged · 0 In Review</span>
-          <span class="badge badge-purple">State: IN PROGRESS</span>
-        </div>
-        <div class="actions">
-          <a class="btn btn-primary" href="./v6.8.27/">📡 Open v6.8.27 Live Sprint Tracker →</a>
-        </div>
-      </article>
-      <!-- LIVE_SPRINT_CARD_END -->
-      <!-- v6.8.26 Card -->
+      <!-- LIVE_SPRINT_CARD_START --><!-- LIVE_SPRINT_CARD_END -->
+      <!-- v6.8.27 Card -->
       <article class="report-card">
         <div class="report-header">
           <div>
             <span class="badge badge-green">● Latest Release · Dec 26, 2026 (Gate 4 closed, 2 limits missed)</span>
+            <h2 class="report-title"><a href="./v6.8.27/">TangleClaw <code>v6.8.27</code>: “A Faster First Project List, and a First Step for Codex”</a></h2>
+          </div>
+          <span class="badge badge-cyan">Tag v6.8.27 → c4a53ecb · Milestone #175 Closed (0 Open) · Gate 4 Closed</span>
+        </div>
+        <p style="color:#cbd5e1; margin:0;">
+          Merged <strong>4 product PRs</strong> (<code>#4325</code> Codex <code>0.180.0</code> approval-row startup, <code>#4324</code> plain launch-mode refusal, <code>#4323</code> <code>#4150</code> commit 1, <code>#4326</code> faster cold-start project list) plus reconciliation (<code>PR #4331</code>) and release (<code>PR #4333</code>, <code>c4a53ecb</code>) under autonomous Rule #541 Release Lease cut <code>3/5</code> backed by all 3 server qualification receipts plus Observer O-Gate PASS, closing Milestone <code>#175</code> (<code>0</code> open; <code>#4150</code> commit 2 carried to <code>v6.8.28</code>). Live Gate 4 verification under real load (<code>13:00</code>–<code>14:00Z</code>, <code>10</code> local test runs, &ge; <code>2</code> Builders active <code>80%</code>, <code>A-6827-G4-FINAL</code>): <strong>Gate 4 closed, 2 limits missed</strong> — <code>0</code> server pauses &ge; <code>1 s</code>, <code>0</code> <code>5xx</code> across <code>16,235</code> server and <code>13,211</code> proxy responses, <code>3.5 s</code> first post-restart project list (<code>0</code> of <code>1,323</code> lists &gt; <code>4 s</code>), and Codex <code>bypassPermissions</code> (<code>56 s</code>), Grok <code>1.0.116</code> (<code>93 s</code>), and Claude (<code>36 s</code>) hands-free launches + wakes all passed (plus post-hour Grok auto-trust proof in <code>71 s</code>). Two non-blocking misses filed for <code>v6.8.29</code>: Codex Interactive loopback sandbox (<code>#4344</code>) and uncompressed large JSON API responses on remote links (<code>#4350</code>, server <code>18</code>–<code>41 ms</code>, proxy <code>p99 4.8 s</code>). <code>v6.8.27</code> stays live.
+        </p>
+        <div class="actions">
+          <a class="btn btn-primary" href="./v6.8.27/">📄 Open v6.8.27 Sprint Report →</a>
+        </div>
+      </article>
+      <!-- v6.8.26 Card -->
+      <article class="report-card">
+        <div class="report-header">
+          <div>
+            <span class="badge badge-cyan">● Shipped · Dec 26, 2026 (Gate 4 closed, 2 limits missed)</span>
             <h2 class="report-title"><a href="./v6.8.26/">TangleClaw <code>v6.8.26</code>: “New Codex and Grok Versions, Model Lists and a Log That Explains Pauses”</a></h2>
           </div>
           <span class="badge badge-cyan">Tag v6.8.26 → 031d5923 · Milestone #174 Closed (0 Open) · Gate 4 Closed</span>
