@@ -64,8 +64,16 @@ describe('the Roadmap tab hands the feed decision on to the roadmap builder (#43
     assert.equal(seen[0].groupName, 'Docs');
   });
   it('the Charter tab\'s copy of the snapshot carries `feed` too, so both copies are alike (A-6828-W1-4330-5)', () => {
-    const src = fs.readFileSync(path.join(__dirname, '..', 'public', 'v6-shell.js'), 'utf8');
-    const charter = src.slice(src.indexOf('function charterPanelContent'), src.indexOf('function charterPanelContent') + 6000);
-    assert.match(charter, /roadmapUrl: waves\.data\.roadmapUrl,\s*feed: waves\.data\.feed/);
+    const calls = [];
+    const ui = { renderCharterReadinessPanel: (...a) => { calls.push(a); return '<div>readiness</div>'; } };
+    const charter = { ok: true, data: { charter: { id: 9, status: 'active', active_version_id: 12 }, versions: [{ id: 12, version_number: 2 }] } };
+    const feed = { repo: null, reason: 'no-repo-named' };
+    const waves = { ok: true, data: { waves: [], snapshot: { releases: { active: [], planned: [], shipped: [] }, summary: {}, cars: [] }, groupName: 'Docs', projectName: 'Docs-A', roadmapUrl: null, feed } };
+    G.tcV6CharterPanelContent(charter, waves, ui, {});
+    assert.equal(calls.length, 1);
+    const snap = calls[0][0].roadmapSnapshot;
+    assert.deepEqual(snap.feed, feed);
+    assert.equal(snap.groupName, 'Docs');
+    assert.equal(snap.projectName, 'Docs-A');
   });
 });
