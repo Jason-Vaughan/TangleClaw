@@ -247,6 +247,8 @@ const d3Openweight = require('./lib/v6/d3-openweight-qualification');
 const b3Settings = require('./lib/v6/b3-settings-assistant');
 const e6bAsk = require('./lib/v6/e6b-report-narrative-synthesizer');
 const f1Kb = require('./lib/v6/f1-knowledge-base');
+const helpIndex = require('./lib/help-index');
+const helpRoutes = require('./lib/routes/help');
 const f2Parity = require('./lib/v6/f2-code-doc-parity');
 const f3Support = require('./lib/v6/f3-support-diagnostic-scrubber');
 const h2Walkthroughs = require('./lib/v6/h2-educational-walkthroughs');
@@ -13986,17 +13988,12 @@ let _v6KnowledgeBase = null;
 function _v6GetKnowledgeBase() {
   if (_v6KnowledgeBase) return _v6KnowledgeBase;
   try {
-    const manifest = productManual.readManualManifest(path.join(__dirname, 'docs', 'manual-manifest.json'));
-    const contents = {};
-    for (const page of manifest.pages) {
-      try {
-        contents[page.path] = fs.readFileSync(path.join(__dirname, page.path), 'utf8');
-      } catch {
-        // missing page: buildSnapshot reports it in missingPages
-      }
-    }
+    // #3485 Part A (A690-LA-W2A condition 1): ONE knowledge base. The manual's
+    // pages and the settings registry's virtual pages enter one snapshot
+    // through lib/help-index.js, and both the kb/* and help/* routes read
+    // this instance.
     const version = /^\d+\.\d+\.\d+$/.test(String(_getVersion())) ? String(_getVersion()) : '0.0.0';
-    _v6KnowledgeBase = f1Kb.createKnowledgeBase([f1Kb.buildSnapshot(manifest, contents, version)]);
+    _v6KnowledgeBase = helpIndex.buildHelpKnowledgeBase({ root: __dirname, version }).kb;
   } catch (err) {
     log.warn('v6 knowledge base unavailable', { error: err.message });
     return null;
@@ -14017,9 +14014,26 @@ function _v6KbContext(query) {
   return ctx;
 }
 
+/**
+ * The caller gate of the knowledge-base reads (#3485 Part A, A690-LA-W2A-1):
+ * the canonical kb/* routes admit the same callers as their /api/v6/help/*
+ * alias — the operator, the Project Master and a launch-bound active
+ * session — through ONE implementation, `lib/routes/help.js#helpReadCaller`.
+ * This bare name exists so the route-security scan
+ * (test/v6-master-release-qualification.test.js) reads the guard as the
+ * handler's first statement, exactly as it reads `operatorProjectCaller`.
+ * @param {http.IncomingMessage} req
+ * @param {http.ServerResponse} res
+ * @param {string} action - Completes a refusal sentence
+ * @returns {object|null} The caller's access, or null once a refusal was written
+ */
+function helpReadCaller(req, res, action) {
+  return helpRoutes.helpReadCaller(req, res, action);
+}
+
 route('GET', '/api/v6/kb/search', (req, res, _params) => {
   const query = parseQuery(reqUrl(req).search);
-  if (!operatorProjectCaller(req, res, 'search the knowledge base')) return;
+  if (!helpReadCaller(req, res, 'search the knowledge base')) return;
   const kb = _v6GetKnowledgeBase();
   if (!kb) return errorResponse(res, 503, 'The knowledge base could not be built from docs/manual-manifest.json', 'KB_UNAVAILABLE');
   _v6Respond(res, f1Kb.search(kb, (query && query.q) || '', _v6KbContext(query)));
@@ -14027,11 +14041,14 @@ route('GET', '/api/v6/kb/search', (req, res, _params) => {
 
 route('GET', '/api/v6/kb/contextual-help', (req, res, _params) => {
   const query = parseQuery(reqUrl(req).search);
-  if (!operatorProjectCaller(req, res, 'read contextual help')) return;
+  if (!helpReadCaller(req, res, 'read contextual help')) return;
   const kb = _v6GetKnowledgeBase();
   if (!kb) return errorResponse(res, 503, 'The knowledge base could not be built from docs/manual-manifest.json', 'KB_UNAVAILABLE');
   _v6Respond(res, f1Kb.contextualHelp(kb, (query && query.surface) || '', _v6KbContext(query)));
 });
+
+// #3485 Part A: the read-only /api/v6/help/* routes, over the same knowledge base.
+helpRoutes.register({ getKnowledgeBase: _v6GetKnowledgeBase });
 
 // ── F2: Code-to-doc parity (#2998) ──
 

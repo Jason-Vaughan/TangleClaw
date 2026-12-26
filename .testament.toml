@@ -563,6 +563,7 @@ files = [
   "test/handoff-epoch.test.js",
   "test/handoff-repairs.test.js",
   "test/handoff-store.test.js",
+  "test/help-routes-and-settings-parity.test.js",
   "test/host-inventory.test.js",
   "test/import-banner-buttons.test.js",
   "test/ingress-provision.test.js",
@@ -756,6 +757,7 @@ fleet-provisioning = ["test/fleet-provisioning*"]
 delegate-assignment = ["test/delegate-assignment*"]
 delegate-succession = ["test/delegate-succession*"]
 resource-leases = ["test/resource*"]
+docs-manual = ["test/help*"]
 sprint-report-gate = ["test/sprint-report*"]
 v6 = ["test/tanglelens*", "test/v6*"]
 

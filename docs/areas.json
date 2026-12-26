@@ -477,11 +477,12 @@
     },
     "docs-manual": {
       "label": "area:docs-manual",
-      "why": "The indexable, dual-audience (human/NHE) product manual and the repo-wide AI documentation router (#811, #2835, Slice 2 of #2070) — parity-checkable manifests over the narrative docs. Owned by no other family. Named explicitly, not by glob, learning from the `roadmap` area's own collision.",
+      "why": "The indexable, dual-audience (human/NHE) product manual and the repo-wide AI documentation router (#811, #2835, Slice 2 of #2070) — parity-checkable manifests over the narrative docs. `lib/routes/help.js` (#3485 Part A, Arc A690-LA-W2A-3) is this area's read-only HTTP surface: the `/api/v6/help/*` search, topic and setting-inspection routes over the one knowledge base `lib/help-index.js` composes — thin routes that never rank, parse or hold registry logic, and never write. Owned by no other family. Named explicitly, not by glob, learning from the `roadmap` area's own collision.",
       "paths": [
         "lib/product-manual.js",
         "lib/help-index.js",
-        "lib/doc-router.js"
+        "lib/doc-router.js",
+        "lib/routes/help.js"
       ]
     },
     "linux-systemd": {

@@ -509,6 +509,7 @@
     "test/handoff-epoch.test.js",
     "test/handoff-repairs.test.js",
     "test/handoff-store.test.js",
+    "test/help-routes-and-settings-parity.test.js",
     "test/host-inventory.test.js",
     "test/import-banner-buttons.test.js",
     "test/ingress-provision.test.js",
