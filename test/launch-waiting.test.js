@@ -52,6 +52,7 @@ const openInstallToken = require('../lib/open-install-token');
 const { standInCodexLogin } = require('./_codex-launchable');
 const { operatorHeaders, bindProject } = require('./_shared-docs-callers');
 const { uniqueSessionName } = require('./_tmux-session-names');
+const { initRepo } = require('./_temp-repo');
 
 const realTmux = { ...tmux };
 require('./_tmux-guard').installTmuxGuard();
@@ -341,7 +342,7 @@ describe('a launch that waits for its engine (#4150)', () => {
   it('starts at most 15 processes that hold the thread', async () => {
     const project = newProject('codex', uniqueSessionName('waiting-count'));
     const git = (...args) => childProcess.execFileSync('git', ['-C', project.path, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args]);
-    git('init', '-q');
+    initRepo(project.path);
     git('commit', '-q', '--allow-empty', '-m', 'first');
     Object.assign(tmux, { createSession: realTmux.createSession, hasSession: realTmux.hasSession, killSession: realTmux.killSession, probeSession: realTmux.probeSession });
     // Its own birth is asked once in the life of a server, not once for each launch.
