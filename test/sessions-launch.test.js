@@ -696,6 +696,38 @@ describe('sessions — launchSession variants', () => {
       assert.match(r.error, /not-a-real-oneshot-model/);
     });
 
+    it('only an override that somebody picked is a new choice, in the preflight and in the launch (#4265)', async () => {
+      const config = store.config.load();
+      config.defaultEngine = 'claude';
+      config.defaultModel = 'global-model';
+      store.config.save(config);
+      const asked = [];
+      // Refused at once, so that nothing is launched: what counts is the question.
+      engineModels.checkSelection = (_profile, id, deps = {}) => { asked.push([id, deps.newChoice]); return { ok: false, code: 'STUBBED', reason: 'stubbed' }; };
+      const proj = makeProject('v4265-new-choice-proj');
+      const launch = (options) => { sessions.launchSession('v4265-new-choice-proj', options); return asked.pop(); };
+      const preflight = (options) => { sessions.preflightSessionLaunch('v4265-new-choice-proj', options); return asked.pop(); };
+      assert.deepEqual(launch({}), ['global-model', false]);
+      store.projectConfig.save(proj.path, { model: 'own-model' });
+      for (const ask of [launch, preflight]) {
+        assert.deepEqual(ask({}), ['own-model', false]);
+        assert.deepEqual(ask({ model: 'own-model' }), ['own-model', false]);
+        assert.deepEqual(ask({ model: 'other-model' }), ['other-model', true]);
+      }
+      assert.deepEqual(launch({ model: 'seat-model', autoRemapRetiredModel: true, retiredModelTier: 'minimum' }), ['seat-model', false], 'a utility seat runs on its engine\'s default');
+      const { resolveModelRetirementForLaunch } = engineModels;
+      const recent = [];
+      engineModels.checkSelection = (_profile, id, deps = {}) => { recent.push([id, deps.recentList]); return { ok: false, code: 'STUBBED', reason: 'stubbed' }; };
+      try {
+        sessions.launchSession('v4265-new-choice-proj', {});
+        engineModels.resolveModelRetirementForLaunch = () => ({ retired: true, action: 'auto-remap', replaceWith: 'next-model' });
+        sessions.launchSession('v4265-new-choice-proj', { model: 'seat-model', autoRemapRetiredModel: true });
+      } finally {
+        engineModels.resolveModelRetirementForLaunch = resolveModelRetirementForLaunch;
+      }
+      assert.deepEqual(recent, [['own-model', false], ['next-model', true]], 'only the replacement of a retired model needs a recent list');
+    });
+
     it('the global default never applies to a launch whose effective engine differs from config.defaultEngine', async () => {
       // `claude` is the only installed engine this test environment resolves
       // (`availableEngines`-style guards elsewhere in this file); a default

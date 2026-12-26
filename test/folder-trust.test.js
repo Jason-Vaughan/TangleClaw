@@ -594,6 +594,61 @@ describe('ensureFolderTrust', () => {
   });
 });
 
+describe('folders that are never trusted (#4267)', () => {
+  /** A home with the projects folder and one project in it. @returns {object} */
+  const tree = () => {
+    const dirs = { user: path.join(home, 'u'), projects: path.join(home, 'u', 'Projects'), one: path.join(home, 'u', 'Projects', 'one') };
+    fs.mkdirSync(dirs.one, { recursive: true });
+    return { ...dirs, deps: deps({ homedir: () => dirs.user, projectsDir: () => dirs.projects }) };
+  };
+
+  it('are the home folder, the projects folder, the disk root and every folder above one of them, also by a symlink', () => {
+    const t = tree();
+    const link = path.join(project, 'link');
+    fs.symlinkSync(t.user, link);
+    for (const folder of [t.user, `${t.user}/`, t.projects, path.join(t.one, '..'), home, path.dirname(home), '/', link]) {
+      assert.equal(folderTrust.isProtectedFolder(folder, t.deps), true, folder);
+    }
+    for (const folder of [t.one, project, path.join(t.user, 'elsewhere'), null]) {
+      assert.equal(folderTrust.isProtectedFolder(folder, t.deps), false, String(folder));
+    }
+  });
+
+  it('counts the projects folder however it is spelled: behind a symlink, and with the folders above both ends', () => {
+    const t = tree();
+    const moved = path.join(project, 'moved');
+    fs.mkdirSync(moved);
+    const link = path.join(t.user, 'Linked');
+    fs.symlinkSync(moved, link);
+    const linked = { ...t.deps, projectsDir: () => link };
+    for (const folder of [moved, link, project]) assert.equal(folderTrust.isProtectedFolder(folder, linked), true, folder);
+  });
+
+  it('get no trust record from any writer, and the reason says why', () => {
+    const t = tree();
+    fs.writeFileSync(path.join(t.user, '.claude.json'), '{}');
+    for (const engine of Object.keys(folderTrust.WRITERS)) {
+      for (const folder of [t.user, t.projects, '/']) {
+        assert.deepEqual(folderTrust.ensureFolderTrust(engine, folder, t.deps), { written: false, reason: 'protected-folder', store: null }, `${engine} ${folder}`);
+      }
+    }
+    assert.equal(fs.readFileSync(path.join(t.user, '.claude.json'), 'utf8'), '{}');
+    assert.deepEqual(fs.readdirSync(t.user).sort(), ['.claude.json', 'Projects']);
+    assert.match(folderTrust.whyNotWritten('protected-folder'), /home folder, the disk root or the projects folder/);
+  });
+
+  it('whyNotWritten says nothing where nothing is missing, and never leaves a reason out', () => {
+    for (const reason of ['seeded', 'already-trusted', 'no-writer']) assert.equal(folderTrust.whyNotWritten(reason), null);
+    const source = fs.readFileSync(path.join(__dirname, '..', 'lib', 'folder-trust.js'), 'utf8');
+    const reasons = new Set([...source.matchAll(/reason: '([a-z-]+)'/g)].map((m) => m[1]));
+    assert.ok(reasons.has('entry-exists') && reasons.has('locked'), 'the scan reads the real reasons');
+    for (const reason of reasons) {
+      if (['seeded', 'already-trusted', 'no-writer', 'test-isolation'].includes(reason)) continue;
+      assert.doesNotMatch(folderTrust.whyNotWritten(reason), /unnamed/, reason);
+    }
+  });
+});
+
 describe('the boot-watch fallback on Claude Code 2.1.357 (#3741)', () => {
   // Frames captured from a real `claude` 2.1.357 pane on 2026-12-23, started
   // with a throwaway CLAUDE_CONFIG_DIR: the first in a folder it had never

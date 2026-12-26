@@ -550,6 +550,14 @@ describe('the chat header is one compact row of identity and icons (#3059)', () 
     assert.match(h, /<option value="claude" selected>claude<\/option>/);
   });
 
+  it('#4264: the chat header shows the engine its fleet decides as a button to Fleet Settings', () => {
+    const own = loadV6Shell();
+    Object.assign(own, require('./_api-helper-globals')());
+    const h = header(own.tcV6ConversationViewMarkup(view(null, { engine: { id: 'codex' }, groups: [{ id: 'g1', name: 'Core', governed: true }] })));
+    assert.match(h, /<button type="button" id="v6ChatEngineSelect"[^>]*data-action="open-fleet-seat"[^>]*>codex ⚙</);
+    assert.doesNotMatch(h, /<select id="v6ChatEngineSelect"/);
+  });
+
   it('#3153: the engine picker defaults to the project\'s own configured engine, not always claude', () => {
     const h = header(G.tcV6ConversationViewMarkup(view(null, { engine: { id: 'codex' } })));
     assert.match(h, /<option value="codex" selected>codex<\/option>/);

@@ -46,13 +46,17 @@
     "flag": "--model",
     "offered": ["grok-4.7"],
     "roster": {
-      "source": "static-list",
-      "models": [
-        { "id": "grok-4.7", "label": "Grok 4.7" }
-      ],
-      "evidence": {
+      "source": "grok-models-cache",
+      "maxAgeHours": 168
+    },
+    "evidence": {
+      "flag": {
         "verifiedOn": "2026-11-28",
-        "source": "grok models & ~/.grok/models_cache.json on grok 1.0.92 (b06756fd6256): default model grok-4.7 (\"Grok 4.7\", context_window 256000, supports_reasoning_effort true with levels low/medium/high [default]/xhigh via --reasoning-effort <EFFORT> / --effort <EFFORT>)."
+        "source": "grok 1.0.92 (b06756fd6256): `grok models` and `~/.grok/models_cache.json` name grok-4.7 (\"Grok 4.7\") as the default model; effort is set with `--reasoning-effort <EFFORT>` or `--effort <EFFORT>`."
+      },
+      "roster": {
+        "verifiedOn": "2026-12-26",
+        "source": "`~/.grok/models_cache.json` (or `$GROK_HOME`) on grok 1.0.116: `models` is an object with one entry per model, whose `info` holds `id`, `name`, `hidden`, `reasoning_efforts[].value` and `reasoning_effort`; `fetched_at` moved forward when a Grok session started. It listed grok-4.7, grok-4.7-build-fast, grok-4.6 and grok-4.5, the last without xhigh, which is why the levels are read per model. Beside `info` every entry has fields for an API key, so only the named fields are copied (#4265). `maxAgeHours` is the same judgment as Codex's."
       }
     }
   },

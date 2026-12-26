@@ -1299,6 +1299,20 @@ describe('projects — enrichment, sync, lifecycle & launch gating', () => {
       assert.equal(projectConfigModule.load(projPath).acceptFolderTrust, true);
     });
 
+    it('turning it on is refused for the projects folder; a value already on does not block another save (#4267)', async () => {
+      const root = projects.resolveProjectsDir(store.config.load().projectsDir);
+      store.projects.create({ name: 'aft-broad', path: root, engine: 'claude' });
+      const before = projectConfigModule.load(root);
+      const refused = await projects.updateProject('aft-broad', { acceptFolderTrust: true, medusaEnabled: true });
+      assert.match(refused.errors[0], /Folder trust cannot be turned on: .*the projects folder/);
+      assert.deepEqual(projectConfigModule.load(root), before, 'nothing of the request is applied');
+      store.projectConfig.save(root, { ...before, acceptFolderTrust: true });
+      const kept = await projects.updateProject('aft-broad', { acceptFolderTrust: true, medusaEnabled: true });
+      assert.deepEqual(kept.errors, []);
+      store.projects.delete(kept.project.id);
+      fs.rmSync(path.join(root, '.tangleclaw'), { recursive: true, force: true });
+    });
+
     it('updateProject persists acceptFolderTrust=false (clearing the opt-in)', async () => {
       const projPath = path.join(trustDir, 'aft-update-off');
       fs.mkdirSync(projPath, { recursive: true });

@@ -183,7 +183,12 @@ A receipt is **current** only while all of these hold:
      (`control_events`).
    - **Wrap lifecycle:** a wrap started for the session. (A typed wrap request read from pane text
      was a second trigger until #2027 removed pane-text wrap requests; nothing now requests a wrap
-     except the explicit Wrap button, which starts one.)
+     except the explicit Wrap button, which starts one.) How that wrap ended does not bring the
+     older receipt back; it only names the reason: `wrap-started` while it runs, then
+     `wrap-blocked`, `wrap-failed`, `wrap-cancelled` or `wrap-finished`. After a block or a failure
+     a receipt written while the wrap still ran does not count either: only one written after the
+     stop does (#4312). A wrap that waits for an answer is named beside the receipt, current or not,
+     until it is answered or set aside.
    - **Typed dispatch (a dependency):** a durable assignment-dispatch event, typed as a dispatch,
      bound to this lane's launch and to its assignment.
      - That event does not exist today. Ordinary Medusa deliveries are *not* dispatches: an

@@ -347,7 +347,7 @@ describe('the fixture tracks the settings modal, not a remembered list', () => {
    */
   function createProjectSource() {
     const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'projects.js'), 'utf8');
-    const start = src.indexOf('function createProject(data) {');
+    const start = src.indexOf('function createProject(data, options) {');
     if (start < 0) throw new Error('createProject not found in lib/projects.js');
     const end = src.indexOf('\n}\n', start);
     if (end < start) throw new Error('createProject has no findable closing brace');

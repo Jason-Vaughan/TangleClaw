@@ -492,6 +492,124 @@ describe('Release Leases panel (#4036) — wording, dropdowns, feedback, refresh
   });
 });
 
+describe('Release Leases panel (#4254) — Renew fills the Mint form and sends nothing', () => {
+  const HOUR = 3600 * 1000;
+  /**
+   * A lease row as the route sends it: minted on 6.8.20 for 48 hours.
+   * @param {object} [over]
+   * @returns {object}
+   */
+  const lease = (over) => ({
+    leaseId: 'L1', state: 'exhausted', approverProjectId: 2, approverProjectName: 'TC-Lane-A', baseVersion: '6.8.20',
+    allowedVersions: ['v6.8.21', 'v6.8.23', 'v6.8.24'], uses: 3, maxUses: 3, remainingUses: 0,
+    createdAt: '2026-12-20T10:00:00.000Z', expiresAt: '2026-12-22T10:00:00.000Z', revokedAt: null, revokeReason: null, exercises: [], ...over
+  });
+
+  /**
+   * An open panel over these leases, policy active, trusted base 6.8.22.
+   * @param {object[]} leases
+   * @param {object} [over] - Fake server overrides
+   * @returns {Promise<object>} The panel plus `renew(id)` and `writes()`
+   */
+  async function open(leases, over) {
+    const t = loadPanel({
+      'GET /api/release-leases/policy': { ok: true, status: 200, data: { policy: { policyEnabled: true }, active: true, trustedBase: { version: '6.8.22' } } },
+      'GET /api/release-leases': { ok: true, status: 200, data: { leases } }, ...over
+    });
+    t.panel.setOpen(true);
+    await settle(); await settle();
+    t.renew = (id) => t.click({ getAttribute: (n) => ({ 'data-action': 'renew', 'data-lease-id': id })[n] || null, disabled: false, parentNode: null });
+    t.writes = () => t.server.calls.filter((c) => c.method !== 'GET');
+    return t;
+  }
+
+  it('offers Renew on every lease, whatever its state, and disables it while a write is in flight', async () => {
+    const states = ['active', 'exhausted', 'expired', 'revoked'];
+    const { ui, state, panel } = await open(states.map((s) => lease({ leaseId: `L-${s}`, state: s })));
+    for (const s of states) {
+      assert.match(ui.leases.innerHTML, new RegExp(`data-action="renew" data-lease-id="L-${s}"[^>]*nothing is sent">Renew</button>`));
+    }
+    assert.doesNotMatch(ui.leases.innerHTML, /data-action="renew"[^>]* disabled>/);
+    state.pending = 'mint';
+    panel._paint();
+    assert.equal((ui.leases.innerHTML.match(/data-action="renew"[^>]* disabled>/g) || []).length, states.length);
+  });
+
+  it('fills approver, versions still ahead of the live base, uses and duration, says what it left out, and sends no request until Mint is pressed', async () => {
+    const t = await open([lease({ allowedVersions: ['v6.8.21', 'v6.8.22', 'v6.8.23', 'v6.8.24', 'v6.9.30', 'v7.8.30'] })]);
+    const before = t.server.calls.length;
+    t.ui.mintNote.value = 'typed before';
+    t.renew('L1');
+    await settle(); await settle();
+    assert.equal(t.server.calls.length, before, 'Renew itself asks the server nothing');
+    assert.equal(t.ui.mintApprover.value, '2');
+    assert.equal(t.ui.mintVersions.value, 'v6.8.23, v6.8.24');
+    assert.equal(t.ui.mintUses.value, '3', 'the old limit, not what was left of it');
+    assert.equal(t.ui.mintTtl.value, '48');
+    assert.equal(t.ui.mintNote.value, 'typed before', 'the note is the Operator\'s');
+    assert.match(t.ui.renewHint.textContent, /Filled in from lease L1\. Nothing has been sent/);
+    assert.match(t.ui.renewHint.textContent, /Left out, not a forward patch of the trusted base 6\.8\.22: v6\.8\.21, v6\.8\.22, v6\.9\.30, v7\.8\.30\./);
+    assert.match(t.ui.versionsHint.textContent, /^Will send: v6\.8\.23, v6\.8\.24/);
+    assert.equal(t.doc.activeElement, t.ui.mintCard, 'the keyboard and a screen reader land on the form');
+
+    // The 30 s poll keeps the filled form and its explanation.
+    await t.panel.refresh();
+    assert.equal(t.ui.mintVersions.value, 'v6.8.23, v6.8.24');
+    assert.equal(t.ui.mintApprover.value, '2');
+    assert.match(t.ui.renewHint.textContent, /Filled in from lease L1/);
+
+    t.click(t.ui.mintBtn);
+    await settle(); await settle(); await settle();
+    assert.equal(t.writes().length, 1, 'one mint, sent by the Mint button');
+    const { requestId, ...body } = t.writes()[0].body;
+    assert.ok(requestId, 'a new lease, with a request id of its own');
+    assert.deepEqual(body, { approverProjectId: 2, allowedVersions: ['v6.8.23', 'v6.8.24'], maxUses: 3, ttlMs: 48 * HOUR, note: 'typed before' });
+    assert.equal(t.ui.renewHint.textContent, '', 'the explanation goes with the form it was about');
+  });
+
+  it('leaves the approver empty, with the reason, when that seat may not approve or is gone', async () => {
+    const t = await open([
+      lease({ leaseId: 'L-prr', approverProjectId: 3, approverProjectName: 'TC-Lane-PRR-A' }),
+      lease({ leaseId: 'L-gone', approverProjectId: 99, approverProjectName: null })
+    ]);
+    t.ui.mintApprover.value = '1';
+    t.renew('L-prr');
+    assert.equal(t.ui.mintApprover.value, '', 'an earlier pick does not stand in for it');
+    assert.match(t.ui.renewHint.textContent, /TC-Lane-PRR-A cannot approve now \(a PRR-A reviewer may not approve its own gate\)/);
+    t.renew('L-gone');
+    assert.equal(t.ui.mintApprover.value, '');
+    assert.match(t.ui.renewHint.textContent, /Project 99 is not in the seat list any more/);
+    const unread = await open([lease()], { 'GET /api/projects': { ok: false, status: 403, data: { error: 'Not permitted' } } });
+    unread.renew('L1');
+    assert.match(unread.ui.renewHint.textContent, /The seat list cannot be read/);
+  });
+
+  it('fills in no version, and says why, when none is ahead of the base or the base cannot be read', async () => {
+    const t = await open([lease({ allowedVersions: ['v6.8.21'] })]);
+    t.ui.mintVersions.value = 'v6.8.30';
+    t.renew('L1');
+    assert.equal(t.ui.mintVersions.value, '');
+    assert.match(t.ui.renewHint.textContent, /Left out[^.]*6\.8\.22: v6\.8\.21\. No version is left/);
+    const blind = await open([lease()], { 'GET /api/release-leases/policy': { ok: true, status: 200, data: { policy: { policyEnabled: true }, active: true, trustedBase: { version: null, error: 'unreadable' } } } });
+    blind.renew('L1');
+    assert.equal(blind.ui.mintVersions.value, '', 'without a base no version can be called a forward patch');
+    assert.match(blind.ui.renewHint.textContent, /The trusted base cannot be read/);
+  });
+
+  it('keeps the hours inside what the form allows, and falls back to 24 when the old lease\'s dates cannot be read', async () => {
+    const t = await open([
+      lease({ leaseId: 'L-long', expiresAt: '2027-12-20T10:00:00.000Z' }),
+      lease({ leaseId: 'L-short', expiresAt: '2026-12-20T10:45:00.000Z' }),
+      lease({ leaseId: 'L-odd', createdAt: undefined })
+    ]);
+    const hours = (id) => { t.renew(id); return t.ui.mintTtl.value; };
+    assert.equal(hours('L-long'), '720');
+    assert.equal(hours('L-short'), '1');
+    assert.equal(hours('L-odd'), '24');
+    assert.match(t.ui.renewHint.textContent, /the TTL is the usual 24 hours/);
+  });
+});
+
 describe('Rule #541 (replaces #292) — the prose rename (#4036, A6822-G4 C5)', () => {
   const NOTE = 'ratified as Rule #541, replacing #292';
   for (const f of ['public/release-leases.js', 'lib/release-leases.js', 'lib/decision-routing.js']) {

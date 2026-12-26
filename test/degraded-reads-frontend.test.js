@@ -284,6 +284,19 @@ describe('degraded-read normalisation (#885)', () => {
       assert.doesNotMatch(notice.why, /Full Disk Access/);
     });
 
+    it('reports a walk that has not ended yet as information that is pending, with no remedy (#4319)', () => {
+      // Mutation: treat SCAN_PENDING as a warning, or hand it a remedy. The
+      // folders are on their way; nothing is wrong and nothing needs fixing.
+      const notice = scanNotice({
+        dir: '/p', complete: false, code: 'SCAN_PENDING',
+        reason: 'The projects directory is still being read for the first time since the server started.',
+        hint: null, listed: null
+      });
+      assert.deepEqual([notice.kind, notice.pending, notice.remedy], ['info', true, null]);
+      assert.match(notice.why, /still being read/);
+      assert.equal(scanNotice({ dir: '/p', complete: false, code: 'SCAN_TRUNCATED', reason: 'cut off', hint: null, listed: 1 }).pending, false);
+    });
+
     it('keeps the server hint for a remembered refusal AND says nothing is retrying', () => {
       // Two separate decisions, and deriving either from the other is the defect
       // three reviewers found independently. The condition is unchanged, so the
@@ -626,6 +639,17 @@ describe('the dashboard actually consults the helpers (#885)', () => {
     assert.ok(html.includes('Create the directory'), 'the remedy must be visible');
   });
 
+  it('a walk that has not ended yet renders as information, with the reason and no remedy (#4319)', () => {
+    const html = renderRoot({
+      dir: '/Users/x/Projects', complete: false, code: 'SCAN_PENDING',
+      reason: 'The projects directory is still being read for the first time since the server started.',
+      hint: null, listed: null
+    });
+    assert.ok(html.includes('root-notice-info'));
+    assert.doesNotMatch(html, /root-notice-warn|root-panel-degraded|root-notice-remedy/);
+    assert.ok(html.includes('still being read'));
+  });
+
   it('a truncated walk renders as information, not as a fault', () => {
     const html = renderRoot({
       dir: '/Users/x/Projects', complete: false, code: 'SCAN_TRUNCATED',
@@ -731,6 +755,15 @@ describe('the dashboard actually consults the helpers (#885)', () => {
       const html = renderGrid([], SHORT);
       assert.doesNotMatch(html, /No projects yet/);
       assert.match(html, /could not be listed|could not be read/);
+    });
+
+    it('says the directory is still being read, not that it could not be, while the first walk is pending (#4319)', () => {
+      const html = renderGrid([], {
+        dir: '/p', complete: false, code: 'SCAN_PENDING',
+        reason: 'The projects directory is still being read for the first time since the server started.', hint: null, listed: null
+      });
+      assert.doesNotMatch(html, /No projects yet|could not be/);
+      assert.match(html, /still being read/);
     });
 
     it('still invites a first project on a genuinely empty machine', () => {

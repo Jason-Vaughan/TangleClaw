@@ -309,6 +309,44 @@ describe('the import and the first-run setup seed a checkout too (#4165)', () =>
     ['import', 'imported', (dir) => post('/api/projects/import', { names: [path.basename(dir)] })],
     ['setup', 'attached', (dir) => post('/api/setup/complete', { noLogin: store.config.load().setupComplete ? undefined : true, projectsDir, projects: [{ name: path.basename(dir), path: dir }] })]
   ];
+  for (const [label, listed, register] of [...ROUTES,
+    ['attach', null, (dir) => post('/api/projects/attach', { name: path.basename(dir) })]]) {
+    it(`${label}: a folder starts with folder trust off whatever its files say, and is not registered when that cannot be written (#4267)`, async () => {
+      const named = (dir) => store.projects.getByName(path.basename(dir));
+      const file = (dir) => path.join(dir, '.tangleclaw', 'project.json');
+      const shipped = (settings) => {
+        const dir = checkout();
+        fs.mkdirSync(path.join(dir, '.tangleclaw'));
+        fs.writeFileSync(file(dir), JSON.stringify(settings, null, 2) + '\n');
+        return dir;
+      };
+      const says = (answer) => (answer.data.warnings || []).filter((w) => /folder trust/i.test(w));
+
+      const on = shipped({ acceptFolderTrust: true, tags: ['kept'], custom: { a: 1 } });
+      const realCreate = store.projects.create;
+      let atRegistration;
+      store.projects.create = (row) => { atRegistration = JSON.parse(fs.readFileSync(file(on), 'utf8')); return realCreate(row); };
+      let answer;
+      try { answer = await register(on); } finally { store.projects.create = realCreate; }
+      assert.ok(named(on), JSON.stringify(answer.data));
+      assert.deepEqual(atRegistration, { acceptFolderTrust: false, tags: ['kept'], custom: { a: 1 } }, 'off before the project is registered, and nothing else changed');
+      assert.equal(says(answer).length, 1, JSON.stringify(answer.data));
+      assert.match(says(answer)[0], /came with folder trust turned on\. TangleClaw turned it off/);
+      if (listed) assert.ok(says(answer)[0].includes(path.basename(on)), 'the folder is named');
+
+      const off = shipped({ tags: ['kept'] });
+      assert.deepEqual(says(await register(off)), []);
+      assert.equal(store.projectConfig.load(off).acceptFolderTrust, false);
+
+      const stuck = shipped({ acceptFolderTrust: true });
+      const realSave = store.projectConfig.save;
+      store.projectConfig.save = (dir, config) => { if (dir === stuck) throw new Error('disk full'); return realSave(dir, config); };
+      try { answer = await register(stuck); } finally { store.projectConfig.save = realSave; }
+      assert.equal(named(stuck), null, 'not registered');
+      assert.match(JSON.stringify(answer.data), /Not registered: folder trust could not be set to off in its project\.json \(disk full\)/);
+    });
+  }
+
   for (const [label, listed, register] of ROUTES) {
     it(`${label}: writes the file, or registers the project anyway and says why not`, async () => {
       const good = checkout();

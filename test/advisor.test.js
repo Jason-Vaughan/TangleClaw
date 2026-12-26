@@ -282,6 +282,17 @@ describe('Advisor (#2819)', () => {
       assert.deepEqual(advisor.advisorSettings(store.config.load()), second.settings);
     });
 
+    it('says whether the model is a new choice (#4265)', async () => {
+      const asked = [];
+      const fakeDeps = {
+        enginesLib: { detect: () => [{ id: 'claude', available: true, path: '/usr/bin/claude' }], resolveProfile: (id) => ({ id }) },
+        engineModelsLib: { checkSelectionAsync: async (_p, id, deps) => { asked.push([id, deps.newChoice]); return { ok: true }; }, checkEffortSelection: () => ({ ok: true }) }
+      };
+      await advisor.saveAdvisorSettings({ engine: 'claude', model: 'new-one' }, fakeDeps);
+      await advisor.saveAdvisorSettings({ model: 'new-one', effort: 'high' }, fakeDeps);
+      assert.deepEqual(asked, [['new-one', true], ['new-one', false]]);
+    });
+
     it('saves a model/effort pin while the Advisor\'s own engine is left at the default (#3441 PRR-B R-Gate FINAL B1)', async () => {
       // Regression for: a model/effort selected from the catalog the
       // settings card shows for an unpinned Advisor (resolved via

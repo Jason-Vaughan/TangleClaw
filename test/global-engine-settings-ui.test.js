@@ -22,6 +22,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { liftDeclaration, loadEsc } = require('./helpers/lift');
 const loadApiHelperGlobals = require('./_api-helper-globals');
+require('../public/api-helper.js'); // the lifted model panel calls its helpers
 
 const ui = fs.readFileSync(path.join(__dirname, '..', 'public', 'ui.js'), 'utf8');
 const UI_SRC = ui;

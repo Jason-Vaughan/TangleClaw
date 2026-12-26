@@ -608,8 +608,10 @@
           memberKey,
           open: memberActionsOpt.openKey === memberKey,
           relaunchWait: typeof memberActionsOpt.relaunchWaitOf === 'function' ? memberActionsOpt.relaunchWaitOf(m.role) : null,
+          notRelaunched: typeof memberActionsOpt.notRelaunchedOf === 'function' ? memberActionsOpt.notRelaunchedOf(m.role) : null,
           status: (memberActionsOpt.status && memberActionsOpt.status.get(memberKey)) || null,
           engineId: typeof memberActionsOpt.engineIdOf === 'function' ? memberActionsOpt.engineIdOf(m.seatId) : null,
+          groups: typeof memberActionsOpt.groupsOf === 'function' ? memberActionsOpt.groupsOf(m.seatId) : [],
           portal: typeof memberActionsOpt.portal === 'function' ? memberActionsOpt.portal : null
         } : null;
         // #3205: every row's actions, regardless of lifecycle state — Rename
@@ -625,7 +627,7 @@
           ${canStart ? `<button type="button" id="v6TreeMemberStart-${memberIdSuffix}" class="v6-tree-action-btn" data-start-member="${escapeHtml(m.role)}"
             title="Start" aria-label="Start ${escapeHtml(m.role)}"><span aria-hidden="true">▶</span></button>` : ''}
         </div>`;
-        return `<li class="v6-shell-member"><a class="v6-shell-member-link${stateClass}${memberActive ? ' is-active' : ''}"
+        return `<li class="v6-shell-member${info && info.state === 'attention' && info.wrapStop ? ' is-wrap-stopped' : ''}"><a class="v6-shell-member-link${stateClass}${memberActive ? ' is-active' : ''}"
           aria-current="${memberActive ? 'page' : 'false'}" id="v6TreeLink-m${pi}-${fi}-${mi}" data-rename-dblclick="${escapeHtml(memberKey)}"${title}
           href="${escapeHtml(memberHash)}" data-route="${escapeHtml(memberHash)}">${glyph}${label}</a>${info ? memberIndicatorsMarkup(info, actionsCtx) : ''}
           ${info ? statusPillMarkup(info) : ''}
@@ -1487,7 +1489,8 @@
             // into sprint-wave-ui.js, so renderReleaseRoadmap never needs its
             // own extra parameter just to see them.
             ? Object.assign({}, waves.data.snapshot, {
-              projectName: waves.data.projectName, groupName: waves.data.groupName, roadmapUrl: waves.data.roadmapUrl
+              projectName: waves.data.projectName, groupName: waves.data.groupName, roadmapUrl: waves.data.roadmapUrl,
+              feed: waves.data.feed // #4330: whose live feed this is, as roadmapPanelMarkup hands it on
             })
             : null;
           const html = ui.renderCharterReadinessPanel({ charter: c, activeVersion, startupSummary, approvals, roadmapSnapshot });
@@ -1680,6 +1683,36 @@
       + (g.stale ? ' — bound to a different head' : '');
     return `<span class="v6-sprint-gate-badge is-${escapeHtml(g.status)}${g.source === 'stage' ? ' is-inferred' : ''}${g.stale ? ' is-stale' : ''}"`
       + ` role="img" title="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}">${escapeHtml(g.label)}${g.source === 'stage' ? '~' : ''}</span>`;
+  }
+
+  /**
+   * What an empty Sprint & Cars board says, and why (#4330). The route's
+   * `feed.reason` is a closed list (`lib/routes/sprint-wave-routes.js`
+   * `FEED_REASONS`); a reason that means "no live feed reached this board"
+   * is spelled out for the fleet or project the board is for, so an empty
+   * board is never mistaken for a board with nothing to show. The host's
+   * own repository is never named here (A-6828-W1-4330-1 a): the roadmap's
+   * own repository may be, since it is that fleet's. An unknown or absent
+   * reason keeps the plain line.
+   * @param {object} data - `GET /api/sprint-waves`'s body.
+   * @returns {string} HTML.
+   */
+  function sprintEmptyMarkup(data) {
+    const feed = data && data.feed && typeof data.feed === 'object' ? data.feed : null;
+    const reason = feed && typeof feed.reason === 'string' ? feed.reason : '';
+    const repo = feed && typeof feed.repo === 'string' && feed.repo ? ` (${escapeHtml(feed.repo)})` : '';
+    const WHY = {
+      'no-repo-named': 'its roadmap names no repository, so nothing from another repository is shown.',
+      'repo-unreadable': 'its roadmap names something that is not a repository, so no live issues are shown.',
+      'other-repo': `this server reads live issues only for its own repository, not for the one its roadmap names${repo}.`,
+      'not-read': `the live feed${repo} has not been read yet.`,
+      'no-feed': 'this server reads no live feed.',
+      'scope-unresolved': 'this fleet or project was not found.'
+    };
+    if (!Object.prototype.hasOwnProperty.call(WHY, reason)) return '<p class="v6-workspace-empty">No cars are on the board yet.</p>';
+    const who = [data.groupName, data.projectName].find((v) => typeof v === 'string' && v.trim());
+    return `<p class="v6-workspace-empty" data-feed-reason="${escapeHtml(reason)}">No cars are on the board`
+      + (who ? ` for ${escapeHtml(who.trim())}` : '') + `: ${WHY[reason]}</p>`;
   }
 
   /**
@@ -1917,7 +1950,7 @@
     if (mode === 'sprint') {
       const dispatch = data.dispatch && typeof data.dispatch === 'object' ? data.dispatch : {};
       const ids = Object.keys(dispatch);
-      if (!ids.length) return '<p class="v6-workspace-empty">No cars are on the board yet.</p>';
+      if (!ids.length) return sprintEmptyMarkup(data);
       if (ui && typeof ui.renderSprintWaveBoard === 'function') {
         try {
           const html = ui.renderSprintWaveBoard(null, data);
@@ -1989,9 +2022,11 @@
    */
   function reportKpisMarkup(report) {
     if (!report || typeof report !== 'object') return '<p class="v6-workspace-empty">No report for the current sprint yet.</p>';
+    // #4310: with no version there is no sprint the numbers could be about.
+    if (!report.version) return `${reportFreshnessMarkup(report)}<p class="v6-workspace-empty">No sprint is on record here yet.</p>`;
     const kpis = report.heroKpis && typeof report.heroKpis === 'object' ? report.heroKpis : {};
     const triggered = (Array.isArray(report.guardrailLedger) ? report.guardrailLedger : []).filter((g) => g && g.triggered);
-    return `${reportFreshnessMarkup(report)}<p class="v6-workspace-item-stage">Version ${escapeHtml(report.version || 'unknown')}</p>
+    return `${reportFreshnessMarkup(report)}<p class="v6-workspace-item-stage">Version ${escapeHtml(report.version)}</p>
         <dl class="v6-workspace-kpis">${WORKSPACE_KPI_LABELS.map(([key, label]) => {
           const v = kpis[key];
           return `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(v === null || v === undefined ? '—' : v)}</dd></div>`;
@@ -2072,7 +2107,7 @@
   function roadmapPanelMarkup(data, ui) {
     const d = data && typeof data === 'object' ? data : {};
     const snapshot = d.snapshot && typeof d.snapshot === 'object'
-      ? Object.assign({}, d.snapshot, { projectName: d.projectName, groupName: d.groupName, roadmapUrl: d.roadmapUrl })
+      ? Object.assign({}, d.snapshot, { projectName: d.projectName, groupName: d.groupName, roadmapUrl: d.roadmapUrl, feed: d.feed })
       : null;
     // #3747: Released Versions newest first. Active and planned releases
     // keep the read's own order: the next release to ship leads those.
@@ -2975,18 +3010,36 @@
   const WIZARD_ENGINES = Object.freeze(['claude', 'codex', 'antigravity', 'aider', 'grok']);
 
   /**
+   * The fleets that decide a project's engine (#4264), from the page's shared helper.
+   * @param {object|null} project - A `GET /api/projects` row.
+   * @returns {Array<{id: string, name: string}>}
+   */
+  function managingFleets(project) {
+    return typeof global.tcManagingFleets === 'function' ? global.tcManagingFleets(project) : [];
+  }
+
+  /**
    * The inline, direct engine picker (#3153): a `<select>` an operator can
    * change right from the chat control bar, a sidebar row, or an overview
    * card, without opening the full Settings modal. `id` lets the same
    * markup be reused across those three places without colliding.
+   *
+   * For a seat whose engine its fleet decides (#4264) it is a button that
+   * names the engine and opens Fleet Settings for that seat.
    * @param {string} id
-   * @param {{engine?: {id?: string}|null}|null} project
+   * @param {{name?: string, engine?: {id?: string}|null, groups?: object[]}|null} project
    * @param {string} label
    * @returns {string} HTML.
    */
   function engineSelectMarkup(id, project, label) {
     const current = (project && project.engine && project.engine.id) || 'claude';
     const name = (project && project.name) || '';
+    const fleets = managingFleets(project);
+    if (fleets.length) {
+      const text = `Engine of ${name}: ${current}. Change it in Fleet Settings of ${global.tcFleetNames(fleets)}`;
+      return `<button type="button" id="${escapeHtml(id)}" class="btn btn-secondary btn-small v6-engine-select" data-action="open-fleet-seat"
+      aria-label="${escapeHtml(text)}" title="${escapeHtml(text)}">${escapeHtml(current)} ⚙</button>`;
+    }
     const options = WIZARD_ENGINES.map((e) => `<option value="${e}"${current === e ? ' selected' : ''}>${e}</option>`).join('');
     return `<select id="${escapeHtml(id)}" class="btn btn-secondary btn-small v6-engine-select" data-action="change-chat-engine" data-project="${escapeHtml(name)}"
       aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}">${options}</select>`;
@@ -3017,6 +3070,9 @@
     const letters = 'abcdefghijklmnopqrstuvwxyz';
     return letters[index] || String(index + 1);
   }
+
+  /** What both fleet forms say about the folder trust of the seats they create. */
+  const SEAT_FOLDER_TRUST_HINT = '<p class="v6-wizard-hint">New seats start with folder trust on: TangleClaw answers the engine\'s "Do you trust this folder?" question for them. You can turn it off for each seat in Settings.</p>';
 
   /** Workflow B's group handling choices (#3683): inherit the source's groups, a dedicated one, or none. */
   const CONVERT_GROUP_MODES = Object.freeze(['inherit', 'dedicated', 'none']);
@@ -3202,6 +3258,7 @@
         ${plan.seats.length ? `<ol id="v6WizardConvertPreview" class="v6-wizard-seat-list">${previewRows}</ol>` : '<p class="v6-wizard-hint">Add role seats above to see them here.</p>'}
         ${plan.roleErrors.concat(plan.fleetError ? [plan.fleetError] : []).map((e) => `<p class="v6-wizard-seat-error" role="alert">${escapeHtml(e)}</p>`).join('')}
       </section>
+      ${SEAT_FOLDER_TRUST_HINT}
       <button type="submit" id="v6WizardConvertSubmit" class="btn btn-primary btn-small">Convert to Fleet</button>
     </form>`;
   }
@@ -3227,6 +3284,7 @@
       <form id="v6WizardProvisionForm" class="v6-wizard-form" aria-label="Provision this fleet">
         <label class="v6-wizard-field">Fleet name<input type="text" id="v6WizardFleetName" class="filter-input" value="${escapeHtml(f.fleetName || '')}" maxlength="48" required></label>
         <label class="v6-wizard-field">Default engine<select id="v6WizardFleetEngine" class="filter-input">${engineOptions}</select></label>
+        ${SEAT_FOLDER_TRUST_HINT}
         <button type="submit" id="v6WizardProvisionBtn" class="btn btn-primary btn-small"${plan ? '' : ' disabled'}>Provision Fleet</button>
       </form>
       ${planHtml}`;
@@ -4061,6 +4119,7 @@
     // ?project= form resolved to the name "session.html" and never loaded.
     const hoodHref = `/session/${encodeURIComponent(name)}`;
     const chat = v.chat || {};
+    const ownRow = (Array.isArray(chat.knownProjects) ? chat.knownProjects : []).find((r) => r && String(r.name) === name) || null;
     const status = CHAT_STATUS_LABELS[chat.status] ? chat.status : (v.sessionId == null ? 'offline' : 'active');
     const liveSession = status !== 'offline';
     const live = chat.live || null;
@@ -4068,6 +4127,7 @@
     const pending = pendingMarkup(chat.pending, chat.lastSent, chat.thumbs, chat.unfurls, liveTurns, v.events);
     let stream;
     let tail = '';
+    let among = liveTurns;
     if (v.error) {
       stream = `<p class="v6-conversation-empty">${escapeHtml(v.error)}</p>`;
     } else if (v.sessionId == null) {
@@ -4077,18 +4137,19 @@
       // is shown Under the Hood with the rest of the switchboard's traffic.
       // #3079 item 6: what the pane shows is drawn once, in its place
       // among the replies; what was recorded before it comes above, and
-      // what was recorded after it (sent, not yet on screen) below.
+      // what was just sent and has no reply yet below.
       const parts = arrangeRecorded(v.events, liveTurns, chat.lastSent);
       stream = parts.head.length
         ? `<ol class="v6-conversation-stream" id="v6ChatRecorded">${recordedEventsMarkup(parts.head, name, chat.thumbs, chat.unfurls)}</ol>`
         : (liveTurns.length || parts.tail.length || pending ? '<ol class="v6-conversation-stream" id="v6ChatRecorded"></ol>'
           : '<p id="v6ChatEmpty" class="v6-conversation-empty">No conversation events recorded for this session yet.</p>');
       tail = recordedEventsMarkup(parts.tail, name, chat.thumbs, chat.unfurls);
+      among = parts.live;
     }
     // #3052: the replies the session's live output shows, after what is
     // recorded; its own list so a poll can replace it without a re-render.
     stream = `<div id="v6ChatStream" class="v6-chat-stream" tabindex="0">${stream}
-      <ol id="v6ChatLive" class="v6-conversation-stream v6-chat-live-turns" aria-label="Live replies">${liveTurnsMarkup(liveTurns, name, chat.verbosity, chat.thumbs, chat.unfurls)}</ol>
+      <ol id="v6ChatLive" class="v6-conversation-stream v6-chat-live-turns" aria-label="Live replies">${liveTurnsMarkup(among, name, chat.verbosity, chat.thumbs, chat.unfurls)}</ol>
       <ol id="v6ChatRecordedTail" class="v6-conversation-stream v6-chat-recorded-tail">${tail}</ol>
       <ol id="v6ChatPending" class="v6-conversation-stream v6-chat-pending">${pending}</ol>
       <button type="button" id="v6ChatJumpLatest" class="v6-chat-jump-latest"${chat.streamPinned === false ? '' : ' hidden'}
@@ -4255,7 +4316,7 @@
         // everything stream-shaped between them, not every empty-waiting-on
         // chat.
         const hideComposerTopResizer = upperPaneSwap || centralFullScreen;
-        return offlineBody ? `${offlineBody}${offlineUnderHoodMarkup(chat)}` : `${upperPaneSwap ? '' : stream}
+        return offlineBody ? `${offlineBody}${offlineUnderHoodMarkup(chat)}` : `${chatWrapStopMarkup(name, ownRow)}${upperPaneSwap ? '' : stream}
       <details id="v6ChatUnderHood" class="v6-chat-under-hood${chat.hideHoodTraffic !== false ? ' is-traffic-hidden' : ''}"${chat.hoodOpen ? ' open' : ' hidden'}${
         legacyFullScreenOverlay ? ' style="position:fixed;inset:0;z-index:9000;width:100%;height:100%;max-width:none;max-height:none;'
           + 'margin:0;background:#0b0f0c;color:#e8f0e2;overflow:auto;padding:16px;box-sizing:border-box;"' : ''
@@ -6750,38 +6811,55 @@
   }
 
   /**
-   * Place the recorded events around the live turns (#3079 item 6). Each
-   * recorded user message the pane also shows is drawn once, as its live
-   * turn. Recorded events up to the last such one come before the live
-   * turns; those after it were sent but are not on screen yet, so they
-   * come after. When the pane shows none of them, only the message just
-   * sent from this chat counts as after.
+   * Place the recorded events around the live turns (#3079 item 6, #4268).
+   * Each recorded user message the pane also shows is drawn once, as its
+   * live turn. The pane gives no times, so any other event goes by the
+   * messages around it: right after the one recorded before it that the pane
+   * shows, or above the live turns when there is none. The end of the chat is
+   * only for what has no reply under it yet: the messages just sent from this
+   * chat, and any that follow a message the pane shows with nothing after it.
+   * An answer the pane never echoes (a menu's "1") has a reply soon, so it
+   * does not stay below newer replies.
    * @param {Array<object>|null} events - The recorded conversation events.
-   * @param {Array<{role: string, text: string, recorded?: boolean}>} liveTurns
-   * @param {{text: string}|null} [lastSent] - What this chat last recorded, until the pane shows it.
-   * @returns {{head: Array<object>, tail: Array<object>}}
+   * @param {Array<{role: string, text: string, recorded?: boolean, thought?: boolean}>} liveTurns
+   * @param {{text: string, from?: number}|null} [lastSent] - What this chat last recorded, until the
+   *   pane shows it or a newer reply; `from` is the seq of the first message still waiting with it.
+   * @returns {{head: Array<object>, live: Array<object>, tail: Array<object>}} `live` is the live turns,
+   *   with the events placed among them as turns marked `placed`.
    */
   function arrangeRecorded(events, liveTurns, lastSent) {
     const list = (Array.isArray(events) ? events : []).filter((e) => !isRecordedWake(e));
-    const matched = new Set();
-    // Newest first, each pairing with the latest event before the one the
-    // turn after it took, so the pairs keep the order the pane shows.
+    const turns = Array.isArray(liveTurns) ? liveTurns : [];
+    // Event index → the live turn that shows it. Newest first, each pairing
+    // with the latest event before the one the turn after it took, so the
+    // pairs keep the order the pane shows.
+    const shownAt = new Map();
     let below = list.length;
-    (Array.isArray(liveTurns) ? liveTurns : []).filter((t) => t && t.role === 'user' && t.recorded).reverse().forEach((t) => {
+    for (let n = turns.length - 1; n >= 0; n--) {
+      const t = turns[n];
+      if (!t || t.role !== 'user' || !t.recorded) continue;
       for (let i = below - 1; i >= 0; i--) {
         const e = list[i];
-        if (e && e.role === 'user' && sameMessage(e.content, t.text)) { matched.add(i); below = i; return; }
+        if (e && e.role === 'user' && sameMessage(e.content, t.text)) { shownAt.set(i, n); below = i; break; }
       }
-    });
-    const last = matched.size ? Math.max(...matched) : -1;
-    if (last < 0) {
-      const end = list.length - 1;
-      const sentLast = end >= 0 && lastSent && list[end] && list[end].role === 'user' && sameMessage(list[end].content, lastSent.text);
-      return sentLast ? { head: list.slice(0, end), tail: [list[end]] } : { head: list, tail: [] };
     }
+    const newest = list[list.length - 1];
+    const waiting = (e) => Boolean(lastSent && e && e.role === 'user' && (lastSent.from != null && e.seq != null
+      ? Number(e.seq) >= Number(lastSent.from) : e === newest && sameMessage(e.content, lastSent.text)));
+    const placed = new Map();
+    let at = -1;
+    const where = list.map((e, i) => {
+      if (shownAt.has(i)) { at = shownAt.get(i); return 'shown'; }
+      if (waiting(e)) return 'tail';
+      if (at < 0) return 'head';
+      if (!turns.slice(at + 1).some((t) => t && t.thought !== true)) return 'tail';
+      placed.set(at, (placed.get(at) || []).concat({ role: e && e.role, text: e && e.content, placed: true }));
+      return 'among';
+    });
     return {
-      head: list.filter((e, i) => i <= last && !matched.has(i)),
-      tail: list.filter((e, i) => i > last && !matched.has(i))
+      head: list.filter((e, i) => where[i] === 'head'),
+      live: placed.size ? turns.flatMap((t, n) => [t].concat(placed.get(n) || [])) : turns,
+      tail: list.filter((e, i) => where[i] === 'tail')
     };
   }
 
@@ -6879,8 +6957,9 @@
 
   /**
    * The live replies (#3052) as conversation bubbles, marked `is-live` because
-   * they come from the pane, not the record.
-   * @param {Array<{role: string, text: string}>} turns
+   * they come from the pane, not the record. A recorded message placed among
+   * them (#4268) is marked neither live nor in progress.
+   * @param {Array<{role: string, text: string, placed?: boolean}>} turns
    * @param {string} name
    * @param {{blockers: boolean, milestones: boolean, chatter: boolean}} [verbosity] - Which switchboard replies show (#3082).
    * @param {Object<string, string>} [thumbs] - Attached image name → `blob:` URL.
@@ -6898,13 +6977,13 @@
     // waiting.
     let from = list.length;
     for (let i = list.length - 1; i >= 0; i--) {
-      if (list[i] && list[i].role === 'user') from = i; else break;
+      if (list[i] && list[i].role === 'user' && !list[i].placed) from = i; else break;
     }
     return list.map((t, i) => {
       const status = i < from ? '' : (i === from
         ? '<span class="v6-chat-turn-status v6-chat-turn-status--processing" aria-hidden="true">● Processing…</span>'
         : '<span class="v6-chat-turn-status v6-chat-turn-status--queued" aria-hidden="true">⏳ Queued — waiting for current turn to finish</span>');
-      return `<li class="v6-conversation-event is-${escapeHtml(t && t.role)} is-live">${chatRoleMarkup(t && t.role, name)}<span class="v6-conversation-content">${messageMarkup(t && t.text, thumbs, unfurls)}</span>${status}</li>`;
+      return `<li class="v6-conversation-event is-${escapeHtml(t && t.role)}${t && t.placed ? '' : ' is-live'}">${chatRoleMarkup(t && t.role, name)}<span class="v6-conversation-content">${messageMarkup(t && t.text, thumbs, unfurls)}</span>${status}</li>`;
     }).join('');
   }
 
@@ -8662,6 +8741,69 @@
   }
 
   /**
+   * The stopped wrap a project row says is waiting for an answer (#4312), or
+   * null. A wrap that runs now outranks it: the list may be a moment older than
+   * the wrap that replaced it.
+   * @param {object|null} row - A `GET /api/projects` row.
+   * @returns {{runId: string, step: string|null, failed: boolean}|null}
+   */
+  function rowWrapStop(row) {
+    const s = row && rowSessionLive(row) ? row.session : null;
+    const stop = s && !s.wrapping ? s.wrapBlocked : null;
+    return stop && typeof stop.runId === 'string' ? stop : null;
+  }
+
+  /**
+   * What happened to a stopped wrap, in the words every place uses (#4312).
+   * @param {{step: string|null, failed: boolean}} stop
+   * @returns {string} Without a subject: "stopped at tests", "failed".
+   */
+  function wrapStopText(stop) {
+    if (stop.failed) return 'failed';
+    return stop.step ? `stopped at ${stop.step}` : 'stopped';
+  }
+
+  /**
+   * The link that opens a stopped wrap's own report on the session page
+   * (#4312), where its choices are. It names the run and starts nothing.
+   * @param {string} id - The element id.
+   * @param {string} name - The project name.
+   * @param {{runId: string}} stop
+   * @returns {string} HTML.
+   */
+  function resolveWrapLinkMarkup(id, name, stop) {
+    const href = `/session/${encodeURIComponent(name)}?wrap=${encodeURIComponent(stop.runId)}`;
+    return `<a id="${escapeHtml(id)}" class="btn btn-primary btn-small v6-resolve-wrap" href="${escapeHtml(href)}"
+      aria-label="${escapeHtml(`Resolve the wrap of ${name}`)}">Resolve wrap</a>`;
+  }
+
+  /**
+   * The one-line notice that a lane's wrap stopped (#4312).
+   * @param {string} name - The project name.
+   * @param {{step: string|null, failed: boolean}} stop
+   * @returns {string}
+   */
+  function wrapStoppedNotice(name, stop) {
+    return `${name}'s wrap ${wrapStopText(stop)} and needs an answer: choose Resolve wrap.`;
+  }
+
+  /**
+   * The line above a lane's messages while its wrap waits for an answer
+   * (#4312); '' otherwise.
+   * @param {string} name - The project name.
+   * @param {object|null} row - Its `GET /api/projects` row.
+   * @returns {string} HTML.
+   */
+  function chatWrapStopMarkup(name, row) {
+    const stop = rowWrapStop(row);
+    if (!stop) return '';
+    return `<div id="v6ChatWrapStop" class="v6-chat-wrap-stop" role="group" aria-label="Wrap needs an answer">
+      <p class="v6-chat-wrap-stop-text"><span aria-hidden="true">⚠</span> ${escapeHtml(`The wrap ${wrapStopText(stop)} and needs an answer. The session is still running.`)}</p>
+      ${resolveWrapLinkMarkup('v6ChatResolveWrap', name, stop)}
+    </div>`;
+  }
+
+  /**
    * A sidebar member's status (#3053 item 4, Option A), from its project row
    * (`GET /api/projects`, as the operator sees it) and the engines' health
    * (`GET /api/models/status`): its session state, Medusa link and engine.
@@ -8670,7 +8812,9 @@
    * @param {object|null} row
    * @param {Object<string, {status?: string}>} health - Engine id -> status.
    * @returns {{state: string, glyph: string, title: string, medusa: string,
-   *   engine: {code: string, name: string, health: string, model?: string}|null}}
+   *   engine: {code: string, name: string, health: string, model?: string}|null,
+   *   wrapStop?: {runId: string, step: string|null, failed: boolean}}} `wrapStop` only while a
+   *   stopped wrap waits for an answer (#4312).
    */
   function memberIndicators(row, health) {
     const r = row || {};
@@ -8689,7 +8833,9 @@
     // project's wrap state).
     const readiness = live && s.startupReadiness ? s.startupReadiness : null;
     const wrap = live && s.wrapping && typeof s.wrapping === 'object' ? s.wrapping : null;
-    const reason = (live && (reasonText(s.launchBlocker) || reasonText(s.heldWakeReason) || reasonText(s.lastEngineError)))
+    const stop = rowWrapStop(r);
+    const reason = (stop ? `the wrap ${wrapStopText(stop)}` : '')
+      || (live && (reasonText(s.launchBlocker) || reasonText(s.heldWakeReason) || reasonText(s.lastEngineError)))
       || (live && s.active === null ? 'tmux status check timed out' : '')
       || (readiness && readiness.state === 'needs-attention'
         ? `startup needs attention${readiness.blocker ? ` (${readiness.blocker})` : ''}` : '')
@@ -8723,7 +8869,11 @@
       state = 'failed';
       launchFailureMessage = String(launchStatus.message || 'Launch failed');
     }
-    const medusa = r.medusaEnabled === true ? (r.medusaWake === true ? 'on' : 'wake-off') : 'off';
+    // A row whose settings were not read carries the defaults (#4300), which
+    // would show every seat's link as off for a moment after a server restart
+    // (#4306, #4319); it is not known yet, and says so.
+    const medusa = r.settingsUnread === true ? 'unknown'
+      : r.medusaEnabled === true ? (r.medusaWake === true ? 'on' : 'wake-off') : 'off';
     // The engine the member is really on (#3094, Rulings A767/A768): its live
     // session's, else its last session's, else the one configured for it.
     const idOf = (v) => (typeof v === 'string' && v ? v : null);
@@ -8771,11 +8921,16 @@
     // left-work LAST session even when there is no current one at all
     // (`live` false), so excluding every 'attention' row from Start was
     // over-broad: it also blocked the exact case Start/Retry exists for.
-    return { state, glyph: MEMBER_STATES[state].glyph, title, medusa, engine, sessionActive: live };
+    const info = { state, glyph: MEMBER_STATES[state].glyph, title, medusa, engine, sessionActive: live };
+    if (stop) info.wrapStop = stop;
+    return info;
   }
 
   /** The Medusa link symbol's title, by state. */
-  const MEDUSA_TITLES = Object.freeze({ on: 'Medusa link and wake on', 'wake-off': 'Medusa link on, wake off', off: 'Medusa link off' });
+  const MEDUSA_TITLES = Object.freeze({
+    on: 'Medusa link and wake on', 'wake-off': 'Medusa link on, wake off', off: 'Medusa link off',
+    unknown: 'Medusa link not known yet: this project\'s settings have not been read'
+  });
 
   /**
    * The right-hand symbols beside a sidebar member (#3053 item 4). With
@@ -8886,8 +9041,9 @@
    * `idSuffix` the same way every other sidebar row action already does
    * (`v6TreeMemberStart-${idSuffix}` etc.), rather than a `data-*` payload.
    * @param {ReturnType<typeof memberIndicators>} info
-   * @param {{idSuffix: string, role: string, relaunchWait?: {stopped: boolean}|null,
-   *   status: {kind: string, message: string}|null, engineId: string|null}} ctx
+   * @param {{idSuffix: string, role: string, relaunchWait?: {stopped: boolean}|null, notRelaunched?: string|null,
+   *   status: {kind: string, message: string}|null, engineId: string|null}} ctx - `notRelaunched`: the
+   *   run after which this page did not start the lane again (#4312).
    * @param {string} popoverId
    * @returns {string} HTML.
    */
@@ -8910,6 +9066,12 @@
         + btn(`v6MemberActionKillRelaunch-${idSuffix}`, 'Kill & Relaunch')
         + btn(`v6MemberActionKill-${idSuffix}`, 'Kill', true)
       : btn(`v6MemberActionStart-${idSuffix}`, 'Start');
+    const stop = info.wrapStop || null;
+    const stopMarkup = stop
+      ? `<p id="v6MemberActionsWrapStop-${idSuffix}" class="v6-member-actions-status is-error">${escapeHtml(
+        `The wrap ${wrapStopText(stop)} and needs an answer. The session is still running.${ctx.notRelaunched === stop.runId ? ' It was not started again.' : ''}`)}</p>
+      ${resolveWrapLinkMarkup(`v6MemberActionResolve-${idSuffix}`, role, stop)}`
+      : '';
     const status = ctx.status;
     const statusMarkup = status
       ? `<p id="v6MemberActionsStatus-${idSuffix}" class="v6-member-actions-status is-${escapeHtml(status.kind)}" role="status">${
@@ -8941,8 +9103,8 @@
       + 'background:var(--card-bg,#0d0d0d);border:1px solid var(--border,#333);border-radius:6px;'
       + 'box-shadow:0 6px 18px rgba(0,0,0,0.35);';
     return `<div id="${popoverId}" class="v6-member-actions-popover" style="${popoverStyle}" role="menu" aria-label="${escapeHtml(`Quick actions for ${role}`)}">
-      <div class="v6-member-actions-list" style="display:flex;flex-wrap:wrap;gap:4px;">${actions}</div>
-      ${engineSelectMarkup(`v6MemberActionsEngine-${idSuffix}`, { engine: ctx.engineId ? { id: ctx.engineId } : null, name: role }, `Switch engine for ${role}`)}
+      ${stopMarkup}<div class="v6-member-actions-list" style="display:flex;flex-wrap:wrap;gap:4px;">${actions}</div>
+      ${engineSelectMarkup(`v6MemberActionsEngine-${idSuffix}`, { engine: ctx.engineId ? { id: ctx.engineId } : null, name: role, groups: ctx.groups }, `Switch engine for ${role}`)}
       ${waitMarkup}${statusMarkup}
     </div>`;
   }
@@ -8992,6 +9154,10 @@
    * @returns {string} HTML, or '' for a state this pill does not cover.
    */
   function statusPillMarkup(info) {
+    // #4312: the one attention that has an answer waiting for it says so in words.
+    if (info && info.state === 'attention' && info.wrapStop) {
+      return `<span class="v6-status-pill--wrap-stopped" title="${escapeHtml(info.title)}">wrap ${info.wrapStop.failed ? 'failed' : 'blocked'}</span>`;
+    }
     if (!info || !['starting', 'failed', 'offline'].includes(info.state)) return '';
     return `<span class="v6-status-pill--${info.state}" title="${escapeHtml(info.title)}">${escapeHtml(info.state)}</span>`;
   }
@@ -9163,9 +9329,10 @@
    * Settings' folder-trust switches (#3741), one per project: whether
    * TangleClaw answers the engine's "Do you trust this folder?" prompt at
    * launch. The same `acceptFolderTrust` the Edit Session dialog holds.
-   * @param {Array<{id: *, name?: string, acceptFolderTrust?: boolean}>|null} projects
+   * @param {Array<{id: *, name?: string, acceptFolderTrust?: boolean, settingsUnread?: boolean}>|null} projects
    * @param {Object<string, {state: 'saving'|'saved'|'error', on: boolean, message?: string}>|null} [saves] -
-   *   Each project's last save, by id; a save under way shows the value being saved.
+   *   Each project's last save, by id; a save under way shows the value being saved. `message` is
+   *   why it failed, or what the server added to a save that stands.
    * @returns {string} HTML.
    */
   function folderTrustSettingsMarkup(projects, saves) {
@@ -9173,15 +9340,20 @@
       const save = (saves && saves[String(pr.id)]) || null;
       const saving = Boolean(save && save.state === 'saving');
       const on = saving ? save.on : pr.acceptFolderTrust === true;
+      // Its value is unknown, so there is no switch to show as off (#4300).
+      if (pr.settingsUnread) {
+        return `<li class="v6-folder-trust-row"><span>${escapeHtml(pr.name || pr.id)}</span>
+          <span class="v6-folder-trust-hint v6-folder-trust-note">Not known: this project's settings have not been read. Refresh to see it.</span></li>`;
+      }
       const note = !save ? '' : save.state === 'error'
         ? `<span class="v6-folder-trust-note is-error" role="alert">Not saved: ${escapeHtml(save.message)}</span>`
-        : `<span class="v6-folder-trust-note" role="status">${saving ? 'Saving…' : 'Saved'}</span>`;
+        : `<span class="v6-folder-trust-hint v6-folder-trust-note" role="status">${saving ? 'Saving…' : `Saved${save.message ? `. ${escapeHtml(save.message)}` : ''}`}</span>`;
       return `<li class="v6-folder-trust-row"><label class="v6-folder-trust-label">
           <input type="checkbox" id="v6FolderTrust-${escapeHtml(pr.id)}"${on ? ' checked' : ''}${saving ? ' aria-busy="true"' : ''}>
           <span>${escapeHtml(pr.name || pr.id)}</span></label>${note}</li>`;
     }).join('');
     return `<h2 class="v6-detail-title" id="v6FolderTrustTitle">Project settings: folder trust</h2>
-      <p class="v6-folder-trust-hint">When this is on, TangleClaw answers the engine's "Do you trust this folder?" prompt for that project at launch. Turn it on only for a folder whose contents you trust.</p>
+      <p class="v6-folder-trust-hint">When this is on, TangleClaw answers the engine's "Do you trust this folder?" prompt for that project at launch. Only the Operator decides it. Turn it on only for a folder whose contents you trust; turning it off leaves a trust record already written in the engine's own file.</p>
       ${rows ? `<ul class="v6-folder-trust-list" aria-labelledby="v6FolderTrustTitle">${rows}</ul>` : '<p class="v6-detail-empty">No projects yet.</p>'}`;
   }
 
@@ -9400,11 +9572,14 @@
     const status = laneStatus && !(live && laneStatus.offlineOnly) ? laneStatus : null;
     const busy = Boolean(status && status.kind === 'pending');
     const step = wrapping && wrapping.step ? ` (${wrapping.step})` : '';
+    const stop = rowWrapStop(row);
+    const stopLabel = stop && (stop.failed ? 'Wrap failed' : `Wrap blocked${stop.step ? ` (${stop.step})` : ''}`);
     const hash = routeHash({ view: 'conversation', resourceId: member.seatId });
     const idSuffix = escapeHtml(String(member.seatId));
-    return `<li class="v6-overview-member${live ? ' is-live' : ' is-offline'}">
+    return `<li class="v6-overview-member${live ? ' is-live' : ' is-offline'}${stop ? ' is-wrap-stopped' : ''}">
       <a id="v6OverviewMemberLink-${idSuffix}" class="v6-overview-member-link" href="${escapeHtml(hash)}" data-route="${escapeHtml(hash)}">${escapeHtml(name)}</a>
-      <span class="v6-overview-member-status">${wrapping ? escapeHtml(`Wrapping${step}`) : live ? 'Online' : 'Offline'}</span>
+      <span class="v6-overview-member-status">${wrapping ? escapeHtml(`Wrapping${step}`) : stop ? `<span aria-hidden="true">⚠ </span>${escapeHtml(stopLabel)}` : live ? 'Online' : 'Offline'}</span>
+      ${stop ? resolveWrapLinkMarkup(`v6OverviewResolve-${member.seatId}`, name, stop) : ''}
       ${live ? overviewStopControlsMarkup(idSuffix, name, row, Boolean(wrapping) || busy)
         : `<button type="button" id="v6OverviewStart-${idSuffix}" class="btn btn-secondary btn-small" data-action="overview-start" data-project="${escapeHtml(name)}"${busy ? ' disabled' : ''}>${status && status.relaunch ? '▶ Relaunch' : '▶ Start'}</button>`}
       ${engineSelectMarkup(`v6OverviewEngine-${idSuffix}`, row, `Switch engine for ${name}`)}
@@ -10154,6 +10329,8 @@
     const sleep = typeof deps.sleep === 'function' ? deps.sleep : (ms) => new Promise((r) => setTimeout(r, ms));
     const fleetStartDelayMs = typeof deps.fleetStartDelayMs === 'number' ? deps.fleetStartDelayMs : 0;
     let projects = null;
+    // #4312: the stopped wraps this page has already spoken of, by run id.
+    const announcedWrapStops = new Set();
     /** @type {Map<string, {active: boolean, startedAt: string|null, wrap: object|null, at: number}>} What a kill, launch or status read last said, by project name (#3847). */
     const knownSessions = new Map();
     let templatesLoaded = false;
@@ -10243,8 +10420,10 @@
     const readFileAsBase64 = deps.readFileAsBase64 || defaultReadFileAsBase64;
     const textToBase64 = deps.textToBase64 || defaultTextToBase64;
     // #3079 item 6: per project, the message this chat last sent and
-    // recorded (its send id, recorded text and whole text), until the pane
-    // shows it, so it is drawn after the replies it followed.
+    // recorded (its send id, recorded text and whole text, the newest reply
+    // when it was sent, and the seq of the first message still waiting with
+    // it), so it is drawn after the replies it followed. It is forgotten once
+    // the pane shows it or a newer reply (#4268): a menu answer is never echoed.
     const lastSentByProject = new Map();
     // #3082: thumbnails of image attachments, one blob: URL (and one fetch in
     // flight) per (project, file), kept across polls so a poll neither
@@ -10568,8 +10747,9 @@
         // itself is chrome extractLiveTurns throws away, so it needs the
         // lines as the pane actually sent them.
         live.rawLines = res.lines;
-        // Once the pane shows it, it is placed by the pane.
-        if (sent && live.turns.some((t) => t.role === 'user' && t.recorded && (sameMessage(sent.text, t.text) || sameMessage(sent.full, t.text)))) {
+        // Once the pane shows it, it is placed by the pane. A newer reply
+        // comes after it, so it is no longer the last thing in the chat.
+        if (sent && (repliedSince(live, sent.reply) || live.turns.some((t) => t.role === 'user' && t.recorded && (sameMessage(sent.text, t.text) || sameMessage(sent.full, t.text))))) {
           lastSentByProject.delete(key);
         }
       }
@@ -10698,12 +10878,26 @@
     }
 
     /**
+     * What a chat last sent in this session. A new session counts its
+     * messages from 1 again, so what the old one was waiting for is forgotten.
+     * @param {*} projectId
+     * @param {*} sessionId
+     * @returns {object|null}
+     */
+    function lastSentIn(projectId, sessionId) {
+      const sent = lastSentByProject.get(String(projectId));
+      if (sent && String(sent.sessionId) !== String(sessionId)) lastSentByProject.delete(String(projectId));
+      return lastSentByProject.get(String(projectId)) || null;
+    }
+
+    /**
      * @param {object|null} project
-     * @returns {{id: *, text: string}|null} What the chat last sent and recorded, until the pane shows it (#3079).
+     * @returns {{id: *, text: string, from: number}|null} What the chat last sent and recorded, until
+     *   the pane shows it (#3079) or a newer reply (#4268).
      */
     function lastSentFor(project) {
       const sent = project ? lastSentByProject.get(String(project.id)) : null;
-      return sent ? { id: sent.id, text: sent.text } : null;
+      return sent ? { id: sent.id, text: sent.text, from: sent.from } : null;
     }
 
     /**
@@ -10744,6 +10938,19 @@
         if (turns[i] && turns[i].role === 'assistant' && turns[i].thought !== true) return turns[i].text;
       }
       return null;
+    }
+
+    /**
+     * Whether the pane shows more of a reply than when a message was sent
+     * (#4268). Words added to the last reply count: with no echo between them,
+     * the reply to a menu answer is read as part of the question's own turn.
+     * @param {{turns?: Array<object>}|null} live
+     * @param {string|null} reply - The newest reply when the message was sent.
+     * @returns {boolean}
+     */
+    function repliedSince(live, reply) {
+      const latest = lastReply(live);
+      return latest != null && latest !== reply;
     }
 
     /**
@@ -10821,7 +11028,8 @@
      * @param {string|null} [startedAt] - When that session started, which is
      *   what tells it from a later one: a listed row carries no session id.
      *   By default, the session last listed for this project.
-     * @param {{running: boolean, since: *, step: string|null}|null} [wrap] - Its latest wrap run, where that was read.
+     * @param {{running: boolean, since: *, step: string|null, stop: object|null}|null} [wrap] - Its latest wrap
+     *   run, where that was read; `stop` while that run waits for an answer (#4312).
      */
     function noteSession(name, active, startedAt, wrap) {
       const row = (Array.isArray(projects) ? projects : []).find((p) => p && String(p.name) === name);
@@ -10854,7 +11062,7 @@
         }
         // Only the run known to be over: a later one has another start.
         if (!known.wrap.running && listedWrap && listedWrap.since === known.wrap.since) {
-          return Object.assign({}, row, { session: Object.assign({}, session, { wrapping: false }) });
+          return Object.assign({}, row, { session: Object.assign({}, session, { wrapping: false, wrapBlocked: known.wrap.stop }) });
         }
       }
       if (expired || another || (listedLive === known.active && !outdated)) {
@@ -10862,7 +11070,7 @@
         return row;
       }
       const wrapping = known.wrap && known.wrap.running ? { step: known.wrap.step, since: known.wrap.since, stale: false } : false;
-      return Object.assign({}, row, { session: known.active ? { active: true, status: 'active', startedAt: known.startedAt, wrapping } : null });
+      return Object.assign({}, row, { session: known.active ? { active: true, status: 'active', startedAt: known.startedAt, wrapping, wrapBlocked: (known.wrap && known.wrap.stop) || null } : null });
     }
 
     async function loadProjects() {
@@ -10887,8 +11095,25 @@
           }
           return p;
         }).map(withKnownSession);
+        announceWrapStops(prevById.size > 0);
       }
       return projects;
+    }
+
+    /**
+     * Say once that a lane's wrap has stopped and needs an answer (#4312),
+     * whichever page is open. One that had already stopped when this page was
+     * loaded is marked on its row only.
+     * @param {boolean} say - False for the page's first list.
+     * @returns {void}
+     */
+    function announceWrapStops(say) {
+      for (const p of projects) {
+        const stop = rowWrapStop(p);
+        if (!stop || announcedWrapStops.has(stop.runId)) continue;
+        announcedWrapStops.add(stop.runId);
+        if (say) notify(wrapStoppedNotice(p.name, stop), 'warn');
+      }
     }
 
     /**
@@ -11060,6 +11285,7 @@
       ]);
       if (mine !== seq) return;
       chat.peek = peekView(peekEarly);
+      lastSentIn(project.id, sessionId);
       chat.live = liveView(peekEarly, project, events && events.events);
       chat.decisions = unansweredDecisions(decisionsEarly && Array.isArray(decisionsEarly.requests) ? decisionsEarly.requests : []);
       chat.decisionStatus = decisionStatus;
@@ -11740,7 +11966,10 @@
       // operator still being here.
       const written = await recordUserEvent(chat, toRecord);
       const recorded = written && typeof written === 'object' ? true : written;
-      if (recorded === true) lastSentByProject.set(String(pid), { id: sendId, text: toRecord, full: message });
+      if (recorded === true) {
+        const waiting = lastSentIn(pid, chat.sessionId);
+        lastSentByProject.set(String(pid), { id: sendId, text: toRecord, full: message, reply: before, sessionId: chat.sessionId, from: waiting ? waiting.from : written.seq });
+      }
       if (toRecord !== message) {
         const whole = (sentWhole.get(String(pid)) || []).concat(message).slice(-SENT_WHOLE_KEPT);
         sentWhole.set(String(pid), whole);
@@ -11942,10 +12171,11 @@
       show({ state: 'saving', on });
       const saved = await apiMutate(`/api/projects/${encodeURIComponent(project.name)}`, 'PATCH', { acceptFolderTrust: on });
       const why = saved ? '' : (api.lastError || 'the server refused it');
+      const added = saved && Array.isArray(saved.warnings) ? saved.warnings.join(' ') : '';
       folderTrustSaving.delete(id);
       if (saved) projects = (projects || []).map((p) => (p && String(p.id) === id ? Object.assign({}, p, { acceptFolderTrust: on }) : p));
-      else if (!onSettings()) notify(`Folder trust for ${project.name} was not saved: ${why}`, 'warn');
-      show(saved ? { state: 'saved', on } : { state: 'error', on: !on, message: why });
+      if (!onSettings() && (why || added)) notify(saved ? `Folder trust for ${project.name} was saved. ${added}` : `Folder trust for ${project.name} was not saved: ${why}`, 'warn');
+      show(saved ? { state: 'saved', on, message: added } : { state: 'error', on: !on, message: why });
     }
 
     /** The Settings view's Refresh (#3610): show "Refreshing…", then a forced fresh read. */
@@ -13612,6 +13842,9 @@
         const result = status.result;
         if (!result) return { ok: false, message: 'its wrap did not survive a server restart' };
         if (result.outcome === 'cancelled') return { ok: false, message: 'its wrap was cancelled' };
+        if (status.wrapBlocked) {
+          return { ok: false, message: `its wrap ${wrapStopText(status.wrapBlocked)}${result.error ? ` (${result.error})` : ''} and needs an answer` };
+        }
         if (result.ok !== true) return { ok: false, message: result.error || 'its wrap was blocked; its session page has the report' };
         if (result.sessionOutcome !== 'ended') return { ok: false, message: 'its session was not ended by the wrap' };
         return { ok: true };
@@ -13664,7 +13897,7 @@
       const [status, run] = await Promise.all([api(`${base}/status`), api(`${base}/wrap/status`)]);
       if (status && typeof status.active === 'boolean') {
         const wrap = run && typeof run.running === 'boolean' && !run.stale
-          ? { running: run.running, since: run.startedAt || null, step: run.currentStepId || null } : null;
+          ? { running: run.running, since: run.startedAt || null, step: run.currentStepId || null, stop: run.wrapBlocked || null } : null;
         noteSession(name, status.active, status.active ? status.startedAt : null, wrap);
       }
       await refresh();
@@ -14230,6 +14463,7 @@
    *   onSendChat?: (text: string) => void, onChangeDelegate?: (nodeId: string, projectId: string) => void,
    *   onRefreshChat?: () => void, onOpenProjectSettings?: (projectName: string) => void,
    *   onChangeEngine?: (projectName: string, engine: string) => void,
+   *   onConfigureFleetSeat?: (groupId: string, name: string, projectId: number) => void,
    *   onAttachFiles?: (files: Array<object>) => void, onRemoveAttachment?: (index: number) => void,
    *   onStartSession?: (projectName?: string) => void, onStartFleet?: (memberNames?: string[]) => void, onTreeLinkClick?: (hash: string) => void,
    *   onRenameProject?: (oldName: string, newName: string, opts?: {confirmOrphanRisk: boolean}) => void,
@@ -14792,6 +15026,8 @@
     const memberActionsStatusByKey = new Map();
     // #4182: lanes to be started again once their wrap is over, by role.
     const memberRelaunchWaits = new Map();
+    // #4312: the run after which a lane was not started again, by role.
+    const memberNotRelaunched = new Map();
     let memberLifecycleActions = null;
     // #3551: the live controller's friction submit, and the dialog while it is open.
     let frictionReporter = null;
@@ -15417,7 +15653,7 @@
             if (start && typeof options.onStartSession === 'function') {
               start.addEventListener('click', () => options.onStartSession(m.role));
             }
-            wireMemberActionsRow(idSuffix, memberKey, m.role);
+            wireMemberActionsRow(idSuffix, memberKey, m.role, projectRows.get(String(m.seatId)));
           });
         });
       });
@@ -15549,9 +15785,10 @@
      * @param {string} idSuffix
      * @param {string} memberKey
      * @param {string} role
+     * @param {object|undefined} row - The seat's project row.
      * @returns {void}
      */
-    function wireMemberActionsRow(idSuffix, memberKey, role) {
+    function wireMemberActionsRow(idSuffix, memberKey, role, row) {
       const stop = (evt) => {
         if (evt && typeof evt.stopPropagation === 'function') evt.stopPropagation();
         if (evt && typeof evt.preventDefault === 'function') evt.preventDefault();
@@ -15626,13 +15863,35 @@
         if (wait) wait.stopped = true;
         render();
       });
-      const engineSelect = doc.getElementById(`v6MemberActionsEngine-${idSuffix}`);
-      if (engineSelect && typeof options.onChangeEngine === 'function') {
-        engineSelect.addEventListener('change', (evt) => {
+      wireEngineControl(`v6MemberActionsEngine-${idSuffix}`, role, row);
+    }
+
+    /**
+     * Wire what {@link engineSelectMarkup} drew: a picker that changes the
+     * engine, or the button to the settings of the fleet that decides it (#4264).
+     * @param {string} id
+     * @param {string} name - The project's name.
+     * @param {object|null|undefined} row - The row it was drawn from.
+     * @returns {void}
+     */
+    function wireEngineControl(id, name, row) {
+      const control = doc.getElementById(id);
+      const [fleet] = managingFleets(row);
+      if (!control) return;
+      if (fleet) {
+        control.addEventListener('click', (evt) => {
+          // Inside a sidebar row this would also follow the row's own link.
           if (evt && typeof evt.stopPropagation === 'function') evt.stopPropagation();
-          options.onChangeEngine(role, String((evt && evt.target && evt.target.value) || ''));
+          if (evt && typeof evt.preventDefault === 'function') evt.preventDefault();
+          if (typeof options.onConfigureFleetSeat === 'function') options.onConfigureFleetSeat(fleet.id, fleet.name, row.id);
         });
+        return;
       }
+      if (typeof options.onChangeEngine !== 'function') return;
+      control.addEventListener('change', (evt) => {
+        if (evt && typeof evt.stopPropagation === 'function') evt.stopPropagation();
+        options.onChangeEngine(name, String((evt && evt.target && evt.target.value) || ''));
+      });
     }
 
     /**
@@ -15674,15 +15933,15 @@
     }
 
     /**
-     * The first button of an open popover: Start while offline, Wrap while
-     * live. By known id, not `querySelector`: `test/_mini-dom.js`'s id scanner
+     * The first control of an open popover: Resolve wrap while a stopped wrap
+     * waits for an answer, else Start while offline, Wrap while live. By known id, not `querySelector`: `test/_mini-dom.js`'s id scanner
      * collapses every real tag to a generic placeholder, so a tag or attribute
      * selector could never match there.
      * @param {string} idSuffix
      * @returns {HTMLElement|null}
      */
     function firstMemberAction(idSuffix) {
-      return doc.getElementById(`v6MemberActionStart-${idSuffix}`) || doc.getElementById(`v6MemberActionWrap-${idSuffix}`);
+      return doc.getElementById(`v6MemberActionResolve-${idSuffix}`) || doc.getElementById(`v6MemberActionStart-${idSuffix}`) || doc.getElementById(`v6MemberActionWrap-${idSuffix}`);
     }
 
     /**
@@ -15781,8 +16040,9 @@
         onUnanswered: () => { runLaneAction('check', role); }
       };
       if (!relaunch) {
-        hooks.onSettled = (failure) => {
-          setMemberStatus(memberKey, failure ? 'error' : 'ok', failure ? `${role}'s wrap failed: ${failure}`
+        hooks.onSettled = (failure, stop) => {
+          setMemberStatus(memberKey, failure || stop ? 'error' : 'ok', failure ? `${role}'s wrap failed: ${failure}`
+            : stop ? wrapStoppedNotice(role, stop)
             : `${role}'s wrap has finished running. Its session page has the report.`);
           runLaneAction('check', role);
         };
@@ -15804,6 +16064,7 @@
       render();
       const out = await runLaneAction('relaunchAfterWrap', role, { runId, stopped: () => wait.stopped });
       if (memberRelaunchWaits.get(role) === wait) memberRelaunchWaits.delete(role);
+      if (!out.ok) memberNotRelaunched.set(role, runId);
       setMemberStatus(memberKey, out.ok ? 'ok' : 'error', out.message || 'It failed.');
     }
 
@@ -16508,12 +16769,7 @@
           if (settings && typeof options.onOpenProjectSettings === 'function') {
             settings.addEventListener('click', () => options.onOpenProjectSettings(name));
           }
-          const engine = doc.getElementById(`v6OverviewEngine-${idSuffix}`);
-          if (engine && typeof options.onChangeEngine === 'function') {
-            engine.addEventListener('change', (evt) => {
-              options.onChangeEngine(name, String((evt && evt.target && evt.target.value) || ''));
-            });
-          }
+          wireEngineControl(`v6OverviewEngine-${idSuffix}`, name, row);
         });
       });
     }
@@ -16636,9 +16892,9 @@
               setOverviewStatus(seatId, { kind: 'pending', message: `Wrapping ${name}…` });
               recheckLane(name);
             },
-            onSettled: (failure) => {
-              setOverviewStatus(seatId, failure
-                ? { kind: 'error', message: `${name}'s wrap failed: ${failure}` }
+            onSettled: (failure, stop) => {
+              setOverviewStatus(seatId, failure || stop
+                ? { kind: 'error', message: failure ? `${name}'s wrap failed: ${failure}` : wrapStoppedNotice(name, stop) }
                 : { kind: 'ok', relaunch: true, message: `${name}'s wrap has finished running. Its session page has the report.` });
               recheckLane(name);
             },
@@ -17135,12 +17391,7 @@
         }
       });
       // #3153: the inline engine picker — direct, no Settings modal needed.
-      const engineSelect = doc.getElementById('v6ChatEngineSelect');
-      if (engineSelect && project && typeof options.onChangeEngine === 'function') {
-        engineSelect.addEventListener('change', (evt) => {
-          options.onChangeEngine(String(project.name || ''), String((evt && evt.target && evt.target.value) || ''));
-        });
-      }
+      if (project) wireEngineControl('v6ChatEngineSelect', String(project.name || ''), project);
     }
 
     /**
@@ -17788,7 +18039,7 @@
       detail = Object.assign({}, detail, { view: Object.assign({}, detail.view, { chat: Object.assign({}, detail.view.chat, { unfurls }) }) });
       const view = detail.view;
       const liveEl = doc.getElementById('v6ChatLive');
-      if (liveEl) liveEl.innerHTML = liveTurnsMarkup(view.chat.live ? view.chat.live.turns : [], String((view.project && view.project.name) || ''), verbosity, thumbsNow(), unfurlsNow());
+      if (liveEl) liveEl.innerHTML = liveListMarkup(view);
       wireRichPreviews(); // #3107 (PRR-A R1 C1/C2): paintTucked/paintRecorded below also re-wire (global, not scoped), but this covers #v6ChatLive explicitly even if that ever changes.
       paintTucked(view.chat.live);
       paintRecorded();
@@ -17910,7 +18161,7 @@
           const view = detail && detail.kind === 'conversation' ? detail.view : null;
           const live = view && view.chat ? view.chat.live : null;
           const liveEl = doc.getElementById('v6ChatLive');
-          if (liveEl) liveEl.innerHTML = liveTurnsMarkup(live ? live.turns : [], String((view && view.project && view.project.name) || ''), verbosity, thumbsNow(), unfurlsNow());
+          if (liveEl) liveEl.innerHTML = liveListMarkup(view);
           wireRichPreviews(); // #3107 (PRR-A R1 C1/C2): #v6ChatLive's own listeners, same reason as paintTucked's.
           paintTucked(live);
         });
@@ -17918,8 +18169,21 @@
     }
 
     /**
-     * Redraw the recorded events around the live turns, and the pending
-     * bubble (#3079 item 6), as a poll moves what the pane shows.
+     * The chat's live list, with the recorded messages that belong among the
+     * live turns (#4268).
+     * @param {object|null} view - The conversation on screen.
+     * @returns {string} HTML list items.
+     */
+    function liveListMarkup(view) {
+      const v = view || {};
+      const chat = v.chat || {};
+      const parts = arrangeRecorded(v.events, chat.live ? chat.live.turns : [], chat.lastSent);
+      return liveTurnsMarkup(parts.live, String((v.project && v.project.name) || ''), verbosity, thumbsNow(), unfurlsNow());
+    }
+
+    /**
+     * Redraw the recorded events around and among the live turns, and the
+     * pending bubble (#3079 item 6), as a poll moves what the pane shows.
      */
     function paintRecorded() {
       const view = detail && detail.kind === 'conversation' ? detail.view : null;
@@ -17929,6 +18193,7 @@
       const liveTurns = chat.live && Array.isArray(chat.live.turns) ? chat.live.turns : [];
       const parts = arrangeRecorded(view.events, liveTurns, chat.lastSent);
       paintIfChanged(doc.getElementById('v6ChatRecorded'), recordedEventsMarkup(parts.head, name, chat.thumbs, chat.unfurls));
+      paintIfChanged(doc.getElementById('v6ChatLive'), liveTurnsMarkup(parts.live, name, verbosity, thumbsNow(), unfurlsNow()));
       paintIfChanged(doc.getElementById('v6ChatRecordedTail'), recordedEventsMarkup(parts.tail, name, chat.thumbs, chat.unfurls));
       const pending = pendingMarkup(pendingSends.filter((p) => p.key === chatTargetKey()), chat.lastSent, chat.thumbs, chat.unfurls, liveTurns, view.events);
       paintIfChanged(doc.getElementById('v6ChatPending'), pending);
@@ -18756,11 +19021,13 @@
             memberActions: {
               openKey: memberActionsOpenKey,
               relaunchWaitOf: (role) => memberRelaunchWaits.get(role) || null,
+              notRelaunchedOf: (role) => memberNotRelaunched.get(role) || null,
               status: memberActionsStatusByKey,
               engineIdOf: (seatId) => {
                 const row = projectRows.get(String(seatId));
                 return (row && row.engine && row.engine.id) || null;
               },
+              groupsOf: (seatId) => (projectRows.get(String(seatId)) || {}).groups || [],
               portal: (html) => memberActionsLayer.push(html)
             },
             fleetGroup: (fleet) => resolveFleetGroup(fleet, (id) => projectRows.get(String(id)))
@@ -19278,7 +19545,7 @@
        * replaced too; `medusa`, when the update carries it, is the latest
        * status.
        * @param {{peek: object|null, live: {turns: Array, question: string|null, activity: string|null}|null,
-       *   medusa?: object|null, statusBusy?: boolean, statusAtRest?: boolean, clearSendWarning?: boolean}} update - `statusBusy` (#3167) is the
+       *   medusa?: object|null, lastSent?: object|null, statusBusy?: boolean, statusAtRest?: boolean, clearSendWarning?: boolean}} update - `statusBusy` (#3167) is the
        *   session status poll's own idle===false signal, read by chatBusyLabel alongside
        *   live.activity; omitted (not merely falsy) keeps whatever is already on screen.
        *   `statusAtRest` (#3680) is that poll's affirmative at-rest reading, kept the same way.
@@ -19296,9 +19563,10 @@
         // this changes nothing for them.
         const peek = update && 'peek' in update ? update.peek : (detail.view.chat && detail.view.chat.peek);
         const live = update && 'live' in update ? update.live : (detail.view.chat && detail.view.chat.live);
-        const name = String((detail.view.project && detail.view.project.name) || '');
         const medusa = update && 'medusa' in update ? update.medusa : detail.view.chat && detail.view.chat.medusa;
         const thumbs = update && update.thumbs ? update.thumbs : (detail.view.chat && detail.view.chat.thumbs);
+        // #4268: null is news: the message is on the pane, or has its reply.
+        const lastSent = update && 'lastSent' in update ? update.lastSent : (detail.view.chat && detail.view.chat.lastSent);
         const statusBusy = update && 'statusBusy' in update ? update.statusBusy : (detail.view.chat && detail.view.chat.statusBusy);
         const statusAtRest = update && 'statusAtRest' in update ? update.statusAtRest : (detail.view.chat && detail.view.chat.statusAtRest);
         // #3781: same "omitted keeps whatever is already on screen" rule as
@@ -19316,7 +19584,7 @@
         const priorSend = detail.view.chat && detail.view.chat.send;
         const send = update && update.clearSendWarning ? null : priorSend;
         detail = Object.assign({}, detail, {
-          view: Object.assign({}, detail.view, { chat: Object.assign({}, detail.view.chat, { peek, live, medusa, thumbs, statusBusy, statusAtRest, send, decisions, decisionStatus }) })
+          view: Object.assign({}, detail.view, { chat: Object.assign({}, detail.view.chat, { peek, live, medusa, thumbs, lastSent, statusBusy, statusAtRest, send, decisions, decisionStatus }) })
         });
         if (update && update.clearSendWarning) {
           const statusEl = doc.getElementById('v6ChatStatus');
@@ -19330,10 +19598,8 @@
         // terminal sit outside `#v6ChatPeek`, so this 4s repaint never
         // touches them (or the terminal's focus).
         paintIfChanged(doc.getElementById('v6ChatPeek'), chatPeekMarkup(peek, { hideTraffic: hideHoodTraffic }));
-        paintIfChanged(doc.getElementById('v6ChatLive'), liveTurnsMarkup(live ? live.turns : [], name, verbosity, thumbsNow(), unfurlsNow()));
-        wireRichPreviews(); // #3107 (PRR-A R1 C1/C2): setLive runs on every live poll — the bug this finding is actually about.
         paintTucked(live);
-        paintRecorded();
+        paintRecorded(); // The live turns too, and it re-wires the link previews in them (#3107).
         paintQuestions();
         paintWaitingOnExtras();
         const a = doc.getElementById('v6ChatActivity');
@@ -19490,7 +19756,7 @@
         detail = Object.assign({}, detail, { view: Object.assign({}, detail.view, { chat: Object.assign({}, detail.view.chat, { thumbs: thumbs || {} }) }) });
         const view = detail.view;
         const liveEl = doc.getElementById('v6ChatLive');
-        if (liveEl) liveEl.innerHTML = liveTurnsMarkup(view.chat.live ? view.chat.live.turns : [], String((view.project && view.project.name) || ''), verbosity, thumbsNow(), unfurlsNow());
+        if (liveEl) liveEl.innerHTML = liveListMarkup(view);
         wireRichPreviews(); // #3107 (PRR-A R1 C1/C2): same targeted-redraw gap as setLive's.
         paintTucked(view.chat.live);
         paintRecorded();

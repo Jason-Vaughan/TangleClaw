@@ -127,6 +127,24 @@ describe('the Wrap button as the run\'s surface', () => {
     assert.equal(D.wrapButtonView(s, { nowMs: 50_000 }).label, 'Wrap blocked');
   });
 
+  it('names a wrap that did not finish as the lists do: blocked only where a step stopped it', () => {
+    const { outcomeOf } = require('../lib/wrap-run-registry');
+    const cases = [
+      [{ ok: false, error: 'x', pipelineResult: { ok: false, blockedAt: 'commit', results: [] } }, 'blocked', 'Wrap blocked'],
+      [{ ok: false, error: 'preflight', pipelineResult: { ok: false, blockedAt: null, results: [] } }, 'failed', 'Wrap failed'],
+      [{ ok: false, error: 'threw' }, 'failed', 'Wrap failed'],
+      [{ ok: false, outcome: 'cancelled', pipelineResult: { ok: false, blockedAt: null, cancelledAt: 'commit', results: [] } }, 'cancelled', 'Wrap cancelled']
+    ];
+    for (const [result, outcome, label] of cases) {
+      assert.equal(outcomeOf({ running: false, finishedAt: 1, result }), outcome);
+      const s = C.reduceWrapRun(following([]), { type: 'event', runId: RUN, event: { type: 'run-done', result } });
+      const view = D.wrapButtonView(s, { nowMs: 0 });
+      assert.deepEqual([view.label, view.ariaLabel], [label, `${label} — show the report`]);
+      const refused = C.reduceWrapRun(C.reduceWrapRun(s, { type: 'start', retry: true }), { type: 'refused', error: 'busy' });
+      assert.equal(D.wrapButtonView(refused, { nowMs: 0 }).label, label, 'after a refused Retry too');
+    }
+  });
+
   it('a successful, stalled, lost or retry-refused run still toggles its popover', () => {
     const ok = C.reduceWrapRun(following([]), { type: 'event', runId: RUN, event: { type: 'run-done', result: { ok: true } } });
     assert.deepEqual([D.wrapButtonView(ok, { nowMs: 0 }).label, D.wrapButtonView(ok, { nowMs: 0 }).mode], ['Wrapped', 'toggle']);
