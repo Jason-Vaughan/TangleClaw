@@ -49,14 +49,15 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
   `8510f14f142a0369cf7352a765ccf80607c9ede4`, the merge of #4386. The first project list after the restart took 3.5 s.
 - The measured hour, 22:30Z to 23:30Z: 18,965 answers of the server and 13,991 of the proxy, no server error and no
   pause. The longest project list took 2.8 s. The usage totals took at most 0.44 s at the proxy (2.4 s with v6.8.28) and
-  are 20 KB instead of 376 KB; over a slow link of 1 Mbit/s they came after 0.27 s instead of 3.7 s. Their typical answer
-  became slower, 0.25 s instead of 0.04 s.
+  are 20 KB instead of 376 KB. Their typical answer became slower, 0.25 s instead of 0.04 s (#4395). On a scratch server,
+  not in the hour, they came over a slow link of 1 Mbit/s after 0.27 s instead of 3.7 s.
 - One point was not met, known before the hour: the launch mode picker shows its note about Codex's sandbox only where
   Codex is the default engine of the install, because it takes the launch modes of the default engine for every project
   (#4302, older than this release). The text of the GitHub Release and `docs/releases/index.md` carry the correction; the
   check for #4344 had opened the dialog directly and never pressed Launch on a Codex project.
-- Load in the hour: four Builders brought the held v6.9.0 pull requests up to v6.8.29, each with a full Testament run
-  without a failure, and made twelve turns of local test runs and pushes. Nothing was merged.
+- Load in the hour: two or more Builders were at work in 88 % of QA's readings, which also saw 14 local test runs. Four
+  Builders shared the computer for them in twelve turns, by the Integrator's list; a turn can hold several runs. They
+  brought held v6.9.0 pull requests up to v6.8.29. Nothing was merged.
 - Starts by another session in the hour: Codex 0.180.0, Claude and Grok 1.0.116 in the launch mode Bypass got ready and
   answered a message without a hand. Grok in its own launch mode got ready, but a grey suggestion in its input box was
   taken for typed text and held the message until Escape was pressed (#4393, older than this release). Codex in the
