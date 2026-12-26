@@ -28,6 +28,9 @@ before(() => {
   fs.writeFileSync(path.join(tmp, 'roadmap2-data.json'), JSON.stringify({ repo: INSTALL_REPO, releases: [{ version: '1.0.0', trains: [] }] }));
   fs.writeFileSync(path.join(tmp, 'LANE_QUEUE.md'), '# Active Sprint: v1.0.0\n');
   fs.mkdirSync(path.join(tmp, 'releases'), { recursive: true });
+  fs.writeFileSync(path.join(tmp, 'releases', 'v9.9.9.md'), '# v9.9.9\n'); // this install's own shipped release
+  fs.mkdirSync(path.join(tmp, 'seat', 'docs', 'releases'), { recursive: true });
+  fs.writeFileSync(path.join(tmp, 'seat', 'docs', 'releases', 'v1.2.3.md'), '# v1.2.3\n'); // the named project's own
   process.env.TANGLECLAW_ROADMAP2_DATA_PATH = path.join(tmp, 'roadmap2-data.json');
   process.env.TANGLECLAW_LANE_QUEUE_PATH = path.join(tmp, 'LANE_QUEUE.md');
   process.env.TANGLECLAW_DOCS_RELEASES_DIR = path.join(tmp, 'releases');
@@ -95,5 +98,18 @@ describe('_v6ScopeCheckoutRoot: whose CHANGELOG.md, version.json and git tags an
     assert.ok(fs.existsSync(path.join(root, 'server.js')), 'the server\'s own checkout');
     assert.equal(server._v6ScopeCheckoutRoot({}), root);
     assert.equal(server._v6ScopeCheckoutRoot(undefined), root);
+  });
+});
+
+describe('_v6DocsReleaseVersions: whose docs/releases are a fleet\'s shipped versions (#4342, A-6828-W1-4330-2)', () => {
+  it('a named scope that resolved no checkout has none: this install\'s own are not that fleet\'s', () => {
+    assert.deepEqual(server._v6DocsReleaseVersions({ projectId: null, groupId: 'g-docs', fleetId: null, projectPath: null, sharedDir: null }), []);
+    assert.deepEqual(server._v6DocsReleaseVersions({ projectId: null, groupId: 'g-acme', fleetId: null, projectPath: null, sharedDir: '/shared' }), [], 'a shared folder is not a checkout');
+    assert.deepEqual(server._v6DocsReleaseVersions({ projectId: null, groupId: null, fleetId: 'Docs', projectPath: null }), []);
+  });
+  it('the named project\'s own docs/releases when it has a path; this install\'s own (the env override included) for a request naming nothing', () => {
+    assert.deepEqual(server._v6DocsReleaseVersions({ projectId: 5, groupId: 'g-docs', projectPath: path.join(tmp, 'seat'), sharedDir: null }), ['1.2.3']);
+    assert.deepEqual(server._v6DocsReleaseVersions(BARE), ['9.9.9']);
+    assert.deepEqual(server._v6DocsReleaseVersions({}), ['9.9.9']);
   });
 });
