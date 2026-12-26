@@ -41,6 +41,15 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 <!-- Older entries live in .prawduct/change-log-archive/YYYY-MM.md, moved there verbatim by `prawduct-hook archive-change-log`. -->
 
+## 2026-12-26 — v6.8.27 release cut, W-REL
+
+<!-- prawduct: type=chore | scope=release-v6827 -->
+
+- Compiled 4 changelog fragments, bumped `version.json` to 6.8.27, and wrote the release records.
+- The known-issue line of v6.8.26 above the release list is gone: this release carries the fix (#4317).
+- The release document names what is still open: pauses of about a second at the start of a Codex session (#4150),
+  pauses under load (#4238), and a slow project list that was seen once and is not explained (#4327).
+
 ## 2026-12-26 — Bound the registered list's cold start and report the first walk as pending, v6.8.27 W1 PR #4326
 
 <!-- prawduct: type=fix | scope=project-list-cold-start-4319 -->
