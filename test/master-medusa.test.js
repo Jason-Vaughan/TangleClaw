@@ -1414,36 +1414,26 @@ describe('Orchestrator role terminology — vocabulary contract and inventory (#
       return JSON.parse(JSON.stringify(result));
     }
 
-    it('routes @admin-pm by role and treats an ordinary Admin-PM as a collision, never a substitute', () => {
-      const { tcParseMedusaNicknameTags: parse } = helper();
-      const namesake = { id: 'admin-pm-12345678', name: 'Admin-PM' };
-      const single = norm(parse('@admin-pm hello', [MASTER_ENTRY, PROJECT_ENTRY]));
-      assert.deepEqual(single.recipients, [{ tag: 'admin-pm', workspaceId: MASTER_ENTRY.id, name: 'Admin-PM' }]);
-      const collision = norm(parse('@admin-pm private', [namesake, MASTER_ENTRY]));
-      assert.deepEqual(collision.recipients, []);
-      assert.equal(collision.ambiguous.length, 1);
-      assert.equal(collision.ambiguous[0].tag, 'admin-pm');
-      assert.deepEqual(collision.ambiguous[0].candidates.sort(), [namesake.id, MASTER_ENTRY.id].sort());
-      const absent = norm(parse('@admin-pm private', [namesake]));
-      assert.deepEqual(absent.recipients, []);
-      assert.deepEqual(absent.unresolved, ['admin-pm']);
-    });
+    for (const tag of ['admin-pm', 'orchestrator', 'master', 'project-master']) {
+      it(`routes @${tag} to Admin-PM at its existing address`, () => {
+        const result = norm(helper().tcParseMedusaNicknameTags(`@${tag} please look`, [MASTER_ENTRY, PROJECT_ENTRY]));
+        assert.deepEqual(result.recipients, [{ tag, workspaceId: MASTER_ENTRY.id, name: MASTER_ENTRY.name }]);
+        assert.deepEqual(result.unresolved, []);
+      });
 
-    it('resolves @orchestrator (canonical) to the Master/Orchestrator roster entry', () => {
-      const result = norm(helper().tcParseMedusaNicknameTags('@orchestrator please look', [MASTER_ENTRY, PROJECT_ENTRY]));
-      assert.deepEqual(result.recipients, [{ tag: 'orchestrator', workspaceId: MASTER_ENTRY.id, name: MASTER_ENTRY.name }]);
-      assert.deepEqual(result.unresolved, []);
-    });
-
-    it('resolves @master (deprecated alias) to the same Master/Orchestrator roster entry', () => {
-      const result = norm(helper().tcParseMedusaNicknameTags('@master please look', [MASTER_ENTRY, PROJECT_ENTRY]));
-      assert.deepEqual(result.recipients, [{ tag: 'master', workspaceId: MASTER_ENTRY.id, name: MASTER_ENTRY.name }]);
-    });
-
-    it('resolves @project-master (deprecated alias) to the same Master/Orchestrator roster entry', () => {
-      const result = norm(helper().tcParseMedusaNicknameTags('@project-master please look', [MASTER_ENTRY, PROJECT_ENTRY]));
-      assert.deepEqual(result.recipients, [{ tag: 'project-master', workspaceId: MASTER_ENTRY.id, name: MASTER_ENTRY.name }]);
-    });
+      it(`marks @${tag} ambiguous with a namesake and unresolved with only the namesake`, () => {
+        const namesake = { id: `${tag}-12345678`, name: tag === 'admin-pm' ? 'Admin-PM' : tag };
+        const { tcParseMedusaNicknameTags: parse } = helper();
+        const both = norm(parse(`@${tag} private`, [namesake, MASTER_ENTRY]));
+        assert.deepEqual(both.recipients, []);
+        assert.equal(both.ambiguous.length, 1);
+        assert.equal(both.ambiguous[0].tag, tag);
+        assert.deepEqual(both.ambiguous[0].candidates.sort(), [MASTER_ENTRY.id, namesake.id].sort());
+        const alone = norm(parse(`@${tag} private`, [namesake]));
+        assert.deepEqual(alone.recipients, []);
+        assert.deepEqual(alone.unresolved, [tag]);
+      });
+    }
 
     it('also matches a future canonical "Orchestrator" display name once it carries the authoritative role stamp', () => {
       const orchestratorEntry = { id: 'orchestrator-deadbeef', name: 'Orchestrator', isMaster: true, role: 'orchestrator' };
@@ -1459,26 +1449,6 @@ describe('Orchestrator role terminology — vocabulary contract and inventory (#
       const result = norm(helper().tcParseMedusaNicknameTags('@orchestrator @master', [PROJECT_ENTRY]));
       assert.deepEqual(result.recipients, []);
       assert.deepEqual(result.unresolved.sort(), ['master', 'orchestrator']);
-    });
-
-    it('refuses as ambiguous, fail-closed, when an ordinary project named "orchestrator" shadows the real '
-      + 'Master/Orchestrator entry — never silently routes to whichever came first (#2127 I-Gate Round 2 C1)', () => {
-      const shadowProject = { id: 'proj-orchestrator-real', name: 'orchestrator' };
-      const result = norm(helper().tcParseMedusaNicknameTags('@orchestrator private', [shadowProject, MASTER_ENTRY]));
-      assert.deepEqual(result.recipients, []);
-      assert.equal(result.ambiguous.length, 1);
-      assert.equal(result.ambiguous[0].tag, 'orchestrator');
-      assert.deepEqual(result.ambiguous[0].candidates.sort(), [MASTER_ENTRY.id, shadowProject.id].sort());
-    });
-
-    it('refuses as ambiguous when an ordinary project named "master" shadows the real Master/Orchestrator '
-      + 'entry (#2127 I-Gate Round 2 C1)', () => {
-      const shadowProject = { id: 'proj-master-real', name: 'master' };
-      const result = norm(helper().tcParseMedusaNicknameTags('@master', [shadowProject, MASTER_ENTRY]));
-      assert.deepEqual(result.recipients, []);
-      assert.equal(result.ambiguous.length, 1);
-      assert.equal(result.ambiguous[0].tag, 'master');
-      assert.deepEqual(result.ambiguous[0].candidates.sort(), [MASTER_ENTRY.id, shadowProject.id].sort());
     });
 
     it('fails closed (unresolved, never ambiguous-but-pickable) when the roster carries TWO "Project '
