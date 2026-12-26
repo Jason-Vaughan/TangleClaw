@@ -5,109 +5,623 @@
       "id": "release-notes",
       "path": "docs/releases/index.md",
       "title": "Release notes",
-      "audience": ["human", "nhe"],
-      "surfaces": ["docs/releases/**"],
+      "audience": [
+        "human",
+        "nhe"
+      ],
+      "surfaces": [
+        "docs/releases/**"
+      ],
       "sectionDepth": 2,
       "sections": [
-        { "anchor": "release-notes", "heading": "Release notes" },
-        { "anchor": "current-release", "heading": "Current release" },
-        { "anchor": "recent-releases", "heading": "Recent releases" }
+        {
+          "anchor": "release-notes",
+          "heading": "Release notes"
+        },
+        {
+          "anchor": "current-release",
+          "heading": "Current release"
+        },
+        {
+          "anchor": "recent-releases",
+          "heading": "Recent releases"
+        }
       ]
     },
     {
       "id": "user-guide",
       "path": "docs/user-guide.md",
       "title": "TangleClaw User Guide",
-      "audience": ["human", "nhe"],
-      "surfaces": ["public/**"],
+      "audience": [
+        "human",
+        "nhe"
+      ],
+      "surfaces": [
+        "public/**"
+      ],
       "sectionDepth": 2,
       "sections": [
-        { "anchor": "tangleclaw-user-guide", "heading": "TangleClaw User Guide" },
-        { "anchor": "getting-started", "heading": "Getting Started", "summary": "Installing, logging in, and first run." },
-        { "anchor": "the-landing-page", "heading": "The Landing Page", "summary": "The dashboard: health panel, banners, project cards." },
-        { "anchor": "sessions", "heading": "Sessions", "summary": "Launching and working in a session: the wrapper, terminal, command bar." },
-        { "anchor": "project-groups-and-shared-documents", "heading": "Project Groups and Shared Documents" },
-        { "anchor": "tanglelens-questions-about-sprint-reports", "heading": "TangleLens: Questions About Sprint Reports", "summary": "Which reports TangleLens reads, and what its badges mean." },
-        { "anchor": "discord-operator-bridge", "heading": "Discord operator bridge" },
-        { "anchor": "mobile-tips", "heading": "Mobile Tips" },
-        { "anchor": "troubleshooting", "heading": "Troubleshooting" }
+        {
+          "anchor": "tangleclaw-user-guide",
+          "heading": "TangleClaw User Guide"
+        },
+        {
+          "anchor": "getting-started",
+          "heading": "Getting Started",
+          "summary": "Installing, logging in, and first run."
+        },
+        {
+          "anchor": "the-landing-page",
+          "heading": "The Landing Page",
+          "summary": "The dashboard: health panel, banners, project cards."
+        },
+        {
+          "anchor": "sessions",
+          "heading": "Sessions",
+          "summary": "Launching and working in a session: the wrapper, terminal, command bar."
+        },
+        {
+          "anchor": "project-groups-and-shared-documents",
+          "heading": "Project Groups and Shared Documents"
+        },
+        {
+          "anchor": "tanglelens-questions-about-sprint-reports",
+          "heading": "TangleLens: Questions About Sprint Reports",
+          "summary": "Which reports TangleLens reads, and what its badges mean."
+        },
+        {
+          "anchor": "discord-operator-bridge",
+          "heading": "Discord operator bridge"
+        },
+        {
+          "anchor": "mobile-tips",
+          "heading": "Mobile Tips"
+        },
+        {
+          "anchor": "troubleshooting",
+          "heading": "Troubleshooting"
+        }
       ]
     },
     {
       "id": "configuration-reference",
       "path": "docs/configuration-reference.md",
       "title": "Configuration Reference",
-      "audience": ["human", "nhe"],
-      "surfaces": ["lib/routes/config.js", "lib/projects.js", "lib/project-*.js", "lib/engines.js"],
+      "audience": [
+        "human",
+        "nhe"
+      ],
+      "surfaces": [
+        "lib/routes/config.js",
+        "lib/projects.js",
+        "lib/project-*.js",
+        "lib/engines.js"
+      ],
       "sectionDepth": 2,
       "sections": [
-        { "anchor": "configuration-reference", "heading": "Configuration Reference" },
-        { "anchor": "file-locations", "heading": "File Locations" },
-        { "anchor": "global-configuration-configjson", "heading": "Global Configuration (`config.json`)" },
-        { "anchor": "global-rules-dataglobal-rulesmd", "heading": "Global Rules (`data/global-rules.md`)" },
-        { "anchor": "per-project-configuration-projectjson", "heading": "Per-Project Configuration (`project.json`)" },
-        { "anchor": "project-groups", "heading": "Project Groups" },
-        { "anchor": "engine-profile-json-schema", "heading": "Engine Profile JSON Schema" },
-        { "anchor": "sqlite-database", "heading": "SQLite Database" },
-        { "anchor": "api-overview", "heading": "API Overview", "summary": "The HTTP API's route families, grouped by area." }
+        {
+          "anchor": "configuration-reference",
+          "heading": "Configuration Reference"
+        },
+        {
+          "anchor": "file-locations",
+          "heading": "File Locations"
+        },
+        {
+          "anchor": "global-configuration-configjson",
+          "heading": "Global Configuration (`config.json`)"
+        },
+        {
+          "anchor": "global-rules-dataglobal-rulesmd",
+          "heading": "Global Rules (`data/global-rules.md`)"
+        },
+        {
+          "anchor": "per-project-configuration-projectjson",
+          "heading": "Per-Project Configuration (`project.json`)"
+        },
+        {
+          "anchor": "project-groups",
+          "heading": "Project Groups"
+        },
+        {
+          "anchor": "engine-profile-json-schema",
+          "heading": "Engine Profile JSON Schema"
+        },
+        {
+          "anchor": "sqlite-database",
+          "heading": "SQLite Database"
+        },
+        {
+          "anchor": "api-overview",
+          "heading": "API Overview",
+          "summary": "The HTTP API's route families, grouped by area."
+        }
       ]
     },
     {
       "id": "engine-guide",
       "path": "docs/engine-guide.md",
       "title": "Engine Guide",
-      "audience": ["human", "nhe"],
-      "surfaces": ["lib/engines.js", "lib/engine-*.js", "lib/engines/*.js"],
+      "audience": [
+        "human",
+        "nhe"
+      ],
+      "surfaces": [
+        "lib/engines.js",
+        "lib/engine-*.js",
+        "lib/engines/*.js"
+      ],
       "sectionDepth": 2,
       "sections": [
-        { "anchor": "engine-guide", "heading": "Engine Guide" },
-        { "anchor": "how-engines-work", "heading": "How Engines Work" },
-        { "anchor": "built-in-engines", "heading": "Built-in Engines", "summary": "Claude Code, Codex, Aider, Antigravity, OpenClaw." },
-        { "anchor": "engine-detection", "heading": "Engine Detection" },
-        { "anchor": "creating-a-custom-engine-profile", "heading": "Creating a Custom Engine Profile", "summary": "The engine profile JSON fields, detection strategies, capabilities, launch sequences." },
-        { "anchor": "config-file-generation", "heading": "Config File Generation" },
-        { "anchor": "parity-checklist-for-new-engines", "heading": "Parity Checklist for New Engines" },
-        { "anchor": "switching-engines", "heading": "Switching Engines" },
-        { "anchor": "model-status-monitoring", "heading": "Model Status Monitoring" },
-        { "anchor": "model-selection-models", "heading": "Model selection (`models`)" },
-        { "anchor": "engine-api-error-detection-errorpatterns", "heading": "Engine API error detection (`errorPatterns`)" }
+        {
+          "anchor": "engine-guide",
+          "heading": "Engine Guide"
+        },
+        {
+          "anchor": "how-engines-work",
+          "heading": "How Engines Work"
+        },
+        {
+          "anchor": "built-in-engines",
+          "heading": "Built-in Engines",
+          "summary": "Claude Code, Codex, Aider, Antigravity, OpenClaw."
+        },
+        {
+          "anchor": "engine-detection",
+          "heading": "Engine Detection"
+        },
+        {
+          "anchor": "creating-a-custom-engine-profile",
+          "heading": "Creating a Custom Engine Profile",
+          "summary": "The engine profile JSON fields, detection strategies, capabilities, launch sequences."
+        },
+        {
+          "anchor": "config-file-generation",
+          "heading": "Config File Generation"
+        },
+        {
+          "anchor": "parity-checklist-for-new-engines",
+          "heading": "Parity Checklist for New Engines"
+        },
+        {
+          "anchor": "switching-engines",
+          "heading": "Switching Engines"
+        },
+        {
+          "anchor": "model-status-monitoring",
+          "heading": "Model Status Monitoring"
+        },
+        {
+          "anchor": "model-selection-models",
+          "heading": "Model selection (`models`)"
+        },
+        {
+          "anchor": "engine-api-error-detection-errorpatterns",
+          "heading": "Engine API error detection (`errorPatterns`)"
+        }
       ]
     },
     {
       "id": "tc-cli-reference",
       "path": "docs/tc-cli-reference.md",
       "title": "`tc` Command Reference",
-      "audience": ["human", "nhe"],
-      "surfaces": ["lib/tc-verbs.js", "bin/tc"],
+      "audience": [
+        "human",
+        "nhe"
+      ],
+      "surfaces": [
+        "lib/tc-verbs.js",
+        "bin/tc"
+      ],
       "sectionDepth": 2,
       "sections": [
-        { "anchor": "tc-command-reference", "heading": "`tc` Command Reference" },
-        { "anchor": "fast-help", "heading": "Fast help" },
-        { "anchor": "command-families-at-a-glance", "heading": "Command families at a glance" },
-        { "anchor": "the-launch-commands-most-people-need", "heading": "The launch commands most people need" },
-        { "anchor": "identity-and-discovery", "heading": "Identity and discovery" },
-        { "anchor": "switchboard-messaging", "heading": "Switchboard messaging" },
-        { "anchor": "shared-documents", "heading": "Shared documents" },
-        { "anchor": "merge-queue", "heading": "Merge queue" },
-        { "anchor": "check-watches", "heading": "Check watches" },
-        { "anchor": "merge-gate", "heading": "Merge gate" },
-        { "anchor": "roadmap", "heading": "Roadmap" },
-        { "anchor": "closed-loop-observer-kaizen-ledger", "heading": "Closed-loop Observer Kaizen ledger" },
-        { "anchor": "operator-notification-candidates", "heading": "Operator notification candidates" },
-        { "anchor": "operator-bridge-project-master-only", "heading": "Operator bridge (Project Master only)" },
-        { "anchor": "durable-control-state", "heading": "Durable control state" },
-        { "anchor": "launch-onboarding-and-re-entry", "heading": "Launch onboarding and re-entry" },
-        { "anchor": "workload-receipts", "heading": "Workload receipts" },
-        { "anchor": "fleet-coordinator-decider", "heading": "Fleet Coordinator / Decider" },
-        { "anchor": "companion-continuity-relaunch", "heading": "Companion continuity relaunch" },
-        { "anchor": "stale-lifecycle-handoff-recovery", "heading": "Stale lifecycle handoff recovery" },
-        { "anchor": "durable-interactive-decisions", "heading": "Durable interactive decisions" },
-        { "anchor": "managed-coordinator-rotation", "heading": "Managed coordinator rotation" },
-        { "anchor": "session-retirement", "heading": "Session retirement" },
-        { "anchor": "branch-safety", "heading": "Branch safety" },
-        { "anchor": "session-capture", "heading": "Session capture" },
-        { "anchor": "exit-codes-and-failure-posture", "heading": "Exit codes and failure posture" },
-        { "anchor": "keeping-this-page-true", "heading": "Keeping this page true" }
+        {
+          "anchor": "tc-command-reference",
+          "heading": "`tc` Command Reference"
+        },
+        {
+          "anchor": "fast-help",
+          "heading": "Fast help"
+        },
+        {
+          "anchor": "command-families-at-a-glance",
+          "heading": "Command families at a glance"
+        },
+        {
+          "anchor": "the-launch-commands-most-people-need",
+          "heading": "The launch commands most people need"
+        },
+        {
+          "anchor": "identity-and-discovery",
+          "heading": "Identity and discovery"
+        },
+        {
+          "anchor": "switchboard-messaging",
+          "heading": "Switchboard messaging"
+        },
+        {
+          "anchor": "shared-documents",
+          "heading": "Shared documents"
+        },
+        {
+          "anchor": "merge-queue",
+          "heading": "Merge queue"
+        },
+        {
+          "anchor": "check-watches",
+          "heading": "Check watches"
+        },
+        {
+          "anchor": "merge-gate",
+          "heading": "Merge gate"
+        },
+        {
+          "anchor": "roadmap",
+          "heading": "Roadmap"
+        },
+        {
+          "anchor": "closed-loop-observer-kaizen-ledger",
+          "heading": "Closed-loop Observer Kaizen ledger"
+        },
+        {
+          "anchor": "operator-notification-candidates",
+          "heading": "Operator notification candidates"
+        },
+        {
+          "anchor": "operator-bridge-project-master-only",
+          "heading": "Operator bridge (Project Master only)"
+        },
+        {
+          "anchor": "durable-control-state",
+          "heading": "Durable control state"
+        },
+        {
+          "anchor": "launch-onboarding-and-re-entry",
+          "heading": "Launch onboarding and re-entry"
+        },
+        {
+          "anchor": "workload-receipts",
+          "heading": "Workload receipts"
+        },
+        {
+          "anchor": "fleet-coordinator-decider",
+          "heading": "Fleet Coordinator / Decider"
+        },
+        {
+          "anchor": "companion-continuity-relaunch",
+          "heading": "Companion continuity relaunch"
+        },
+        {
+          "anchor": "stale-lifecycle-handoff-recovery",
+          "heading": "Stale lifecycle handoff recovery"
+        },
+        {
+          "anchor": "durable-interactive-decisions",
+          "heading": "Durable interactive decisions"
+        },
+        {
+          "anchor": "managed-coordinator-rotation",
+          "heading": "Managed coordinator rotation"
+        },
+        {
+          "anchor": "session-retirement",
+          "heading": "Session retirement"
+        },
+        {
+          "anchor": "branch-safety",
+          "heading": "Branch safety"
+        },
+        {
+          "anchor": "session-capture",
+          "heading": "Session capture"
+        },
+        {
+          "anchor": "exit-codes-and-failure-posture",
+          "heading": "Exit codes and failure posture"
+        },
+        {
+          "anchor": "keeping-this-page-true",
+          "heading": "Keeping this page true"
+        }
+      ]
+    },
+    {
+      "id": "help-settings",
+      "path": "docs/help/settings.md",
+      "title": "Settings",
+      "audience": [
+        "human",
+        "nhe"
+      ],
+      "surfaces": [
+        "lib/routes/config.js",
+        "lib/project-config.js",
+        "lib/store.js"
+      ],
+      "sectionDepth": 2,
+      "sections": [
+        {
+          "anchor": "settings",
+          "heading": "Settings"
+        },
+        {
+          "anchor": "global-settings",
+          "heading": "Global settings"
+        },
+        {
+          "anchor": "project-settings",
+          "heading": "Project settings"
+        },
+        {
+          "anchor": "secrets-and-internal-values",
+          "heading": "Secrets and internal values"
+        },
+        {
+          "anchor": "https-and-remote-access",
+          "heading": "HTTPS and remote access"
+        },
+        {
+          "anchor": "login-and-operator-proof",
+          "heading": "Login and operator proof"
+        },
+        {
+          "anchor": "finding-a-setting",
+          "heading": "Finding a setting"
+        }
+      ]
+    },
+    {
+      "id": "help-engines",
+      "path": "docs/help/engines.md",
+      "title": "Engines",
+      "audience": [
+        "human",
+        "nhe"
+      ],
+      "surfaces": [
+        "lib/engines.js",
+        "lib/engine-*.js",
+        "lib/engines/*.js"
+      ],
+      "sectionDepth": 2,
+      "sections": [
+        {
+          "anchor": "engines",
+          "heading": "Engines"
+        },
+        {
+          "anchor": "change-the-default-engine",
+          "heading": "Change the default engine"
+        },
+        {
+          "anchor": "choosing-an-engine-per-project",
+          "heading": "Choosing an engine per project"
+        },
+        {
+          "anchor": "launch-modes",
+          "heading": "Launch modes"
+        },
+        {
+          "anchor": "engine-detection",
+          "heading": "Engine detection"
+        },
+        {
+          "anchor": "switching-an-engine-mid-sprint",
+          "heading": "Switching an engine mid-sprint"
+        }
+      ]
+    },
+    {
+      "id": "help-models-and-quota",
+      "path": "docs/help/models-and-quota.md",
+      "title": "Models and quota",
+      "audience": [
+        "human",
+        "nhe"
+      ],
+      "surfaces": [
+        "lib/usage-*.js",
+        "lib/model-*.js",
+        "lib/eval-audit*.js"
+      ],
+      "sectionDepth": 2,
+      "sections": [
+        {
+          "anchor": "models-and-quota",
+          "heading": "Models and quota"
+        },
+        {
+          "anchor": "choosing-a-model",
+          "heading": "Choosing a model"
+        },
+        {
+          "anchor": "usage-windows",
+          "heading": "Usage windows"
+        },
+        {
+          "anchor": "eval-audit-mode-and-its-cost",
+          "heading": "Eval audit mode and its cost"
+        },
+        {
+          "anchor": "when-a-model-is-unavailable",
+          "heading": "When a model is unavailable"
+        }
+      ]
+    },
+    {
+      "id": "help-fleets-and-roles",
+      "path": "docs/help/fleets-and-roles.md",
+      "title": "Fleets and roles",
+      "audience": [
+        "human",
+        "nhe"
+      ],
+      "surfaces": [
+        "lib/fleet-*.js",
+        "lib/coordinator-*.js",
+        "lib/release-leases.js",
+        "lib/workload-nudge.js"
+      ],
+      "sectionDepth": 2,
+      "sections": [
+        {
+          "anchor": "fleets-and-roles",
+          "heading": "Fleets and roles"
+        },
+        {
+          "anchor": "the-project-master",
+          "heading": "The Project Master"
+        },
+        {
+          "anchor": "fleet-coordinators",
+          "heading": "Fleet coordinators"
+        },
+        {
+          "anchor": "reviewer-roles-and-release-leases",
+          "heading": "Reviewer roles and release leases"
+        },
+        {
+          "anchor": "workload-receipts-and-nudges",
+          "heading": "Workload receipts and nudges"
+        },
+        {
+          "anchor": "utility-seats-and-tags",
+          "heading": "Utility seats and tags"
+        },
+        {
+          "anchor": "groups-and-shared-documents",
+          "heading": "Groups and shared documents"
+        }
+      ]
+    },
+    {
+      "id": "help-continuity",
+      "path": "docs/help/continuity.md",
+      "title": "Continuity",
+      "audience": [
+        "human",
+        "nhe"
+      ],
+      "surfaces": [
+        "lib/launch-*.js",
+        "lib/wrap-steps/**",
+        "lib/lifecycle-*.js",
+        "lib/chunk-boundary.js"
+      ],
+      "sectionDepth": 2,
+      "sections": [
+        {
+          "anchor": "continuity",
+          "heading": "Continuity"
+        },
+        {
+          "anchor": "launch-primes-and-handoffs",
+          "heading": "Launch primes and handoffs"
+        },
+        {
+          "anchor": "wrapping-a-session",
+          "heading": "Wrapping a session"
+        },
+        {
+          "anchor": "governed-refresh-and-rotation",
+          "heading": "Governed refresh and rotation"
+        },
+        {
+          "anchor": "chunk-boundaries",
+          "heading": "Chunk boundaries"
+        },
+        {
+          "anchor": "recovering-a-held-launch",
+          "heading": "Recovering a held launch"
+        }
+      ]
+    },
+    {
+      "id": "help-advisor-and-discord",
+      "path": "docs/help/advisor-and-discord.md",
+      "title": "Advisor and Discord",
+      "audience": [
+        "human",
+        "nhe"
+      ],
+      "surfaces": [
+        "lib/advisor*.js",
+        "lib/bridge-*.js",
+        "lib/medusa*.js",
+        "lib/decision-routing.js"
+      ],
+      "sectionDepth": 2,
+      "sections": [
+        {
+          "anchor": "advisor-and-discord",
+          "heading": "Advisor and Discord"
+        },
+        {
+          "anchor": "the-advisor",
+          "heading": "The Advisor"
+        },
+        {
+          "anchor": "the-discord-operator-bridge",
+          "heading": "The Discord operator bridge"
+        },
+        {
+          "anchor": "waiting-on-you-decisions",
+          "heading": "Waiting on YOU decisions"
+        },
+        {
+          "anchor": "switchboard-messages",
+          "heading": "Switchboard messages"
+        },
+        {
+          "anchor": "notification-policy",
+          "heading": "Notification policy"
+        }
+      ]
+    },
+    {
+      "id": "help-troubleshooting",
+      "path": "docs/help/troubleshooting.md",
+      "title": "Troubleshooting",
+      "audience": [
+        "human",
+        "nhe"
+      ],
+      "surfaces": [
+        "lib/porthub.js",
+        "lib/folder-trust.js",
+        "lib/medusa-wake.js",
+        "lib/auth-gate.js"
+      ],
+      "sectionDepth": 2,
+      "sections": [
+        {
+          "anchor": "troubleshooting",
+          "heading": "Troubleshooting"
+        },
+        {
+          "anchor": "password-prompts-and-refusals",
+          "heading": "Password prompts and refusals"
+        },
+        {
+          "anchor": "port-conflicts",
+          "heading": "Port conflicts"
+        },
+        {
+          "anchor": "folder-trust-dialogs",
+          "heading": "Folder trust dialogs"
+        },
+        {
+          "anchor": "a-session-that-will-not-wake",
+          "heading": "A session that will not wake"
+        },
+        {
+          "anchor": "the-dashboard-says-the-checkout-is-not-main",
+          "heading": "The dashboard says the checkout is not main"
+        },
+        {
+          "anchor": "finding-the-setting-behind-a-behaviour",
+          "heading": "Finding the setting behind a behaviour"
+        }
       ]
     }
   ]
