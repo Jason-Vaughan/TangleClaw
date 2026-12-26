@@ -256,7 +256,7 @@
     <div class="nav-links" style="align-items:center;gap:0.75rem;">
       <label for="topnav-report-picker" style="color:var(--text-muted);font-size:0.82rem;font-weight:700;">Jump to Report (88):</label>
       <select id="topnav-report-picker" aria-label="Select a Sprint Report" onchange="if(this.value)window.location.href=this.value" style="background:var(--bg-card-alt);color:var(--text);border:1px solid var(--cyan);border-radius:8px;padding:0.38rem 0.65rem;font-size:0.84rem;font-weight:600;max-width:390px;cursor:pointer;">
-          <option value="./v6.8.25/" selected>🟢 [Latest Release] v6.8.25 — A Password for Every Stop in the Sidebar, Corrected Usage Totals, and Clear Answers for Unreadable Pages (Gate 4 In Progress)</option>
+          <option value="./v6.8.25/" selected>🟢 [Latest Release] v6.8.25 — Correct Token Counts, Orderly Test Runs and Small Fixes (Gate 4 closed, 2 limits missed)</option>
           <option value="./v6.8.24/">📄 [Shipped] v6.8.24 — A Server That Types Without Stopping, Launches That Always Begin, and Phone Layouts (Gate 4 closed, 1 limit missed)</option>
           <option value="./v6.8.23/">📄 v6.8.23 — Availability, First Autonomous Release Lease &amp; Wave 9 Bugfix</option>
           <option value="./v6.8.22/">📄 v6.8.22 — Pre-v6.9.0 Leg 6: Bugfix, Hygiene, Release-Lease Unlock &amp; Finalizer-Removal Packet</option>
@@ -412,7 +412,7 @@
         <div class="kpi-card">
           <div class="kpi-label">Latest Release Report</div>
           <div class="kpi-val" style="color:var(--green);">v6.8.25</div>
-          <div class="kpi-sub">Tag <code>v6.8.25 @ 60da9312</code> (<code>PR #4257</code>, autonomous Rule #541 Release Lease cut <code>1/5</code>) · 17 product PRs + <code>W-REC</code> + <code>W-REL</code> · Live on <code>:3102</code> / <code>:8443</code> · Gate 4 QA in progress.</div>
+          <div class="kpi-sub">Tag <code>v6.8.25 @ 60da9312</code> (<code>PR #4257</code>, autonomous Rule #541 Release Lease cut <code>1/5</code>) · 17 product PRs + <code>W-REC</code> + <code>W-REL</code> · Milestone <code>#173</code> closed (<code>35/35</code>) · Gate 4 closed, 2 limits missed (<code>A-6825-G4-FINAL</code> accepted, stays live).</div>
         </div>
       </div>
       <!-- Quick Report Picker Bar Inside Hero -->
@@ -423,7 +423,7 @@
         </div>
         <div style="display:flex;align-items:center;gap:0.6rem;flex-wrap:wrap;flex:1;max-width:560px;justify-content:flex-end;">
           <select id="hero-report-picker" aria-label="Quick Report Picker" onchange="if(this.value)window.location.href=this.value" style="flex:1;min-width:260px;background:var(--bg-card);color:var(--text);border:1px solid var(--border-hi);border-radius:10px;padding:0.55rem 0.8rem;font-size:0.9rem;font-weight:600;cursor:pointer;">
-          <option value="./v6.8.25/" selected>🟢 [Latest Release] v6.8.25 — A Password for Every Stop in the Sidebar, Corrected Usage Totals, and Clear Answers for Unreadable Pages (Gate 4 In Progress)</option>
+          <option value="./v6.8.25/" selected>🟢 [Latest Release] v6.8.25 — Correct Token Counts, Orderly Test Runs and Small Fixes (Gate 4 closed, 2 limits missed)</option>
           <option value="./v6.8.24/">📄 [Shipped] v6.8.24 — A Server That Types Without Stopping, Launches That Always Begin, and Phone Layouts (Gate 4 closed, 1 limit missed)</option>
           <option value="./v6.8.23/">📄 v6.8.23 — Availability, First Autonomous Release Lease &amp; Wave 9 Bugfix</option>
           <option value="./v6.8.22/">📄 v6.8.22 — Pre-v6.9.0 Leg 6: Bugfix, Hygiene, Release-Lease Unlock &amp; Finalizer-Removal Packet</option>
@@ -558,16 +558,16 @@
       <article class="report-card">
         <div class="report-header">
           <div>
-            <span class="badge badge-green">● Latest Release · Dec 25, 2026 (Gate 4 QA In Progress)</span>
-            <h2 class="report-title"><a href="./v6.8.25/">TangleClaw <code>v6.8.25</code>: “A Password for Every Stop in the Sidebar, Corrected Usage Totals, and Clear Answers for Unreadable Pages”</a></h2>
+            <span class="badge badge-green">● Latest Release · Dec 25, 2026 (Gate 4 closed, 2 limits missed)</span>
+            <h2 class="report-title"><a href="./v6.8.25/">TangleClaw <code>v6.8.25</code>: “Correct Token Counts, Orderly Test Runs and Small Fixes”</a></h2>
           </div>
-          <span class="badge badge-cyan">Tag v6.8.25 → 60da9312 · 17 Product PRs + W-REC + W-REL · Gate 4 In Progress</span>
+          <span class="badge badge-cyan">Tag v6.8.25 → 60da9312 · Milestone #173 Closed (35 Closed, 0 Open) · Gate 4 Closed</span>
         </div>
         <p style="color:#cbd5e1; margin:0;">
-          Merged <strong>17 product PRs</strong> plus reconciliation (<code>PR #4256</code>) and release (<code>PR #4257</code>, <code>60da9312</code>) under autonomous Rule #541 Release Lease exercise <code>1/5</code> (<code>rlx_788ef58f</code>) backed by all 3 server qualification receipts plus Observer O-Gate PASS. Deployed live on <code>:3102</code> / <code>:8443</code> in <code>3 s</code> with schema <code>89</code> preserved and pre-deploy DB backup verified. Interim release report published at tag/deploy; live <strong>Gate 4 QA verification is currently in progress</strong> and final locked report follows Architect Gate 4 acceptance.
+          Merged <strong>17 product PRs</strong> plus reconciliation (<code>PR #4256</code>) and release (<code>PR #4257</code>, <code>60da9312</code>) under autonomous Rule #541 Release Lease exercise <code>1/5</code> (<code>rlx_788ef58f</code>) backed by all 3 server qualification receipts plus Observer O-Gate PASS, closing Milestone <code>#173</code> (<code>35</code> closed, <code>0</code> open). Live Gate 4 verification (<code>A-6825-G4-FINAL</code>): <strong>Gate 4 closed, 2 limits missed</strong> — <code>1</code> server pause &ge; 1 s (<code>1,099 ms</code>, <code>0.03%</code> paused share vs <code>10</code> in <code>v6.8.24</code>'s first hour, within <code>R5</code>) and <code>1</code> pre-existing <code>500</code> refusal on <code>POST /api/tc/fleet/provision</code> (<code>#4266</code>). All other bars passed: governed Builder relaunch READY with 0 pause, <code>/api/usage/windows</code> <code>p99 0.65 s</code>, <code>100%</code> Chat polling, zero external live DB opens, and all release fixes verified. <code>v6.8.25</code> stays live with <code>#4150</code> reopened alongside <code>#4238</code>/<code>#4239</code>/<code>#4266</code> for the next patch.
         </p>
         <div class="actions">
-          <a class="btn btn-primary" href="./v6.8.25/">📄 Open v6.8.25 Interim Sprint Report →</a>
+          <a class="btn btn-primary" href="./v6.8.25/">📄 Open v6.8.25 Sprint Report →</a>
         </div>
       </article>
       <!-- v6.8.24 Card -->
