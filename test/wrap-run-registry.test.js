@@ -46,6 +46,61 @@ describe('wrap-run-registry (#583)', () => {
     registry._resetForTests();
   });
 
+  describe('a stopped wrap that waits for an answer (#4312)', () => {
+    const blockedAt = (step) => ({ ok: false, pipelineResult: { blockedAt: step, results: [] } });
+
+    it('is open for its own session, whichever step stopped it, and a failure has no step', () => {
+      for (const step of ['session-files', 'changelog-update', 'pr-check']) {
+        registry.begin('p', 7);
+        assert.equal(registry.get('p').outcome, null, 'running is no outcome');
+        assert.equal(registry.openStop(registry.get('p'), 7), null);
+        finish('p', blockedAt(step));
+        const run = registry.get('p');
+        assert.equal(run.outcome, 'blocked');
+        assert.deepEqual(registry.openStop(run, 7), { runId: run.runId, step, since: fakeNow, failed: false });
+        assert.equal(registry.openStop(run, 8), null, 'another session has nothing to answer');
+        assert.equal(registry.openStop(run, null), null);
+      }
+      registry.begin('p', 7);
+      finish('p', { ok: false, error: 'boom' });
+      assert.deepEqual(registry.openStop(registry.get('p'), 7), { runId: rid('p'), step: null, since: fakeNow, failed: true });
+    });
+
+    it('a finished or cancelled run waits for nobody, and neither does no run at all', () => {
+      registry.begin('p', 7);
+      finish('p', { ok: true, pipelineResult: { blockedAt: null } });
+      assert.equal(registry.get('p').outcome, 'finished');
+      assert.equal(registry.openStop(registry.get('p'), 7), null);
+      registry.begin('p', 7);
+      finish('p', { ok: false, outcome: 'cancelled', pipelineResult: { blockedAt: null, cancelledAt: 'commit' } });
+      assert.equal(registry.get('p').outcome, 'cancelled');
+      assert.equal(registry.openStop(registry.get('p'), 7), null);
+      registry._resetForTests();
+      assert.equal(registry.openStop(registry.get('p'), 7), null, 'as after a server restart');
+    });
+
+    it('setAside closes exactly that run and drops its choices; a repeat answers the same', () => {
+      registry.begin('p', 7, { skipTests: true });
+      const runId = rid('p');
+      assert.deepEqual(registry.setAside('p', runId), { ok: false, code: 'WRAP_NOT_STOPPED', outcome: null });
+      finish('p', blockedAt('test'));
+      assert.deepEqual(registry.setAside('p', 'another'), { ok: false, code: 'WRAP_RUN_NOT_FOUND' });
+      assert.ok(registry.openStop(registry.get('p'), 7), 'untouched so far');
+      assert.deepEqual(registry.setAside('p', runId), { ok: true });
+      assert.deepEqual(registry.setAside('p', runId), { ok: true });
+      const run = registry.get('p');
+      assert.equal(run.setAside, true);
+      assert.equal(run.options, null);
+      assert.equal(registry.openStop(run, 7), null);
+
+      registry.begin('p', 7);
+      assert.deepEqual(registry.setAside('p', runId), { ok: false, code: 'WRAP_RUN_NOT_FOUND' }, 'a new run is not touched');
+      assert.equal(registry.get('p').setAside, false);
+      finish('p', { ok: true });
+      assert.deepEqual(registry.setAside('p', rid('p')), { ok: false, code: 'WRAP_NOT_STOPPED', outcome: 'finished' });
+    });
+  });
+
   it('begin claims the slot and get reports a running run', () => {
     const claim = registry.begin('proj-a', 42);
     assert.equal(claim.ok, true);

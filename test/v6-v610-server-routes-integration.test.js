@@ -323,6 +323,17 @@ describe('v6.1.0 Wave 2 server routes (#1886, #2991..#3000)', () => {
       assert.ok(json(bad).code);
     });
 
+    it('reads a setting key once: a percent sign in it stays what was sent (#4251)', async () => {
+      const percent = await get('/api/v6/settings/explain/half%2550%25');
+      assert.equal(percent.statusCode, 404, percent.body);
+      assert.equal(json(percent).code, 'UNKNOWN_SETTING');
+      assert.match(json(percent).error, /"half%50%"/, 'the key is named as it was sent, not decoded a second time');
+      // A real key with its first letter encoded twice names no setting.
+      const key = Object.keys(json(await get('/api/v6/settings/catalog')).catalog)[0];
+      const twice = `%25${key.charCodeAt(0).toString(16)}${key.slice(1)}`;
+      assert.equal((await get(`/api/v6/settings/explain/${twice}`)).statusCode, 404);
+    });
+
     it('serves the doc-parity families', async () => {
       assert.ok(json(await get('/api/v6/doc-parity/families')).families);
     });
@@ -375,6 +386,13 @@ describe('v6.1.0 Wave 2 server routes (#1886, #2991..#3000)', () => {
       assert.equal((await get('/api/v6/walkthroughs/no-such')).statusCode, 404);
       assert.equal((await get(`/api/v6/glossary/${encodeURIComponent('Fleet')}`)).statusCode, 200);
       assert.equal((await get('/api/v6/glossary/NotATerm')).statusCode, 404);
+    });
+
+    it('reads a glossary term once: a percent sign in it is not an error (#4251)', async () => {
+      const percent = await get('/api/v6/glossary/50%25');
+      assert.equal(percent.statusCode, 404, percent.body);
+      assert.match(json(percent).error, /"50%"/);
+      assert.equal((await get('/api/v6/glossary/%2546leet')).statusCode, 404, '"%46leet" is not "Fleet"');
     });
   });
 

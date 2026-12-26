@@ -141,9 +141,10 @@ describe('POST /api/sessions/:project/finalize (#2027)', () => {
    * @param {object} project
    * @param {string} dir
    * @param {string|null} [tmuxSession] - The pane name, when the test models one
+   * @param {object} [over] - Other fields of the session row
    * @returns {{sessionId: number, launchId: string, headers: object}}
    */
-  function bind(project, dir, tmuxSession = null) {
+  function bind(project, dir, tmuxSession = null, over = {}) {
     const launchId = launchSequence.mintLaunchId();
     const snapshot = launchSequence.buildSnapshot({
       launchId, project, engineProfile: store.engines.get('claude'),
@@ -151,7 +152,7 @@ describe('POST /api/sessions/:project/finalize (#2027)', () => {
     });
     const session = store.sessions.start({
       projectId: project.id, engineId: 'claude', launchSequence: snapshot, launchBaseline: launchBaseline.capture(dir),
-      tmuxSession
+      tmuxSession, ...over
     });
     return {
       sessionId: session.id,
@@ -1355,13 +1356,7 @@ describe('POST /api/sessions/:project/finalize (#2027)', () => {
       store.sessions.kill(lane.sessionId, 'test: older build');
       const captured = launchBaseline.capture(lane.dir);
       delete captured.dirty.worktrees;
-      const launchId = launchSequence.mintLaunchId();
-      const snapshot = launchSequence.buildSnapshot({
-        launchId, project: lane.project, engineProfile: store.engines.get('claude'),
-        applicability: { applicable: false, reason: 'test binding' }, rendered: null, rules: []
-      });
-      const session = store.sessions.start({ projectId: lane.project.id, engineId: 'claude', launchSequence: snapshot, launchBaseline: captured });
-      const legacy = { project: lane.project, dir: lane.dir, sessionId: session.id, headers: { 'x-tangleclaw-project-id': String(lane.project.id), 'x-tangleclaw-launch-id': launchId } };
+      const legacy = { project: lane.project, dir: lane.dir, ...bind(lane.project, lane.dir, null, { launchBaseline: captured }) };
       git(lane.dir, ['worktree', 'add', '-q', '-b', 'feat/legacy', `${lane.dir}-legacy-wt`]);
       await receipt(legacy);
       const r = await finalize(legacy, legacy.headers);
@@ -1372,33 +1367,37 @@ describe('POST /api/sessions/:project/finalize (#2027)', () => {
     it('a webui session is not finalized headlessly', async () => {
       const lane = launched('webui');
       store.sessions.kill(lane.sessionId, 'test: relaunch as webui');
-      const launchId = launchSequence.mintLaunchId();
-      const snapshot = launchSequence.buildSnapshot({
-        launchId, project: lane.project, engineProfile: store.engines.get('claude'),
-        applicability: { applicable: false, reason: 'test binding' }, rendered: null, rules: []
-      });
-      const session = store.sessions.start({ projectId: lane.project.id, engineId: 'claude', launchSequence: snapshot,
-        launchBaseline: launchBaseline.capture(lane.dir), sessionMode: 'webui' });
-      const web = { project: lane.project, sessionId: session.id, headers: { 'x-tangleclaw-project-id': String(lane.project.id), 'x-tangleclaw-launch-id': launchId } };
+      const web = { project: lane.project, ...bind(lane.project, lane.dir, null, { sessionMode: 'webui' }) };
       await receipt(web);
       const r = await finalize(web, web.headers);
       assert.equal(r.status, 409, JSON.stringify(r.data));
       assert.equal(r.data.code, 'FINALIZE_UNSUPPORTED');
-      assert.equal(store.sessions.get(session.id).status, 'active');
+      assert.equal(store.sessions.get(web.sessionId).status, 'active');
     });
 
     it('a commit since launch on another local branch, with HEAD moved back, is owned work (W1)', async () => {
       const lane = launched('w1-branch');
       await receipt(lane);
-      git(lane.dir, ['checkout', '-q', '-b', 'side']);
-      fs.writeFileSync(path.join(lane.dir, 'side.txt'), 'x\n');
-      git(lane.dir, ['add', 'side.txt']);
-      git(lane.dir, ['commit', '-q', '-m', 'work on a side branch']);
-      git(lane.dir, ['checkout', '-q', 'main']);
+      const commit = sideCommit(lane.dir);
       const r = await finalize(lane, lane.headers);
       assert.equal(r.status, 409, JSON.stringify(r.data));
       assert.equal(r.data.code, 'OWNED_WORK_PRESENT');
       assert.equal(r.data.unpushedOnBranches, 1);
+      assert.deepEqual(r.data.commitsOnBranches, [{ where: 'branch side', commit }], 'the refusal names what is in its way (#4260)');
+      assert.match(r.data.error, /use the full wrap.*second choice: it PUBLISHES them/);
+    });
+
+    it('a kept branch whose change is already in the remote trunk does not block, and is named in the answer and the audit (#4260)', async () => {
+      const { lane } = await detachedFromOrigin('kept-same-patch');
+      const commit = sideCommit(lane.dir);
+      for (const args of [['commit', '-q', '--allow-empty', '-m', 'moved on'], ['cherry-pick', commit], ['push', '-q', 'origin', 'main']]) git(lane.dir, args);
+      const passed = [{ where: 'branch side', commit, reason: 'same change already in the trunk' }];
+      await withPane(lane.dir, async () => {
+        const r = await finalize(lane, lane.headers);
+        assert.equal(r.status, 200, JSON.stringify(r.data));
+        assert.deepEqual(r.data.sameChangeInTrunk, passed);
+      });
+      assert.deepEqual(store.activity.query({ projectId: lane.project.id, eventType: 'session.finalized' })[0].detail.sameChangeInTrunk, passed);
     });
 
     /**

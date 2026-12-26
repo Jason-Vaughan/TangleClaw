@@ -19,7 +19,7 @@ const NOW = Date.parse('2026-09-26T21:00:00.000Z');
 const at = (msAgo) => new Date(NOW - msAgo).toISOString();
 const receipt = (state, clearance, msAgo = 60 * 1000, extra = {}) => ({ state, clearance, receivedAt: at(msAgo), summary: 's', ...extra });
 const eng = (activity) => ({ activity });
-const live = { sessionActive: true, launchLive: true, controlEvents: [], wrapStartedAtMs: null, nowMs: NOW };
+const live = { sessionActive: true, launchLive: true, controlEvents: [], wrap: null, nowMs: NOW };
 
 describe('receipt currency (ADR 0020 §4)', () => {
   it('a fresh receipt on the live launch of an active session is current', () => {
@@ -49,8 +49,30 @@ describe('receipt currency (ADR 0020 §4)', () => {
 
   it('a wrap of this session started after the receipt supersedes it', () => {
     const r = receipt('complete', 'safe-to-clear', 60 * 1000);
-    assert.equal(receiptCurrency(r, { ...live, wrapStartedAtMs: NOW - 30 * 1000 }).staleReason, 'wrap-started');
-    assert.equal(receiptCurrency(r, { ...live, wrapStartedAtMs: NOW - 120 * 1000 }).current, true, 'an earlier wrap does not');
+    const running = (msAgo) => ({ startedAtMs: NOW - msAgo, endedAtMs: null, outcome: null });
+    assert.equal(receiptCurrency(r, { ...live, wrap: running(30 * 1000) }).staleReason, 'wrap-started');
+    assert.equal(receiptCurrency(r, { ...live, wrap: running(120 * 1000) }).current, true, 'an earlier wrap does not');
+  });
+
+  it('a report from before a wrap never counts again, whatever became of the wrap, and the reason names that (#4312)', () => {
+    const r = receipt('complete', 'safe-to-clear', 60 * 1000);
+    for (const [outcome, reason] of [['blocked', 'wrap-blocked'], ['failed', 'wrap-failed'], ['cancelled', 'wrap-cancelled'], ['finished', 'wrap-finished']]) {
+      const wrap = { startedAtMs: NOW - 30 * 1000, endedAtMs: NOW - 10 * 1000, outcome };
+      assert.deepEqual(receiptCurrency(r, { ...live, wrap }), { current: false, staleReason: reason });
+    }
+  });
+
+  it('after a block or a failure only a report made after the stop counts, not one made while the wrap ran (#4312)', () => {
+    const during = receipt('complete', 'safe-to-clear', 60 * 1000);
+    const after = receipt('complete', 'safe-to-clear', 5 * 1000);
+    const wrap = (outcome) => ({ startedAtMs: NOW - 90 * 1000, endedAtMs: NOW - 30 * 1000, outcome });
+    for (const outcome of ['blocked', 'failed']) {
+      assert.equal(receiptCurrency(during, { ...live, wrap: wrap(outcome) }).staleReason, `wrap-${outcome}`);
+      assert.equal(receiptCurrency(after, { ...live, wrap: wrap(outcome) }).current, true);
+    }
+    for (const outcome of ['cancelled', 'finished', null]) {
+      assert.equal(receiptCurrency(during, { ...live, wrap: wrap(outcome) }).current, true, `${outcome}: a report made during the wrap still counts`);
+    }
   });
 
   it('a hold, release, stop, rebind or close after the receipt supersedes it; a create does not', () => {
@@ -200,7 +222,7 @@ describe('the #1912 acceptance cases', () => {
     for (const patch of [
       { controlEvents: [{ kind: 'hold', createdAt: later }] },
       { launchLive: false },
-      { wrapStartedAtMs: NOW - 1000 },
+      { wrap: { startedAtMs: NOW - 1000, endedAtMs: null, outcome: null } },
       { sessionActive: false }
     ]) {
       const { composed, workload } = lane({ receipt: r, ...patch });

@@ -135,6 +135,36 @@ describe('projects — launchSession folder-trust & model-selection dialogs', ()
       }
     });
 
+    it('answers no dialog for a folder that is never trusted, and still answers one for an ordinary folder (#4267)', async () => {
+      const name = 'aft-launch-broad';
+      projects.createProject({ name, engine: 'claude' });
+      const ordinary = store.projects.getByName(name).path;
+      const home = path.join(tmpDir, 'home');
+      fs.mkdirSync(home, { recursive: true });
+      const realHome = process.env.HOME;
+      const real = { getByName: store.projects.getByName, load: store.projectConfig.load };
+      const kinds = { 'the home folder': home, 'the disk root': '/', 'the projects folder': projectsDir, 'a folder above it': tmpDir, 'an ordinary folder': ordinary };
+      process.env.HOME = home;
+      try {
+        for (const [kind, folder] of Object.entries(kinds)) {
+          sentKeys = [];
+          startupDialog.watch = async (args) => {
+            store.projects.getByName = (n) => (n === name ? { ...real.getByName(n), path: folder } : real.getByName(n));
+            store.projectConfig.load = (dir, opts) => (dir === folder ? { ...real.load(ordinary, opts), acceptFolderTrust: true } : real.load(dir, opts));
+            try { args.onDialog(TRUST_DIALOG); } finally { Object.assign(store.projects, { getByName: real.getByName }); store.projectConfig.load = real.load; }
+            return { outcome: 'answered', meaning: 'x', dialog: TRUST_DIALOG, waitedMs: 1 };
+          };
+          const result = sessions.launchSession(name, {});
+          assert.equal(result.error, null, result.error);
+          await settleAcceptSends();
+          sessions.killSession(name, 'test cleanup');
+          assert.deepEqual(sentKeys.map((k) => k.key), kind === 'an ordinary folder' ? ['Down', 'Enter'] : [], kind);
+        }
+      } finally {
+        if (realHome === undefined) delete process.env.HOME; else process.env.HOME = realHome;
+      }
+    });
+
     it('withholds a later staggered key once the session has ended, never sending it to a pane this launch no longer owns (PRR-B, PR #2712)', async () => {
       const name = 'aft-launch-killed-midway';
       projects.createProject({ name, engine: 'claude' });
@@ -432,7 +462,7 @@ describe('projects — launchSession folder-trust & model-selection dialogs', ()
       const name = 'launch-model-refused';
       engineModels.checkSelection = () => ({ ok: true });
       projects.createProject({ name, engine: 'codex' });
-      await projects.updateProject(name, { model: 'gpt-5.6-sol' });
+      await projects.updateProject(name, { model: 'gpt-6.2-sol' });
       // Now the model can no longer be confirmed — the roster moved, or the
       // installed CLI dropped it, between save time and this launch.
       engineModels.checkSelection = () => ({ ok: false, code: 'MODEL_UNAVAILABLE', reason: 'the installed codex CLI does not list this model for this account' });
@@ -450,7 +480,7 @@ describe('projects — launchSession folder-trust & model-selection dialogs', ()
       const realResolveRetirement = engineModels.resolveModelRetirementForLaunch;
       engineModels.checkSelection = () => ({ ok: true });
       projects.createProject({ name, engine: 'codex' });
-      await projects.updateProject(name, { model: 'gpt-5.6-sol' });
+      await projects.updateProject(name, { model: 'gpt-6.2-sol' });
       engineModels.resolveModelRetirementForLaunch = () => ({ retired: true, action: 'prompt', replaceWith: 'gpt-6-luna', retiredOn: '2026-12-01' });
       try {
         const result = sessions.launchSession(name, {});
@@ -472,7 +502,7 @@ describe('projects — launchSession folder-trust & model-selection dialogs', ()
       let checkedModel = null;
       engineModels.checkSelection = (profile, modelId) => { checkedModel = modelId; return { ok: true }; };
       projects.createProject({ name, engine: 'codex' });
-      await projects.updateProject(name, { model: 'gpt-5.6-sol' });
+      await projects.updateProject(name, { model: 'gpt-6.2-sol' });
       let seenOpts = null;
       engineModels.resolveModelRetirementForLaunch = (profile, modelId, opts) => {
         seenOpts = opts;
@@ -512,7 +542,7 @@ describe('projects — launchSession folder-trust & model-selection dialogs', ()
       const name = 'launch-model-scheduled';
       engineModels.checkSelection = () => ({ ok: true });
       projects.createProject({ name, engine: 'codex' });
-      await projects.updateProject(name, { model: 'gpt-5.6-sol' });
+      await projects.updateProject(name, { model: 'gpt-6.2-sol' });
       let result;
       try {
         result = sessions.launchSession(name, {});
@@ -523,7 +553,7 @@ describe('projects — launchSession folder-trust & model-selection dialogs', ()
         assert.equal(sessionId, result.session.id);
         assert.equal(projectId, store.projects.getByName(name).id);
         assert.equal(engineId, 'codex');
-        assert.equal(model, 'gpt-5.6-sol');
+        assert.equal(model, 'gpt-6.2-sol');
       } finally {
         if (result && result.session) sessions.killSession(name, 'test cleanup');
       }
@@ -533,7 +563,7 @@ describe('projects — launchSession folder-trust & model-selection dialogs', ()
       const name = 'launch-model-override';
       engineModels.checkSelection = () => ({ ok: true });
       projects.createProject({ name, engine: 'codex' });
-      await projects.updateProject(name, { model: 'gpt-5.6-sol' });
+      await projects.updateProject(name, { model: 'gpt-6.2-sol' });
       let result;
       try {
         result = sessions.launchSession(name, { engineOverride: 'claude' });
