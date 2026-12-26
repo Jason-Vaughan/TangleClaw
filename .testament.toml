@@ -91,6 +91,7 @@ files = [
   "test/extension-rule-values.test.js",
   "test/feature-index-prime.test.js",
   "test/features-index.test.js",
+  "test/fleet-quota-balancer.test.js",
   "test/fleet-sdlc-policy.test.js",
   "test/fleet-workload-view.test.js",
   "test/folder-trust.test.js",
@@ -486,6 +487,7 @@ config = ["test/config*"]
 external-code-security = ["test/untrusted*"]
 fleet-views = ["test/fleet-workload*", "test/switchboard*"]
 fleet-sdlc-policy = ["test/fleet-sdlc*"]
+fleet-quota-balancer = ["test/fleet-quota*"]
 terminal-chrome = ["test/terminal-chrome*", "test/terminal-identity*", "test/upload-pills*"]
 role-instruction-guard = ["test/role*"]
 merge-governance = ["test/merge-inbox*", "test/merge-role*"]

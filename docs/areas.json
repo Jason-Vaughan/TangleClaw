@@ -422,6 +422,13 @@
         "lib/fleet-sdlc-policy.js"
       ]
     },
+    "fleet-quota-balancer": {
+      "label": "area:fleet-quota-balancer",
+      "why": "Quota load balancing for a fleet (#3480): the policy schema (global, fleet, role group and seat layers), and the pure evaluator that decides which seats leave an engine that is running low and when they return. It only decides. Distinct from `lib/usage-windows.js` (`sessions` area: where headroom readings come from) and from `lib/engine-fallback-chain.js` (one seat's failover after an outage, which it carries out itself). Owned by no other family.",
+      "paths": [
+        "lib/fleet-quota-balancer.js"
+      ]
+    },
     "terminal-chrome": {
       "label": "area:terminal-chrome",
       "why": "Deterministic per-project visual identity for terminal views (#1573) and multi-file upload queue state with auto-appending Attachment Pills (#1577) -- the `v5.60.0 Fleet and dashboard views` milestone's Car 60-D pure libraries feeding the composer/terminal chrome. Distinct from `lib/uploads*.js` (`sessions` area: the real filesystem upload path these pill states will eventually drive) and from `dashboard-ux` (`public/**`, the DOM these feed): these are pure derivation/queue logic, not I/O or rendering. Owned by no other family; Slice 2 wiring into routes/UI is a tracked follow-up.",
