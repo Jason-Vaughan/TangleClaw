@@ -2670,6 +2670,128 @@
   }
 
   /**
+   * What the server says about one model, whether a picker offers it or not (#4265).
+   * @param {object|null} answer - From `GET /api/engines/:id/models`.
+   * @param {string} id
+   * @returns {object|undefined}
+   */
+  function _modelRow(answer, id) {
+    return [...((answer && answer.models) || []), ...((answer && answer.leftOut) || [])].find((m) => m.id === id);
+  }
+
+  /**
+   * `<option>` HTML for a model picker (#4265): what can be chosen, then what
+   * cannot, with the current choice always among them. A stored model that the
+   * CLI no longer offers stays selected and is marked, because a control that
+   * showed "(engine default)" instead would clear it on the next save.
+   *
+   * @param {object} answer - From `GET /api/engines/:id/models`.
+   * @param {string|null} selectedId - The stored model, if any.
+   * @param {function} esc - The page's HTML escaper.
+   * @param {string|null} [none] - What to call "no model"; null leaves that choice out.
+   * @returns {string} `<option>` markup, "no model" first.
+   */
+  function tcBuildModelOptions(answer, selectedId, esc, none = '(engine default)') {
+    const rows = answer && Array.isArray(answer.models) ? answer.models : [];
+    const option = (m) => {
+      const selected = m.id === selectedId;
+      const attributes = `${selected ? ' selected' : ''}${!m.available && !selected ? ' disabled' : ''}${m.reason ? ` title="${esc(m.reason)}"` : ''}`;
+      let note = '';
+      if (!m.available) note = selected ? ' (not offered now)' : ' (unavailable)';
+      return `<option value="${esc(m.id)}"${attributes}>${esc(m.label)}${note}</option>`;
+    };
+    const missing = selectedId && !rows.some((m) => m.id === selectedId) ? [_modelRow(answer, selectedId) || { id: selectedId, label: selectedId, available: false }] : [];
+    return `${none === null ? '' : `<option value="">${esc(none)}</option>`}${[...rows, ...missing].map(option).join('')}`;
+  }
+
+  /**
+   * Where a list of models comes from, in one or two sentences (#4265).
+   *
+   * @param {object} answer - From `GET /api/engines/:id/models`.
+   * @returns {string} Plain text, empty when the engine has no list.
+   */
+  function tcModelSourceText(answer) {
+    const source = answer && answer.source;
+    if (!source) return '';
+    if (source.updated === 'release') return 'This list comes with TangleClaw.';
+    if (source.kind !== 'cli') return `${source.reason[0].toUpperCase()}${source.reason.slice(1)}. These models come with TangleClaw and are not confirmed.`;
+    const version = source.cliVersion ? ` ${source.cliVersion}` : '';
+    const text = `Read from ${source.engine}${version}, list of ${new Date(source.readAt).toLocaleString()}.`;
+    if (source.reason) return `${text} Not renewed since: ${source.reason}.`;
+    return source.updated === 'cli-start' ? `${text} ${source.engine} renews it when it starts.` : text;
+  }
+
+  /**
+   * Why the model a picker shows is not offered now, and whether what is stored
+   * goes on working (#4265).
+   *
+   * @param {object} answer - From `GET /api/engines/:id/models`.
+   * @param {string} chosenId - The picker's value.
+   * @returns {string} Plain text, empty when it is offered or when none is chosen.
+   *   When the whole list is unconfirmed, the source line says so already.
+   */
+  function tcModelNotOfferedText(answer, chosenId) {
+    const row = _modelRow(answer, chosenId);
+    if (!chosenId || (row && row.available)) return '';
+    const stays = row && row.stays ? ' What already uses it goes on with it.' : '';
+    if (answer.source.kind === 'bundled' && answer.source.updated !== 'release') return stays && `${row.label} cannot be confirmed now.${stays}`;
+    return `${row ? row.label : chosenId} is not offered now. ${row && row.reason ? row.reason : 'It is not in this list.'}${stays}`;
+  }
+
+  /**
+   * Fill the place under a model picker (#4265): why the chosen model is not
+   * offered now, where the list comes from, and a button that reads it again.
+   * A newer list keeps what is chosen, and nothing is saved.
+   *
+   * @param {HTMLSelectElement|null} select - The picker.
+   * @param {HTMLElement|null} slot - The empty place under it.
+   * @param {object} answer - From `GET /api/engines/:id/models`.
+   * @param {object} opts
+   * @param {function(object): string} opts.options - The picker's `<option>` markup for a newer answer.
+   * @param {function(): Promise<object|null>} opts.read - Has the list read again; null when that failed.
+   * @param {function(): string} [opts.chosen] - The chosen model id, where the picker also has choices that are no model.
+   * @param {function} [opts.onNew] - Called once a newer list is shown.
+   * @returns {void}
+   */
+  function tcShowModelSource(select, slot, answer, opts) {
+    if (!select || !slot || !answer || !answer.source) return;
+    let shown = answer;
+    const line = (tag, className) => slot.appendChild(Object.assign(slot.ownerDocument.createElement(tag), { className }));
+    slot.textContent = '';
+    const why = line('div', 'form-hint form-hint--caveat');
+    const from = line('div', 'form-hint');
+    from.setAttribute('role', 'status');
+    const paint = (failure) => {
+      why.textContent = tcModelNotOfferedText(shown, opts.chosen ? opts.chosen() : select.value);
+      why.hidden = !why.textContent;
+      from.textContent = `${tcModelSourceText(shown)}${failure}`;
+    };
+    paint('');
+    select.addEventListener('change', () => paint(''));
+    if (answer.source.updated === 'release') return;
+    const button = line('button', 'btn btn-small');
+    button.type = 'button';
+    button.textContent = 'Refresh';
+    button.setAttribute('aria-label', `Refresh the model list of ${answer.source.engine}`);
+    let reading = false;
+    button.addEventListener('click', async () => {
+      // Not `disabled`: that would take the keyboard focus away from the button.
+      if (reading) return;
+      reading = true;
+      from.textContent = 'Reading the list…';
+      const newer = await opts.read();
+      reading = false;
+      if (select.isConnected === false) return; // closed, or another engine was picked meanwhile
+      if (newer && newer.source) {
+        shown = newer;
+        select.innerHTML = opts.options(newer);
+      }
+      paint(newer ? '' : ' It could not be read again just now.');
+      if (newer && opts.onNew) opts.onNew();
+    });
+  }
+
+  /**
    * `<option>` HTML for the Global Settings "Engine Settings" selector
    * (#2747) — deliberately NOT `tcBuildEngineOptions`. That picker excludes
    * `pickerHidden` profiles (OpenClaw, #459) because a project cannot be
@@ -3112,7 +3234,8 @@
    *
    * @param {object|null} scan - The `scan` block from `GET /api/projects`.
    * @returns {{known: false, why: string, remedy: string|null, kind: 'warn'|'info',
-   *   listed: number|null}|null} Null when the list is complete.
+   *   pending: boolean, listed: number|null}|null} Null when the list is complete. `pending`:
+   *   the first walk since the server started has not ended yet (#4319).
    */
   function tcScanNotice(scan) {
     if (!scan || scan.complete !== false) return null;
@@ -3125,9 +3248,12 @@
     // Spread rather than re-listing the fields: a field added to the shared
     // record must reach this source too, and copying `known`/`why`/`remedy` by
     // hand is exactly how it would silently not.
+    // A walk that has not ended yet (#4319) is no more a fault than one that
+    // was cut off: the folders are on their way, and nothing needs fixing.
     return {
       ...tcDegradedRead(false, why, tcSentence(scan.hint) || TC_CODE_REMEDY[code] || null),
-      kind: code === 'SCAN_TRUNCATED' ? 'info' : 'warn',
+      kind: code === 'SCAN_TRUNCATED' || code === 'SCAN_PENDING' ? 'info' : 'warn',
+      pending: code === 'SCAN_PENDING',
       listed: Number.isFinite(scan.listed) ? scan.listed : null
     };
   }
@@ -3566,6 +3692,7 @@
       group.innerHTML = `
       <label class="form-label" for="masterModelSelect">Model</label>
       <select id="masterModelSelect" class="form-select" data-action="master-model"><option value="">(loading…)</option></select>
+      <div id="masterModelSelectSource"></div>
       <div id="masterEffortBody"></div>
       <div class="form-hint">Admin-PM's own model/effort pin. Applies the next time the master session starts.</div>`;
       loadMasterModelOptions(engineId, engineUnchanged ? shown.model : null, engineUnchanged ? shown.effort : null);
@@ -3576,11 +3703,14 @@
       const sel = document.getElementById('masterModelSelect');
       if (!sel) return;
       const models = await api(`/api/engines/${encodeURIComponent(engineId)}/models`);
-      const rows = models && Array.isArray(models.models) ? models.models : [];
-      sel.innerHTML = '<option value="">(engine default)</option>'
-        + rows.map((m) => `<option value="${esc(m.id)}"${m.id === currentModel ? ' selected' : ''}${m.available ? '' : ' disabled'}>${esc(m.label)}${m.available ? '' : ' (unavailable)'}</option>`).join('');
+      sel.innerHTML = tcBuildModelOptions(models, currentModel, esc);
       const loadEffort = () => loadMasterEffortOptions(engineId, sel.value, sel.value === currentModel ? currentEffort : null);
       sel.addEventListener('change', () => { sel.dataset.send = '1'; loadEffort(); });
+      tcShowModelSource(sel, document.getElementById('masterModelSelectSource'), models, {
+        options: (answer) => tcBuildModelOptions(answer, sel.value, esc),
+        read: () => apiMutate(`/api/engines/${encodeURIComponent(engineId)}/models/refresh`, 'POST', {}),
+        onNew: () => { if (!document.getElementById('masterEffortSelect')) loadEffort(); }
+      });
       loadEffort();
     }
 
@@ -4115,6 +4245,9 @@
   global.tcScanNotice = tcScanNotice;
   global.tcUnreadableNotice = tcUnreadableNotice;
   global.tcBuildEngineOptions = tcBuildEngineOptions;
+  global.tcBuildModelOptions = tcBuildModelOptions;
+  global.tcModelSourceText = tcModelSourceText;
+  global.tcShowModelSource = tcShowModelSource;
   global.tcResolvePickerEngine = tcResolvePickerEngine;
   global.tcEnableLocalSelectionOverride = tcEnableLocalSelectionOverride;
   global.tcWireTerminalTouchScroll = tcWireTerminalTouchScroll;
@@ -7604,6 +7737,27 @@
   }
 
   /**
+   * The fleets that decide a project's engine, model, effort and launch mode
+   * (#4264): the ones it is a seat of that have saved fleet settings. Empty for
+   * every other project, which sets those itself.
+   * @param {object|null} project - A project as `GET /api/projects` answers it.
+   * @returns {Array<{id: string, name: string}>}
+   */
+  function tcManagingFleets(project) {
+    return project && Array.isArray(project.groups) ? project.groups.filter((g) => g && g.governed === true) : [];
+  }
+
+  /**
+   * Names for a sentence: `"A"`, `"A" and "B"`, `"A", "B" and "C"`.
+   * @param {Array<{id: string, name: string}>} fleets
+   * @returns {string} Plain text.
+   */
+  function tcFleetNames(fleets) {
+    const names = fleets.map((f) => `"${f.name || f.id}"`);
+    return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+  }
+
+  /**
    * The launch modes one engine of the picker roster offers, in the shape the
    * Master status payload lists them.
    * @param {object[]} engines - The picker roster (`state.engines`).
@@ -8125,6 +8279,8 @@
   global.tcProvenancePatch = tcProvenancePatch;
   global.tcLaunchModeForEngine = tcLaunchModeForEngine;
   global.tcLaunchModePatch = tcLaunchModePatch;
+  global.tcManagingFleets = tcManagingFleets;
+  global.tcFleetNames = tcFleetNames;
   global.tcMasterEngineModes = tcMasterEngineModes;
   global.tcMasterLaunchModeView = tcMasterLaunchModeView;
   global.tcProvenancePreview = tcProvenancePreview;

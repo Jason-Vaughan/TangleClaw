@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
+const logger = require('../lib/logger');
 const store = require('../lib/store');
 const authSession = require('../lib/auth-session');
 const rc = require('../lib/recovery-codes');
@@ -339,6 +340,28 @@ describe('recovery codes, end to end (#1420)', () => {
       assert.equal(body.remaining, rc.CODES_PER_SET);
       assert.equal(body.notice, null);
       assert.doesNotMatch(res.body, /[0-9A-Z]{5}-[0-9A-Z]{5}/);
+    });
+
+    it('logs a refused request once at warn, with the account and never the password', async () => {
+      armWithCodes();
+      const { cookie, csrf } = await login();
+      const lines = [];
+      const prevLevel = logger.getLevel();
+      logger.setLevel('debug');
+      logger.setConsoleStream({ write: (text) => { lines.push(text); return true; } });
+      try {
+        for (const password of ['', 'wrong-secret-words', PASSWORD]) {
+          await send('POST', '/api/auth/recovery-codes', { cookie, csrf, body: { password } });
+        }
+      } finally {
+        logger.setConsoleStream(null);
+        logger.setLevel(prevLevel);
+      }
+      const refused = lines.filter((line) => line.includes('Refused new recovery codes'));
+      assert.equal(refused.length, 1, 'only the wrong password is a refusal to log');
+      assert.match(refused[0], /WARN/);
+      assert.match(refused[0], /rosie/);
+      assert.ok(lines.every((line) => !line.includes('wrong-secret-words') && !line.includes(PASSWORD)));
     });
 
     it('regenerates only with the current password, and the old set stops working', async () => {

@@ -354,3 +354,35 @@ describe('launch picker offers only modes the engine honors (#596)', () => {
       'the picker must not have been rendered');
   });
 });
+
+describe('a launch of a project whose settings the list does not hold (#4300)', () => {
+  const stored = { name: 'app', engineId: 'claude', settingsUnread: false, defaultLaunchMode: 'plan', showLaunchModePicker: true };
+
+  /**
+   * Launch from an unread row, with this answer to the read of the one project.
+   * @param {object|null} answer
+   * @returns {Promise<object>} `asked`, `launched` and the page's document.
+   */
+  async function launchUnread(answer) {
+    const engine = Object.assign({}, readEngine('claude'), { id: 'claude' });
+    const { doc, ctx } = setupLanding({ engines: [engine], config: { defaultEngine: 'claude' }, projects: [] });
+    const asked = [];
+    const launched = [];
+    ctx.api = async (url) => { asked.push(url); assert.equal(asked.length, 1, 'read once, never in a loop'); return answer; };
+    ctx.doLaunchProject = (...args) => { launched.push(args); };
+    vm.runInContext(liftDeclaration(LANDING_SRC, 'async function launchUnreadProject'), ctx);
+    await ctx.proceedWithLaunchModeCheck('app', { ...stored, defaultLaunchMode: 'default', settingsUnread: true }, 'fresh');
+    return { doc, asked, launched, mode: vm.runInContext('selectedLaunchMode', ctx) };
+  }
+
+  it('reads the project first, so the picker starts from the stored mode', async () => {
+    const r = await launchUnread(stored);
+    assert.deepEqual([r.asked, r.launched, r.mode], [['/api/projects/app'], [], 'plan']);
+  });
+
+  it('names no mode when the project cannot be read, so the server uses the stored one', async () => {
+    for (const answer of [null, { ...stored, settingsUnread: true }]) {
+      assert.deepEqual((await launchUnread(answer)).launched, [['app', null, 'fresh']]);
+    }
+  });
+});

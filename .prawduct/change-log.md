@@ -41,283 +41,187 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 <!-- Older entries live in .prawduct/change-log-archive/YYYY-MM.md, moved there verbatim by `prawduct-hook archive-change-log`. -->
 
-## 2026-12-25 — v6.8.25 release cut, W-REL
+## 2026-12-26 — v6.8.28 release cut, W-REL
 
-<!-- prawduct: type=chore | scope=release-v6825 -->
+<!-- prawduct: type=chore | scope=release-v6828 -->
 
-- Compiled 18 changelog fragments, bumped `version.json` to 6.8.25, and wrote the release records.
-- The release document says that the usage totals drop because tokens were counted more than once (#4227, #4233), that no
-  usage data is lost, and that open windows need a reload.
-- It also names what is still open: the shorter server pauses (#4238) and the slow list of archived projects (#4239).
+- Compiled 8 changelog fragments, bumped `version.json` to 6.8.28, and wrote the release records.
+- The known-issue line above the release list stays: Codex in the launch mode Interactive still has no network access
+  with Codex's standard settings (#4344).
+- The release document names what is still open: pauses of about half a second when a Codex session starts, longer ones
+  at the start of a Fleet Coordinator (#4339) and while the disk is busy (#4238).
 
-## 2026-12-25 — Ask for the delete password when a lane is stopped from the sidebar, v6.8.25 W2 PR #4253
+## 2026-12-26 — Recognise more forms of secrets in the support scrubber (part 3), v6.8.28 W2 PR #4356
 
-<!-- prawduct: type=fix | scope=stop-dialogs-4182 -->
+<!-- prawduct: type=fix | scope=scrubber-forms-4252 -->
 
-- **Wrap and Kill in the sidebar ask for the delete password (#4182, #4241)**: the menu behind a lane's status icon
-  now opens the same dialogs as the lane's own buttons for Wrap, Wrap & Relaunch, Kill and Kill & Relaunch. Before,
-  they sent no password, so they were refused wherever one is set. The dialogs also say when no answer came within 30
-  seconds instead of staying open for good, send nothing if the lane has started another session since they were
-  opened, and put the keyboard back in the password field after a refusal. Wrap & Relaunch no longer gives up after 2
-  minutes, and can be stopped while it waits.
-- **Wrap & Relaunch no longer starts a lane again after a wrap that stopped reporting (#4182)**: that counted as
-  finished. Now only the lane's own wrap, proven to have worked and ended its session, does.
-- **A kill in the v6 view is confirmed as soon as it is answered (#4182)**: before, it also waited for the project
-  list, which can take far longer. Right after a relaunch, the view no longer falls back to the session before it.
-- **The tick in the Wrap dialog decides whether the session stays (#4182)**: `Wrap (Automated)` in the sidebar used to
-  leave that to the project's own setting. The dialog shows that setting as a tick, as the page last loaded it, and
-  what the tick says is what happens.
+- The support scrubber recognises more of the forms in which passwords and tokens are written, also when a text of
+  several lines arrives as one log entry per line (#4252).
 
-## 2026-12-25 — Recognise more secret names in the support scrubber, v6.8.25 W2 PR #4252
+## 2026-12-26 — Let the server go on while a launch waits for Codex, v6.8.28 W2 PR #4338
 
-<!-- prawduct: type=fix | scope=support-scrubber-secret-names-4252 -->
+<!-- prawduct: type=fix | scope=launch-wait-4150 -->
 
-- The support scrubber recognises more key names and more kinds of token, and the project advisor does not read `.env`
-  files and key files (#4252).
+- Starting a Codex session holds up the server for about half a second, where it used to be up to a second and
+  sometimes more: while TangleClaw waits for Codex, other pages and requests are answered. The project can be killed
+  meanwhile, also from the box about a crashed engine, which stops the start; Restart and Swap in that box say that a
+  session is already starting. If its settings, rules or permissions change in that moment, the start is refused with
+  what changed, and can be repeated. Rotations, model switches, hand-offs, launches through the operator bridge, and
+  Restart and Swap in that box still start Codex the old way (#4150).
+- After a Codex update, other pages and requests are also answered while TangleClaw checks whether it supports the new
+  version. A start of Codex in the old way during this check is refused and can be repeated half a minute later; after
+  Restart or Swap the old session has ended by then (#4150).
+- If TangleClaw stops while Codex is starting, the next start of TangleClaw ends the Codex server that was left behind
+  (#4150).
+- The log says how long the parts of a Codex start took, and a `Server paused` line names the part of the engine's
+  start that held the server (#4150).
 
-## 2026-12-25 — Answer a request whose address or page cannot be read, v6.8.25 W2 PR #4249
+## 2026-12-26 — Give project creation by the Project Master the same field list as project settings, v6.8.28 W2 PR #4346
 
-<!-- prawduct: type=fix | scope=answer-unreadable-requests-4228 -->
+<!-- prawduct: type=fix | scope=project-create-fields-3697 -->
 
-- **A request whose address or page cannot be read is now answered straight away (#4228).** When a file of the
-  dashboard exists but cannot be read, for instance in the middle of an update, the browser now gets a short message
-  instead of waiting, and the server log names the file. An address that cannot be read gets a `400`.
+- Creating a project as the Project Master and changing its settings now follow the same list of fields (plus name,
+  git and model when creating).
 
-## 2026-12-25 — Take a message's sender from TangleClaw's own record, v6.8.25 W2 PR #4247
+## 2026-12-26 — Show a wrap that is blocked or failed until it is answered, v6.8.28 W2 PR #4345
 
-<!-- prawduct: type=fix | scope=message-sender-from-record-4247 -->
+<!-- prawduct: type=fix | scope=blocked-wrap-shown-4312 -->
 
-- A message is marked as coming from your superior (`fromConfiguredSuperior`) when TangleClaw's own record of sends
-  confirms its sender, and `tc message read` then prints `(your superior, confirmed)` after that sender. A message
-  without those words is not confirmed by the record, which is also so for broadcasts and loop rounds. `tc message
-  read` also indents the further lines of a message, shows control characters as `\uXXXX`, and quotes an id or sender
-  that has unusual characters (#4247).
+- A wrap that is blocked or fails no longer looks like a lane at rest. The lane says "wrap blocked" with the step in
+  the sidebar, on the Overview, above its chat and in `tc sessions` until it is answered, and **Resolve wrap** opens
+  the report with its choices. **Keep working without a wrap** ends it without committing or undoing anything. A
+  report the session made before a wrap, or while a wrap ran that then stopped, no longer counts as current until
+  TangleClaw restarts, which also ends the sign. Files attached in the chat are ignored by git from the start of a
+  wrap, so a wrap does not stop to ask about them, except in a project that is a folder inside a larger repository,
+  and except files there that are already committed (#4312).
 
-## 2026-12-25 — Log a refused view-only approval, v6.8.25 W2 PR #4246
+## 2026-12-26 — Show every fleet report and the real sprint on the Reports tab, v6.8.28 W1 PR #4336
 
-<!-- prawduct: type=fix | scope=view-only-approval-log-4246 -->
+<!-- prawduct: type=fix | scope=fleet-reports-4310 -->
 
-- When view-only access is refused because of a wrong password, the server log now also says that it was this action,
-  and which request (#4246).
+- The Fleet **Reports** tab lists every report in the fleet's shared `sprint-reports/` folder, also when the selected
+  project has not pulled the newest release. Before, it stopped at that project's own last release. The top of the tab
+  names the sprint that is running, else the newest one that has a report or is marked as shipped, with the numbers on
+  record; it said "Version unknown" with zeros when the lane queue had no car table. A number that is not known shows
+  a dash. A sprint newer than the running platform is no longer called a historical report. Titles and versions in the
+  list no longer run together, and reports link to the fleet's own repository. A request that names only a fleet or a
+  group no longer lists this install's own release notes as that fleet's (#4310).
 
-## 2026-12-25 — Say what happened when view-only access refuses, v6.8.25 W1 PR #4235
+## 2026-12-26 — Show a fleet's Sprint & Cars board only its own repository's live issues, v6.8.28 W1 PR #4343
 
-<!-- prawduct: type=fix | scope=view-access-messages-4196 -->
+<!-- prawduct: type=fix | scope=scoped-sprint-board-fail-closed-4330 -->
 
-- **View-only access: two clearer answers (#4196).** When a view-only session has ended, the message now says which
-  cookie to delete to sign in with that browser again. A second request with the same secret is refused with a reason
-  instead of an internal error, and the first request stays as it was.
-- **The QA browser helper says when a page was refused (#4197).** `open --mobile` reported a viewport mismatch when a
-  view-only session had ended. It now gives the server's status and message. A test also covers that an approval needs
-  the sign-in it was given with, and the docs say that a 0 for Ports, Groups, OpenClaw and Audit on a view-only
-  dashboard means "not read".
+- A fleet's or project's Sprint & Cars board shows live issues only for the repository its own roadmap names. A fleet
+  with no `roadmap2-data.json`, or one that names no repository, showed the host install's own GitHub issues and pull
+  requests as its cars; it now shows an empty board that says why, and the summary bar keeps a gap between the stage
+  counts (#4330). The page's own "Live status (GitHub)" section follows the same rule: it is drawn only under a board
+  whose feed it is, so a checkout whose roadmap names another repository no longer sees this install's issues there
+  either. A request naming only a fleet or group with no shared folder no longer reads this install's own lane queue,
+  roadmap sync status or shipped releases as that fleet's (#4342).
 
-## 2026-12-25 — Answer a view-only page request when the page file cannot be read, v6.8.25 W1 PR #4232
+## 2026-12-26 — Keep the quick database setting in the test of a held server, v6.8.28 W1 PR #4352
 
-<!-- prawduct: type=fix | scope=view-page-unreadable-4209 -->
+<!-- prawduct: type=fix | scope=pauses-test-options-4349 -->
 
-- **A view-only page that TangleClaw cannot read now says so (#4209).** When a page file was missing or could not be
-  read, for instance in the middle of an update, a view-only browser got no answer and waited until it gave up. It now
-  gets a short message straight away, and the server log names the file.
+- The test of a held server no longer fails on a machine with slow disk syncs. It started its server without the
+  options that make a test's database quick, so the server needed longer than the 15 seconds it is given (#4349).
 
-## 2026-12-25 — Let every wide local test run take its turn on a machine, v6.8.25 W1 PR #4230
+## 2026-12-26 — v6.8.27 is live, exit records
 
-<!-- prawduct: type=chore | scope=local-turns-4200 -->
+<!-- prawduct: type=docs | scope=release-v6827 -->
 
-- **Wide local test runs take turns on one machine.** The touched tests a push runs, `test-stage.js` for a whole tier,
-  `all` or `soak`, and the tests `suite-evidence.js` runs locally now wait for each other across checkouts, and say
-  whom they wait for. A run that waited is red when the checkout changed meanwhile, and ends when the command that
-  started it is gone. Before, only a tier that stood in for the Testament pool did. CI waits for nobody;
-  `TANGLECLAW_NO_LOCAL_TURN=1` switches it off. (#4200)
+- Published at 12:48Z; the server restarted at 12:48:34Z and answers since 12:48:37Z on
+  `c4a53ecb68c6a7dcf9115d136547c432384660e1`, the merge of #4333.
+- The measured hour, 13:00Z to 14:00Z, had no pause and no server error (16,235 answers of the server, 13,211 of the
+  proxy), with two or more Builders at work in 80 % of the readings and ten local test runs. The first project list after the restart
+  came after 3.5 s; it took 14.9 s on v6.8.26.
+- Two limits were not met. A Codex session in the launch mode Interactive gets its start text by itself, but its sandbox
+  has no network access, so it cannot reach TangleClaw and does not become ready (#4344). The usage totals took 4.8 s once
+  and 1.2 s once in a browser on another device, although the server needed at most 41 ms: the answer is 367 KB and goes
+  out uncompressed (#4350).
+- Met: hands-free starts on Codex 0.180.0 in the launch mode Bypass, Grok 1.0.116 and Claude, each woken by a message.
+- One hour without a pause does not show that the pauses are gone; #4150 and #4238 stay open.
+- The release text, the release document, the guides and the feature list now name the Interactive limit. The release
+  document had said that nothing has to be set for Codex.
 
-## 2026-12-25 — Count cached tokens once in the Codex and Grok totals, v6.8.25 W1 PR #4234
+## 2026-12-26 — v6.8.27 release cut, W-REL
 
-<!-- prawduct: type=fix | scope=cached-tokens-once-4233 -->
+<!-- prawduct: type=chore | scope=release-v6827 -->
 
-- **Codex and Grok usage totals count cached tokens once (#4233)** — the input count of these two engines already
-  includes the cached tokens, and the total added them again. The Codex and Grok totals in the usage panel, the usage
-  meter and `tc usage windows` drop to about half and now equal the engines' own totals. That is the correction, no
-  usage data is lost. This fault did not affect the Claude and Antigravity totals.
+- Compiled 4 changelog fragments, bumped `version.json` to 6.8.27, and wrote the release records.
+- The known-issue line of v6.8.26 above the release list is gone: this release carries the fix (#4317).
+- The release document names what is still open: pauses of about a second at the start of a Codex session (#4150),
+  pauses under load (#4238), and a slow project list that was seen once and is not explained (#4327).
 
-## 2026-12-25 — Count a Claude reply once in the usage totals, v6.8.25 W0 PR #4229
+## 2026-12-26 — Bound the registered list's cold start and report the first walk as pending, v6.8.27 W1 PR #4326
 
-<!-- prawduct: type=fix | scope=usage-one-record-per-reply-4227 -->
+<!-- prawduct: type=fix | scope=project-list-cold-start-4319 -->
 
-- **Claude usage totals count each reply once (#4227)** — Claude Code writes one log line per part of a reply, each
-  with the token counts of the reply so far, and every line was added up. The usage panel, the usage meter and `tc
-  usage windows` now count each reply once, with its final numbers. A line that a forked subagent's log repeats is not
-  counted again either. The Claude token numbers shown will drop to between about a third and a bit over a half of
-  what they were: that is the correction, no usage data is lost.
+- The first project list after a server restart comes within about 4 seconds; it took 14.9 seconds for 145 projects.
+  Projects with a running session are read first. A row that is not read yet says so and fills in by itself, and a
+  first folder walk that takes longer is shown as still under way. A project you have just saved is read before all
+  others. The Medusa symbol and the Fleet Settings pickers no longer show default values for a row that is not read
+  yet (#4319, #4306).
 
-## 2026-12-25 — Keep a Codex reply when empty rows stand above its held messages, v6.8.25 W0 PR #4216
+## 2026-12-26 — Wait for the Codex app-server without starting a process per look, v6.8.27 W1 PR #4323
 
-<!-- prawduct: type=fix | scope=codex-held-gap-4203 -->
+<!-- prawduct: type=fix | scope=codex-start-pause-4150 -->
 
-- In a Codex chat, a reply no longer disappears, or shows as your own words, when Codex lists the messages it is
-  holding back under it and your message has scrolled off the top (#4203).
+- Starting a Codex session holds the server about 70 ms less: waiting for its app-server no longer starts a process
+  per look. Pauses of about a second at such a start are still possible (#4150).
 
-## 2026-12-25 — Keep each project's Claude history apart when folder names differ only in letter case, v6.8.25 W0 PR #4214
+## 2026-12-26 — Say who can allow a launch mode whose warning nobody would see, v6.8.27 W1 PR #4324
 
-<!-- prawduct: type=fix | scope=claude-folder-letter-case-4193 -->
+<!-- prawduct: type=fix | scope=hidden-mode-refusal-4316 -->
 
-- Renaming a project no longer moves another project's Claude conversations when the two names differ by letter case
-  as well as punctuation (`My_App` beside `my-app`) on a disk that ignores letter case, as a Mac's normally does: only
-  the renamed project's own transcripts move, and renaming `My_App` to `my-app` is allowed instead of being refused
-  with a step that moved a folder onto itself (#4193). TangleClaw asks the disk whether it ignores letter case, so
-  nothing changes where it does not. When a rename is refused because the new name already has a Claude folder of its
-  own, the printed command now moves the conversations into that folder; it used to put one folder inside the other,
-  where they were no longer found. No printed command writes over a conversation any more; the message names what both
-  folders hold.
+- A Fleet Coordinator, a session with delegated lifecycle authority or the Project Master that sets a launch mode with
+  a warning on a project whose launch mode picker is off now gets one refusal that says only the Operator can allow
+  it. Before, it was told to resend with `confirmBypassHidden`, which was then refused too (#4316).
 
-## 2026-12-25 — Make chat links dark enough to read in the light theme, v6.8.25 W0 PR #4211
+## 2026-12-26 — Start Codex 0.180.0 sessions in trusted folders, and stop retrying without end, v6.8.27 W1 PR #4325
 
-<!-- prawduct: type=fix | scope=light-chat-link-contrast-4194 -->
+<!-- prawduct: type=fix | scope=codex-approval-row-4317 -->
 
-- Links in chat messages are darker in the light theme, so they are easier to read (#4194).
+- A Codex 0.180.0 session whose status line shows "Approve for me" now starts by itself; v6.8.26 held every such
+  session, which is every Interactive session in a folder Codex trusts. The "untrusted" line is known now as well; a
+  session in a folder marked untrusted is still not sent to, and says so. A launch that is not ready no longer
+  collects a new round of failed attempts every minute for as long as it is open: TangleClaw looks once a minute,
+  sends the start text when the session is ready, and says once in Launch readiness that it is waiting, why, and what
+  you can do. A start text that you stop in the pane is not sent again by itself in that launch; **Fire startup
+  prompt** still sends it. A row in Codex's status line that TangleClaw does not know is named in that message
+  (#4317).
 
-## 2026-12-25 — Add a test wrapper that runs only the files you name and leaves nothing running, v6.8.25 W0 PR #4210
+## 2026-12-26 — v6.8.26 is live, exit records
 
-<!-- prawduct: type=chore | scope=test-wrapper-4162 -->
+<!-- prawduct: type=docs | scope=release-v6826 -->
 
-- `node scripts/run-tests.js <file> …` runs the test files you name or nothing: it refuses an empty or missing file
-  name, and one Node would read as a pattern, where a plain `node --test` can start the whole suite, skip the file or
-  run another. It ends the run's whole process group when the tests finish, run out of time or are stopped (#4162).
+- Published at 04:51Z and live since 04:51:38Z on `031d5923bd76e30839b9d952c8e79e777f345a55`, the merge of #4314.
+- The measured hour, 05:05Z to 06:05Z, was accepted without a rollback, with two limits not met. The server paused
+  twice for a second or more (1,144 and 1,010 ms, 0.06 % of the hour), both times at the start of a Codex session (#4150).
+  The first Codex session did not start by itself, because its status line showed "Approve for me" (#4317).
+- Met: no server error in 11,450 answers of the server and 9,874 of the proxy, usage totals within 0.25 s, both pauses
+  named, and hands-free starts on Codex 0.180.0 (second session), Grok 1.0.116 and Claude, each woken by a message.
+- The hour was quiet, with no test run on the machine, so it does not show how the server behaves under load (#4238, #4239).
+- The guides and the release index now name the known issue. The release text had claimed more than that.
 
-## 2026-12-25 — Wait for tmux in the activity observer test, not one second, v6.8.25 W0 PR #4187
+## 2026-12-26 — v6.8.26 release cut, W-REL
 
-<!-- prawduct: type=fix | scope=activity-observer-flake-4183 -->
+<!-- prawduct: type=chore | scope=release-v6826 -->
 
-- The activity observer's test of a real tmux pane no longer fails on a busy machine: it waits for tmux to answer
-  instead of allowing one second for five tmux calls, and it now tells a missing pane from a slow tmux (#4183).
+- Compiled 25 changelog fragments, bumped `version.json` to 6.8.26, and wrote the release records.
+- The release document says that open windows need a reload, that a project with the retired `gpt-5.6-sol` stored is
+  refused at its launch, and that a fleet's seats get engine, model, effort and launch mode from Fleet Settings.
+- It also names what is still open: server pauses are now named but not shorter (#4238, #4150).
 
-## 2026-12-25 — Write Prawduct's state file into a new checkout that needs it, v6.8.25 W0 PR #4186
+## 2026-12-26 — Never show or save settings that were not read, v6.8.26 W2 PR #4304
 
-<!-- prawduct: type=chore | scope=seed-project-state-4165 -->
+<!-- prawduct: type=fix | scope=unread-settings-4300 -->
 
-- **A new checkout of a project whose backlog moved to GitHub Issues no longer gets asked to migrate it again
-  (#4165).** When TangleClaw attaches or imports a clone or worktree, registers one in the first-run setup, or sets
-  one up for a fleet, it now writes the one-line `.prawduct/project-state.yaml` that git leaves out of a fresh
-  checkout. It does so only where git ignores that file and `.prawduct/backlog.md` says it is frozen and names the
-  repository. An existing file is never changed.
-
-## 2026-12-25 — Hold the engine health probe to its one time limit, v6.8.25 W0 PR #4179
-
-<!-- prawduct: type=fix | scope=engine-probe-time-limit-4166 -->
-
-- **Checking whether a session's engine is alive keeps to its 5-second limit (#4166).** When tmux was slow to answer,
-  one check could take 10 seconds or more, because each of its two steps was given the full time. A session found
-  alive in time is now reported alive, without its last lines if they could not be read before the limit.
-
-## 2026-12-25 — v6.8.24 release cut, W-REL
-
-<!-- prawduct: type=chore | scope=release-v6824 -->
-
-- Compiled 69 changelog fragments, bumped `version.json` to 6.8.24, and wrote the release records.
-- The release document says what to do before and after the deploy: a checked database backup, because #3836 adds a
-  table (schema 89), and a reload of every open window, because the project list has a new form (#4075).
-- It also says that the phone layouts are not yet seen on a real iPhone.
-
-## 2026-12-25 — Leave the messages Codex holds back out of its reply, v6.8.24 W4 PR #4090
-
-<!-- prawduct: type=fix | scope=codex-held-message-preview-4067 -->
-
-- **A message Codex holds back no longer shows as the end of its reply** (#4067). When you send Codex a message while
-  it works, it can hold it back and list it above its own input box. The chat of a Codex session showed that list in
-  the ASSISTANT bubble, your words included, took a question in it for one the assistant asked you, and missed one the
-  assistant did ask. It now leaves the list out: a message you sent from the chat is there already, and one typed into
-  the Codex terminal shows up once Codex has sent it.
-
-## 2026-12-25 — Update the website packages with known vulnerabilities, v6.8.24 W4 PR #4174
-
-<!-- prawduct: type=chore | scope=website-lockfile-security-4169 -->
-
-- **The website's packages with known vulnerabilities are updated** (#4169) — `website/package-lock.json`:
-  `cross-spawn` 7.1.2, `dompurify` 3.5.1, `semver` 7.8.6 and 6.3.2, and `minimatch` 11.0.12. The TangleClaw server
-  does not use these packages.
-
-## 2026-12-25 — Let a session look at a signed-in install, view only, v6.8.24 W4 PR #4189
-
-<!-- prawduct: type=feat | scope=qa-view-session-3836 -->
-
-- **A session can look at a signed-in install without signing in (#3836).** After a release, somebody has to check
-  that the real pages still work, and an automated browser only saw the login page. A session can now ask for
-  view-only access with `scripts/qa-browser-helper.js request-view`. You approve it in Settings, under "View-only
-  access", with your password, for up to 12 hours. The browser can then open the dashboard and the session pages,
-  marked "View only". It cannot change anything, open a terminal, or see what is in a pane or a chat. You can end it
-  at any moment.
-
-## 2026-12-25 — Add guarded Wrap and Kill to each lane on the Fleet overview, v6.8.24 W4 PR #4180
-
-<!-- prawduct: type=feat | scope=fleet-kill-3847 -->
-
-- Each running lane on the Fleet & Workspace Overview has **Wrap** and **Kill**. Both ask for confirmation, and for
-  the delete password where one is set. The lane then shows what happened and offers **Relaunch**, or a switch of
-  engine first (#3847).
-
-## 2026-12-25 — Let Fleet Settings be read on an install with no login, v6.8.24 W4 PR #4172
-
-<!-- prawduct: type=fix | scope=open-install-fleet-read-4134 -->
-
-- **⚙ Fleet Settings opens on an install with no login (#4134).** The panel came up with every control off and said
-  that its request "carried no Origin", because the server asked the read for something browsers send only with a
-  change. A read is now recognised by what a browser does send with it. Requests from other sites, from hosts
-  TangleClaw does not serve and from local programs are still refused, and saving is checked as before.
-
-## 2026-12-25 — Keep the AI usage breakdown on the screen in a wide window, v6.8.24 W4 PR #4185
-
-<!-- prawduct: type=fix | scope=usage-breakdown-on-screen-4173 -->
-
-- **The AI usage breakdown in the Fleet View always opens fully on the screen** (#4173) — `public/style.css`,
-  `public/v6-shell.js`: in a 1280px-wide window its left side, with "Refresh now", was off the screen, and in a short
-  window its top was cut off. Its width no longer depends on the readings: with every engine's reset times in it, it
-  was wider than the window. The "Set % left" boxes have a line of their own at every width.
-
-## 2026-12-25 — Make the phone footer one strip that scrolls as a whole, v6.8.24 W4 PR #4175
-
-<!-- prawduct: type=feat | scope=phone-footer-one-strip-4160 -->
-
-- **On a phone, the Fleet View footer is one strip you swipe sideways, instead of two small ones side by side**
-  (#4160) — `public/style.css`, `public/v6-shell.js`: the status readings and the AI usage meter share the full width,
-  with Health first, and the strip stays where you left it. Tapping the usage meter now shows its whole breakdown;
-  before, the footer cut it off and nothing appeared. The breakdown fits the screen with every engine's reset times in
-  it, and on any screen it stays where you scrolled it when new readings arrive or you press Set (#4184). Not yet seen
-  on a real iPhone.
-
-## 2026-12-25 — Stop cutting long lines in a narrow desktop window, v6.8.24 W3 PR #4132
-
-<!-- prawduct: type=fix | scope=release-pinned-window-4119 -->
-
-- The Classic session page no longer cuts off long lines in a desktop window narrower than 200 columns. With room for
-  at least 120 columns, lines wrap at the window's edge; a narrower window keeps whole lines, which you reach with a
-  sideways swipe on the trackpad, Shift and the mouse wheel, or smaller text (`Aa`). The terminal also no longer
-  leaves an empty strip at its right edge (#4119).
-
-## 2026-12-25 — Give the Classic page one toolbar row and whole terminal lines on a phone, v6.8.24 W3 PR #4121
-
-<!-- prawduct: type=feat | scope=classic-phone-layout-3858 -->
-
-- On a phone, the Classic session page now has one toolbar row instead of three or four. The other controls are behind
-  a ☰ menu that opens over the terminal; a mark on ☰ shows unread Medusa messages and pending permission requests. The
-  terminal now shows whole lines instead of the first 44 of 200 columns: swipe sideways to read along a line, or tap
-  `Aa` for smaller text (#3858).
-- The Paste button in the Classic session toolbar is meant for touch devices and no longer shows on a desktop, where
-  the keyboard shortcut pastes (#3858).
-
-## 2026-12-25 — Show the Medusa panels when they open, v6.8.24 W3 PR #4128
-
-<!-- prawduct: type=fix | scope=medusa-panels-visible-4118 -->
-
-- The Medusa inbox, the loops panel, the recent-senders list and the pending permission requests can be seen again on
-  the Classic session page, and the first three also on the Project Master's bar. They opened invisibly, the oldest of
-  them since v5.12.0, so nobody could grant or refuse a permission request there (#4118).
-
-## 2026-12-25 — Make blue links and labels readable in the light theme, v6.8.24 W3 PR #4111
-
-<!-- prawduct: type=fix | scope=light-theme-blue-text-4106 -->
-
-- **Links, blue labels and engine names are readable in the light theme** (#4106), on the dashboard, in the v6 shell
-  and on the session page. The blues were too pale, and so were the methodology badge and the small arrows on project
-  cards. The dark and high-contrast themes look the same as before.
+- **Project Settings no longer shows or saves default values for a project that has not been read yet.** Right after a
+  server start the dashboard's list could hold such a project, and saving any one setting replaced its folder trust,
+  Medusa, release mode and other stored settings with the defaults. The dialog now reads the project before it shows
+  the form, and a save sends only what you changed. Fleet Settings, the folder-trust list and the launch and wrap
+  dialogs treat such a project's settings as unknown. Reload dashboards that were open during the update (#4300).
 
 ## 2026-10-27 — v5.40.0 W2-C PR #2637 Round 7 (test-only): never let the TCC-authorized test suite kill a real production server
 

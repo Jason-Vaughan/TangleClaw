@@ -81,7 +81,7 @@ describe('lib/model-switch — validateSwitchTarget', () => {
     };
     const result = await modelSwitch.validateSwitchTarget(
       { engine: 'fake', model: 'claude-opus-5-5' },
-      { getEngineProfile: () => profile }
+      { getEngineProfile: () => profile, readFile: () => JSON.stringify({ fetched_at: new Date().toISOString(), models: [{ slug: 'claude-sonnet-5' }] }) }
     );
     assert.equal(result.ok, false);
     assert.equal(result.code, 'MODEL_NOT_OFFERED');
@@ -111,6 +111,20 @@ describe('lib/model-switch — validateSwitchTarget', () => {
       { getEngineProfile: () => profile, readFile: () => fakeCache }
     );
     assert.equal(result.ok, true);
+  });
+
+  it('refuses a switch to a model the CLI hides, and says which one to take (#4265)', async () => {
+    const profile = {
+      id: 'fake', name: 'Fake',
+      models: { flag: '--model', offered: ['gpt-old'], roster: { source: 'codex-models-cache' } }
+    };
+    const cache = JSON.stringify({ fetched_at: new Date().toISOString(), models: [{ slug: 'gpt-old', visibility: 'hide', upgrade: { model: 'gpt-new' } }, { slug: 'gpt-new' }] });
+    const deps = { getEngineProfile: () => profile, readFile: () => cache };
+    const refused = await modelSwitch.validateSwitchTarget({ engine: 'fake', model: 'gpt-old' }, deps);
+    assert.equal(refused.code, 'MODEL_NOT_OFFERED');
+    assert.match(refused.reason, /gpt-new/);
+    const named = await modelSwitch.validateSwitchTarget({ engine: 'fake', model: 'gpt-old' }, { ...deps, newChoice: false });
+    assert.equal(named.ok, true, 'TangleClaw\'s own replacement is nobody\'s choice');
   });
 
   it('accepts an offered model on an ASYNC-only roster via checkSelectionAsync (#3440 PRR-A/PRR-B R-Gate BLOCKING 1)', async () => {
@@ -2287,6 +2301,24 @@ describe('lib/model-switch — attemptModelRetirementRecovery (#3440 PRR-A/PRR-B
     });
     assert.equal(result.ok, true, JSON.stringify(result));
     assert.equal(result.to, 'gemini-4-hydrogen-low', 'defaults.minimum, not the migrations map');
+  });
+
+  it('takes the replacement the profile names even when the CLI hides it by now, but not from an old list (#4265)', async () => {
+    const session = store.sessions.start({ projectId: project.id, engineId: 'antigravity', tmuxSession: 'x', primePrompt: null });
+    store.projectConfig.save(projectPath, { model: 'argon' });
+    const recover = (fetchedAt) => modelSwitch.attemptModelRetirementRecovery(project.name, {
+      observer: fakeObserver({ modelRetirementSuspected: true }),
+      getEngineProfile: () => ({ ...AGY_PROFILE, models: { ...AGY_PROFILE.models, roster: { source: 'codex-models-cache', maxAgeHours: 168 } } }),
+      readFile: () => JSON.stringify({ fetched_at: new Date(fetchedAt).toISOString(), models: [{ slug: 'gemini-4-neon-high', visibility: 'hide' }] }),
+      checkBoundary: () => ({ atBoundary: true, blockers: [], details: {} }),
+      triggerWrap: () => ({ ok: true, lifecycleCompleted: true, sessionId: session.id }),
+      killSession: () => ({ error: null }),
+      launchSession: () => ({ error: null })
+    });
+    assert.equal((await recover(Date.now() - 8 * 24 * 3600000)).code, 'REPLACEMENT_UNCONFIRMED');
+    const result = await recover(Date.now());
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.equal(result.to, 'gemini-4-neon-high');
   });
 
   it('refuses NO_REPLACEMENT_AVAILABLE when the engine has neither a migration entry nor a minimum default', async () => {
