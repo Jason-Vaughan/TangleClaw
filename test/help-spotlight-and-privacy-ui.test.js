@@ -12,6 +12,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const help = require('../public/help-ui.js');
+require('../public/api-helper.js'); // the page's shared helpers, as globals
 const { liftDeclaration } = require('./helpers/lift');
 const { makeDocument, withIdParsingInnerHTML } = require('./_mini-dom');
 const { loadV6Shell, makeFakeWindow, makeStorage } = require('./helpers/v6-shell');
@@ -270,7 +271,8 @@ describe('#3486 the page', () => {
       + '<section class="gs-category-section" data-gs-category="general"><div class="form-group" id="theme">Theme</div></section>'
       + '<section class="gs-category-section" data-gs-category="engines"><div class="form-group" id="gsSunsetAlertsBanner"></div><div class="form-group" id="def">Default</div></section>';
     const api = async (url) => (/sunset-alerts$/.test(url) ? { alerts: [{ projectName: 'Alpha', engineId: 'e' }] } : { models: [{ id: 'm', label: 'Model M', available: true }] });
-    const ctx = vm.createContext({ document: p.doc, window: { location: { hash: '' } }, api, console, encodeURIComponent });
+    const { tcBuildModelOptions, tcShowModelSource } = globalThis;
+    const ctx = vm.createContext({ document: p.doc, window: { location: { hash: '' } }, api, console, encodeURIComponent, tcBuildModelOptions, tcShowModelSource });
     vm.runInContext(`const GS_CATEGORIES=['general','engines']; const GS_HASH_PREFIX='#settings/'; let gsActiveCategory='general'; let _gsReturnHash='#x'; const _gsSetSearchEmptyState=()=>{};
       ${liftDeclaration(LANDING, 'function esc(')}\n${liftDeclaration(UI, 'function _gsSearchHides(')}\n${liftDeclaration(UI, 'function _gsShowCategory(')}\n${liftDeclaration(UI, 'function _gsApplySearchFilter(')}\n${liftDeclaration(UI, 'async function _loadSunsetAlertsBanner(')}`, ctx);
     const press = async () => { p.$('.gs-sunset-live-switch-toggle').click(); await p.settle(); return !p.$('#gsSunsetLiveSwitch0').hidden; };
