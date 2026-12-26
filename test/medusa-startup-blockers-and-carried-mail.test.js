@@ -366,13 +366,18 @@ describe('#4240 medusa-wake — a READY launch whose model is not verified is he
   });
 
   it('a nudge already typed is not recalled by a hold that begins later', () => {
-    const world = heldWorld({ answer: CLEAR });
+    const world = heldWorld({ answer: CLEAR, facts: [] });
+    wake._internal.recordWakeFacts = (workspaceId, fact, opts) => { world.facts.push({ fact, code: opts && opts.code }); return 1; };
+    wake._internal.awaitingReadiness = () => true;
     tickThroughDebounce();
     assert.equal(world.injected.length, 1);
     world.answer = UNVERIFIED;
+    world.recorded.length = 0;
     runFor(world, 3 * 60 * 1000);
     assert.equal(wake.verdictFor(1).reason, 'nudged');
     assert.equal(world.injected.length, 1);
+    assert.ok(world.facts.some((f) => f.fact === 'wake_blocked' && f.code === 'startup-model-unverified'), 'the watchdog is told why');
+    assert.deepEqual(world.recorded, [], 'the ledger does not say the earlier nudge was withheld');
   });
 
   it('a clock set back does not keep an old answer standing', () => {
