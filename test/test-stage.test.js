@@ -21,13 +21,14 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
+const { execFileSync, spawnSync } = require('node:child_process');
 
 const stage = require('../scripts/test-stage');
 const tiers = require('../scripts/test-tiers');
 const graphLib = require('../scripts/_require-graph');
 const results = require('../lib/test-results');
 const prePushGate = require('../scripts/pre-push-gate');
+const { initRepo } = require('./_temp-repo');
 
 const REPO = path.join(__dirname, '..');
 
@@ -854,6 +855,45 @@ describe('main wires stages 3-5 through offloadTier before the local run (#2733)
   });
 });
 
+/** Stands in for the check of this checkout's own lessons files, which differ from one machine to the next. */
+const IN_ORDER = () => 0;
+
+describe('pre-push-gate: the lessons files come first (#4365)', () => {
+  const originalMain = stage.main;
+  let tmp;
+  beforeEach(() => { tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-gate-lessons-')); });
+  afterEach(() => { stage.main = originalMain; fs.rmSync(tmp, { recursive: true, force: true }); });
+
+  /**
+   * Run the gate, with both stages green, on a real repository whose lessons name one glob.
+   * @param {string} glob
+   * @returns {{code: number, stages: string[], text: string}}
+   */
+  function push(glob) {
+    const stages = [];
+    stage.main = (argv) => { stages.push(argv[0]); return 0; };
+    const dir = path.join(tmp, '.claude', 'rules', 'learnings');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(tmp, 'garden.js'), '');
+    fs.writeFileSync(path.join(dir, 'garden.md'), `---\npaths: "${glob}"\n---\n- **L-901** Water the roses.\n`);
+    initRepo(tmp);
+    execFileSync('git', ['-C', tmp, 'add', 'garden.js']);
+    const out = sink();
+    const code = prePushGate.runGate('origin/main', { stdout: out, root: tmp });
+    return { code, stages, text: out.text() };
+  }
+
+  it('asks git which files there are, blocks once the lessons were in order, and then runs no stage', () => {
+    assert.deepEqual(push('*.py').stages, ['1', '2'], 'a warning must not block');
+    const good = push('*.js');
+    assert.deepEqual([good.code, good.stages], [0, ['1', '2']]);
+    assert.match(good.text, /^lessons: 1 rule\(s\) in 1 file\(s\), in order$/m);
+    const bad = push('*.py');
+    assert.deepEqual([bad.code, bad.stages], [1, []]);
+    assert.match(bad.text, /fault: garden\.md: no tracked file matches paths: \*\.py\n.*\npre-push gate: the lessons files are not in order; push blocked\n$/);
+  });
+});
+
 describe('pre-push-gate: chaining stage 1 then stage 2', () => {
   const originalMain = stage.main;
   afterEach(() => { stage.main = originalMain; });
@@ -862,7 +902,7 @@ describe('pre-push-gate: chaining stage 1 then stage 2', () => {
     const calls = [];
     stage.main = (argv) => { calls.push(argv); return 0; };
     const out = sink();
-    const code = prePushGate.runGate('origin/main', { stdout: out });
+    const code = prePushGate.runGate('origin/main', { stdout: out, lessons: IN_ORDER });
     assert.equal(code, 0);
     assert.deepEqual(calls, [['1'], ['2', '--base', 'origin/main']]);
     assert.match(out.text(), /stage 1 and stage 2 are green; push allowed/);
@@ -872,7 +912,7 @@ describe('pre-push-gate: chaining stage 1 then stage 2', () => {
     const calls = [];
     stage.main = (argv) => { calls.push(argv); return 1; };
     const out = sink();
-    const code = prePushGate.runGate('origin/main', { stdout: out });
+    const code = prePushGate.runGate('origin/main', { stdout: out, lessons: IN_ORDER });
     assert.equal(code, 1);
     assert.deepEqual(calls, [['1']], 'stage 2 must not run after a red stage 1');
     assert.match(out.text(), /stage 1 failed; push blocked/);
@@ -881,7 +921,7 @@ describe('pre-push-gate: chaining stage 1 then stage 2', () => {
   it('blocks on stage 2 red after a green stage 1', () => {
     stage.main = (argv) => (argv[0] === '1' ? 0 : 1);
     const out = sink();
-    const code = prePushGate.runGate('origin/main', { stdout: out });
+    const code = prePushGate.runGate('origin/main', { stdout: out, lessons: IN_ORDER });
     assert.equal(code, 1);
     assert.match(out.text(), /stage 2 failed; push blocked/);
   });
@@ -889,7 +929,7 @@ describe('pre-push-gate: chaining stage 1 then stage 2', () => {
   it('passes --base through to stage 2', () => {
     const calls = [];
     stage.main = (argv) => { calls.push(argv); return 0; };
-    prePushGate.runGate('some-other-branch', { stdout: sink() });
+    prePushGate.runGate('some-other-branch', { stdout: sink(), lessons: IN_ORDER });
     assert.deepEqual(calls[1], ['2', '--base', 'some-other-branch']);
   });
 });
@@ -915,7 +955,7 @@ describe('pre-push-gate: main', () => {
     try {
       stage.main = () => 0;
       const out = sink();
-      assert.equal(prePushGate.main([], { stdout: out }), 0);
+      assert.equal(prePushGate.main([], { stdout: out, lessons: IN_ORDER }), 0);
       assert.match(out.text(), /stage 1 and stage 2 are green/);
     } finally {
       stage.main = originalMain;
