@@ -8685,11 +8685,13 @@ function handleUpgrade(req, socket, head) {
   // the process-level logger and leave the client's socket open. An address
   // that cannot be read names no target this server could answer, so that
   // socket is closed too.
-  try {
-    _dispatchUpgrade(req, socket, head, requestBoundary.readTarget(req));
-  } catch (err) { // prawduct:allow prawduct/broad-except -- the outer edge of every upgrade: nothing above this closes the socket, so every failure must close it here
-    boundary.close(socket, err);
-  }
+  serverPauses.during('a WebSocket upgrade', () => {
+    try {
+      _dispatchUpgrade(req, socket, head, requestBoundary.readTarget(req));
+    } catch (err) { // prawduct:allow prawduct/broad-except -- the outer edge of every upgrade: nothing above this closes the socket, so every failure must close it here
+      boundary.close(socket, err);
+    }
+  });
 }
 
 /**
@@ -8718,6 +8720,7 @@ function _laterInUpgrade(socket, step) {
  * @returns {void}
  */
 function _dispatchUpgrade(req, socket, head, urlObj) {
+  serverPauses.rename(`${_addressKind(urlObj.pathname)} (WebSocket)`);
   // Deleted before any guard or branch, as on the HTTP path — the upgrade
   // proxies copy request headers to ttyd and the gateway, so a header left here
   // would also travel upstream.
@@ -9098,7 +9101,7 @@ async function _answerViewRequest(req, res, { method, pathname, startTime }) {
   if (isApi) {
     let body;
     try {
-      const matched = matchRoute('GET', pathname);
+      const matched = _routeOf('GET', pathname);
       const answer = matched && Object.hasOwn(_viewAnswers, matched.pattern) ? _viewAnswers[matched.pattern] : null;
       if (!answer) return refuse(viewSession.refusal());
       body = await answer(matched.params);
@@ -9155,11 +9158,39 @@ function _serveViewPage(res, file) {
  * @returns {Promise<void>} Never rejects for a failed request
  */
 async function handleRequest(req, res) {
-  try {
-    await _dispatchRequest(req, res, requestBoundary.readTarget(req));
-  } catch (err) { // prawduct:allow prawduct/broad-except -- the outer edge of every request: nothing above this answers, so every failure must be answered here
-    boundary.answer(req, res, err);
-  }
+  await serverPauses.during('a request', async () => {
+    try {
+      await _dispatchRequest(req, res, requestBoundary.readTarget(req));
+    } catch (err) { // prawduct:allow prawduct/broad-except -- the outer edge of every request: nothing above this answers, so every failure must be answered here
+      boundary.answer(req, res, err);
+    }
+  });
+}
+
+/**
+ * What a server pause is called while an address has no route (#4238): the kind
+ * of address, never the address, which can hold a project's name.
+ * @param {string} pathname
+ * @returns {string}
+ */
+function _addressKind(pathname) {
+  if (pathname.startsWith('/api/')) return 'an API request without a route';
+  if (pathname === '/terminal' || pathname.startsWith('/terminal/')) return 'the terminal proxy';
+  if (pathname.startsWith('/openclaw')) return 'the OpenClaw proxy';
+  if (pathname.startsWith('/plans/')) return 'a plan page';
+  return 'a page or file';
+}
+
+/**
+ * The route of a request, which from now on names the request's work (#4238).
+ * @param {string} method
+ * @param {string} pathname
+ * @returns {object|null} As `matchRoute` answers.
+ */
+function _routeOf(method, pathname) {
+  const matched = matchRoute(method, pathname);
+  if (matched) serverPauses.rename(`${matched.method} ${matched.pattern}`);
+  return matched;
 }
 
 /**
@@ -9173,6 +9204,7 @@ async function _dispatchRequest(req, res, urlObj) {
   const startTime = Date.now();
   const pathname = urlObj.pathname;
   const method = req.method.toUpperCase();
+  serverPauses.rename(_addressKind(pathname));
 
   // #923 — HEAD answers with whatever GET would (status, headers, no body),
   // never its own 404: nothing here registers a route under `HEAD`, so a bare
@@ -9479,7 +9511,7 @@ async function _dispatchRequest(req, res, urlObj) {
   // sharedDocsAccess-based authority check runs exactly as it would for any
   // other request.
   if (dispatchMethod === 'GET' && pathname.startsWith('/ssot/')) {
-    const matchedSsotRedirect = matchRoute('GET', pathname);
+    const matchedSsotRedirect = _routeOf('GET', pathname);
     if (matchedSsotRedirect) return matchedSsotRedirect.handler(req, res, matchedSsotRedirect.params);
   }
 
@@ -9495,7 +9527,7 @@ async function _dispatchRequest(req, res, urlObj) {
   // API routes
   if (pathname.startsWith('/api/')) {
 
-    const matched = matchRoute(dispatchMethod, pathname);
+    const matched = _routeOf(dispatchMethod, pathname);
     if (!matched) {
       log.debug('Route not found', { method, path: pathname });
       return errorResponse(res, 404, `${method} ${pathname} not found`, 'NOT_FOUND');
@@ -9717,7 +9749,7 @@ async function _dispatchRequest(req, res, urlObj) {
   // on its own. A missing match falls through; a hit must not become the SPA
   // shell, which is a dashboard document.
   if (dispatchMethod === 'GET' && tanglelensRoutes.isAudiencePagePath(pathname)) {
-    const matched = matchRoute(dispatchMethod, pathname);
+    const matched = _routeOf(dispatchMethod, pathname);
     if (matched) {
       try {
         await matched.handler(req, res, matched.params, null);
@@ -14423,6 +14455,10 @@ function createServer(options = {}) {
 // ── Main ──
 
 if (require.main === module) {
+  // Every job that goes on by itself is started under a name, which its timers
+  // keep: a server pause is logged with what ran during it (#4238).
+  const { during } = serverPauses;
+
   // Configure log level from env or config
   const envLogLevel = process.env.TANGLECLAW_LOG_LEVEL;
   if (envLogLevel) {
@@ -14665,7 +14701,7 @@ if (require.main === module) {
   // port keeps it free so a rollback to direct mode rebinds cleanly, rather than
   // racing another project for it. (Critic warning, ADR 0003.)
   porthub.bootstrap({ ttydPort: config.ttydPort || 3100, serverPort: port });
-  porthub.startExpirationTimer();
+  during('port leases', () => { porthub.startExpirationTimer(); });
 
   // AUTH-1 (#395): in 'caddy' ingress mode Caddy terminates TLS and is the only
   // front door, so TC drops to plain HTTP (Caddy reaches it over the loopback).
@@ -14682,7 +14718,7 @@ if (require.main === module) {
   });
 
   // Start model status monitor
-  modelStatus.startMonitor(store.engines.list(), config.modelStatusIntervalMs || 120000);
+  during('model status', () => { modelStatus.startMonitor(store.engines.list(), config.modelStatusIntervalMs || 120000); });
 
   // Start update checker (first check 60s after startup, then on an interval).
   // A rejected `updateCheckIntervalMs` is logged rather than silently swallowed —
@@ -14691,20 +14727,22 @@ if (require.main === module) {
   if (checkInterval.warning) {
     log.warn(`Ignoring updateCheckIntervalMs: ${checkInterval.warning}`, { usingMs: checkInterval.intervalMs });
   }
-  updateChecker.startChecker(checkInterval.intervalMs);
+  during('update check', () => { updateChecker.startChecker(checkInterval.intervalMs); });
 
   // Start the Medusa upstream & local Hub drift check (#2956): same
   // "background check, cached, operator can refresh on demand" shape as
   // the TangleClaw update checker just above.
-  medusaDrift.start();
+  during('Medusa version check', () => { medusaDrift.start(); });
 
   // Start eval audit heartbeat watchdog
-  evalAudit.startWatchdog((level, sessionId, project, message) => {
-    log.warn('Eval audit watchdog alert', { level, sessionId, project, message });
+  during('eval audit watchdog', () => {
+    evalAudit.startWatchdog((level, sessionId, project, message) => {
+      log.warn('Eval audit watchdog alert', { level, sessionId, project, message });
+    });
   });
 
   // Start sidecar polling for active OpenClaw sessions
-  sidecar.syncPolling();
+  during('OpenClaw polling', () => { sidecar.syncPolling(); });
 
   // Refresh the master's identity file on every boot, regardless of autoStart.
   // It embeds the TangleClaw API base URL, and only ensureMasterSession used to
@@ -14716,7 +14754,7 @@ if (require.main === module) {
   try {
     // `fleetState` starts the async state pass that fills FLEET.md in; it is
     // fire-and-forget inside, so boot never waits on the fleet's git reads.
-    const refreshed = master.refreshMasterIdentity({ skipIfAbsent: true, fleetState: true });
+    const refreshed = during('Master identity', () => master.refreshMasterIdentity({ skipIfAbsent: true, fleetState: true }));
     if (refreshed.refreshed) log.debug('Master identity refreshed', { home: refreshed.home });
   } catch (err) {
     log.warn('Master identity refresh failed', { error: err.message });
@@ -14728,13 +14766,13 @@ if (require.main === module) {
   // launch and revoke that launch's credential mid-handoff. Before `listen`, so
   // no request or gateway pass can create a Master first. Never fatal — the
   // brain icon's on-demand ensure remains the fallback path.
-  master.bootMaster();
+  during('Master at start', () => { master.bootMaster(); });
 
   // The Advisor at boot (#2819, Architect Ruling A2819 R1): auto-start it if
   // the operator turned that on (advisor.autoStart). Same never-fatal
   // reasoning as the Master's own boot call — the Morpheus toggle's
   // on-demand launch remains the fallback path.
-  advisor.bootAdvisor();
+  during('Advisor at start', () => { advisor.bootAdvisor(); });
 
   // Drift detector (#595): TangleClaw's own CLAUDE.md is hand-maintained because
   // the Prawduct plugin governs this repo. Compare it against data/global-rules.md
@@ -14800,7 +14838,7 @@ if (require.main === module) {
   }
 
   // Start document lock expiry timer (every 5 minutes)
-  const _lockExpiryInterval = setInterval(() => {
+  const _lockExpiryInterval = during('document locks', () => setInterval(() => {
     try {
       store.documentLocks.expireStale();
     } catch (err) {
@@ -14811,7 +14849,7 @@ if (require.main === module) {
     const drafts = require('./lib/draft-store').pruneDrafts();
     if (drafts.deleted.length > 0) log.info('Expired kept drafts', { attempts: drafts.deleted.length });
     if (drafts.errors.length > 0) log.warn('Draft retention sweep could not finish', { errors: drafts.errors.length });
-  }, 5 * 60 * 1000);
+  }, 5 * 60 * 1000));
 
   // Describe the socket that exists, not the one the config asked for.
   const protocol = serverProtocol(server);
@@ -15004,31 +15042,31 @@ if (require.main === module) {
       bootTailnet.drift);
     }
     // Start ttyd zombie-child watcher (#94). macOS-only; no-op elsewhere.
-    ttydWatcher.start();
+    during('terminal watcher', () => { ttydWatcher.start(); });
     // First ttyd health reading (#345), so the dashboard's first poll after a
     // restart finds a measurement. Fire-and-forget; the route never awaits one.
-    systemHealth.warm();
+    during('health reading', () => { systemHealth.warm(); });
     // Measure from here on how long the server stands still (#4035), for the
     // health route and the footer.
     serverPauses.start();
     // Read ahead what the first launch would otherwise hold the server to read
     // (#4150). Fire-and-forget, a few files at a time.
-    launchWarmup.readSessionFiles();
+    during('launch warm-up', () => { launchWarmup.readSessionFiles(); });
     // Start OpenClaw tunnel liveness monitor (#294) — auto-recreates tunnels
     // that die out from under an open Web UI so they self-heal without a
     // manual re-launch.
-    tunnelMonitor.start();
+    during('tunnel monitor', () => { tunnelMonitor.start(); });
     // Start the engine-error monitor (#261): reads each live tmux pane's tail
     // for the engine's own API errors. It reads nothing as a wrap request (#2027).
-    engineErrorMonitor.start();
+    during('engine error monitor', () => { engineErrorMonitor.start(); });
     // Start the Medusa wake-nudge monitor (MED-2K9P v2 T2) — idle-gated inbox
     // watcher that types a fixed nudge into an opted-in (`medusaWake`) session
     // when fresh inbound mail is waiting and the pane is at a bare prompt.
-    medusaWake.start();
+    during('wake monitor', () => { medusaWake.start(); });
     // Start the bounded fleet activity observer (#1912, ADR 0020 §5): one
     // asynchronous capture per live session per 10 s tick, within a 3 s budget,
     // so the fleet read can report engine activity without capturing a pane.
-    activityObserver.start();
+    during('activity observer', () => { activityObserver.start(); });
     // Start the Admin Fleet utility-seat automatic recovery monitor (#3443,
     // #3467, Architect Ruling A683-3443-3467-2): reuses the SAME observer
     // just started above, never a second instance. Idempotent and
@@ -15036,7 +15074,7 @@ if (require.main === module) {
     // same start/stop shape as lib/medusa-wake.js); a failure here is logged,
     // never allowed to crash server startup.
     try {
-      adminUtilitySeats.startUtilitySeatMonitor({ observer: activityObserver });
+      during('utility seats', () => { adminUtilitySeats.startUtilitySeatMonitor({ observer: activityObserver }); });
     } catch (err) {
       log.warn('Admin Fleet utility-seat monitor failed to start; automatic model-retirement recovery is unavailable for these seats', { error: err.message });
     }
@@ -15044,7 +15082,7 @@ if (require.main === module) {
     // durable exchange state that re-arms a wake through the monitor's gates
     // on a durable trigger: a nudge provably not accepted, or the session
     // recorded as ready again after it.
-    medusaWatchdog.start();
+    during('delivery watchdog', () => { medusaWatchdog.start(); });
     // Start every registered startupControl adapter (#1825): each probes its
     // engine's version once, so capability resolution never spawns on a
     // request path, recovers the channels and in-flight fires a restart
@@ -15053,41 +15091,41 @@ if (require.main === module) {
     // is logged like a live fire.
     for (const [name, adapter] of Object.entries(startupControl.ADAPTERS)) {
       if (typeof adapter.start !== 'function') continue;
-      Promise.resolve(adapter.start({ applyTransition: (fireId, patch) => startupPrompt.applyFireTransition(fireId, patch) }))
+      Promise.resolve(during('startup control', () => adapter.start({ applyTransition: (fireId, patch) => startupPrompt.applyFireTransition(fireId, patch) })))
         .catch((err) => log.warn('startupControl adapter failed to start', { adapter: name, error: err.message }));
     }
     // Start the unready-launch monitor (Train 21, #1583) — records the launches
     // that have not attested READY inside their window and nudges each one once,
     // behind the same idle gate the wake monitor uses. It records and reminds;
     // it gates nothing.
-    launchUnready.start();
-    sessions.startLaunchBlockerSweep();
+    during('unready launches', () => { launchUnready.start(); });
+    during('launch blockers', () => { sessions.startLaunchBlockerSweep(); });
     // Start the engine health probe loop (#109): classifies each project's
     // active engine as HEALTHY/DEGRADED/CRASHED on a timer, same start-only-
     // when-live convention as the sweep above — never during a test's
     // `createServer()`, which never enters this block.
-    require('./lib/routes/engine-health-routes').startEngineHealthProbeLoop();
+    during('engine health', () => { require('./lib/routes/engine-health-routes').startEngineHealthProbeLoop(); });
     // Start the workload nudge monitor (#2262): types one line into a session
     // whose workload report expired, for projects that turned it on. It reads
     // engine activity from the observer above and types only into a pane seen
     // at rest.
-    workloadNudge.start({ observer: activityObserver });
+    during('workload reminders', () => { workloadNudge.start({ observer: activityObserver }); });
     // Start the check watch monitor (#2323): reads each open watch's check
     // from GitHub about once a minute, records its result, and sends the
     // watch's project a switchboard message. Its own listener is started by
     // its passes, only while there is a watch to send for, and stopped by
     // `stop()`. It types into nothing.
-    checkWatch.start();
+    during('check watch', () => { checkWatch.start(); });
     // Start the lifecycle handoff daemon (#2885, #2838 Slice 3): sweeps every
     // open handoff on a timer and advances the three steps that need no
     // caller identity (checkpointed -> wrap_initiated -> terminal_confirmed
     // -> replacement_launched); the real replacement session's own
     // reconcile-startup/takeover calls, mounted above in lib/routes/
     // sessions.js, drive everything past that.
-    lifecycleHandoffDaemon.start();
+    during('lifecycle handoffs', () => { lifecycleHandoffDaemon.start(); });
     // Read the usage windows from now on (#4044), so that the first dashboard
     // finds them. The transcript logs are read in a process of their own.
-    usageWindows.startUsageWarmer();
+    during('usage windows', () => { usageWindows.startUsageWarmer(); });
     // Arm the scheduled scorecard-cache refresh (#2883). Opt-in and inert
     // by default (scheduleScorecardRefresh's own contract): no config field
     // exists for this yet (lib/store.js is out of this car's envelope), so
@@ -15097,10 +15135,10 @@ if (require.main === module) {
     // other factory/timer this file owns) so this process can still exit
     // on nothing else pending.
     if (process.env.TANGLECLAW_SCORECARD_SCHEDULE_ENABLED === 'true') {
-      const scheduled = scorecardWiring.scheduleScorecardRefresh({
+      const scheduled = during('scorecard refresh', () => scorecardWiring.scheduleScorecardRefresh({
         repoDir: serverInfo.getRepoRoot(), baseDir: store._getBasePath(), enabled: true,
         onError: (err) => log.warn('Scheduled scorecard refresh failed', { error: err && err.message })
-      });
+      }));
       if (scheduled.scheduled) {
         if (scheduled.timer && scheduled.timer.unref) scheduled.timer.unref();
         scorecardRefreshTimer = scheduled.timer;
@@ -15110,34 +15148,34 @@ if (require.main === module) {
     // Re-sync Medusa listeners for live sessions (TC#550, MED-2K9P v2 T4) —
     // listeners are in-memory, so without this a server restart silently
     // deregistered every running session from the switchboard.
-    sessions.resyncMedusaListeners();
+    during('Medusa listeners', () => { sessions.resyncMedusaListeners(); });
     // Resume the server's side of any coordinator rotation a restart
     // interrupted (#2032); each step is a compare-and-set, so a pass that had
     // already landed is not repeated.
-    coordinatorRotation.recover();
+    during('coordinator rotation', () => { coordinatorRotation.recover(); });
     // Start the decider-reachability/governed-refresh monitor (#2351, #2353):
     // every project with an active coordinator role gets a recurring check
     // for an unreachable appointed decider and a governed refresh falling
     // due. It records a durable decision-routing alert; it never forces a
     // rotation itself.
-    coordinatorRotation.startRefreshMonitor();
+    during('coordinator rotation', () => { coordinatorRotation.startRefreshMonitor(); });
     // Close the deploy decisions settled by the commit this server started on
     // (#4034): whoever installed it did not have to answer them.
-    deployDecisions.atServerStart();
+    during('deploy decisions', () => { deployDecisions.atServerStart(); });
     // The Master's half of that re-sync (#996): a Master left running across
     // a TangleClaw restart would otherwise drop off the switchboard until its
     // next ensure. Probes tmux and starts nothing when tmux does not answer.
-    master.resyncMasterMedusa();
+    during('Master listener', () => { master.resyncMasterMedusa(); });
     // The gateway listens exactly while the bridge is enabled, and its pass
     // carries on any route a restart interrupted. Both do nothing while it is off.
     try {
-      bridgeGateway.syncListener();
+      during('operator bridge', () => { bridgeGateway.syncListener(); });
     } catch (err) {
       log.warn('Operator bridge listener could not be started', { error: err.message });
     }
-    setInterval(() => {
+    during('operator bridge', () => setInterval(() => {
       bridgeGateway.tick().catch((err) => log.warn('Operator bridge pass failed', { error: err.message }));
-    }, BRIDGE_TICK_MS).unref();
+    }, BRIDGE_TICK_MS)).unref();
     // Resolve the operator's login PATH once, here, so no request ever pays for
     // it. launchd hands this service `/usr/bin:/bin:/usr/sbin:/sbin`, which
     // contains none of the places an engine CLI actually installs (#346) — and
@@ -15145,8 +15183,8 @@ if (require.main === module) {
     // profile, which is unbounded work that must not happen on the event loop
     // inside a route. Fire-and-forget: detection falls back to this process's
     // own PATH until it lands, which is exactly what it did before.
-    refreshSharedDocWatchers();
-    engines.refreshDetectionPath().catch((err) => {
+    during('shared documents', () => { refreshSharedDocWatchers(); });
+    during('engine search path', () => engines.refreshDetectionPath()).catch((err) => {
       log.warn('Could not resolve the login PATH at boot; engine detection will see only '
         + 'the PATH launchd gave this service', { error: err && err.message });
     });

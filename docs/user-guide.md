@@ -180,6 +180,27 @@ something was measured. After such a pause the footer's Health in the Fleet View
 `Server paused` line for each one. A part of TangleClaw that is down comes first there, for example
 `degraded (terminal)`.
 
+That line also says what the server was doing, for example
+`Server paused ms=1386 at=2027-01-04T09:12:31.204Z during=POST /api/sessions/:project duringMs=1302 step=tmux create databaseMs=41 databaseCall=commit`:
+
+- `at` is when the pause began, to about a tenth of a second.
+- `during` is the request or background job that took the most of it, and `duringMs` how long that
+  took. A request is named by its route, never by its address. Background work has the name of what
+  started it, so a timer that a request started first is called after that request.
+  `unnamed (Timeout)` is work that has no name yet, `nothing of its own (stopped or asleep)` means
+  that the server had nothing to do because its process or the computer stood still, and `unknown`
+  that the pause could not be matched to its work.
+- `step` is there when most of the pause was the launch of a session: the step that took longest.
+- `databaseMs` is how long the server waited for its database, and `databaseCall` the kind of the
+  longest call: `begin`, `commit`, `read`, `write` or `other`. A long `begin` points to another
+  program that has the database locked. A long `commit` is either the disk or another program that
+  has the database open for reading; the line cannot tell which. A `write` that is not part of a
+  transaction includes its own commit.
+
+The line never holds an address, a project's name or the text of a database statement. To turn the
+naming off, start the server with `TANGLECLAW_PAUSE_NAMES=off`; the line then says
+`during=not-recorded`.
+
 In the Fleet View this panel is not shown, so the footer's Health names each condition that has fired,
 for example `degraded (low disk space)`; open Classic View for the details and the fix. Health turns
 amber when it is anything but `healthy`. The footer refreshes about every 12 seconds and the conditions
