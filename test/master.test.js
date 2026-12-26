@@ -612,7 +612,7 @@ describe('ensureMasterSession', () => {
         assert.equal(r.created, false);
         assert.equal(r.code, 'ENGINE_PROFILE_INVALID');
         assert.match(r.error, /^Engine "claude" was not started for the Admin-PM: its profile is not usable \(what the store returned /);
-        assert.match(r.error, /must be a JSON object whose "id" is exactly "claude"\. Install or restore a valid profile, or repair the file, then start the Project Master again\. Nothing was started\.$/);
+        assert.match(r.error, /must be a JSON object whose "id" is exactly "claude"\. Install or restore a valid profile, or repair the file, then start the Admin-PM again\. Nothing was started\.$/);
         assert.deepEqual(detected, [], 'the engine was not looked for');
         assert.equal(t.calls.length, 0, 'no pane was created');
       });

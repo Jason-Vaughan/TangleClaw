@@ -1762,7 +1762,7 @@ describe('bridge gateway (#2031)', () => {
         await gateway.tick();
       } finally { setLevel('error'); setConsoleStream(null); }
       assert.equal(aboutCandidates().length, 0);
-      assert.equal((out.match(/cannot tell the Admin-PM of waiting candidates/g) || []).length, 1);
+      assert.equal((out.match(/cannot tell the Project Master of waiting candidates/g) || []).length, 1);
       masterState.listening = true;
       assert.equal((await gateway.tick()).candidatesTold, 1, 'told once it listens');
     });

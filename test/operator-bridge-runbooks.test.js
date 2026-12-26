@@ -943,7 +943,7 @@ describe('the operator bridge runbooks (#2031)', () => {
       assert.match(text, /\*\*Operator:\*\* relaunch Admin-PM\. In the Admin Fleet bar press \*\*Kill\*\* and confirm "Stop Admin-PM\?"\. The bar says `Admin-PM stopped`\. Then press \*\*Retry\*\*, or \*\*Launch\*\* if the bar shows that instead: both start it again\./);
       assert.match(text, /one started before v5\.31\.0 holds no bridge credential/);
       const at = (needle) => { const i = text.indexOf(needle); assert.ok(i > -1, needle); return i; };
-      assert.ok(at('bring the Master\'s first hard rule to the shipped text') < at('relaunch Admin-PM') && at('relaunch Admin-PM') < at('press **Enable the bridge**'),
+      assert.ok(at('bring Admin-PM\'s first hard rule to the shipped text') < at('relaunch Admin-PM') && at('relaunch Admin-PM') < at('press **Enable the bridge**'),
         'the rule, then the relaunch, then enable');
       assert.match(text, /A refusal, or Admin-PM declines to run it: the rule or the relaunch did not take\. Repeat steps 6 and 7\. Do not enable the bridge\./);
       assert.match(text, /then `tc bridge close <route-id> --version <n>` for the Operator's route/);
@@ -955,7 +955,7 @@ describe('the operator bridge runbooks (#2031)', () => {
       assert.ok(read('lib/tc-verbs.js').includes("'. Nothing is sent until you route it.'") && read('lib/tc-verbs.js').includes('suggested: ${s.to ?'));
       assert.match(text, /Other posts headed `TangleClaw` may appear: those are the server's own notices\./);
       assert.match(text, /Message Content Intent on, and the bot in the server with View Channel, Send Messages, Read Message History and Add Reactions/);
-      assert.match(text, /The \*\*Master\*\* runs `tc bridge candidates`, then `tc bridge approve <candidate-id> --version <n>`/);
+      assert.match(text, /The \*\*Admin-PM\*\* runs `tc bridge candidates`, then `tc bridge approve <candidate-id> --version <n>`/);
       // Step 17 looks for the verb where it arrives: the section a session is given as it starts, and
       // nowhere a session can re-read. Held to the code that renders that section and serves a review.
       assert.match(text, /ask it: "In the TangleClaw Ecosystem section of your opening context, does the list of `tc` verbs name `candidate`\?"/);
