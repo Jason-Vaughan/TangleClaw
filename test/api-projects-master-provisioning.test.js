@@ -377,6 +377,18 @@ describe('Admin-PM fleet-provisioning grant (#3697)', () => {
         { engine: 'claude', launchSequence: { recoveryMode: 'advisory' } }, headers);
       assert.notEqual(res.status, 200);
     });
+
+    it('a Master is refused for acceptFolderTrust even alongside a safe field: the Operator decides it (#4267)', async () => {
+      await operatorRequest(server, 'POST', '/api/projects', { name: 'for-master-patch-4' });
+      const { headers } = provisioningMaster('m-patch-4');
+      for (const body of [{ acceptFolderTrust: false }, { medusaEnabled: false, acceptFolderTrust: false }]) {
+        const res = await request(server, 'PATCH', '/api/projects/for-master-patch-4', body, headers);
+        assert.equal(res.status, 403, JSON.stringify(res.body));
+        assert.equal(res.body.code, 'OPERATOR_ONLY');
+      }
+      const config = store.projectConfig.load(path.join(projectsDir, 'for-master-patch-4'));
+      assert.deepEqual([config.acceptFolderTrust, config.medusaEnabled], [true, true], 'as created');
+    });
   });
 
   describe('workspace relocation — plan is additive, execute stays Operator-only', () => {

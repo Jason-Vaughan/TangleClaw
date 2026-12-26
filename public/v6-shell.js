@@ -2897,6 +2897,9 @@
     return letters[index] || String(index + 1);
   }
 
+  /** What both fleet forms say about the folder trust of the seats they create. */
+  const SEAT_FOLDER_TRUST_HINT = '<p class="v6-wizard-hint">New seats start with folder trust on: TangleClaw answers the engine\'s "Do you trust this folder?" question for them. You can turn it off for each seat in Settings.</p>';
+
   /** Workflow B's group handling choices (#3683): inherit the source's groups, a dedicated one, or none. */
   const CONVERT_GROUP_MODES = Object.freeze(['inherit', 'dedicated', 'none']);
 
@@ -3081,6 +3084,7 @@
         ${plan.seats.length ? `<ol id="v6WizardConvertPreview" class="v6-wizard-seat-list">${previewRows}</ol>` : '<p class="v6-wizard-hint">Add role seats above to see them here.</p>'}
         ${plan.roleErrors.concat(plan.fleetError ? [plan.fleetError] : []).map((e) => `<p class="v6-wizard-seat-error" role="alert">${escapeHtml(e)}</p>`).join('')}
       </section>
+      ${SEAT_FOLDER_TRUST_HINT}
       <button type="submit" id="v6WizardConvertSubmit" class="btn btn-primary btn-small">Convert to Fleet</button>
     </form>`;
   }
@@ -3106,6 +3110,7 @@
       <form id="v6WizardProvisionForm" class="v6-wizard-form" aria-label="Provision this fleet">
         <label class="v6-wizard-field">Fleet name<input type="text" id="v6WizardFleetName" class="filter-input" value="${escapeHtml(f.fleetName || '')}" maxlength="48" required></label>
         <label class="v6-wizard-field">Default engine<select id="v6WizardFleetEngine" class="filter-input">${engineOptions}</select></label>
+        ${SEAT_FOLDER_TRUST_HINT}
         <button type="submit" id="v6WizardProvisionBtn" class="btn btn-primary btn-small"${plan ? '' : ' disabled'}>Provision Fleet</button>
       </form>
       ${planHtml}`;
@@ -9044,7 +9049,8 @@
    * launch. The same `acceptFolderTrust` the Edit Session dialog holds.
    * @param {Array<{id: *, name?: string, acceptFolderTrust?: boolean}>|null} projects
    * @param {Object<string, {state: 'saving'|'saved'|'error', on: boolean, message?: string}>|null} [saves] -
-   *   Each project's last save, by id; a save under way shows the value being saved.
+   *   Each project's last save, by id; a save under way shows the value being saved. `message` is
+   *   why it failed, or what the server added to a save that stands.
    * @returns {string} HTML.
    */
   function folderTrustSettingsMarkup(projects, saves) {
@@ -9054,13 +9060,13 @@
       const on = saving ? save.on : pr.acceptFolderTrust === true;
       const note = !save ? '' : save.state === 'error'
         ? `<span class="v6-folder-trust-note is-error" role="alert">Not saved: ${escapeHtml(save.message)}</span>`
-        : `<span class="v6-folder-trust-note" role="status">${saving ? 'Saving…' : 'Saved'}</span>`;
+        : `<span class="v6-folder-trust-note" role="status">${saving ? 'Saving…' : `Saved${save.message ? `. ${escapeHtml(save.message)}` : ''}`}</span>`;
       return `<li class="v6-folder-trust-row"><label class="v6-folder-trust-label">
           <input type="checkbox" id="v6FolderTrust-${escapeHtml(pr.id)}"${on ? ' checked' : ''}${saving ? ' aria-busy="true"' : ''}>
           <span>${escapeHtml(pr.name || pr.id)}</span></label>${note}</li>`;
     }).join('');
     return `<h2 class="v6-detail-title" id="v6FolderTrustTitle">Project settings: folder trust</h2>
-      <p class="v6-folder-trust-hint">When this is on, TangleClaw answers the engine's "Do you trust this folder?" prompt for that project at launch. Turn it on only for a folder whose contents you trust.</p>
+      <p class="v6-folder-trust-hint">When this is on, TangleClaw answers the engine's "Do you trust this folder?" prompt for that project at launch. Only the Operator decides it. Turn it on only for a folder whose contents you trust; turning it off leaves a trust record already written in the engine's own file.</p>
       ${rows ? `<ul class="v6-folder-trust-list" aria-labelledby="v6FolderTrustTitle">${rows}</ul>` : '<p class="v6-detail-empty">No projects yet.</p>'}`;
   }
 
@@ -11810,10 +11816,11 @@
       show({ state: 'saving', on });
       const saved = await apiMutate(`/api/projects/${encodeURIComponent(project.name)}`, 'PATCH', { acceptFolderTrust: on });
       const why = saved ? '' : (api.lastError || 'the server refused it');
+      const added = saved && Array.isArray(saved.warnings) ? saved.warnings.join(' ') : '';
       folderTrustSaving.delete(id);
       if (saved) projects = (projects || []).map((p) => (p && String(p.id) === id ? Object.assign({}, p, { acceptFolderTrust: on }) : p));
-      else if (!onSettings()) notify(`Folder trust for ${project.name} was not saved: ${why}`, 'warn');
-      show(saved ? { state: 'saved', on } : { state: 'error', on: !on, message: why });
+      if (!onSettings() && (why || added)) notify(saved ? `Folder trust for ${project.name} was saved. ${added}` : `Folder trust for ${project.name} was not saved: ${why}`, 'warn');
+      show(saved ? { state: 'saved', on, message: added } : { state: 'error', on: !on, message: why });
     }
 
     /** The Settings view's Refresh (#3610): show "Refreshing…", then a forced fresh read. */

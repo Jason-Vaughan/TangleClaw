@@ -627,6 +627,99 @@ describe('provisionFleet', () => {
     );
   });
 
+  describe('how a seat starts, and what a second run leaves alone (#4267)', () => {
+    /** Set some of a project's settings. */
+    const set = (project, settings) => store.projectConfig.save(project.path, { ...store.projectConfig.load(project.path), ...settings });
+    /** The three settings that decide what a launch asks. @returns {Array} */
+    const launchOf = (project) => {
+      const c = store.projectConfig.load(project.path);
+      return [c.defaultLaunchMode, c.showLaunchModePicker, c.acceptFolderTrust];
+    };
+    const TRUST_OFF = /folder trust is off, so a launch stops/;
+    let pm;
+    beforeEach(() => { pm = makePmProject('Ariadne-PM'); makeCoordinator(pm); });
+
+    it('a new seat takes the folder trust of the coordinator\'s project, and off when that cannot be read', async () => {
+      set(pm, { acceptFolderTrust: true });
+      const on = (await fp.provisionFleet(pm.id, [{ name: 'Ariadne-Arc' }])).provisioned[0];
+      assert.deepEqual(launchOf(store.projects.get(on.projectId)), ['bypassPermissions', false, true]);
+      assert.deepEqual(on.warnings, []);
+
+      set(pm, { acceptFolderTrust: false });
+      const off = (await fp.provisionFleet(pm.id, [{ name: 'Ariadne-INT' }])).provisioned[0];
+      assert.deepEqual(launchOf(store.projects.get(off.projectId)), ['bypassPermissions', false, false]);
+      assert.equal(off.warnings.length, 1);
+      assert.match(off.warnings[0], TRUST_OFF);
+
+      const file = path.join(pm.path, '.tangleclaw', 'project.json');
+      const load = store.projectConfig.load;
+      store.projectConfig.load = (dir, opts) => (dir === pm.path && fs.existsSync(path.join(projectsDir, 'Ariadne-Obsr'))
+        ? load(path.join(tmpDir, 'nowhere'), opts) : load(dir, opts));
+      try {
+        const unread = (await fp.provisionFleet(pm.id, [{ name: 'Ariadne-Obsr' }])).provisioned[0];
+        assert.equal(load(store.projects.get(unread.projectId).path).acceptFolderTrust, false);
+      } finally {
+        store.projectConfig.load = load;
+      }
+      assert.ok(fs.existsSync(file));
+    });
+
+    it('a seat never takes over the folder trust its repository ships, and says so when it turned one off', async () => {
+      const file = path.join(upstreamDir, '.tangleclaw', 'project.json');
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, JSON.stringify({ acceptFolderTrust: true, defaultLaunchMode: 'plan' }));
+      execFileSync('git', ['-C', upstreamDir, 'add', '-f', '.'], { env: GIT_ENV, stdio: 'pipe' });
+      execFileSync('git', ['-C', upstreamDir, 'commit', '--quiet', '-m', 'settings'], { env: GIT_ENV, stdio: 'pipe' });
+      const seat = (await fp.provisionFleet(pm.id, [{ name: 'Ariadne-Arc' }])).provisioned[0];
+      assert.deepEqual(launchOf(store.projects.get(seat.projectId)), ['plan', false, false], 'a launch mode the repository sets itself is kept');
+      assert.equal(seat.warnings.filter((w) => /came with folder trust turned on/.test(w)).length, 1);
+      assert.equal(seat.warnings.filter((w) => TRUST_OFF.test(w)).length, 1);
+    });
+
+    it('a second run keeps all three as they are, and names what a launch will ask', async () => {
+      set(pm, { acceptFolderTrust: true });
+      const made = (await fp.provisionFleet(pm.id, [{ name: 'Ariadne-Arc' }])).provisioned[0];
+      const seat = store.projects.get(made.projectId);
+      set(seat, { defaultLaunchMode: 'default', showLaunchModePicker: true, acceptFolderTrust: false, medusaEnabled: false });
+      const again = (await fp.provisionFleet(pm.id, [{ name: 'Ariadne-Arc' }])).provisioned[0];
+      assert.equal(again.created, false);
+      assert.deepEqual(launchOf(seat), ['default', true, false]);
+      assert.equal(store.projectConfig.load(seat.path).medusaEnabled, true, 'a fleet seat still gets its fleet settings');
+      assert.equal(again.warnings.length, 2);
+      assert.match(again.warnings[0], TRUST_OFF);
+      assert.match(again.warnings[1], /launch-mode picker is shown/);
+
+      set(seat, { acceptFolderTrust: true, showLaunchModePicker: false });
+      set(pm, { acceptFolderTrust: false });
+      const third = (await fp.provisionFleet(pm.id, [{ name: 'Ariadne-Arc' }])).provisioned[0];
+      assert.deepEqual([launchOf(seat), third.warnings], [['default', false, true], []], 'nor is a seat turned off to match the coordinator');
+    });
+
+    it('a first run that was cut off and is finished now writes them, as a first run does', async () => {
+      set(pm, { acceptFolderTrust: true });
+      const seat = makeInterruptedAttach('Ariadne-Arc', { engine: 'claude', markerPmId: pm.id });
+      const done = (await fp.provisionFleet(pm.id, [{ name: 'Ariadne-Arc' }])).provisioned[0];
+      assert.deepEqual([launchOf(seat), done.warnings], [['bypassPermissions', false, true], []]);
+    });
+
+    it('convertFleet names the seat in each such warning', async () => {
+      require('../lib/control-gate')._resetForTests();
+      const out = await fp.convertFleet({ provision: 'clone', roles: [{ role: 'Arc' }] }, { kind: 'project', projectId: pm.id });
+      assert.deepEqual(out.failed, []);
+      assert.ok(out.warnings.some((w) => w.startsWith('Ariadne-Arc: folder trust is off')), JSON.stringify(out.warnings));
+    });
+
+    it('tc fleet provision prints the warnings, and nothing extra for a server that sends none', async () => {
+      const verb = require('../lib/tc-verbs').VERB_ROSTER.find((v) => v.id === 'fleet');
+      const print = async (warnings) => (await verb.run({
+        argv: ['provision', '--member', 'Ariadne-Arc'],
+        postJson: async () => ({ provisioned: [{ name: 'Ariadne-Arc', projectId: 7, created: true, warnings }], pendingControlBinds: [] })
+      })).stdout;
+      assert.equal(await print(['folder trust is off']), 'Provisioned:\n  Ariadne-Arc (project 7): created\nNote:\n  Ariadne-Arc: folder trust is off\n');
+      for (const none of [[], undefined]) assert.equal(await print(none), 'Provisioned:\n  Ariadne-Arc (project 7): created\n');
+    });
+  });
+
   it('reuses an already-bound sibling idempotently, without re-cloning', async () => {
     const pm = makePmProject('Ariadne-PM');
     makeCoordinator(pm);
@@ -840,6 +933,14 @@ describe('convertFleet, the signed-in Operator (#3742)', () => {
       assert.equal(cfg.engine, 'codex');
       assert.equal(store.projects.get(seat.projectId).engineId, 'codex');
       assert.equal(cfg.fleetCoordinator, false);
+    }
+  });
+
+  it('every seat the Operator adds starts with folder trust on (#4267)', async () => {
+    for (const [provision, fleetName] of [['empty', 'Monad'], ['clone', 'Dyad']]) {
+      const out = await fp.convertFleet({ sourceProjectId: source.id, fleetName, provision, roles: [{ role: 'Builder', count: 2 }] }, OPERATOR);
+      assert.deepEqual([out.failed, out.warnings.filter((w) => /trust/i.test(w))], [[], []]);
+      for (const seat of out.seats) assert.equal(store.projectConfig.load(store.projects.get(seat.projectId).path).acceptFolderTrust, true, seat.name);
     }
   });
 
@@ -1171,6 +1272,36 @@ describe('turning acceptFolderTrust on seeds the engine\'s store at save time (#
     await projects.updateProject('seat', { acceptFolderTrust: true });
     assert.equal(fs.readFileSync(claude(), 'utf8'), wrote, 'a second save changes nothing');
     assert.equal(events().length, 1);
+  });
+
+  it('leaves the engine\'s file byte for byte when the option is turned off, also a trust record it wrote itself', async () => {
+    make('claude');
+    await projects.updateProject('seat', { acceptFolderTrust: true });
+    const before = fs.readFileSync(claude(), 'utf8');
+    assert.match(before, /hasTrustDialogAccepted/);
+    const out = await projects.updateProject('seat', { acceptFolderTrust: false });
+    assert.deepEqual([out.errors, out.warnings.filter((w) => /trust/i.test(w))], [[], []]);
+    assert.equal(fs.readFileSync(claude(), 'utf8'), before);
+  });
+
+  it('says why the engine\'s file was not written, on the save that decided it and on no later one (#4267)', async () => {
+    const row = make('claude');
+    const trustWarnings = async (updates) => (await projects.updateProject('seat', updates)).warnings.filter((w) => /trust/i.test(w));
+    fs.writeFileSync(claude(), 'not json');
+    const first = await trustWarnings({ acceptFolderTrust: true });
+    assert.equal(first.length, 1);
+    assert.match(first[0], /Folder trust is on, but .*because that file could not be understood\. The next launch may stop/);
+    assert.deepEqual(await trustWarnings({ acceptFolderTrust: true, medusaEnabled: true }), [], 'a form that sends the value again');
+
+    fs.writeFileSync(codex(), `[projects."${fs.realpathSync(row.path)}"]\ntrust_level = "untrusted"\n`);
+    const moved = await trustWarnings({ acceptFolderTrust: true, engine: 'codex' });
+    assert.equal(moved.length, 1);
+    assert.match(moved[0], /already has another answer for this folder/);
+
+    fs.writeFileSync(claude(), '{}');
+    assert.deepEqual(await trustWarnings({ acceptFolderTrust: true, engine: 'claude' }), [], 'written');
+    await projects.updateProject('seat', { acceptFolderTrust: false });
+    assert.deepEqual(await trustWarnings({ acceptFolderTrust: true }), [], 'already trusted');
   });
 
   it('writes nothing when the option is turned off, or when another setting is saved', async () => {

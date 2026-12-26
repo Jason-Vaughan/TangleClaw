@@ -360,6 +360,38 @@ describe('PATCH /api/projects/:name — governed sibling reconfigure (#3455, Arc
       assert.deepEqual(res.data.tags, ['self-tag']);
     });
 
+    it('folder trust is the Operator\'s alone: refused on presence for every other caller, on every branch, with nothing applied (#4267)', async () => {
+      const pm = makeProject('TC-Trust-PM');
+      makeCoordinator(pm);
+      const target = makeProject('TC-Trust-Lane', 'claude');
+      const delegate = makeProject('Trust-Delegate');
+      await grantLifecycleAuthority(target, delegate);
+      const url = `/api/projects/${encodeURIComponent(target.name)}`;
+      const settings = () => [store.projects.getByName(target.name).engineId, store.projectConfig.load(target.path)];
+      const before = settings();
+      const callers = { 'its own session': bindProject(target), 'its coordinator': bindProject(pm), 'a delegate': bindProject(delegate), 'a stranger': bindProject(makeProject('Trust-Stranger')) };
+      const bodies = [
+        { acceptFolderTrust: true }, { acceptFolderTrust: false }, { acceptFolderTrust: null }, { acceptFolderTrust: 'yes' },
+        { acceptFolderTrust: true, engine: 'codex' }, { acceptFolderTrust: true, medusaEnabled: true },
+        { acceptFolderTrust: true, name: 'TC-Trust-Renamed' }, { acceptFolderTrust: true, name: target.name },
+        { acceptFolderTrust: true, launchSequence: { recoveryMode: 'operator' } }
+      ];
+      for (const [who, bind] of Object.entries(callers)) {
+        for (const body of bodies) {
+          const res = await sendAs(server, 'PATCH', url, body, bind.headers);
+          assert.equal(res.status, 403, `${who}: ${JSON.stringify(body)} answered ${JSON.stringify(res.data)}`);
+          assert.equal(res.data.code, 'OPERATOR_ONLY', `${who}: ${JSON.stringify(body)}`);
+        }
+      }
+      assert.deepEqual(settings(), before, 'no part of a refused request is applied');
+
+      const own = await sendAs(server, 'PATCH', url, { medusaEnabled: true }, callers['its own session'].headers);
+      assert.equal(own.status, 200, 'its own session still changes its other settings');
+      const on = await sendAs(server, 'PATCH', url, { acceptFolderTrust: true }, operatorHeaders(server));
+      assert.equal(on.status, 200, JSON.stringify(on.data));
+      assert.equal(store.projectConfig.load(target.path).acceptFolderTrust, true);
+    });
+
     it('operator behavior is unaffected: the operator may still PATCH any field on any project', async () => {
       const target = makeProject('Operator-Reconf15', 'claude');
 
