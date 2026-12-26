@@ -1,9 +1,9 @@
 'use strict';
 
 /*
- * #756 — the Master settings modal's launch-mode picker, at the frontend.
+ * #756 — the Admin Fleet Settings modal's launch-mode picker, at the frontend.
  *
- * The Master had no launch mode at any layer; `lib/master.js` hardcoded `null`
+ * Admin-PM had no launch mode at any layer; `lib/master.js` hardcoded `null`
  * into its launch command. The backend half is covered in `test/master.test.js`.
  * This covers the surface, and specifically the two ways a mode picker lies:
  *
@@ -18,7 +18,7 @@
  * source-pinned (see backlog TST-6L2P), and a source pin cannot tell a rendered
  * option from a string that merely appears in the file.
  *
- * The functions moved from public/ui.js into the shared `tcCreateMasterSettings`
+ * The functions moved from public/ui.js into the shared `tcCreateAdmin-PMSettings`
  * component so the modal could mount on the session page too. Only the file
  * these lift FROM changed — every assertion below is the one that guarded the
  * dashboard's behaviour before the move, which is what makes this suite the
@@ -43,7 +43,7 @@ function status(over = {}) {
   return {
     accessLevel: 'read-only',
     accessLevels: ['read-only', 'suggest', 'write'],
-    // Kept in step with what `getMasterStatus` actually emits: all three tiers
+    // Kept in step with what `getAdmin-PMStatus` actually emits: all three tiers
     // are enabled since #755, and `levelAppliesAt` is the field the tier hints
     // read to decide whether to promise per-tool-call immediacy. A fixture
     // missing it would exercise only the cautious fallback and report the
@@ -54,7 +54,7 @@ function status(over = {}) {
     resolvedEngine: 'claude',
     launchMode: 'default',
     resolvedLaunchMode: 'default',
-    // The real shape `getMasterStatus` emits, verified against the module:
+    // The real shape `getAdmin-PMStatus` emits, verified against the module:
     // `{id, label}`, so the picker can render "Accept Edits" like its sibling
     // rather than the raw id.
     launchModes: [
@@ -92,13 +92,13 @@ function render(settings) {
     // two pure helpers (#2197). Lifted with it, so every assertion below still
     // runs the modal's own code.
     liftDeclaration(HELPER_SRC, 'function tcHonoredLaunchModes(engine)'),
-    liftDeclaration(HELPER_SRC, 'function tcMasterEngineModes(engines, engineId)'),
-    liftDeclaration(HELPER_SRC, 'function tcMasterLaunchModeView(settings, engines, pin, defaultEngine)'),
+    liftDeclaration(HELPER_SRC, 'function tcAdmin-PMEngineModes(engines, engineId)'),
+    liftDeclaration(HELPER_SRC, 'function tcAdmin-PMLaunchModeView(settings, engines, pin, defaultEngine)'),
     liftDeclaration(HELPER_SRC, 'function masterLaunchModeMarkup(s, pin, notices)'),
-    liftDeclaration(HELPER_SRC, 'function renderMasterSettingsBody(s, groups)'),
-    'globalThis.renderMasterSettingsBody = renderMasterSettingsBody;'
+    liftDeclaration(HELPER_SRC, 'function renderAdmin-PMSettingsBody(s, groups)'),
+    'globalThis.renderAdmin-PMSettingsBody = renderAdmin-PMSettingsBody;'
   ].join('\n'), sandbox);
-  sandbox.renderMasterSettingsBody(settings, []);
+  sandbox.renderAdmin-PMSettingsBody(settings, []);
   return bodyEl.innerHTML;
 }
 
@@ -131,7 +131,7 @@ async function save(fields) {
     },
     apiMutate: async (_p, _m, body) => { sent = body; return { ok: true }; },
     api: { lastError: null },
-    _setMasterRulesStatus: (msg) => { status.saveMessage = msg; },
+    _setAdmin-PMRulesStatus: (msg) => { status.saveMessage = msg; },
     // The factory hoists every dep to a bare local, so this sandbox has to model
     // that scope. `onSaved` joined it in #755 chunk 3 — the bar repaints when the
     // gear saves. Recorded rather than a bare no-op so the count is available to
@@ -139,19 +139,19 @@ async function save(fields) {
     onSaved: () => { status.savedNotifications++; },
     // After a save the component reads the status back and redraws the
     // launch-mode control (#2197); that read is not this file's subject.
-    adoptSavedMasterSettings: async () => {}
+    adoptSavedAdmin-PMSettings: async () => {}
   };
   sandbox.window = sandbox;
   vm.createContext(sandbox);
   vm.runInContext([
-    liftDeclaration(HELPER_SRC, 'async function saveMasterSettings()'),
-    'globalThis.saveMasterSettings = saveMasterSettings;'
+    liftDeclaration(HELPER_SRC, 'async function saveAdmin-PMSettings()'),
+    'globalThis.saveAdmin-PMSettings = saveAdmin-PMSettings;'
   ].join('\n'), sandbox);
-  await sandbox.saveMasterSettings();
+  await sandbox.saveAdmin-PMSettings();
   return { patch: sent && sent.master, message: status.saveMessage };
 }
 
-describe('#756 — the Master settings modal offers a launch mode', () => {
+describe('#756 — the Admin Fleet Settings modal offers a launch mode', () => {
   it('renders exactly the modes the server said this engine offers', () => {
     const html = render(status({
       launchModes: [{ id: 'default', label: 'Interactive' }, { id: 'acceptEdits', label: 'Accept Edits' }]
@@ -222,7 +222,7 @@ describe('#756 — the Master settings modal offers a launch mode', () => {
   it('carries a warned mode\'s ⚠ through to the option, like the sibling picker', () => {
     // data/engines/claude.json marks bypassPermissions with a warning, and the
     // project-settings picker renders ⚠ for it. Dropping it here would make the
-    // Master picker silently the less safe of two controls doing one job.
+    // Admin-PM picker silently the less safe of two controls doing one job.
     const html = render(status({
       launchModes: [
         { id: 'default', label: 'Interactive', warning: null },
@@ -330,7 +330,7 @@ describe('#756 — saving the launch mode', () => {
  * Two engines can define a mode under one key and mean different things by it:
  * `bypassPermissions` skips approvals on Claude Code and skips approvals AND
  * the sandbox on Codex. A mode chosen for one must therefore never start the
- * other, whichever way the Master's engine came to change: its own pin, the
+ * other, whichever way Admin-PM's engine came to change: its own pin, the
  * default engine it follows, or an installed engine standing in for a
  * configured one that is missing.
  *
@@ -338,7 +338,7 @@ describe('#756 — saving the launch mode', () => {
  * profiles in a temporary store. The route's half is in
  * `test/api-config.test.js`.
  */
-describe('#2197 — the Master\'s launch mode belongs to the engine it was chosen for', () => {
+describe('#2197 — Admin-PM\'s launch mode belongs to the engine it was chosen for', () => {
   const os = require('node:os');
   const store = require('../lib/store');
   const master = require('../lib/master');
@@ -408,7 +408,7 @@ describe('#2197 — the Master\'s launch mode belongs to the engine it was chose
 
     it('reads the stored key sent again with a new engine as a choice for that engine', () => {
       // Both engines define `bypassPermissions`. Naming it in the save that
-      // moves the Master to Codex is choosing Codex's, and it is recorded so.
+      // moves Admin-PM to Codex is choosing Codex's, and it is recorded so.
       const out = master.masterLaunchModeAfterPatch(
         configWith(BYPASS_ON_CLAUDE),
         configWith({ ...BYPASS_ON_CLAUDE, engine: 'codex' }),
@@ -474,7 +474,7 @@ describe('#2197 — the Master\'s launch mode belongs to the engine it was chose
       assert.equal(out.launchModeEngine, 'claude');
     });
 
-    it('records a newly chosen mode for the engine the Master is set to', () => {
+    it('records a newly chosen mode for the engine Admin-PM is set to', () => {
       const config = configWith({ engine: 'codex' });
       const out = master.masterLaunchModeAfterPatch(config, config, { launchMode: 'fullAuto' });
       assert.equal(out.launchMode, 'fullAuto');
@@ -490,7 +490,7 @@ describe('#2197 — the Master\'s launch mode belongs to the engine it was chose
     it('refuses a mode when no engine is set for it to belong to', () => {
       const config = configWith({ engine: null }, null);
       const out = master.masterLaunchModeAfterPatch(config, config, { launchMode: 'acceptEdits' });
-      assert.match(out.error, /no engine is set for the Master/);
+      assert.match(out.error, /no engine is set for Admin-PM/);
     });
 
     it('does not read a pin that only restates the default engine as a change', () => {
@@ -504,7 +504,7 @@ describe('#2197 — the Master\'s launch mode belongs to the engine it was chose
     });
   });
 
-  describe('a Master that follows the default engine', () => {
+  describe('an Admin-PM that follows the default engine', () => {
     it('is reset when the default engine changes, with no master field in the save', () => {
       const stored = { engine: null, launchMode: 'bypassPermissions', launchModeEngine: 'claude' };
       const out = master.masterLaunchModeAfterPatch(configWith(stored, 'claude'), configWith(stored, 'codex'), undefined);
@@ -573,7 +573,7 @@ describe('#2197 — the Master\'s launch mode belongs to the engine it was chose
 
   describe('a stored mode that belongs to another engine than the one set, sent back by a save', () => {
     // The engine was changed where no save saw it: the mode is recorded for
-    // Claude Code and the Master is set to Codex, which defines the same key.
+    // Claude Code and Admin-PM is set to Codex, which defines the same key.
     const stored = { engine: 'codex', launchMode: 'bypassPermissions', launchModeEngine: 'claude' };
 
     it('is not attached to the engine set now, and the answer says it will not run', () => {
@@ -700,7 +700,7 @@ describe('#2197 — the Master\'s launch mode belongs to the engine it was chose
       };
       try {
         store.config.save({ ...saved, defaultEngine: 'claude', master: config.master });
-        const st = master.getMasterStatus({ home, tmuxLib, enginesLib: SUBSTITUTED });
+        const st = master.getAdmin-PMStatus({ home, tmuxLib, enginesLib: SUBSTITUTED });
         assert.equal(st.settings.launchMode, 'bypassPermissions');
         assert.equal(st.settings.launchModeEngine, 'claude');
         assert.equal(st.settings.resolvedEngine, 'codex');
@@ -710,7 +710,7 @@ describe('#2197 — the Master\'s launch mode belongs to the engine it was chose
       }
     });
 
-    it('the status payload states which engine is set for the Master, apart from the one that will start', () => {
+    it('the status payload states which engine is set for Admin-PM, apart from the one that will start', () => {
       const saved = store.config.load();
       const home = fs.mkdtempSync(path.join(tmpDir, 'home-'));
       const tmuxLib = {
@@ -719,14 +719,14 @@ describe('#2197 — the Master\'s launch mode belongs to the engine it was chose
         hasSession: () => false
       };
       /**
-       * `settings` of the status payload for a stored Master block.
-       * @param {object} masterBlock - Fields over an unpinned Master.
+       * `settings` of the status payload for a stored Admin-PM block.
+       * @param {object} masterBlock - Fields over an unpinned Admin-PM.
        * @param {string|null} defaultEngine - The install's default engine.
        * @returns {object}
        */
       const settingsFor = (masterBlock, defaultEngine) => {
         store.config.save({ ...saved, defaultEngine, master: configWith(masterBlock).master });
-        return master.getMasterStatus({ home, tmuxLib, enginesLib: SUBSTITUTED }).settings;
+        return master.getAdmin-PMStatus({ home, tmuxLib, enginesLib: SUBSTITUTED }).settings;
       };
       try {
         const pinned = settingsFor({ engine: 'claude' }, 'aider');
@@ -751,7 +751,7 @@ describe('#2197 — the Master\'s launch mode belongs to the engine it was chose
         sessionCreatedAt: () => ({ createdAt: null, answered: true, cause: null }),
         hasSession: () => false
       };
-      const st = master.getMasterStatus({ home, tmuxLib, enginesLib: enginesInstalling(['claude']) });
+      const st = master.getAdmin-PMStatus({ home, tmuxLib, enginesLib: enginesInstalling(['claude']) });
       assert.equal(st.settings.launchMode, 'default');
       assert.equal(st.settings.launchModeEngine, null);
     });

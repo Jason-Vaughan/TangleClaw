@@ -2,7 +2,7 @@
 
 The operator bridge lets the operator reach the fleet from a chat application and get answers
 back in the same conversation. [ADR 0023](adr/0023-master-mediated-operator-bridge.md) records
-the design: a durable gateway on the server carries each message, the Project Master session
+the design: a durable gateway on the server carries each message, the Admin-PM session
 decides where it goes and what the operator reads, and neither is authority.
 
 This page describes what is built. The older direct Discord procedure, which applies only on an
@@ -15,18 +15,18 @@ direct posting authority by default.
 | Part | State |
 |---|---|
 | Storage (schema v52, reshaped by v53, extended by v54; v62 admits a fourth notification type, v63 a fifth and a sixth) | Built |
-| The Project Master's bridge credential | Built |
+| The Admin-PM's bridge credential | Built |
 | Gateway: accept, resolve, dispatch, hold the reply, release | Built |
-| `tc bridge` for the Project Master, routing and answering included | Built |
+| `tc bridge` for the Admin-PM, routing and answering included | Built |
 | The helper's six routes and its scoped token | Built |
 | The operator's policy routes: enable, allowlist, token, aliases, pins | Built |
-| The candidate lane: a session offers, the Master decides | Built |
+| The candidate lane: a session offers, Admin-PM decides | Built |
 | The four typed server notifications | Built. The fourth, `lane-silent` (#2262), has not yet been seen to arrive on a live install |
 | Two more types, `gateway-down` and `gateway-recovered` (#2272) | Built. Raised from the helper's own report of its connection. Neither has been seen to arrive on a live install: staging one means holding the live helper off Discord for five minutes |
 | `decision-waiting`, sent as `operator-needed` (#3833) | Built, first in v6.8.21. It has not yet been seen to arrive on a live install |
 | Discord helper (`bin/tc-bridge-helper`) | Shipped in v5.31.0. Run against Discord on the project's own install. See [operator-bridge-helper.md](operator-bridge-helper.md) |
 | The operator's dashboard panel (global settings, Operator bridge) | Shipped in v5.31.0. Configured by the operator on the project's own install |
-| Cutover | Per install, by [Activate the operator bridge](runbooks/activate-the-operator-bridge.md). On the project's own install, Rule #188 was activated at 2026-10-06 04:14:43Z and Rule #145 was retired at 2026-10-15 20:50:39Z (these identifiers are installation-local and must not be assumed on another install). One fresh operator message carried through to the Project Master and answered back is not yet proved there (#1836) |
+| Cutover | Per install, by [Activate the operator bridge](runbooks/activate-the-operator-bridge.md). On the project's own install, Rule #188 was activated at 2026-10-06 04:14:43Z and Rule #145 was retired at 2026-10-15 20:50:39Z (these identifiers are installation-local and must not be assumed on another install). One fresh operator message carried through to the Admin-PM and answered back is not yet proved there (#1836) |
 
 The bridge is **disabled by default**. Only the operator can enable it, signed in with an
 account session, and only after setting the allowlist and creating the helper token. The
@@ -51,8 +51,8 @@ implementation, assigns no schema number and does not activate cutover.
 ## How a message travels
 
 ```
-inbound    helper ──▶ gateway (held, with a suggestion) ──▶ Master routes ──▶ destination session   (or the Master itself)
-outbound   destination session ──▶ gateway (held) ──▶ Master releases ──▶ gateway ──▶ helper
+inbound    helper ──▶ gateway (held, with a suggestion) ──▶ Admin-PM routes ──▶ destination session   (or Admin-PM itself)
+outbound   destination session ──▶ gateway (held) ──▶ Admin-PM releases ──▶ gateway ──▶ helper
 ```
 
 1. **The helper hands over a message.** The gateway refuses it unless the bridge is enabled and
@@ -64,50 +64,50 @@ outbound   destination session ──▶ gateway (held) ──▶ Master release
 3. **The gateway works out where the message looks to be going, and sends it nowhere.** It
    looks, in this order, at:
    1. a leading `@name`;
-   2. the route of the message this one replies to, or the Project Master when it replies to a
+   2. the route of the message this one replies to, or the Admin-PM when it replies to a
       posted message that has no route (see "What a reply answers");
    3. a pin on the conversation: the operator's for that conversation, then the operator's for
-      every conversation, then the Master's;
-   4. the default, which is the Project Master itself.
+      every conversation, then Admin-PM's;
+   4. the default, which is the Admin-PM itself.
 
    What it finds is recorded beside the route as a **suggestion**, and the route waits
    (`awaiting-master`). An address, a reply, a pin and the default never send a message
    anywhere.
-3a. **The Master routes it.** `tc bridge routes` shows each waiting route with its suggestion.
+3a. **Admin-PM routes it.** `tc bridge routes` shows each waiting route with its suggestion.
    `tc bridge route <route-id> --version <n> --to <master|project>` is the decision, and the
-   Master may decide otherwise than the suggestion. Nothing applies a suggestion later: not a
+   Admin-PM may decide otherwise than the suggestion. Nothing applies a suggestion later: not a
    pass, not time, not a restart, not a pin made afterwards. This is the operator's ruling of
-   2026-10-05: the Project Master is the router in both directions.
+   2026-10-05: the Admin-PM is the router in both directions.
 4. **A project destination gets a tracked Medusa message** from the gateway, reply required,
    normal priority. Its first line says it is operator conversation and approves nothing. The
    gateway records exactly who it was sent to: the project, workspace, session and launch.
 5. **The reply is held.** The gateway accepts a reply only when the sender's own exchange record
    shows a verified launch answering exactly that message from exactly that project, workspace,
    session and launch. Anything else is dropped and counted. A held reply is posted nowhere.
-6. **The Master releases an answer**: the held reply unchanged, or its own words. Only then
+6. **Admin-PM releases an answer**: the held reply unchanged, or its own words. Only then
    does an item exist for the helper.
 7. **The helper posts it and acknowledges** with the chat's id for the post. The text is then
    dropped, the route is closed and every body held for it is cleared.
 
-When the Master is the destination there is no Medusa round trip. It still routes the message
+When Admin-PM is the destination there is no Medusa round trip. It still routes the message
 to itself first, with `--to master`, and then answers with `tc bridge answer`: one rule, with no
 exception for the commonest case.
 
-### Telling the Master
+### Telling Admin-PM
 
-The gateway tells the Master through its Medusa listener, with a system notice the existing wake
+The gateway tells Admin-PM through its Medusa listener, with a system notice the existing wake
 monitor turns into a nudge. It tells it once for each state a route reaches that needs it: a
-route to decide, a route that is the Master's to answer, a reply held for release, and again if
+route to decide, a route that is Admin-PM's to answer, a reply held for release, and again if
 a route is handed back after a failure. A notice that could not be sent is not recorded as
 given, so the next pass sends it.
 
-**The Master is told through its Medusa listener, so the bridge is not enabled without one.**
-Enabling is refused `409 MASTER_LISTENER_OFF` while the Master is not a switchboard participant.
+**Admin-PM is told through its Medusa listener, so the bridge is not enabled without one.**
+Enabling is refused `409 MASTER_LISTENER_OFF` while Admin-PM is not a switchboard participant.
 If the listener goes away afterwards, a route still waits and its status notice still fires;
-the operator's status shows whether the Master can be told (`masterListener`) and how many
+the operator's status shows whether Admin-PM can be told (`masterListener`) and how many
 routes are waiting on it untold (`routesMasterNotTold`). A route is told again for each state
 it reaches, so the count includes one told of an earlier state and not of the one it is in.
-The guard reads the Master's setting, not whether a Master is running at that moment.
+The guard reads Admin-PM's setting, not whether an Admin-PM is running at that moment.
 
 ### Sending exactly once
 
@@ -117,18 +117,18 @@ it finds decides what happens:
 
 | What is found | What happens |
 |---|---|
-| No exchange, and the send is refused before the Hub is called | Nothing was sent. The route goes back to the Master to route again. |
+| No exchange, and the send is refused before the Hub is called | Nothing was sent. The route goes back to Admin-PM to route again. |
 | An exchange with the Hub's message id | The message is on the Hub. It is recorded and the route is `routed`. |
 | The Hub answered with a message id, but the exchange row could not take it | The id is kept in the audit and the gateway binds the row itself, on this pass and every later one. Until it binds, the route waits as unconfirmed; once it does, the route is `routed`. A route is never `routed` on an exchange without its Hub id, because the target's reply is found through that id. |
-| The Hub refused the message (`undeliverable`) | Proven undelivered. The route goes back to the Master. |
+| The Hub refused the message (`undeliverable`) | Proven undelivered. The route goes back to Admin-PM. |
 | On the Hub, but for a session that can no longer be named | The route is marked `send-unconfirmed` and is not sent again. The operator's one notice says the message was handed over and that its reply could not be accepted, not that nothing is known. |
-| An exchange under the attempt's request id that the gateway did not send | It is not the gateway's, so it is not adopted: nothing is taken from it, no proof is recorded, and the route goes back to the Master with `request-id-collision`. The next attempt has a new request id. |
-| Anything else: still pending, or the outcome unknown | The route stays where it is. After two minutes it is marked `send-unconfirmed`, the operator gets one notice saying so, and the Master is told. |
+| An exchange under the attempt's request id that the gateway did not send | It is not the gateway's, so it is not adopted: nothing is taken from it, no proof is recorded, and the route goes back to Admin-PM with `request-id-collision`. The next attempt has a new request id. |
+| Anything else: still pending, or the outcome unknown | The route stays where it is. After two minutes it is marked `send-unconfirmed`, the operator gets one notice saying so, and Admin-PM is told. |
 
-**An unconfirmed send is never sent again**, by a later pass, after a restart, or by the Master
+**An unconfirmed send is never sent again**, by a later pass, after a restart, or by Admin-PM
 routing it: the request id of an attempt changes only when the attempt is recorded as sent or
 proven undelivered, so the existing exchange is always found first. A recipient session that
-ends does not prove an unconfirmed send was undelivered, and does not reopen it. The Master can answer an
+ends does not prove an unconfirmed send was undelivered, and does not reopen it. Admin-PM can answer an
 unconfirmed route in its own words or close it. Only a proven failure reopens routing.
 
 The gateway finds its own sends by request id, so the ids it makes, which begin `bridge:`, are
@@ -139,8 +139,8 @@ kept for it. A Medusa send from anything else under such an id is refused before
 
 An address is a leading `@name` that names **exactly one** destination the bridge may reach:
 
-- `@master`, which always means the Project Master and cannot be an alias;
-- a nickname, which the operator asks the Master for in the chat (see "Nicknames");
+- `@master`, which always means the Admin-PM and cannot be an alias;
+- a nickname, which the operator asks Admin-PM for in the chat (see "Nicknames");
 - a project's exact name, without regard to case;
 - a project's slug: its name in lower case, with each run of anything but a letter or a digit
   made one dash. It counts only while exactly one reachable project has it;
@@ -148,58 +148,58 @@ An address is a leading `@name` that names **exactly one** destination the bridg
 
 ### Nicknames
 
-A nickname is a second name for a project, or for the Master: `@tc-arc` for TangleClaw
+A nickname is a second name for a project, or for Admin-PM: `@tc-arc` for TangleClaw
 Architect. It is an overlay on a project id and nothing more. It is only ever a suggestion to
-the Master, so a message addressed by one still waits to be routed; it changes no rule,
+Admin-PM, so a message addressed by one still waits to be routed; it changes no rule,
 credential or permission; and it grants nothing.
 
-**They are managed by asking the Master in the chat.** The operator writes to `@master`:
+**They are managed by asking Admin-PM in the chat.** The operator writes to `@master`:
 "remember @TC-ARC means TangleClaw Architect", "list nicknames", "what is @tc-arc?", "rename
-@tc-arc to @arch", "forget @tc-arc". When the message says exactly one thing, the Master routes
+@tc-arc to @arch", "forget @tc-arc". When the message says exactly one thing, Admin-PM routes
 it to itself, makes the change with `tc bridge nickname`, and answers in the same conversation
-with `tc bridge answer`. When it does not, the Master asks first, as set out below.
+with `tc bridge answer`. When it does not, Admin-PM asks first, as set out below.
 
 **Every change rests on one operator message,** named by `--answered-by`, and the check is
 mechanical:
 
 - **The instruction itself:** an inbound the operator wrote to `@master`, by that name, which
-  the Master has routed to itself, still open, and which has authorised no nickname change
+  Admin-PM has routed to itself, still open, and which has authorised no nickname change
   before. This is enough when the message says exactly one
   thing: the target is one reachable project and the name is free.
 - **A reply to a clarifying question:** when such a message does not say exactly one thing,
-  the Master asks with `tc bridge ask` and names the operator's reply. The question must be
+  Admin-PM asks with `tc bridge ask` and names the operator's reply. The question must be
   about a message the operator wrote to `@master`. Adopting it is one
   write, all of it or none (Architect ruling, 2026-10-05): the change is made, the message the
-  question was about is routed to the Master as the Master's own decision about it, the
+  question was about is routed to Admin-PM to decide, the
   question is settled and the reply's route is closed. There is no later route step and nothing
-  in between for a failure to leave half done. If that message cannot be routed to the Master
+  in between for a failure to leave half done. If that message cannot be routed to Admin-PM
   as it stands, the write is refused `409 NOT_AWAITING_MASTER` and nothing is used.
 
 The order matters, because a question can only be asked about a message that still waits for
-the Master. A message that says one thing is routed to the Master and then acted on. A message
+Admin-PM. A message that says one thing is routed to Admin-PM and then acted on. A message
 that does not is asked about first; the change is made on the reply, and that same write
-routes the first message to the Master, which then answers it. The answer to the write
+routes the first message to Admin-PM, which then answers it. The answer to the write
 carries `instruction`, the first message's route with its new state and version.
 
 **Only a message written to `@master` carries this authority** (Architect ruling, 2026-10-05).
 What the operator addressed is recorded when the message arrives and is never rewritten. A
-message written to a project, to a nickname (one that means the Master included) or to nobody
+message written to a project, to a nickname (one that means Admin-PM included) or to nobody
 authorises no nickname change, and none through a reply to a question asked about it, even
-when the Master routes it to itself. The reply to such a question still does everything else a
-reply may do. The Master tells the operator to ask `@master`. It is the message asked about
+when Admin-PM routes it to itself. The reply to such a question still does everything else a
+reply may do. Admin-PM tells the operator to ask `@master`. It is the message asked about
 that is read, so a reply that itself opens with `@master` changes nothing; and a message with
 no such record, as one accepted by an earlier build would be, authorises nothing: send it again.
 
 One message authorises one change, whichever way it was used: an instruction whose clarifying
-reply authorised a change authorises no second one of its own. Whether its words ask for that change is the Master's
+reply authorised a change authorises no second one of its own. Whether its words ask for that change is Admin-PM's
 reading; the audit records the nickname, the target and the message's route id, and none of
 its text.
 
 | Refused | Answer |
 |---|---|
-| The message was not written to `@master`, or is a reply to a question about one that was not; or it is not one the Master has routed to itself, is closed, or does not exist | `409 NOT_AN_INSTRUCTION` |
+| The message was not written to `@master`, or is a reply to a question about one that was not; or it is not one Admin-PM has routed to itself, is closed, or does not exist | `409 NOT_AN_INSTRUCTION` |
 | The message has already authorised a nickname change | `409 INSTRUCTION_USED` |
-| On a reply: the message its question was about cannot be routed to the Master as it stands | `409 NOT_AWAITING_MASTER` |
+| On a reply: the message its question was about cannot be routed to Admin-PM as it stands | `409 NOT_AWAITING_MASTER` |
 | A reply that is not the answer to an open clarifying question | `409 NOT_AN_ANSWER`, `QUESTION_SETTLED`, `QUESTION_EXPIRED`, `QUESTION_PURPOSE` |
 | The name is `master`, or `set`, `rename` or `forget`, which `tc bridge nickname` reads as what to do | `409 NICKNAME_RESERVED` |
 | The name is already a nickname | `409 NICKNAME_EXISTS` |
@@ -215,24 +215,24 @@ renamed onto an existing nickname, the name is ambiguous and is never guessed at
 
 A nickname whose project goes out of reach stays on record and names nothing until that
 changes; `tc bridge nickname <name>` says why. Each nickname records who last set it (the
-operator, or the Master), when, the operator message behind a Master's change, and the name as
+operator, or Admin-PM), when, the operator message behind an Admin-PM's change, and the name as
 it was typed. The operator's panel lists them with that record and can remove one; the
 operator's alias routes remain for putting things right, and are held to the same rules.
 
 ### What the bridge may reach
 
 No project is connected to the bridge by hand. A project is reachable when it is in the
-registry, is not archived, is inside the Project Master's scope, and has not been opted out by
+registry, is not archived, is inside the Admin-PM's scope, and has not been opted out by
 the operator. That is worked out from the registry each time it is asked, and remembered
 nowhere: a project created a moment ago is reachable now, and one archived, deleted, opted out
 or moved out of the scope a moment ago is not. One resolver (`lib/bridge-reach.js`) answers for
-what the gateway suggests, what the Master may route to, pin to or ask to have launched, and
+what the gateway suggests, what Admin-PM may route to, pin to or ask to have launched, and
 what a launch re-checks. A nickname is an overlay on a project id: one whose project is out of
 reach names nothing.
 
-- **The Master's scope bounds it, and fails closed.** A scope that names a project group which
+- **Admin-PM's scope bounds it, and fails closed.** A scope that names a project group which
   no longer exists, that is not a scope the bridge understands, or that cannot be read, reaches
-  no project at all. The Master's own identity text falls back to every project in that case;
+  no project at all. Admin-PM's own identity text falls back to every project in that case;
   the bridge does not. It is said, with which of the three it is, not left as an empty list:
   `tc bridge status` and `tc bridge destinations` say `SCOPE UNRESOLVED`, the operator's panel
   says so, a refused write says so, and the gateway audits the change with its cause once when
@@ -240,12 +240,12 @@ reach names nothing.
 - **A suggestion is always something that can be routed to.** A reply to a message that went to
   a project since taken out of reach, and a pin that points at one, suggest nothing
   (`destination-out-of-reach`). The operator's own aliases and pins are refused for a
-  destination out of reach, by the same codes as the Master's writes.
-- **Asked again at the send.** A message the Master routed while its project was reachable,
-  and not yet sent when the project went out of reach, goes back to the Master as
+  destination out of reach, by the same codes as Admin-PM's writes.
+- **Asked again at the send.** A message Admin-PM routed while its project was reachable,
+  and not yet sent when the project went out of reach, goes back to Admin-PM as
   `destination-out-of-reach` and is sent nowhere.
 - **Opting a project out is the operator's alone,** from the signed-in panel
-  (`POST /api/bridge/operator/optouts` and `DELETE /api/bridge/operator/optouts/:projectId`). The Master has no way to do it, and
+  (`POST /api/bridge/operator/optouts` and `DELETE /api/bridge/operator/optouts/:projectId`). Admin-PM has no way to do it, and
   nothing said in the chat does it. It takes effect at once and is audited.
 - **`tc bridge destinations`** lists each reachable project with every name it answers to and
   how it stands: running; not running; running but unreachable over Medusa; or with more than
@@ -256,21 +256,21 @@ reach names nothing.
 - **More than one live session of a project is an anomaly, and is never guessed at.** Launch
   policy allows one. Nothing is sent to either: a route write is refused
   `409 TARGET_AMBIGUOUS`, and a message whose project gains a second session before it is sent
-  goes back to the Master as `target-ambiguous`. The Master asks the operator.
+  goes back to Admin-PM as `target-ambiguous`. Admin-PM asks the operator.
 
-A destination the Master names that the bridge may not reach is refused, with the message left
+A destination Admin-PM names that the bridge may not reach is refused, with the message left
 held as it was and the refusal on the audit by its code:
 
 | What was named | Answer |
 |---|---|
 | Nothing known, or an archived project | `400 UNKNOWN_DESTINATION` |
 | More than one thing | `409 DESTINATION_AMBIGUOUS` |
-| A project outside the Master's scope | `409 DESTINATION_OUT_OF_SCOPE` |
+| A project outside Admin-PM's scope | `409 DESTINATION_OUT_OF_SCOPE` |
 | A project the operator opted out | `409 DESTINATION_OPTED_OUT` |
 | Any project, while the scope is unresolved | `409 SCOPE_UNRESOLVED` |
 
-An address is a suggestion to the Master, like every other way a destination is found: it
-names where the operator meant the message to go, and the Master's route write is what sends
+An address is a suggestion to Admin-PM, like every other way a destination is found: it
+names where the operator meant the message to go, and Admin-PM's route write is what sends
 it. An `@name` that matches nothing, or more than one destination, is never guessed at: the
 route waits with no suggestion and the reason: `address-unresolved` for a name that is
 nobody's, `address-ambiguous` for one that is two things', and `address-out-of-reach` for a
@@ -279,12 +279,12 @@ chat application's own mention syntax, such as `<@123>`, is not an address, and 
 `@name` in the middle of a sentence.
 
 A suggestion is made once, when the route arrives. A later change to pins, aliases or the
-default does not rewrite it, and a destination the Master has fixed on a route does not move.
+default does not rewrite it, and a destination Admin-PM has fixed on a route does not move.
 
 ### When something does not arrive
 
 - **The target has no live session, or the send is refused before it leaves:** the route goes
-  back to the Master to route again, and the operator gets one failure notice.
+  back to Admin-PM to route again, and the operator gets one failure notice.
 - **The exchange later fails** (undeliverable, recipient retired): the same.
 - **Nobody knows whether it arrived:** see "Sending exactly once". It is not sent again.
 
@@ -302,16 +302,16 @@ closed failure code on the held message, and queuing the operator's notice are o
 all three or none. If it does not land, the launch is still unsettled, and the next pass comes
 back to it and does all three. So the operator who agreed to a launch is always told when it
 did not end in their message being sent on, once, in a fixed sentence that names a closed code
-and nothing else. The message stays held for the Master; nothing is decided by the notice.
-- **The Master is not running:** the gateway starts it, at most once per backoff window (15
+and nothing else. The message stays held for Admin-PM; nothing is decided by the notice.
+- **Admin-PM is not running:** the gateway starts it, at most once per backoff window (15
   seconds, doubling to 10 minutes). If it cannot, the route is queued. Nothing falls back to
   the Architect.
 - **A different session of the target project answers,** or the target was relaunched: that is
-  not a reply. Reaching another session takes the Master routing the message again.
+  not a reply. Reaching another session takes Admin-PM routing the message again.
 
 ### The one status notice
 
-A route gets at most one `status` item in its life: that the Master is unavailable, or, after
+A route gets at most one `status` item in its life: that Admin-PM is unavailable, or, after
 five minutes without a final answer, that the message is still waiting. Whichever comes first
 is the only one. Its text is one of two fixed sentences the server wrote; a status item cannot
 carry anything anybody typed. A message gets no "still waiting" notice while a question about
@@ -325,33 +325,33 @@ the delivery watchdog does not raise a declared owner's normal-priority send to 
 escalation, no operator alert, no dashboard entry, however long it waits. It is still an
 ordinary open message in every other way, which is what delivers it: the wake monitor nudges the
 target session for it, and a target whose session ends is recorded on it, which is how the
-route gets back to the Master.
+route gets back to Admin-PM.
 
 The gateway ends that exchange itself, since no session can. It stays open exactly while the
 route is waiting on that send: the route is `routed` on that message, or is still `accepted`
 and that send is the attempt being resolved, whose Hub id may yet bind. It is closed the moment
-the route moves on (its reply is held, the Master answers, reroutes or closes it), and on every
+the route moves on (its reply is held, Admin-PM answers, reroutes or closes it), and on every
 pass for any that a crash left open. That pass runs while the bridge is disabled too, so a route
 closed or let go while it is off does not leave its exchange open. A route that is still
-`routed` when the bridge is disabled keeps its exchange until the Master closes the route, which
+`routed` when the bridge is disabled keeps its exchange until Admin-PM closes the route, which
 the rollback runbook has it do. Closing changes nothing about what it was: a later reply
 that names the message still finds it, and is then refused for where the route is, by name.
 
 ### Asking the operator about a held message
 
-When the Master cannot tell where a message should go, it asks, with
+When Admin-PM cannot tell where a message should go, it asks, with
 `tc bridge ask <route-id> --version <n> --text "<question>"`.
 
 - **The message stays held.** Its route stays `awaiting-master`, its text stays stored, and
   nothing is sent to any session. The question is posted to the operator as a reply to their
   own message.
 - **One question at a time.** A second `ask` on the same message is refused
-  `409 QUESTION_OPEN`. A message that is no longer waiting for the Master cannot be asked about
+  `409 QUESTION_OPEN`. A message that is no longer waiting for Admin-PM cannot be asked about
   (`409 NOT_AWAITING_MASTER`).
 - **The operator answers by replying to the question in the chat.** That reply is an inbound
-  like any other: it gets its own route, waits for the Master, and routes nothing by arriving.
+  like any other: it gets its own route, waits for Admin-PM, and routes nothing by arriving.
   The bridge records, when it arrives, which posted message it replies to.
-- **The Master adopts the answer when it routes the original:**
+- **Admin-PM adopts the answer when it routes the original:**
   `tc bridge route <route-id> --version <n> --to <dest> --answered-by <the reply's route-id>`.
   In one transaction the question is settled, the reply's route is closed and its text cleared,
   and the original is routed. What is sent on is the original message, as the operator wrote it.
@@ -368,13 +368,13 @@ nothing the reply says:
 | A reply with an item of its own in the helper's hands | `409 OUTBOUND_IN_FLIGHT`; ask again once the lease has settled |
 | Not shaped like a route id | `400 BAD_ANSWERED_BY` |
 
-A refusal changes nothing. Whether the reply's words mean what the Master takes them to mean is
-the Master's judgement, and the audit records both route ids and none of the text.
+A refusal changes nothing. Whether the reply's words mean what Admin-PM takes them to mean is
+Admin-PM's judgement, and the audit records both route ids and none of the text.
 
 A question can be answered for 24 hours. After that the gateway marks it expired and sends the
 operator one fixed sentence saying the message is still held and nothing was sent on. A
 question that was never posted is withdrawn instead, and the operator, who never saw it, is
-told nothing. Either way the message itself is not closed and not routed: the Master is told,
+told nothing. Either way the message itself is not closed and not routed: Admin-PM is told,
 and may ask again, route it on its own reading, or close it.
 
 What ends an open question without an answer:
@@ -385,11 +385,11 @@ What ends an open question without an answer:
   `409 OUTBOUND_IN_FLIGHT`, to be made again once the lease has settled.
 - **Withdrawing the question's item** (`tc bridge withdraw`, or a circuit reset that withdraws).
   The message can then be asked about again.
-- **Adopting a reply closes that reply's route,** and with it any question the Master had asked
+- **Adopting a reply closes that reply's route,** and with it any question Admin-PM had asked
   about the reply itself.
 
-The Master being away does not end one. A message queued because the Master is unavailable is
-still held, and what was asked about it stands when the Master is back.
+Admin-PM being away does not end one. A message queued because Admin-PM is unavailable is
+still held, and what was asked about it stands when Admin-PM is back.
 
 ### Launching a project that is not running
 
@@ -397,7 +397,7 @@ A message for a project with no live session is never sent anywhere by routing i
 session is never started without the operator saying so.
 
 1. `tc bridge route` to such a project is refused `409 TARGET_OFFLINE`. The message stays held.
-2. The Master asks: `tc bridge ask-launch <route-id> --version <n> --project <project>`. The
+2. Admin-PM asks: `tc bridge ask-launch <route-id> --version <n> --project <project>`. The
    server writes the question, in fixed words: "<project> is not running. Would you like me to
    launch it?" Nothing is launched by asking. Refused for a project that is running
    (`409 TARGET_LIVE`), one with a session running that cannot be reached over Medusa
@@ -447,20 +447,20 @@ nothing more:
 | `ready-timeout` | Ten minutes passed without every condition of step 6 holding. |
 
 On any of them the operator is sent one fixed sentence carrying the code, the message goes back
-to waiting for the Master with the code on it, and the Master is told. No other target is
+to waiting for Admin-PM with the code on it, and Admin-PM is told. No other target is
 tried and nothing is retried: another launch needs another consent. A session that did start
 is left running; the bridge never ends one. `tc bridge read` shows where a launch stands.
 
 The session the message is sent to is held to the launch at the moment of sending as well: if
-another session has taken its place in that instant, the message goes back to the Master as
-`identity-changed`. That binds the one send the launch made. A later decision by the Master to
+another session has taken its place in that instant, the message goes back to Admin-PM as
+`identity-changed`. That binds the one send the launch made. A later decision by Admin-PM to
 route the same message is its own, and goes to whichever session is live then.
 
 **A limitation, accepted for v5.31.** Whether a project's session will have a Medusa listener
 cannot be known before the session runs, so a project whose Medusa is switched off is launched
 like any other on the operator's consent. Its session can attest READY and still cannot be
 sent to. The launch holds the one launch slot for the ten minutes of its wait and no longer,
-then ends as `ready-timeout`: the operator and the Master are told, the message stays held,
+then ends as `ready-timeout`: the operator and Admin-PM are told, the message stays held,
 the session is left running, and nothing is sent or launched again without a new decision.
 The bridge does not try to predict a listener.
 
@@ -468,39 +468,39 @@ Closing the message abandons its launch. Disabling the bridge abandons every lau
 settled, and enabling it again revives none. Nothing about a launch is kept in memory: after a
 restart the gateway reads the same rows and carries on, and a launch is never made twice.
 
-## The Project Master's credential
+## The Admin-PM's credential
 
-The Project Master has no project and no session row, so nothing TangleClaw records at a
-project launch can prove a request is the Master's. The bridge gives it a credential of its own.
+The Admin-PM has no project and no session row, so nothing TangleClaw records at a
+project launch can prove a request is Admin-PM's. The bridge gives it a credential of its own.
 
-- **Minted at launch.** Creating the Master session mints a credential and records it as the
+- **Minted at launch.** Creating Admin-PM session mints a credential and records it as the
   next *generation*. Every earlier generation is revoked in the same step.
 - **Hash only.** The server keeps the SHA-256 of the credential and never the value.
-- **One purpose.** It authorises the `/api/bridge/master/*` routes and nothing else. The Master's
+- **One purpose.** It authorises the `/api/bridge/master/*` routes and nothing else. Admin-PM's
   role header and launch id do not stand in for it, and it grants no other access.
-- **Revoked when the Master ends.** Killing the Master revokes it. After a server restart, a
+- **Revoked when Admin-PM ends.** Killing Admin-PM revokes it. After a server restart, a
   handoff the restart interrupted is revoked, and an active credential is revoked when tmux
-  reports no Master. If tmux does not answer, a running Master keeps its credential. This check
-  runs first at boot, before the Master auto-start and before the server takes a request, so a
-  Master started by this server keeps the credential it is being handed.
-- **A Master that was already running has none.** It must be relaunched to hold one.
+  reports no Admin-PM. If tmux does not answer, a running Admin-PM keeps its credential. This check
+  runs first at boot, before Admin-PM auto-start and before the server takes a request, so a
+  Admin-PM started by this server keeps the credential it is being handed.
+- **an Admin-PM that was already running has none.** It must be relaunched to hold one.
 
 ### How it reaches the pane
 
-The credential must reach the Master's environment without being an argument to any command.
+The credential must reach Admin-PM's environment without being an argument to any command.
 `tmux new-session -e` and `tmux set-environment` both fail that: the first puts the value in
 argv, and both leave it in the tmux session environment, where `tmux show-environment` returns
 it. So:
 
 1. The server makes a FIFO with mode 0600 in `bridge-handoff/` under TangleClaw's state
-   directory (mode 0700). That directory is beside the Master's home, not inside it.
+   directory (mode 0700). That directory is beside Admin-PM's home, not inside it.
 2. The pane's launch command names the FIFO's path. It runs `bin/tc-bridge-receive`, which reads
    one line into `TANGLECLAW_BRIDGE_CREDENTIAL` and removes the FIFO.
 3. The server writes the credential once the pane has the FIFO open, then removes the FIFO too.
 
 Both ends are bounded. If the pane never opens the FIFO, the server gives up, revokes that
 generation and removes the FIFO. If the server never writes, the pane stops waiting and launches
-without the credential. The Master still runs; it lacks the bridge capability until relaunched.
+without the credential. Admin-PM still runs; it lacks the bridge capability until relaunched.
 
 ### What the credential does not protect against
 
@@ -509,7 +509,7 @@ isolation between sessions running as the same user is claimed.
 
 - **Another process running as the same user** can read a process's environment, and so can
   read the credential.
-- **The Master's own shell** can print the variable. The Master's generated identity tells it
+- **Admin-PM's own shell** can print the variable. Admin-PM's generated identity tells it
   not to; nothing structural prevents it.
 
 Whether this boundary is acceptable for cutover is decided by the security review that precedes
@@ -518,7 +518,7 @@ its active rules authorize.
 
 ## `tc bridge`
 
-For the Project Master only. `bin/tc` forwards the credential from the pane's environment to
+For the Admin-PM only. `bin/tc` forwards the credential from the pane's environment to
 the bridge's own routes and nowhere else, so it is never typed.
 
 | Command | Does |
@@ -531,42 +531,42 @@ the bridge's own routes and nowhere else, so it is never typed.
 | `tc bridge nickname forget <name> --answered-by <route-id>` | Removes a nickname. |
 | `tc bridge routes [--state <state>]...` | Lists routes, oldest first, without bodies. Open states by default. |
 | `tc bridge read <route-id>` | Shows one route with the text still held for it. |
-| `tc bridge route <route-id> --version <n> --to <dest>` | Names the destination of a route that is waiting for the Master. The gateway then sends it. With `--answered-by <route-id>`, also adopts that operator reply as the answer to the question asked about it. |
-| `tc bridge ask <route-id> --version <n> --text "<question>"` | Asks the operator one question about a message that is waiting for the Master. The message stays held. `--text-file <file>` reads the question from a file. |
+| `tc bridge route <route-id> --version <n> --to <dest>` | Names the destination of a route that is waiting for Admin-PM. The gateway then sends it. With `--answered-by <route-id>`, also adopts that operator reply as the answer to the question asked about it. |
+| `tc bridge ask <route-id> --version <n> --text "<question>"` | Asks the operator one question about a message that is waiting for Admin-PM. The message stays held. `--text-file <file>` reads the question from a file. |
 | `tc bridge ask-launch <route-id> --version <n> --project <project>` | Asks the operator, in the server's fixed words, whether to launch a session for a project that is not running. Launches nothing. |
 | `tc bridge launch <route-id> --version <n> --answered-by <route-id>` | Records the operator's reply as consent to that launch. The server then launches, waits for the session to be ready, and sends the message on. |
 | `tc bridge decline <route-id> --version <n> --answered-by <route-id>` | Closes the message on the operator's no or cancel. Nothing is launched or sent. |
-| `tc bridge answer <route-id> --version <n> --text "<text>"` | Answers the operator in the Master's own words. `--text-file <file>` reads the answer from a file. |
+| `tc bridge answer <route-id> --version <n> --text "<text>"` | Answers the operator in Admin-PM's own words. `--text-file <file>` reads the answer from a file. |
 | `tc bridge release <route-id> --version <n>` | Sends on, unchanged, the reply the gateway is holding. |
 | `tc bridge pin <route-id> --version <n> --to <dest>` | Pins the route's conversation to a destination. Conversation-scoped only. |
 | `tc bridge close <route-id> --version <n>` | Closes a route, clears its text and withdraws anything released for it and not yet posted. |
 | `tc bridge blocked` | Lists the items the helper could not post and the bridge set aside, without their text. |
 | `tc bridge requeue <item-id>` | Puts a set-aside item back for the helper. |
 | `tc bridge withdraw <item-id>` | Withdraws an item that has not been posted. Final. When the item is a route's answer, the route is closed and its text cleared with it: nothing more is coming for that route. |
-| `tc bridge circuit ack <episode>` | Says the Master has taken up the open configuration episode. The gateway then stops telling it. The episode stays open. |
+| `tc bridge circuit ack <episode>` | Says Admin-PM has taken up the open configuration episode. The gateway then stops telling it. The episode stays open. |
 | `tc bridge reset (--requeue \| --withdraw)` | Closes the open configuration episode and puts back, or withdraws, the items it set aside. Withdrawing a route's answer this way closes that route and clears its text, as `withdraw` does. |
 
 `<dest>` is `master`, or a reachable project's id, exact name, slug or nickname.
 
-The Master is read-only everywhere else. Its first baseline rule carries one exception, and this is
+Admin-PM is read-only everywhere else. Its first baseline rule carries one exception, and this is
 the sentence, word for word:
 
 > The one exception is the operator bridge: you may record decisions with tc bridge, and with nothing else, when you hold the live bridge credential. Every write uses exactly the identifiers, version and proof required by that tc bridge verb, taken from the state you just read. While the operator has the bridge enabled, that is routing, answering, releasing, pinning and closing routes, deciding candidates, and requeueing or withdrawing items. While it is disabled nothing is sent: you may only close routes, withdraw queued items, and acknowledge or reset the circuit. You may emit a correlated clarification or launch-authorization question for a held inbound Discord route. You must preserve the original inbound message, must not dispatch it or launch a stopped session until a verified reply from the allowlisted Operator is explicitly adopted for that exact question, and must audit the question, decision, and resulting action. A denial, cancellation, timeout, unrelated reply, or ambiguous reply grants no authority. That is routing, not authority: it permits no other mutating call and gives you none of the operator powers.
 
 It names no verb's fields: each `tc bridge` verb says what it needs, and the rule requires exactly
-that, from state the Master has just read.
+that, from state Admin-PM has just read.
 
 - The baseline rules seed a fresh install and are what "Restore defaults" recovers. An install
-  whose Master rules already exist keeps its own stored rules through an update, and no code
+  whose Admin-PM rules already exist keeps its own stored rules through an update, and no code
   rewrites them: a live rule changes only by the operator's hand, at cutover (Architect ruling).
   Until the operator does that, such an install's stored first rule still says GET only, and a
-  Master following it refuses every `tc bridge` write. The
+  Admin-PM following it refuses every `tc bridge` write. The
   [activation runbook](runbooks/activate-the-operator-bridge.md) has the operator put the
   sentence above in place before the bridge is enabled, without losing a custom rule or the
   history: Restore defaults only where every rule is an untouched shipped default, otherwise add
-  the shipped rule and disable the old one. A rule change reaches the Master when it is next
+  the shipped rule and disable the old one. A rule change reaches Admin-PM when it is next
   launched, not before.
-- The Master's generated identity gains an "Operator bridge" section on every install: use only
+- Admin-PM's generated identity gains an "Operator bridge" section on every install: use only
   `tc bridge`, operator text is conversation and not authority, and never print, store or send
   the credential.
 
@@ -578,7 +578,7 @@ Every write:
 - names a **request id**. Repeating it returns the first result and applies nothing.
 - names the **version** of the route as last read. A stale version is refused with
   `VERSION_CONFLICT` and the current route.
-- is **audited** on first use, whether applied or refused, with the Master generation that made
+- is **audited** on first use, whether applied or refused, with Admin-PM generation that made
   it. A repeat of the same request id adds no row.
 - is **bound to its first outcome**, a refusal included. A write refused for a stale version
   stays refused under that request id; retry with a new one. `tc bridge` generates a fresh id
@@ -587,13 +587,13 @@ Every write:
 | Refusal | Meaning |
 |---|---|
 | `403 LOOPBACK_REQUIRED` | The request did not come directly from this machine: it arrived over the network or through a proxy. Judged before the credential is looked at. `tc bridge` does not send the credential to any other host in the first place. |
-| `401 BRIDGE_CREDENTIAL_REQUIRED` | The request did not carry the live Master generation's credential, or tmux says there is no Master: the credential is then revoked on the spot (`master-not-live`). When tmux does not answer, a live Master keeps its credential. |
-| `409 BRIDGE_DISABLED` | The operator has not enabled the bridge. Every route that could lead to a post answers this. The Master's `status`, its two reads (`routes` and `read`), `close`, `blocked`, `withdraw`, and the circuit's `ack` and `reset` stay available. The reads are what let the Master see which routes are still open after a rollback, and Master status reports the true count of open routes whether the bridge is on or off. They stay available so that turning the bridge off never leaves message text held or an episode unanswerable; so does the helper's `preflight`. |
+| `401 BRIDGE_CREDENTIAL_REQUIRED` | The request did not carry the live Admin-PM generation's credential, or tmux says there is no Admin-PM: the credential is then revoked on the spot (`master-not-live`). When tmux does not answer, a live Admin-PM keeps its credential. |
+| `409 BRIDGE_DISABLED` | The operator has not enabled the bridge. Every route that could lead to a post answers this. Admin-PM's `status`, its two reads (`routes` and `read`), `close`, `blocked`, `withdraw`, and the circuit's `ack` and `reset` stay available. The reads are what let Admin-PM see which routes are still open after a rollback, and Admin-PM status reports the true count of open routes whether the bridge is on or off. They stay available so that turning the bridge off never leaves message text held or an episode unanswerable; so does the helper's `preflight`. |
 | `404 ROUTE_NOT_FOUND` | No such route. |
 | `409 VERSION_CONFLICT` | The route changed since it was read. |
 | `409 REQUEST_ID_REUSED` | The request id was already used for a different route. |
-| `409 NOT_AWAITING_MASTER` | `route` on a route that is not waiting for the Master. |
-| `409 NOT_ANSWERABLE` | `answer` on a route that is not waiting for one: it has not been routed yet (`awaiting-master`: route it first, `--to master` if it is for the Master), is still being sent, already has an answer, or is closed. A route marked `send-unconfirmed` can be answered. |
+| `409 NOT_AWAITING_MASTER` | `route` on a route that is not waiting for Admin-PM. |
+| `409 NOT_ANSWERABLE` | `answer` on a route that is not waiting for one: it has not been routed yet (`awaiting-master`: route it first, `--to master` if it is for Admin-PM), is still being sent, already has an answer, or is closed. A route marked `send-unconfirmed` can be answered. |
 | `409 NO_REPLY_HELD` | `release` on a route with no held reply. |
 | `409 REPLY_NOT_DISPLAY_SAFE` | The held reply contains control or text-direction characters. Answer in your own words instead. |
 | `400 UNKNOWN_DESTINATION` | The destination is not `master`, a project id or an exact project name. |
@@ -605,7 +605,7 @@ Every write:
 
 ## Candidates: what a session may offer
 
-Any verified session can offer the Project Master a fact for the operator. It cannot post one.
+Any verified session can offer the Admin-PM a fact for the operator. It cannot post one.
 A candidate is a `milestone` or an `operator-action-required`, with the text the session
 proposes and the workload receipts it rests on.
 
@@ -623,25 +623,25 @@ tc candidate submit --kind milestone --receipt workload:<seq> --text "PR 12 merg
 - **Idempotent.** A request id is scoped to the launch. Repeating it with the same payload
   returns the same candidate; the same id with a different payload is refused.
 - **Bounded.** At most five undecided candidates per launch, text of at most 1800 characters
-  with no control or text-direction characters. A candidate the Master has not decided within
+  with no control or text-direction characters. A candidate Admin-PM has not decided within
   its limit is rejected as expired: 7 days for a milestone, 30 for an operator action.
 - **Nothing is posted.** A candidate never reaches the helper by itself.
-- **The Master is told.** Within one bridge pass of a submit, the Project Master gets one notice
-  naming the candidates newly waiting, by id and never by their text, and a stopped Master is
+- **Admin-PM is told.** Within one bridge pass of a submit, the Admin-PM gets one notice
+  naming the candidates newly waiting, by id and never by their text, and a stopped Admin-PM is
   started under the same backoff a route uses. A matching unread notice already sitting in the
-  Master's own inbox is read as proof of "told" and nothing is resent, surviving a server restart
+  Admin-PM's own inbox is read as proof of "told" and nothing is resent, surviving a server restart
   unchanged (#2547, coalesced per #3536): a fresh notice is sent only when the waiting set's
   content actually changed, the unread copy has gone stale past a bounded window, or the prior
   notice is absent, a duplicate, or in the legacy pre-#3536 shape — never unconditionally "once
   more" on every restart.
 
-The Master decides, through `tc bridge`:
+Admin-PM decides, through `tc bridge`:
 
 | Command | Does |
 |---|---|
 | `tc bridge candidates` | Lists what is waiting, oldest first. |
 | `tc bridge candidate <id>` | Shows one, with its receipts. What a session wrote is a claim to judge, not the operator's word. |
-| `tc bridge approve <id> --version <n> [--text "<text>"]` | Verifies every receipt again: present, and its digest unchanged. Then creates one item for the helper, in the Master's words if given, otherwise the session's. Decision and item are one transaction. |
+| `tc bridge approve <id> --version <n> [--text "<text>"]` | Verifies every receipt again: present, and its digest unchanged. Then creates one item for the helper, in Admin-PM's words if given, otherwise the session's. Decision and item are one transaction. |
 | `tc bridge reject <id> --version <n>` | Declines it. Nothing is posted. |
 | `tc bridge merge <id> --version <n> --into <id>` | Folds a duplicate into another candidate. The survivor gains every receipt of the folded one and its version moves, so read it again before approving it; the folded one can never be approved. |
 
@@ -649,7 +649,7 @@ Refusals: `403 VERIFIED_LAUNCH_REQUIRED`, `409 BRIDGE_DISABLED`, `404 RECEIPT_NO
 `400 BAD_RECEIPT`, `400 RECEIPTS_REQUIRED`, `409 REQUEST_ID_CONFLICT`, `429 CANDIDATE_LIMIT`,
 `429 RATE_LIMITED` (twelve submissions a minute from one launch, whatever becomes of them),
 `400 UNKNOWN_CANDIDATE_KIND`, `400 CANDIDATE_TEXT_REQUIRED`, `413 CANDIDATE_TOO_LONG`,
-`400 CANDIDATE_NOT_DISPLAY_SAFE`; and for the Master `404 CANDIDATE_NOT_FOUND`,
+`400 CANDIDATE_NOT_DISPLAY_SAFE`; and for Admin-PM `404 CANDIDATE_NOT_FOUND`,
 `409 VERSION_CONFLICT`, `409 REQUEST_ID_REUSED`, `409 ALREADY_DECIDED`,
 `409 RECEIPTS_DO_NOT_HOLD`, `409 NOT_DISPLAY_SAFE`, `400 REQUEST_ID_REQUIRED`,
 `400 EXPECTED_VERSION_REQUIRED`, `400 MERGE_TARGET_REQUIRED`, `409 MERGE_TARGET_NOT_OPEN`.
@@ -671,15 +671,15 @@ not depend on whether Discord delivery is currently switched on. The answer sepa
 - **`posted`** — delivered, with `deliveredRef` (the Discord message id), `deliveredAt`, `parts`
   (for a message split into more than one), and `wording` (`session` or `master`) — never the
   text itself, decided or posted.
-- **`discarded`**, with the reason: `rejected` (by the Master), `withdrawn` (by the operator),
+- **`discarded`**, with the reason: `rejected` (by Admin-PM), `withdrawn` (by the operator),
   `expired` (undecided past its limit, or approved and never collected), or `merged` (with
-  `mergedInto` and that candidate's own current outcome, `mergedOutcome`). A merge the Master made
+  `mergedInto` and that candidate's own current outcome, `mergedOutcome`). A merge Admin-PM made
   into a candidate from **another** project — `mergeCandidate` does not check that the two share a
   project — answers with `mergedInto: null, mergedOutcome: null` instead of resolving the survivor:
   the submitting launch never learns another project's candidate id, delivery reference, or parts.
 
 Refusal: `403 VERIFIED_LAUNCH_REQUIRED` for anything that is not a verified project launch,
-including the Master's own credential and the operator's dashboard. Another project's candidate
+including Admin-PM's own credential and the operator's dashboard. Another project's candidate
 answers `404 CANDIDATE_NOT_FOUND`, the same as an unknown id.
 
 `tc candidate` works in any pane, but a pane is told of it only once the operator has switched
@@ -701,7 +701,7 @@ the operator asked for, not what any one pane was told.
 
 ## Server notifications
 
-Four typed notifications go straight to the helper's mailbox, without the Master. Three more ride
+Four typed notifications go straight to the helper's mailbox, without Admin-PM. Three more ride
 under two of those types, so the mailbox's type column never shows them
 (`lib/bridge-notify.js#_admittedType`): `work-unblocked` under `work-blocked`; `decision-waiting`
 and `operator-resolved` under `operator-needed`. All are transport control the server writes: each
@@ -1003,23 +1003,23 @@ or notification type, its route, the message replied to, the item's first messag
 part's position and count. A message that replies to something the bridge does not know has no
 such record and is handled as before.
 
-Nothing here sends the reply anywhere. Like every inbound, it waits for the Project Master,
+Nothing here sends the reply anywhere. Like every inbound, it waits for the Admin-PM,
 and what follows is only the destination the bridge suggests with it.
 
 | The reply is to | Suggested for | Because |
 |---|---|---|
 | The operator's own earlier message | That message's destination | Reply inheritance, as before. |
 | Any part of an answer whose route is still held | That route's destination | Reply inheritance. Any part, not only the first. |
-| Any part of a milestone, another candidate or a notification | The Project Master, resolved by `outbound-correlation` | The item has no route: the durable record of the posted message supplies the correlation. The Master reads the route and sees what it answers. A conversation pin does not divert it. |
-| Any part of an answer whose route has since been removed | The Project Master, resolved by `outbound-correlation` | There is nowhere left to inherit; what it answered is still on record. |
-| Any part of a question the Master asked | The Project Master, as `question-answer` | It answers the Master's question, whatever has become since of the message the question was about. |
+| Any part of a milestone, another candidate or a notification | The Admin-PM, resolved by `outbound-correlation` | The item has no route: the durable record of the posted message supplies the correlation. Admin-PM reads the route and sees what it answers. A conversation pin does not divert it. |
+| Any part of an answer whose route has since been removed | The Admin-PM, resolved by `outbound-correlation` | There is nowhere left to inherit; what it answered is still on record. |
+| Any part of a question Admin-PM asked | The Admin-PM, as `question-answer` | It answers Admin-PM's question, whatever has become since of the message the question was about. |
 | A message the bridge does not know | Resolved as an unaddressed message | Nothing is invented about what it answers. |
 
 A leading `@name` is the suggestion instead of any of these when it names exactly one current
 destination, and what the message answers is recorded all the same. An `@name` that names nothing, or more
-than one thing, is never guessed at: the route waits for the Master with `address-unresolved`,
+than one thing, is never guessed at: the route waits for Admin-PM with `address-unresolved`,
 `address-ambiguous` or `address-out-of-reach`, still knowing what it answers. A reply changes nothing about the candidate it answers and releases nothing again.
-`tc bridge read <route-id>` shows what a route answers, and the Master's notice says so in
+`tc bridge read <route-id>` shows what a route answers, and Admin-PM's notice says so in
 fixed words.
 
 ### When the helper cannot post an item
@@ -1042,7 +1042,7 @@ time an item is set aside. For a refusal of one item, that notice is never itsel
 helper that cannot post it keeps trying. (When the chat is closed to everything, whatever is in
 hand is set aside, a notice included; see the configuration circuit below.)
 
-Only the Project Master or the signed-in operator decides what happens next:
+Only the Admin-PM or the signed-in operator decides what happens next:
 
 - **Requeue** puts the item back. The next claim hands it over with the parts already posted.
 - **Withdraw** lets it go for good and drops its text. An item is withdrawn only when no helper
@@ -1070,21 +1070,21 @@ the audit, and as a warning in the server log, so the operator learns of it with
 The dashboard's Operator Bridge panel shows it too, with the two ways to reset it. On an install whose
 active rules still authorize the direct Discord procedure, that path is available too.
 
-The gateway tells the Project Master of an open episode through the Master's Medusa listener,
-at once and then every five minutes, until the Master acknowledges it with
-`tc bridge circuit ack <episode>`. Both the telling and the acknowledgement belong to one Master
-generation, and the episode records which. A Master launched afterwards is told on the
+The gateway tells the Admin-PM of an open episode through Admin-PM's Medusa listener,
+at once and then every five minutes, until Admin-PM acknowledges it with
+`tc bridge circuit ack <episode>`. Both the telling and the acknowledgement belong to one Admin-PM
+generation, and the episode records which. Admin-PM launched afterwards is told on the
 gateway's next pass, whether or not the one before it acknowledged, and until it acknowledges
-for itself; the five minutes pace only repeats to the same Master. The record is in the store,
+for itself; the five minutes pace only repeats to the same Admin-PM. The record is in the store,
 so a restart changes none of this. The notice is a fixed sentence naming the episode and its
-reason. Acknowledging does not close the episode. The Master's own rules tell it to report the
+reason. Acknowledging does not close the episode. Admin-PM's own rules tell it to report the
 episode to the operator at the workstation and that, while it is open, **a release is not a
-delivery receipt**: what it answers or releases only queues. A Master with no listener cannot
-be told this way; `tc bridge status` still shows the episode, when the Master was last told,
-and whether the Master asking has acknowledged it.
+delivery receipt**: what it answers or releases only queues. An Admin-PM with no listener cannot
+be told this way; `tc bridge status` still shows the episode, when Admin-PM was last told,
+and whether Admin-PM asking has acknowledged it.
 
 An episode does not close by itself, however long it lasts. Once the chat's configuration is
-put right, the Project Master (`tc bridge reset --requeue` or `--withdraw`) or the signed-in
+put right, the Admin-PM (`tc bridge reset --requeue` or `--withdraw`) or the signed-in
 operator (`POST /api/bridge/operator/circuit/reset`, `{requestId, decision}`) resets it. The
 reset closes the episode, puts back or withdraws every item it set aside, and withdraws the
 episode's notice. Items set aside for their own reasons are not the reset's to decide.
@@ -1117,8 +1117,8 @@ it has to sign in, and nothing of the bridge.
 | Control | What it does |
 |---|---|
 | Enable / Disable the bridge | Enabling asks first. Disabling asks nothing and acts at once: it is the kill switch. |
-| Forget a nickname | Lists every nickname with who set it, when, and on which of your messages. Removing one asks first. Nicknames are set by asking the Master in the chat. |
-| Take a project out of reach / Put it back | Lists every reachable project and every one opted out, and says how the Master's scope reads. Taking one out of reach asks nothing and acts at once. Putting one back asks first. |
+| Forget a nickname | Lists every nickname with who set it, when, and on which of your messages. Removing one asks first. Nicknames are set by asking Admin-PM in the chat. |
+| Take a project out of reach / Put it back | Lists every reachable project and every one opted out, and says how Admin-PM's scope reads. Taking one out of reach asks nothing and acts at once. Putting one back asks first. |
 | Set the allowlist | The exact author, server and channel, as Discord's numbers. It names all three back before it sends. |
 | Create or replace the helper token | Shows the value once. Copying is a button the operator presses; nothing is copied without it. The page keeps the value in no storage, no URL and no log, and it is gone when dismissed or when settings closes. It goes into the helper's Keychain through `bin/tc-bridge-helper set-secret helper`, which reads it from standard input. Created only over https, from this machine itself, or through a proxy on this machine that says the browser came over https; from anywhere else it is refused with nothing created (`403 SECURE_TRANSPORT_REQUIRED`). |
 | Revoke the helper token | Only once the bridge is disabled: rolling back is disable first. |
@@ -1156,24 +1156,24 @@ request.
 
 | Route | Does |
 |---|---|
-| `GET /api/bridge/operator/status` | Whether it is enabled, the allowlist, whether a helper token exists, the Master generation, aliases, each nickname with who set it and on which message (`nicknames`), what the bridge may reach (`reach`: how the Master's scope reads, the reachable projects, and the projects opted out), pins, how many routes are open, in each state and since when (`openRoutes`, `openRoutesByState`, `oldestOpenRouteAt`: counts and a time, no text), what is waiting (`waitingForHelper`, which counts an open episode's notice), how many items are set aside (`setAside`), each item set aside by id, kind and reason and never its text (`setAsideItems`), everything queued that no open route owns, undecided candidates included, by id, kind, state and age and never its text (`routelessItems`), whether sessions are being told of `tc candidate`, what the switch was last set to whether or not the bridge is on for it to take effect, and the last launch that was not told (`candidatesPrimed`, `candidatePrimerSetting`, `candidatePrimerOmitted`), whether the Master can be told and how many routes it has not been told of (`masterListener`, `routesMasterNotTold`), the open configuration episode if there is one (`configurationCircuit`), how the helper's connection to Discord reads from its last report (`discordGateway`, see [The helper's Discord connection](#the-helpers-discord-connection)), and the arrivals the gateway dropped since the server started, each with its reason. |
+| `GET /api/bridge/operator/status` | Whether it is enabled, the allowlist, whether a helper token exists, Admin-PM generation, aliases, each nickname with who set it and on which message (`nicknames`), what the bridge may reach (`reach`: how Admin-PM's scope reads, the reachable projects, and the projects opted out), pins, how many routes are open, in each state and since when (`openRoutes`, `openRoutesByState`, `oldestOpenRouteAt`: counts and a time, no text), what is waiting (`waitingForHelper`, which counts an open episode's notice), how many items are set aside (`setAside`), each item set aside by id, kind and reason and never its text (`setAsideItems`), everything queued that no open route owns, undecided candidates included, by id, kind, state and age and never its text (`routelessItems`), whether sessions are being told of `tc candidate`, what the switch was last set to whether or not the bridge is on for it to take effect, and the last launch that was not told (`candidatesPrimed`, `candidatePrimerSetting`, `candidatePrimerOmitted`), whether Admin-PM can be told and how many routes it has not been told of (`masterListener`, `routesMasterNotTold`), the open configuration episode if there is one (`configurationCircuit`), how the helper's connection to Discord reads from its last report (`discordGateway`, see [The helper's Discord connection](#the-helpers-discord-connection)), and the arrivals the gateway dropped since the server started, each with its reason. |
 | `POST /api/bridge/operator/allowlist` | Sets the one `authorId`, `spaceId` and `channelId` accepted. |
 | `POST /api/bridge/operator/helper-token` | Replaces the helper token. The value is in this response and nowhere else. |
 | `DELETE /api/bridge/operator/helper-token` | Revokes it. |
-| `POST /api/bridge/operator/enable` | Enables the bridge. Refused until the allowlist is set, a helper token exists and the Master is a switchboard participant (`409 MASTER_LISTENER_OFF`). Audited with the signed-in user. Starts the gateway's listener. |
+| `POST /api/bridge/operator/enable` | Enables the bridge. Refused until the allowlist is set, a helper token exists and Admin-PM is a switchboard participant (`409 MASTER_LISTENER_OFF`). Audited with the signed-in user. Starts the gateway's listener. |
 | `POST /api/bridge/operator/disable` | Disables it and stops the listener. |
-| `POST /api/bridge/operator/candidates/:id/withdraw` | `{requestId}`. Withdraws a candidate nobody has decided: it will never be approved or posted. For clearing what is queued when the bridge is wound down, since the Master's own decisions are refused while it is disabled. Idempotent on the request id, audited. `404 CANDIDATE_NOT_FOUND`, `409 NOT_WAITING`, `409 REQUEST_ID_REUSED`. |
+| `POST /api/bridge/operator/candidates/:id/withdraw` | `{requestId}`. Withdraws a candidate nobody has decided: it will never be approved or posted. For clearing what is queued when the bridge is wound down, since Admin-PM's own decisions are refused while it is disabled. Idempotent on the request id, audited. `404 CANDIDATE_NOT_FOUND`, `409 NOT_WAITING`, `409 REQUEST_ID_REUSED`. |
 | `POST /api/bridge/operator/candidate-primer` | `{primed}`, true or false: whether every pane is told of `tc candidate` at its next launch. Switching it on is refused `409 BRIDGE_DISABLED` while the bridge is off; switching it off is always taken. Audited. |
 | `POST /api/bridge/operator/circuit/reset` | Closes the open configuration episode. `{requestId, decision}`, where `decision` is `requeue` or `withdraw`. |
-| `POST /api/bridge/operator/outbound/:id/requeue`, `.../withdraw` | Puts a set-aside item back, or withdraws one that has not been posted. `{requestId}`. The same decisions the Master has. |
+| `POST /api/bridge/operator/outbound/:id/requeue`, `.../withdraw` | Puts a set-aside item back, or withdraws one that has not been posted. `{requestId}`. The same decisions Admin-PM has. |
 | `POST /api/bridge/operator/aliases`, `DELETE .../aliases/:alias` | Sets or removes a nickname, for putting right what was set in conversation. The name may be written with its `@` or without. `master`, `set`, `rename` and `forget` are reserved (`409 ALIAS_RESERVED`), the destination must be one the bridge may reach, and a new name may not be a number or a reachable project's name or slug (`409 NICKNAME_COLLIDES`). Recorded as the operator's. |
 | `POST /api/bridge/operator/optouts`, `DELETE .../optouts/:projectId` | Takes a project out of reach of the bridge, or puts it back. `{project}` is a project id (`400 UNKNOWN_PROJECT` otherwise); putting back one that is not out is `404 OPTOUT_NOT_FOUND`. Audited. |
-| `POST /api/bridge/operator/pins`, `DELETE .../pins/:pinId` | Sets a pin for one conversation, or for every conversation when no `conversationKey` is given; revokes any active pin, the Master's included. |
+| `POST /api/bridge/operator/pins`, `DELETE .../pins/:pinId` | Sets a pin for one conversation, or for every conversation when no `conversationKey` is given; revokes any active pin, Admin-PM's included. |
 
 ### The advisory surface: its own server, its bots, and metering (#3512)
 
 The advisory channel (#2817-A) is where allowlisted peers, not the operator, ask the Advisor
-questions. It has no routing or launch authority, and its messages never reach the Master
+questions. It has no routing or launch authority, and its messages never reach Admin-PM
 (#3444). Three things widen it without loosening that.
 
 **It may live in a separate server.** `advisorySpaceId` pins the server the advisory channel is
@@ -1265,10 +1265,10 @@ rebuilt with their rows and row ids carried over, after the store is proven a so
 holding a token marked revoked with no time recorded is refused, and left at v53 untouched. The
 v54 shape is a superset of v53's.
 
-v54 also carries what the Master's questions rest on. `bridge_questions` holds each question's
+v54 also carries what Admin-PM's questions rest on. `bridge_questions` holds each question's
 standing; `bridge_outbound`, `bridge_outbound_parts` and `bridge_route_reply_context` gain the
 `question` kind and the id of the question an item asks. `bridge_aliases` records who last
-changed a nickname, when, on which operator message when the Master changed it, and the name
+changed a nickname, when, on which operator message when Admin-PM changed it, and the name
 as it was typed; rows from an earlier store come through with those empty. `bridge_launches` holds each
 consented launch and how it stands. `bridge_project_optouts` holds the projects the operator has
 taken out of reach, written only by the operator's routes. The store itself holds the rules that must not depend on a caller: one open
@@ -1310,7 +1310,7 @@ shape is a superset of every earlier one.
 | Table | Holds |
 |---|---|
 | `bridge_settings` | The operator's switches. The bridge is off unless `enabled` is `true`. |
-| `bridge_master_credentials` | One row per Master generation: the hash, its status and why it was revoked. |
+| `bridge_master_credentials` | One row per Admin-PM generation: the hash, its status and why it was revoked. |
 | `bridge_helper_tokens` | The chat helper's scoped token, hash only. |
 | `bridge_nonces` | Request nonces already seen from the helper. |
 | `bridge_outbound_claims` | Each claim the helper made: its nonce, the token and a digest of what was asked. Never updated. |
@@ -1322,9 +1322,9 @@ shape is a superset of every earlier one.
 | `bridge_route_bodies` | The text of a route, held apart so it can be cleared while the route stays. |
 | `bridge_route_proofs` | Which Hub message belongs to which route, under which proof, and for a sent message exactly who it went to. Never updated. |
 | `bridge_outbound` | What waits for the helper. Each row has its own idempotency key; `hub_id` is optional. At most one `status` row per route. |
-| `bridge_candidates` | Facts a session offers the Master. |
+| `bridge_candidates` | Facts a session offers Admin-PM. |
 | `bridge_candidate_receipts` | The receipts a candidate rests on, each by kind, id and digest. Immutable. |
-| `bridge_aliases`, `bridge_pins` | Routing policy. Global pins are the operator's; the Master may hold a conversation pin, and may change a nickname only with an operator message behind it. One pin is active per scope and conversation. A global pin names one conversation, or none, which means all of them. |
+| `bridge_aliases`, `bridge_pins` | Routing policy. Global pins are the operator's; Admin-PM may hold a conversation pin, and may change a nickname only with an operator message behind it. One pin is active per scope and conversation. A global pin names one conversation, or none, which means all of them. |
 | `bridge_audit` | Every bridge write. Never updated; removed only by a compaction. |
 | `bridge_audit_anchor` | One row, always: how far compaction has reached, how many audit rows have left in total, and a digest chained across every compaction. It only moves forward. |
 | `bridge_advisory_ledger` | One row per metered advisory turn: the peer, the UTC day, tokens and whether they were estimated, credits burned, prepaid credit spent, how it was paid for, the model and the cost estimate. Never updated. Bridge schema v68 (#3512). |
@@ -1365,7 +1365,7 @@ starts, before any helper request is heard. Revoked pins and helper tokens leave
 | An undecided or uncollected `operator-action-required` candidate | Let go after 30 days, then kept 30 days |
 | An uncollected `work-blocked`, `operator-needed`, `lane-silent` or `gateway-down` notification | Let go after 7 days, then kept 30 days |
 | An uncollected `fleet-idle` or `gateway-recovered` notification, or route status notice | Let go after 24 hours, then kept 30 days |
-| Revoked Master generations | 90 days; the newest generation is always kept, so a number is never reused |
+| Revoked Admin-PM generations | 90 days; the newest generation is always kept, so a number is never reused |
 | Audit rows | 90 days, then compacted |
 | Advisory ledger rows (#3512) | 90 days |
 | Advisory overrides | Until they expire |

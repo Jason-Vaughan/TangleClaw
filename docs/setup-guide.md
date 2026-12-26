@@ -319,8 +319,7 @@ password — is the one option that is not.
 
 ## Discord operator bridge
 
-TangleClaw can carry messages between the operator's Discord channel and the fleet: the Project
-Master session routes what the operator sends and decides what is posted back. It shipped in
+TangleClaw can carry messages between the operator's Discord channel and the fleet: the Admin-PM session routes what the operator sends and decides what is posted back. It shipped in
 v5.31.0 and is **off by default**. Only the operator can enable it, from the dashboard's global
 settings, and enabling it is a cutover each install makes for itself.
 

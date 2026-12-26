@@ -79,7 +79,7 @@ describe('API endpoints', () => {
   let tmpDir;
   let server;
   let realTangleclawHome;
-  let realMasterWrites;
+  let realAdmin-PMWrites;
   let restoreFsGuards;
 
   /** The operator's real master home — `~/.tangleclaw/master`, unconditionally,
@@ -100,14 +100,14 @@ describe('API endpoints', () => {
    * no such exposure: it can only ever report what this suite's own code did.
    * @returns {() => void} Restores the originals.
    */
-  function guardRealMasterHome() {
+  function guardRealAdmin-PMHome() {
     const names = ['writeFileSync', 'mkdirSync', 'appendFileSync', 'renameSync', 'unlinkSync', 'rmSync'];
     const originals = {};
     for (const name of names) {
       originals[name] = fs[name];
       fs[name] = (target, ...rest) => {
         if (typeof target === 'string' && (target === REAL_MASTER_HOME || target.startsWith(REAL_MASTER_HOME + path.sep))) {
-          realMasterWrites.push(`${name}:${target}`);
+          realAdmin-PMWrites.push(`${name}:${target}`);
         }
         return originals[name](target, ...rest);
       };
@@ -118,8 +118,8 @@ describe('API endpoints', () => {
   }
 
   before(async () => {
-    realMasterWrites = [];
-    restoreFsGuards = guardRealMasterHome();
+    realAdmin-PMWrites = [];
+    restoreFsGuards = guardRealAdmin-PMHome();
 
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-api-'));
     // Isolate `masterHome()` (`lib/master.js`) into this suite's own tmp dir —
@@ -1090,7 +1090,7 @@ describe('API endpoints', () => {
     });
   });
 
-  // Project Master settings — merge-then-validate whole-object semantics.
+  // Project Admin Fleet Settings — merge-then-validate whole-object semantics.
   describe('PATCH /api/config { master }', () => {
     it('accepts a valid patch and stores the full normalized shape', async () => {
       const { status } = await request(server, 'PATCH', '/api/config', { master: { autoStart: true } });
@@ -1105,11 +1105,11 @@ describe('API endpoints', () => {
         launchModeEngine: null,
         scope: 'all', autoStart: true,
         // #996 added the two switchboard opt-ins, stored on every write for the
-        // same reason — a Master block must never carry a missing field.
+        // same reason — an Admin-PM block must never carry a missing field.
         medusaEnabled: false, medusaWake: false,
         // #3441 added Admin-PM's own model/effort pin, same reasoning.
         model: null, effort: null,
-        // #3496 added the Master's own broadcast opt-out, same reasoning.
+        // #3496 added Admin-PM's own broadcast opt-out, same reasoning.
         suppressNonActionableWakes: false
       });
     });
@@ -1155,10 +1155,10 @@ describe('API endpoints', () => {
       });
 
       // The end-to-end proof -- the value THIS route writes is what
-      // lib/shared-docs.js#notifyMaster actually reads at send time, not a
+      // lib/shared-docs.js#notifyAdmin-PM actually reads at send time, not a
       // separate code path that merely shares a name -- lives in
       // test/shared-doc-broadcast-coalesce.test.js's existing behavior
-      // test, whose own setMasterSuppress helper now goes through this
+      // test, whose own setAdmin-PMSuppress helper now goes through this
       // exact PATCH route rather than writing store.config directly.
     });
 
@@ -1166,7 +1166,7 @@ describe('API endpoints', () => {
       // The whole point of the DEFAULT_CONFIG entry: `GET /api/config` and
       // `GET /api/master/status` must agree on an install nobody has PATCHed.
       // Every other assertion here reads the block AFTER a patch, and
-      // `validateMasterPatch` sources the field from `masterSettings()`, which
+      // `validateAdmin-PMPatch` sources the field from `masterSettings()`, which
       // defaults it independently — so deleting the default would leave all of
       // them green while the two endpoints disagreed.
       assert.equal(store.DEFAULT_CONFIG.master.launchMode, 'default',
@@ -1230,17 +1230,17 @@ describe('API endpoints', () => {
       assert.equal(status, 400);
     });
 
-    // #2197 — the mode a save leaves the Master with, over the real route. The
+    // #2197 — the mode a save leaves Admin-PM with, over the real route. The
     // rule itself is exercised case by case in `test/master-launch-mode.test.js`;
     // these hold what only the route can show: the stored block, the response's
     // `warnings`, and a request that carries the engine in either of its fields.
-    describe('an engine change does not carry the Master\'s launch mode (#2197)', () => {
+    describe('an engine change does not carry Admin-PM\'s launch mode (#2197)', () => {
       let savedConfig;
 
       /**
-       * Store a Master block and default engine directly, as the starting
+       * Store an Admin-PM block and default engine directly, as the starting
        * point of a case. Not through the route: the route is what is under test.
-       * @param {object} masterBlock - Fields over a read-only, unpinned Master.
+       * @param {object} masterBlock - Fields over a read-only, unpinned Admin-PM.
        * @param {string} [defaultEngine] - The install's default engine.
        */
       function given(masterBlock, defaultEngine = 'claude') {
@@ -1297,7 +1297,7 @@ describe('API endpoints', () => {
         assert.equal(stored.lifecycleUpdatedBy, 'operator');
       });
 
-      it('keeps the Master\'s permission to create projects through a save of another setting (#4013)', async () => {
+      it('keeps Admin-PM\'s permission to create projects through a save of another setting (#4013)', async () => {
         const audit = { lifecycleGeneration: 3, lifecycleUpdatedAt: '2026-01-01T00:00:00.000Z', lifecycleUpdatedBy: 'operator' };
         for (const granted of [true, false]) {
           given({ ...audit, fleetProvisioningEnabled: granted });
@@ -1325,8 +1325,8 @@ describe('API endpoints', () => {
           accessLevel: 'write', apiTokenEnabled: true, apiToken: 'made-up-master-token', fleetProvisioningEnabled: true,
           lifecycleGeneration: 3, lifecycleUpdatedAt: '2026-01-01T00:00:00.000Z', lifecycleUpdatedBy: 'operator'
         });
-        const realApply = master.applyMasterAccessLevel;
-        master.applyMasterAccessLevel = () => ({ applied: true, home: '/stub' });
+        const realApply = master.applyAdmin-PMAccessLevel;
+        master.applyAdmin-PMAccessLevel = () => ({ applied: true, home: '/stub' });
         try {
           const { status } = await request(server, 'PATCH', '/api/config', { master: { accessLevel: 'read-only' } });
           assert.equal(status, 200);
@@ -1335,7 +1335,7 @@ describe('API endpoints', () => {
           assert.equal(stored.fleetProvisioningEnabled, false);
           assert.equal(stored.lifecycleGeneration, 4);
         } finally {
-          master.applyMasterAccessLevel = realApply;
+          master.applyAdmin-PMAccessLevel = realApply;
         }
       });
 
@@ -1374,7 +1374,7 @@ describe('API endpoints', () => {
         assert.equal(stored.launchModeEngine, 'codex');
       });
 
-      it('resets a Master that follows the default engine when the default engine changes', async () => {
+      it('resets an Admin-PM that follows the default engine when the default engine changes', async () => {
         given({ engine: null, launchMode: 'bypassPermissions', launchModeEngine: 'claude' }, 'claude');
         const { status, data } = await request(server, 'PATCH', '/api/config', { defaultEngine: 'codex' });
         assert.equal(status, 200);
@@ -1385,7 +1385,7 @@ describe('API endpoints', () => {
         assert.match(data.warnings[0], /Bypass was chosen for Claude Code and does not carry to Codex/);
       });
 
-      it('does not touch a pinned Master when the default engine changes', async () => {
+      it('does not touch a pinned Admin-PM when the default engine changes', async () => {
         given(BYPASS_ON_CLAUDE, 'claude');
         const { status, data } = await request(server, 'PATCH', '/api/config', { defaultEngine: 'codex' });
         assert.equal(status, 200);
@@ -1397,7 +1397,7 @@ describe('API endpoints', () => {
 
       it('reads the engine from both fields of one request, in either order', async () => {
         // The pin is removed and the default engine changes in the same save.
-        // The Master ends on Codex whichever key the body lists first.
+        // Admin-PM ends on Codex whichever key the body lists first.
         for (const body of [
           { master: { engine: null }, defaultEngine: 'codex' },
           { defaultEngine: 'codex', master: { engine: null } }
@@ -1417,7 +1417,7 @@ describe('API endpoints', () => {
       });
 
       it('says so when a save sends back a mode that belongs to another engine, and does not move it', async () => {
-        // Recorded for Claude Code while the Master is set to Codex, which
+        // Recorded for Claude Code while Admin-PM is set to Codex, which
         // defines the same key. A form resends the mode on any save.
         given({ engine: 'codex', launchMode: 'bypassPermissions', launchModeEngine: 'claude' });
         const { status, data } = await request(server, 'PATCH', '/api/config', {
@@ -1452,12 +1452,12 @@ describe('API endpoints', () => {
         assert.deepEqual(data.warnings, []);
       });
 
-      it('an access-level-only save still succeeds and changes nothing else (the Master bar\'s toggle, #2128)', async () => {
+      it('an access-level-only save still succeeds and changes nothing else (Admin-PM bar\'s toggle, #2128)', async () => {
         given(BYPASS_ON_CLAUDE);
-        const realApply = master.applyMasterAccessLevel;
+        const realApply = master.applyAdmin-PMAccessLevel;
         // Stubbed for the reason the #755 case above gives: the real applier
-        // writes the operator's own Master home.
-        master.applyMasterAccessLevel = () => ({ applied: true, home: '/stub' });
+        // writes the operator's own Admin-PM home.
+        master.applyAdmin-PMAccessLevel = () => ({ applied: true, home: '/stub' });
         try {
           const before = store.config.load().master;
           const { status, data } = await request(server, 'PATCH', '/api/config', { master: { accessLevel: 'write' } });
@@ -1480,7 +1480,7 @@ describe('API endpoints', () => {
             // the raw pre-patch config.master, written before this field
             // existed, so it carries no `model`/`effort` keys at all; the
             // save's own normalization (`masterSettings` via
-            // `validateMasterPatch`) always writes them back explicitly.
+            // `validateAdmin-PMPatch`) always writes them back explicitly.
             ...before, accessLevel: 'write', apiTokenEnabled: true, apiToken: stored.apiToken,
             lifecycleGeneration: 1, lifecycleUpdatedAt: stored.lifecycleUpdatedAt, lifecycleUpdatedBy: 'operator',
             model: null, effort: null
@@ -1488,7 +1488,7 @@ describe('API endpoints', () => {
           assert.match(stored.lifecycleUpdatedAt, /^\d{4}-\d{2}-\d{2}T/);
           assert.deepEqual(data.warnings, []);
         } finally {
-          master.applyMasterAccessLevel = realApply;
+          master.applyAdmin-PMAccessLevel = realApply;
         }
       });
 
@@ -1497,14 +1497,14 @@ describe('API endpoints', () => {
         // `write` (fully audit-stamped, `toggleState` genuinely 'read-write')
         // has no token — predating this feature, or hand-edited. Nothing
         // about THIS patch's own accessLevel "changes" (it resends the same
-        // value), so the OLD code's `newMasterAccessLevel !== oldMasterAccessLevel`
+        // value), so the OLD code's `newAdmin-PMAccessLevel !== oldAdmin-PMAccessLevel`
         // trigger would have skipped reconciliation entirely.
         given({
           accessLevel: 'write', lifecycleGeneration: 2,
           lifecycleUpdatedAt: '2026-01-01T00:00:00.000Z', lifecycleUpdatedBy: 'operator'
         }, 'claude');
-        const realApply = master.applyMasterAccessLevel;
-        master.applyMasterAccessLevel = () => ({ applied: true, home: '/stub' });
+        const realApply = master.applyAdmin-PMAccessLevel;
+        master.applyAdmin-PMAccessLevel = () => ({ applied: true, home: '/stub' });
         try {
           const { status } = await request(server, 'PATCH', '/api/config', { master: { accessLevel: 'write' } });
           assert.equal(status, 200);
@@ -1517,14 +1517,14 @@ describe('API endpoints', () => {
           assert.equal(stored.lifecycleGeneration, 2);
           assert.equal(stored.lifecycleUpdatedAt, '2026-01-01T00:00:00.000Z');
         } finally {
-          master.applyMasterAccessLevel = realApply;
+          master.applyAdmin-PMAccessLevel = realApply;
         }
       });
 
       it('honors an explicit apiTokenEnabled: false opt-out on the same PATCH, minting nothing (#2950, PRR-A Round 2 2734a8f0)', async () => {
         given({}, 'claude');
-        const realApply = master.applyMasterAccessLevel;
-        master.applyMasterAccessLevel = () => ({ applied: true, home: '/stub' });
+        const realApply = master.applyAdmin-PMAccessLevel;
+        master.applyAdmin-PMAccessLevel = () => ({ applied: true, home: '/stub' });
         try {
           const { status } = await request(server, 'PATCH', '/api/config',
             { master: { accessLevel: 'write', apiTokenEnabled: false } });
@@ -1534,14 +1534,14 @@ describe('API endpoints', () => {
           assert.equal(stored.apiTokenEnabled, false);
           assert.equal(stored.apiToken, undefined);
         } finally {
-          master.applyMasterAccessLevel = realApply;
+          master.applyAdmin-PMAccessLevel = realApply;
         }
       });
 
       it('allows a later PATCH to flip apiTokenEnabled back on and mint a token, with no accessLevel change in that request', async () => {
         given({ accessLevel: 'write', apiTokenEnabled: false }, 'claude');
-        const realApply = master.applyMasterAccessLevel;
-        master.applyMasterAccessLevel = () => ({ applied: true, home: '/stub' });
+        const realApply = master.applyAdmin-PMAccessLevel;
+        master.applyAdmin-PMAccessLevel = () => ({ applied: true, home: '/stub' });
         try {
           const { status } = await request(server, 'PATCH', '/api/config', { master: { apiTokenEnabled: true } });
           assert.equal(status, 200);
@@ -1549,7 +1549,7 @@ describe('API endpoints', () => {
           assert.equal(stored.apiTokenEnabled, true);
           assert.match(stored.apiToken, /^tc_master_/);
         } finally {
-          master.applyMasterAccessLevel = realApply;
+          master.applyAdmin-PMAccessLevel = realApply;
         }
       });
 
@@ -1566,7 +1566,7 @@ describe('API endpoints', () => {
         // The exact regression this fix closes: the route used to pass
         // `config.master` itself (already overwritten with the PATCHed
         // value earlier in the handler) as `current` to
-        // reconcileMasterAccessConfigPatch, so `accessLevelChanged` compared
+        // reconcileAdmin-PMAccessConfigPatch, so `accessLevelChanged` compared
         // the patched value to itself and was ALWAYS false — a genuine
         // audited transition in EITHER direction silently kept the stale
         // generation/timestamp/actor.
@@ -1574,8 +1574,8 @@ describe('API endpoints', () => {
           accessLevel: 'write', apiTokenEnabled: true, apiToken: 'tc_master_preexisting',
           lifecycleGeneration: 1, lifecycleUpdatedAt: '2026-01-01T00:00:00.000Z', lifecycleUpdatedBy: 'operator'
         }, 'claude');
-        const realApply = master.applyMasterAccessLevel;
-        master.applyMasterAccessLevel = () => ({ applied: true, home: '/stub' });
+        const realApply = master.applyAdmin-PMAccessLevel;
+        master.applyAdmin-PMAccessLevel = () => ({ applied: true, home: '/stub' });
         try {
           const toReadOnly = await request(server, 'PATCH', '/api/config', { master: { accessLevel: 'read-only' } });
           assert.equal(toReadOnly.status, 200);
@@ -1592,7 +1592,7 @@ describe('API endpoints', () => {
           assert.notEqual(afterWrite.lifecycleUpdatedAt, afterReadOnly.lifecycleUpdatedAt);
           assert.match(afterWrite.apiToken, /^tc_master_/);
         } finally {
-          master.applyMasterAccessLevel = realApply;
+          master.applyAdmin-PMAccessLevel = realApply;
         }
       });
 
@@ -1619,7 +1619,7 @@ describe('API endpoints', () => {
           // project session is admitted by the generic launch-binding floor
           // to PATCH /api/config at all (every OTHER field on this route is
           // reachable that way), but an accessLevel transition grants the
-          // Master standing write authority over the fleet API — the same
+          // Admin-PM standing write authority over the fleet API — the same
           // authority POST /api/master/authority already requires operator
           // proof for. Without this check, a project session could grant
           // that authority to itself via a PATCH the audit trail would
@@ -1678,8 +1678,8 @@ describe('API endpoints', () => {
         // carrying the audit fields) happens BEFORE the write-guard apply
         // below ever runs, so a failure there must not un-persist it.
         given(BYPASS_ON_CLAUDE);
-        const realApply = master.applyMasterAccessLevel;
-        master.applyMasterAccessLevel = () => { throw new Error('disk on fire'); };
+        const realApply = master.applyAdmin-PMAccessLevel;
+        master.applyAdmin-PMAccessLevel = () => { throw new Error('disk on fire'); };
         try {
           const { status } = await request(server, 'PATCH', '/api/config', { master: { accessLevel: 'write' } });
           assert.equal(status, 500, 'the write-guard failure still surfaces as an error');
@@ -1689,14 +1689,14 @@ describe('API endpoints', () => {
           assert.equal(reloaded.lifecycleUpdatedBy, 'operator');
           assert.ok(typeof reloaded.lifecycleUpdatedAt === 'string' && reloaded.lifecycleUpdatedAt.length > 0);
         } finally {
-          master.applyMasterAccessLevel = realApply;
+          master.applyAdmin-PMAccessLevel = realApply;
         }
       });
 
       it('says a reset in the error too, when the same save could not apply an access level', async () => {
         given(BYPASS_ON_CLAUDE);
-        const realApply = master.applyMasterAccessLevel;
-        master.applyMasterAccessLevel = () => { throw new Error('disk on fire'); };
+        const realApply = master.applyAdmin-PMAccessLevel;
+        master.applyAdmin-PMAccessLevel = () => { throw new Error('disk on fire'); };
         try {
           const { status, data } = await request(server, 'PATCH', '/api/config', {
             master: { engine: 'codex', accessLevel: 'suggest' }
@@ -1707,11 +1707,11 @@ describe('API endpoints', () => {
             'the save stood, so the mode it reset must not go unsaid');
           assert.equal(store.config.load().master.launchMode, 'default');
         } finally {
-          master.applyMasterAccessLevel = realApply;
+          master.applyAdmin-PMAccessLevel = realApply;
         }
       });
 
-      it('a save that names neither engine field does not rewrite the stored Master block', async () => {
+      it('a save that names neither engine field does not rewrite the stored Admin-PM block', async () => {
         // A block as a hand edit or an older version left it: no recorded
         // engine. A theme save has no business normalizing it.
         const config = store.config.load();
@@ -1731,9 +1731,9 @@ describe('API endpoints', () => {
       // `~/.tangleclaw/master/.access-level` — a route test silently re-posturing
       // the live master, which is the defect class that once let a route test
       // overwrite the real FLEET.md.
-      const realApply = master.applyMasterAccessLevel;
+      const realApply = master.applyAdmin-PMAccessLevel;
       const calls = [];
-      master.applyMasterAccessLevel = (level) => { calls.push(level); return { applied: true, home: '/stub' }; };
+      master.applyAdmin-PMAccessLevel = (level) => { calls.push(level); return { applied: true, home: '/stub' }; };
       try {
         await request(server, 'PATCH', '/api/config', { master: { accessLevel: 'write' } });
         assert.deepEqual(calls, ['write'], 'a changed level must be pushed to the guard');
@@ -1751,7 +1751,7 @@ describe('API endpoints', () => {
         await request(server, 'PATCH', '/api/config', { master: { accessLevel: 'read-only' } });
         assert.deepEqual(calls, ['write', 'read-only'], 'flipping back must push too');
       } finally {
-        master.applyMasterAccessLevel = realApply;
+        master.applyAdmin-PMAccessLevel = realApply;
       }
     });
 
@@ -1760,8 +1760,8 @@ describe('API endpoints', () => {
       // config saying `read-only` while the guard still reads `write` and keeps
       // allowing. A 200 there is a revocation that reports success and did not
       // occur, and the operator cannot see the difference.
-      const realApply = master.applyMasterAccessLevel;
-      master.applyMasterAccessLevel = () => { throw new Error('disk on fire'); };
+      const realApply = master.applyAdmin-PMAccessLevel;
+      master.applyAdmin-PMAccessLevel = () => { throw new Error('disk on fire'); };
       try {
         const { status, data } = await request(server, 'PATCH', '/api/config', { master: { accessLevel: 'suggest' } });
         assert.equal(status, 500);
@@ -1781,7 +1781,7 @@ describe('API endpoints', () => {
         // operator looking at the one artifact that is probably fine.
         const late = new Error('identity write failed');
         late.levelApplied = true;
-        master.applyMasterAccessLevel = () => { throw late; };
+        master.applyAdmin-PMAccessLevel = () => { throw late; };
         const second = await request(server, 'PATCH', '/api/config', { master: { accessLevel: 'write' } });
         assert.equal(second.status, 500);
         assert.doesNotMatch(second.data.error, /still enforcing/);
@@ -1802,26 +1802,26 @@ describe('API endpoints', () => {
         // `masterHome()` — the operator's own `~/.tangleclaw/master`, which
         // `store._setBasePath(tmpDir)` does not redirect. Reset the config while
         // still stubbed, THEN restore.
-        master.applyMasterAccessLevel = () => ({ applied: true, home: '/stub' });
+        master.applyAdmin-PMAccessLevel = () => ({ applied: true, home: '/stub' });
         await request(server, 'PATCH', '/api/config', { master: { accessLevel: 'read-only' } });
-        master.applyMasterAccessLevel = realApply;
+        master.applyAdmin-PMAccessLevel = realApply;
       }
     });
 
     it('a level tightened without knowing the engine is not reported as done, and says which half holds (#2128)', async () => {
-      // `applyMasterAccessLevel` writes the level and the Claude guard when it
-      // cannot work out what the Master runs on. That is a partial change: the
+      // `applyAdmin-PMAccessLevel` writes the level and the Claude guard when it
+      // cannot work out what Admin-PM runs on. That is a partial change: the
       // instructions were not rewritten. The route must not answer 200, and must
       // not say "still enforcing write" either — the guard is already tighter.
-      const realApply = master.applyMasterAccessLevel;
+      const realApply = master.applyAdmin-PMAccessLevel;
       const blind = (guardBinds) => Object.assign(new Error('Unexpected token SECRET-FRAGMENT in JSON'), {
         runtimeUnknown: true, levelApplied: true, guardBinds
       });
       try {
-        master.applyMasterAccessLevel = () => ({ applied: true, home: '/stub' });
+        master.applyAdmin-PMAccessLevel = () => ({ applied: true, home: '/stub' });
         assert.equal((await request(server, 'PATCH', '/api/config', { master: { accessLevel: 'write' } })).status, 200);
 
-        master.applyMasterAccessLevel = () => { throw blind(true); };
+        master.applyAdmin-PMAccessLevel = () => { throw blind(true); };
         const bound = await request(server, 'PATCH', '/api/config', { master: { accessLevel: 'read-only' } });
         assert.equal(bound.status, 500);
         assert.equal(bound.data.code, 'MASTER_LEVEL_NOT_APPLIED');
@@ -1832,9 +1832,9 @@ describe('API endpoints', () => {
         assert.doesNotMatch(bound.data.error, /still enforcing/);
         assert.doesNotMatch(bound.data.error, /SECRET-FRAGMENT|Unexpected token/, 'the parser message stays in the log');
 
-        master.applyMasterAccessLevel = () => ({ applied: true, home: '/stub' });
+        master.applyAdmin-PMAccessLevel = () => ({ applied: true, home: '/stub' });
         assert.equal((await request(server, 'PATCH', '/api/config', { master: { accessLevel: 'write' } })).status, 200);
-        master.applyMasterAccessLevel = () => { throw blind(false); };
+        master.applyAdmin-PMAccessLevel = () => { throw blind(false); };
         const unbound = await request(server, 'PATCH', '/api/config', { master: { accessLevel: 'read-only' } });
         assert.equal(unbound.status, 500);
         assert.match(unbound.data.error, /was written as "read-only", but the level file and the write guard did not both read back/);
@@ -1845,21 +1845,21 @@ describe('API endpoints', () => {
         // The engine resolved and the refresh finished, and the guard did not
         // read back. That is known, so it gets its own sentence: not the
         // engine one, and not "may be a step behind".
-        master.applyMasterAccessLevel = () => ({ applied: true, home: '/stub' });
+        master.applyAdmin-PMAccessLevel = () => ({ applied: true, home: '/stub' });
         assert.equal((await request(server, 'PATCH', '/api/config', { master: { accessLevel: 'write' } })).status, 200);
-        master.applyMasterAccessLevel = () => { throw Object.assign(new Error('guard did not read back'), { levelApplied: true, guardBinds: false }); };
+        master.applyAdmin-PMAccessLevel = () => { throw Object.assign(new Error('guard did not read back'), { levelApplied: true, guardBinds: false }); };
         const noGuard = await request(server, 'PATCH', '/api/config', { master: { accessLevel: 'read-only' } });
         assert.equal(noGuard.status, 500);
         assert.equal(noGuard.data.code, 'MASTER_LEVEL_NOT_APPLIED');
         assert.match(noGuard.data.error, /was written as "read-only" and its instructions were refreshed, but the level file and the write guard did not both read back/);
-        assert.match(noGuard.data.error, /Repair the master's home directory and the `\.claude` directory inside it so they are writable, then restart the master session: a master that resolves as Claude Code has its write guard regenerated at start\. Check the guard status in Master settings afterwards\. Do not change the access level to retry\.$/);
+        assert.match(noGuard.data.error, /Repair the master's home directory and the `\.claude` directory inside it so they are writable, then restart the master session: a master that resolves as Claude Code has its write guard regenerated at start\. Check the guard status in Admin Fleet Settings afterwards\. Do not change the access level to retry\.$/);
         assert.doesNotMatch(noGuard.data.error, /change it back/, 'the remedy must never ask for a temporary grant');
         assert.match(noGuard.data.error, /do not rely on this change having taken effect for a master running Claude Code/);
         assert.doesNotMatch(noGuard.data.error, /could not determine which engine|may be a step behind|still enforcing/);
 
         // A grant that met the same fault was not applied at all: the applier
         // rethrows it with neither flag, and the old sentence is the true one.
-        master.applyMasterAccessLevel = () => { throw new Error('Unexpected token SECRET-FRAGMENT in JSON'); };
+        master.applyAdmin-PMAccessLevel = () => { throw new Error('Unexpected token SECRET-FRAGMENT in JSON'); };
         const grant = await request(server, 'PATCH', '/api/config', { master: { accessLevel: 'write' } });
         assert.equal(grant.status, 500);
         assert.match(grant.data.error, /still enforcing "read-only"/);
@@ -1870,7 +1870,7 @@ describe('API endpoints', () => {
         const config = store.config.load();
         if (config.master) config.master.accessLevel = 'read-only';
         store.config.save(config);
-        master.applyMasterAccessLevel = realApply;
+        master.applyAdmin-PMAccessLevel = realApply;
       }
     });
 
@@ -1882,11 +1882,11 @@ describe('API endpoints', () => {
       // silently not taking effect, a second failure bolted onto the first.
       // Without this case, putting `return errorResponse(...)` back inside the
       // catch leaves the suite green.
-      const realApply = master.applyMasterAccessLevel;
+      const realApply = master.applyAdmin-PMAccessLevel;
       const realStop = portScanner.stopScanner;
       const realStart = portScanner.startScanner;
       const scannerCalls = [];
-      master.applyMasterAccessLevel = () => { throw new Error('disk on fire'); };
+      master.applyAdmin-PMAccessLevel = () => { throw new Error('disk on fire'); };
       portScanner.stopScanner = () => { scannerCalls.push('stop'); };
       portScanner.startScanner = () => { scannerCalls.push('start'); };
       try {
@@ -1918,19 +1918,19 @@ describe('API endpoints', () => {
         assert.equal(after.data.chimeMuted, true,
           'the save is left standing, not rolled back');
       } finally {
-        master.applyMasterAccessLevel = () => ({ applied: true, home: '/stub' });
+        master.applyAdmin-PMAccessLevel = () => ({ applied: true, home: '/stub' });
         await request(server, 'PATCH', '/api/config', {
           master: { accessLevel: 'read-only' }, portScannerEnabled: false
         });
-        master.applyMasterAccessLevel = realApply;
+        master.applyAdmin-PMAccessLevel = realApply;
         portScanner.stopScanner = realStop;
         portScanner.startScanner = realStart;
       }
     });
 
     it('accepts every enforced access level, and still refuses one it does not know (#755)', async () => {
-      const realApply = master.applyMasterAccessLevel;
-      master.applyMasterAccessLevel = () => ({ applied: false, home: '/stub' });
+      const realApply = master.applyAdmin-PMAccessLevel;
+      master.applyAdmin-PMAccessLevel = () => ({ applied: false, home: '/stub' });
       try {
       // All three carry real enforcement since the write guard reads the level
       // per tool call. The refusal that remains is for a level NOBODY has taught
@@ -1946,7 +1946,7 @@ describe('API endpoints', () => {
         assert.equal(unknown.status, 400);
         assert.match(unknown.data.error, /must be one of/);
       } finally {
-        master.applyMasterAccessLevel = realApply;
+        master.applyAdmin-PMAccessLevel = realApply;
       }
     });
 
@@ -1956,28 +1956,28 @@ describe('API endpoints', () => {
       // may carry no id at all. Neither is the profile that was asked for.
       const realGet = store.engines.get;
       // EVERY test here goes through the settings route, and several send
-      // `accessLevel`. The route applies a changed level to the Master's home
+      // `accessLevel`. The route applies a changed level to Admin-PM's home
       // directory, which in this process is the OPERATOR'S REAL one. It is
       // stubbed for the whole block, as the accessLevel tests above do. The
       // guard test at the end of this file fingerprints the real home.
-      const realApply = master.applyMasterAccessLevel;
+      const realApply = master.applyAdmin-PMAccessLevel;
       let applied;
       let masterBefore;
       beforeEach(() => {
         applied = [];
-        master.applyMasterAccessLevel = (level) => { applied.push(level); return { applied: true, home: '/stub' }; };
+        master.applyAdmin-PMAccessLevel = (level) => { applied.push(level); return { applied: true, home: '/stub' }; };
         masterBefore = JSON.stringify(store.config.load().master);
       });
       afterEach(() => {
         store.engines.get = realGet;
-        // The stored Master settings go back through the STORE, not the route:
+        // The stored Admin Fleet Settings go back through the STORE, not the route:
         // cleanup that sends `accessLevel` through the route is one more caller
         // of the applier, and cleanup is where a missing stub goes unnoticed.
         const config = store.config.load();
         if (masterBefore === undefined) delete config.master;
         else config.master = JSON.parse(masterBefore);
         store.config.save(config);
-        master.applyMasterAccessLevel = realApply;
+        master.applyAdmin-PMAccessLevel = realApply;
       });
       // Read when a test runs: the test store is not initialised when this block is declared.
       const real = () => realGet.call(store.engines, 'claude');
@@ -2004,7 +2004,7 @@ describe('API endpoints', () => {
         });
       }
 
-      describe('an engine ALREADY stored whose profile has gone bad does not block other Master settings (R17)', () => {
+      describe('an engine ALREADY stored whose profile has gone bad does not block other Admin Fleet Settings (R17)', () => {
         // The check runs when a patch NAMES the engine. Run on the merged
         // settings it would refuse every partial patch over a stored engine
         // whose profile had lost its id, and the access toggle sends
@@ -2015,7 +2015,7 @@ describe('API endpoints', () => {
         beforeEach(async () => {
           const good = { ...real(), id: stored };
           store.engines.get = (id) => (id === stored ? good : realGet.call(store.engines, id));
-          // The Master holds WRITE access when the profile goes bad: a downgrade
+          // Admin-PM holds WRITE access when the profile goes bad: a downgrade
           // from read-only to read-only changes nothing and reaches no applier,
           // so it would pass whether or not revocation works.
           const set = await request(server, 'PATCH', '/api/config', { master: { engine: stored, accessLevel: 'write' } });
@@ -2026,7 +2026,7 @@ describe('API endpoints', () => {
           store.engines.get = (id) => (id === stored ? identityless : realGet.call(store.engines, id));
         });
 
-        it('accessLevel alone, as the Master bar sends it, saves the downgrade and hands it to the applier', async () => {
+        it('accessLevel alone, as Admin-PM bar sends it, saves the downgrade and hands it to the applier', async () => {
           const before = applied.length;
           const { status } = await request(server, 'PATCH', '/api/config', { master: { accessLevel: 'read-only' } });
           assert.equal(status, 200);
@@ -2054,7 +2054,7 @@ describe('API endpoints', () => {
         });
       });
 
-      describe('an engine ALREADY stored whose profile is missing or unreadable does not block other Master settings either (R19)', () => {
+      describe('an engine ALREADY stored whose profile is missing or unreadable does not block other Admin Fleet Settings either (R19)', () => {
         // The existence check follows the same rule as the identity test:
         // nothing about the engine is looked at unless the patch names it, so a
         // stored engine whose profile file is gone does not refuse a partial
@@ -2202,7 +2202,7 @@ describe('API endpoints', () => {
       engineModelsForTest.checkEffortSelection = realCheckEffortSelection;
     });
 
-    function givenMaster(masterBlock, defaultEngine = 'claude') {
+    function givenAdmin-PM(masterBlock, defaultEngine = 'claude') {
       const config = store.config.load();
       config.defaultEngine = defaultEngine;
       config.master = {
@@ -2213,7 +2213,7 @@ describe('API endpoints', () => {
     }
 
     it('persists a valid model/effort pair and reports it back', async () => {
-      givenMaster({ engine: 'claude' });
+      givenAdmin-PM({ engine: 'claude' });
       const { status, data } = await request(server, 'PATCH', '/api/config', {
         master: { model: 'claude-opus-5-5', effort: 'high' }
       });
@@ -2227,7 +2227,7 @@ describe('API endpoints', () => {
     it('says whether a model is a new choice, for the Admin-PM and for the global default (#4265)', async () => {
       const asked = [];
       engineModelsForTest.checkSelectionAsync = async (_profile, id, deps = {}) => { asked.push([id, deps.newChoice]); return { ok: true }; };
-      givenMaster({ engine: 'claude' });
+      givenAdmin-PM({ engine: 'claude' });
       for (const model of ['m-new', 'm-new']) {
         assert.equal((await request(server, 'PATCH', '/api/config', { master: { model } })).status, 200);
       }
@@ -2247,7 +2247,7 @@ describe('API endpoints', () => {
     });
 
     it('refuses an effort level the engine does not offer, and stores nothing', async () => {
-      givenMaster({ engine: 'claude' });
+      givenAdmin-PM({ engine: 'claude' });
       const before = store.config.load().master;
       const { status, data } = await request(server, 'PATCH', '/api/config', {
         master: { model: 'claude-opus-5-5', effort: 'not-a-real-effort' }
@@ -2258,7 +2258,7 @@ describe('API endpoints', () => {
     });
 
     it('resets an incompatible model/effort on an engine change, in the same save, and says so', async () => {
-      givenMaster({ engine: 'claude', model: 'claude-opus-5-5', effort: 'high' });
+      givenAdmin-PM({ engine: 'claude', model: 'claude-opus-5-5', effort: 'high' });
       const { status, data } = await request(server, 'PATCH', '/api/config', { master: { engine: 'codex' } });
       assert.equal(status, 200);
       const stored = store.config.load().master;
@@ -2270,7 +2270,7 @@ describe('API endpoints', () => {
     });
 
     it('keeps a model/effort the same save chooses for the new engine, and reports nothing', async () => {
-      givenMaster({ engine: 'claude', model: 'claude-opus-5-5', effort: 'high' });
+      givenAdmin-PM({ engine: 'claude', model: 'claude-opus-5-5', effort: 'high' });
       const { status, data } = await request(server, 'PATCH', '/api/config', {
         master: { engine: 'codex', model: 'gpt-5.6-sol' }
       });
@@ -2281,7 +2281,7 @@ describe('API endpoints', () => {
     });
 
     it('clears model/effort with explicit null, same non-erasure-exempt shape as other nullable fields', async () => {
-      givenMaster({ engine: 'claude', model: 'claude-opus-5-5', effort: 'high' });
+      givenAdmin-PM({ engine: 'claude', model: 'claude-opus-5-5', effort: 'high' });
       const { status } = await request(server, 'PATCH', '/api/config', { master: { model: null, effort: null } });
       assert.equal(status, 200);
       const stored = store.config.load().master;
@@ -2329,7 +2329,7 @@ describe('API endpoints', () => {
   // Verified before relying on it. Runs last within this describe, which is what
   // makes it a whole-file check.
   it('did not touch the operator\'s real master home (#755)', () => {
-    assert.deepEqual(realMasterWrites, [],
+    assert.deepEqual(realAdmin-PMWrites, [],
       'this suite must never write under the operator\'s real ~/.tangleclaw/master — a route '
       + 'reached the real applier/refresher unstubbed, or TANGLECLAW_HOME did not reach '
       + 'masterHome() before it resolved (see the accessLevel tests, and this describe\'s before())');

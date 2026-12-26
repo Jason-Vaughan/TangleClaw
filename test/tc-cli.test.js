@@ -213,7 +213,7 @@ describe('tc CLI vertical slice (ambient-awareness Chunk 02)', () => {
       }
     });
 
-    it('role=master answers the Master identity and records a role-attributed receipt (#1141)', async () => {
+    it('role=master answers Admin-PM identity and records a role-attributed receipt (#1141)', async () => {
       const res = await request(server, 'GET', '/api/tc/whoami?role=master');
       assert.equal(res.status, 200);
       assert.equal(res.body.role, 'master');
@@ -223,9 +223,9 @@ describe('tc CLI vertical slice (ambient-awareness Chunk 02)', () => {
       assert.ok(readApi && readApi.enabled, 'the Read API roster row ships');
       assert.match(readApi.detail, /\/api\/awareness/);
       assert.match(readApi.detail, /\/api\/shared-docs \(send x-tangleclaw-role: master and x-tangleclaw-launch-id: \$TANGLECLAW_LAUNCH_ID\)/,
-        'the Master is told how its shared-docs reads bind (#1626)');
+        'Admin-PM is told how its shared-docs reads bind (#1626)');
       const checkouts = res.body.capabilities.find((c) => c.id === 'checkouts');
-      assert.ok(checkouts && checkouts.enabled, 'the Master is told about the fleet checkout view (#1678)');
+      assert.ok(checkouts && checkouts.enabled, 'Admin-PM is told about the fleet checkout view (#1678)');
       assert.match(checkouts.detail, /tc freshness/);
       const sb = res.body.capabilities.find((c) => c.id === 'switchboard');
       assert.equal(sb.enabled, false, 'switchboard absence stays honest for a default master');
@@ -252,7 +252,7 @@ describe('tc CLI vertical slice (ambient-awareness Chunk 02)', () => {
       assert.equal(row.n, 0);
     });
 
-    it('the SPAWNED tc under TANGLECLAW_ROLE=master renders the Master identity and mints a role receipt (Critic R-1)', async () => {
+    it('the SPAWNED tc under TANGLECLAW_ROLE=master renders Admin-PM identity and mints a role receipt (Critic R-1)', async () => {
       // The CLI slice for real: bin/tc must send the x-tangleclaw-role header
       // (no project id in this env) and renderWhoami must take the master
       // branch. Deleting either leaves this red.
@@ -261,11 +261,11 @@ describe('tc CLI vertical slice (ambient-awareness Chunk 02)', () => {
         PATH: process.env.PATH, TANGLECLAW_API: apiOrigin, TANGLECLAW_ROLE: 'master'
       });
       assert.equal(res.code, 0, res.stderr);
-      // This pane carries the role and no launch id, so the Master branch is
-      // rendered as a claim: only a launch id the live Master pane holds makes
+      // This pane carries the role and no launch id, so Admin-PM branch is
+      // rendered as a claim: only a launch id the live Admin-PM pane holds makes
       // it "You are" (#2233, `test/tc-pane-identity.test.js`).
       assert.match(res.stdout, /^LAUNCH BINDING ABSENT/);
-      assert.match(res.stdout, /You claim to be the Project Master\. TangleClaw has not verified that\./);
+      assert.match(res.stdout, /You claim to be the Admin-PM\. TangleClaw has not verified that\./);
       assert.doesNotMatch(res.stdout, /TangleClaw-managed session of project/);
       const row = store.getDb().prepare(
         "SELECT COUNT(*) AS n FROM awareness_receipts WHERE role = 'master' AND source = 'tc-cli'"
@@ -280,9 +280,9 @@ describe('tc CLI vertical slice (ambient-awareness Chunk 02)', () => {
         'x-tangleclaw-cli': 'tc', 'x-tangleclaw-verb': 'sessions', 'x-tangleclaw-role': 'master'
       });
       let row = store.getDb().prepare("SELECT COUNT(*) AS n FROM awareness_receipts WHERE role = 'master'").get();
-      assert.equal(row.n, 1, 'a role-only dispatcher invocation attributes to the Master');
+      assert.equal(row.n, 1, 'a role-only dispatcher invocation attributes to Admin-PM');
       // Role BESIDE a resolved project: the shared writer must gate it to
-      // NULL, or env leakage mints a false Master `confirmed` on every verb —
+      // NULL, or env leakage mints a false Admin-PM `confirmed` on every verb —
       // the converged three-reviewer finding.
       await request(server, 'GET', '/api/tc/sessions', {
         'x-tangleclaw-cli': 'tc', 'x-tangleclaw-verb': 'sessions',

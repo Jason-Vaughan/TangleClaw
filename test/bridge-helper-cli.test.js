@@ -313,7 +313,7 @@ describe('bridge helper: its commands (#2031)', () => {
     for (const args of [['settle'], ['settle', 'twelve', '--repost'], ['settle', '12', '--discard']]) assert.equal(await main(args, env()), EXIT.usage);
 
     assert.equal(await main(['settle', '12', '--posted', '400000000000000003'], env()), EXIT.ok);
-    assert.deepEqual(out, ['Settled. Item 12 carries on from part 2 once the Project Master has put it back (tc bridge requeue 12).']);
+    assert.deepEqual(out, ['Settled. Item 12 carries on from part 2 once the Admin-PM has put it back (tc bridge requeue 12).']);
     assert.equal(await main(['settle', '15', '--repost'], env()), EXIT.ok);
     const after = openState(paths(home).state);
     assert.deepEqual(after.get(12), { status: 'posting', parts: ['400000000000000003'], round: 0 });

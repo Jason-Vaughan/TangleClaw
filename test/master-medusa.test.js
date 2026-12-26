@@ -1,19 +1,19 @@
 'use strict';
 
 /**
- * #996 — the Project Master as a Medusa switchboard participant.
+ * #996 — the Admin-PM as a Medusa switchboard participant.
  *
  * What is pinned, in the order it can fail:
- *   1. Lifecycle: the Master's listener exists exactly when the Master is LIVE
+ *   1. Lifecycle: Admin-PM's listener exists exactly when Admin-PM is LIVE
  *      and `master.medusaEnabled` is on — through ensure, kill, boot re-sync
- *      and the settings PATCH — and never for a Master tmux cannot confirm.
- *   2. Identity: the workspace id is pinned to the Master's home, so it
+ *      and the settings PATCH — and never for an Admin-PM tmux cannot confirm.
+ *   2. Identity: the workspace id is pinned to Admin-PM's home, so it
  *      survives kill → ensure (peers never have to re-fetch the roster).
  *   3. The access level gates the OUTBOUND half only: `read-only` receives,
  *      `suggest`/`write` send; the gate reads config per request, so a flip
  *      binds with no restart.
  *   4. The routes are the SAME family as a project's, mounted at
- *      `/api/master/medusa/*`, and the Master's instructions tell it so.
+ *      `/api/master/medusa/*`, and Admin-PM's instructions tell it so.
  *
  * tmux is an injected fake throughout — no real `tangleclaw-master` session is
  * ever probed, created, typed into or killed — and every home is a temp dir,
@@ -174,7 +174,7 @@ function tempHome() {
  * @param {object} patch - Fields to set.
  * @returns {void}
  */
-function setMaster(patch) {
+function setAdmin-PM(patch) {
   const config = store.config.load();
   config.master = { ...master.masterSettings(config), ...patch };
   store.config.save(config);
@@ -225,53 +225,53 @@ describe('masterMedusaOutbound — the access level gates sending, never receivi
   });
 });
 
-describe('ensureMasterSession — the listener follows live ∧ enabled', () => {
+describe('ensureAdmin-PMSession — the listener follows live ∧ enabled', () => {
   let home;
   beforeEach(() => { home = tempHome(); });
   afterEach(() => fs.rmSync(home, { recursive: true, force: true }));
 
-  it('starts the listener for a live Master when medusaEnabled is on, and reports it', () => {
-    setMaster({ medusaEnabled: true });
+  it('starts the listener for a live Admin-PM when medusaEnabled is on, and reports it', () => {
+    setAdmin-PM({ medusaEnabled: true });
     let ws;
-    const r = master.ensureMasterSession({ refreshFleet: NO_FLEET, home, tmuxLib: fakeTmux({ alive: true }), wsFactory: (u) => (ws = new FakeWS(u)) });
+    const r = master.ensureAdmin-PMSession({ refreshFleet: NO_FLEET, home, tmuxLib: fakeTmux({ alive: true }), wsFactory: (u) => (ws = new FakeWS(u)) });
     assert.equal(r.error, undefined);
-    assert.ok(ws, 'a socket was opened for the Master');
+    assert.ok(ws, 'a socket was opened for Admin-PM');
     assert.equal(r.medusa.state, 'connecting');
-    assert.match(r.medusa.workspaceId, /^project-master-[0-9a-f]{8}$/, 'minted from the Master name');
-    assert.equal(master.getMasterMedusaStatus().workspaceId, r.medusa.workspaceId);
+    assert.match(r.medusa.workspaceId, /^project-master-[0-9a-f]{8}$/, 'minted from Admin-PM name');
+    assert.equal(master.getAdmin-PMMedusaStatus().workspaceId, r.medusa.workspaceId);
   });
 
   it('does NOT start a listener when medusaEnabled is off — and stops one that was running', () => {
-    setMaster({ medusaEnabled: true });
-    master.ensureMasterSession({ refreshFleet: NO_FLEET, home, tmuxLib: fakeTmux(), wsFactory: (u) => new FakeWS(u) });
-    assert.notEqual(master.getMasterMedusaStatus().state, 'off');
-    setMaster({ medusaEnabled: false });
-    const r = master.ensureMasterSession({ refreshFleet: NO_FLEET, home, tmuxLib: fakeTmux(), wsFactory: (u) => new FakeWS(u) });
+    setAdmin-PM({ medusaEnabled: true });
+    master.ensureAdmin-PMSession({ refreshFleet: NO_FLEET, home, tmuxLib: fakeTmux(), wsFactory: (u) => new FakeWS(u) });
+    assert.notEqual(master.getAdmin-PMMedusaStatus().state, 'off');
+    setAdmin-PM({ medusaEnabled: false });
+    const r = master.ensureAdmin-PMSession({ refreshFleet: NO_FLEET, home, tmuxLib: fakeTmux(), wsFactory: (u) => new FakeWS(u) });
     assert.equal(r.medusa.state, 'off');
-    assert.equal(master.getMasterMedusaStatus().state, 'off');
+    assert.equal(master.getAdmin-PMMedusaStatus().state, 'off');
   });
 
-  it('an unanswered tmux probe starts nothing — no listener for a Master that may not exist', () => {
-    setMaster({ medusaEnabled: true });
-    const r = master.ensureMasterSession({ refreshFleet: NO_FLEET, home, tmuxLib: fakeTmux({ answered: false }), wsFactory: (u) => new FakeWS(u) });
+  it('an unanswered tmux probe starts nothing — no listener for an Admin-PM that may not exist', () => {
+    setAdmin-PM({ medusaEnabled: true });
+    const r = master.ensureAdmin-PMSession({ refreshFleet: NO_FLEET, home, tmuxLib: fakeTmux({ answered: false }), wsFactory: (u) => new FakeWS(u) });
     assert.ok(r.error);
-    assert.equal(master.getMasterMedusaStatus().state, 'off');
+    assert.equal(master.getAdmin-PMMedusaStatus().state, 'off');
   });
 
   it('the workspace id is pinned to the home — kill → ensure yields the SAME id', () => {
-    setMaster({ medusaEnabled: true });
-    const a = master.ensureMasterSession({ refreshFleet: NO_FLEET, home, tmuxLib: fakeTmux(), wsFactory: (u) => new FakeWS(u) });
-    const killed = master.killMasterSession({ tmuxLib: fakeTmux({ alive: true }) });
+    setAdmin-PM({ medusaEnabled: true });
+    const a = master.ensureAdmin-PMSession({ refreshFleet: NO_FLEET, home, tmuxLib: fakeTmux(), wsFactory: (u) => new FakeWS(u) });
+    const killed = master.killAdmin-PMSession({ tmuxLib: fakeTmux({ alive: true }) });
     assert.equal(killed.killed, true);
-    assert.equal(master.getMasterMedusaStatus().state, 'off', 'a confirmed kill tears the listener down');
-    const b = master.ensureMasterSession({ refreshFleet: NO_FLEET, home, tmuxLib: fakeTmux(), wsFactory: (u) => new FakeWS(u) });
+    assert.equal(master.getAdmin-PMMedusaStatus().state, 'off', 'a confirmed kill tears the listener down');
+    const b = master.ensureAdmin-PMSession({ refreshFleet: NO_FLEET, home, tmuxLib: fakeTmux(), wsFactory: (u) => new FakeWS(u) });
     assert.equal(b.medusa.workspaceId, a.medusa.workspaceId);
-    assert.ok(fs.existsSync(path.join(home, '.tangleclaw', 'medusa', 'registry.json')), 'persisted under the Master home');
+    assert.ok(fs.existsSync(path.join(home, '.tangleclaw', 'medusa', 'registry.json')), 'persisted under Admin-PM home');
   });
 
   it('the identity carries the workspace id, the routes, and the initiator-closes rule', () => {
-    setMaster({ medusaEnabled: true, accessLevel: 'write' });
-    const r = master.ensureMasterSession({ refreshFleet: NO_FLEET, home, tmuxLib: fakeTmux(), wsFactory: (u) => new FakeWS(u) });
+    setAdmin-PM({ medusaEnabled: true, accessLevel: 'write' });
+    const r = master.ensureAdmin-PMSession({ refreshFleet: NO_FLEET, home, tmuxLib: fakeTmux(), wsFactory: (u) => new FakeWS(u) });
     const identity = fs.readFileSync(master.masterIdentityPath(home), 'utf8');
     assert.match(identity, /## Medusa Switchboard/);
     assert.ok(identity.includes(r.medusa.workspaceId), 'the id the listener registered under');
@@ -287,18 +287,18 @@ describe('ensureMasterSession — the listener follows live ∧ enabled', () => 
     assert.doesNotMatch(howto, /you are not a participant/);
   });
 
-  it('a read-only Master is told its sends are refused, and why', () => {
-    setMaster({ medusaEnabled: true, accessLevel: 'read-only' });
-    master.ensureMasterSession({ refreshFleet: NO_FLEET, home, tmuxLib: fakeTmux(), wsFactory: (u) => new FakeWS(u) });
+  it('a read-only Admin-PM is told its sends are refused, and why', () => {
+    setAdmin-PM({ medusaEnabled: true, accessLevel: 'read-only' });
+    master.ensureAdmin-PMSession({ refreshFleet: NO_FLEET, home, tmuxLib: fakeTmux(), wsFactory: (u) => new FakeWS(u) });
     const identity = fs.readFileSync(master.masterIdentityPath(home), 'utf8');
     assert.match(identity, /Sending is disabled/);
     assert.match(identity, /403 `ACCESS_LEVEL`/);
-    assert.doesNotMatch(identity, /Startup exception/, 'a Master that cannot send is not told to send at startup');
+    assert.doesNotMatch(identity, /Startup exception/, 'an Admin-PM that cannot send is not told to send at startup');
   });
 
   it('with the setting off the identity has no switchboard section and HOWTO says so honestly', () => {
-    setMaster({ medusaEnabled: false });
-    master.ensureMasterSession({ refreshFleet: NO_FLEET, home, tmuxLib: fakeTmux(), wsFactory: (u) => new FakeWS(u) });
+    setAdmin-PM({ medusaEnabled: false });
+    master.ensureAdmin-PMSession({ refreshFleet: NO_FLEET, home, tmuxLib: fakeTmux(), wsFactory: (u) => new FakeWS(u) });
     const identity = fs.readFileSync(master.masterIdentityPath(home), 'utf8');
     assert.doesNotMatch(identity, /## Medusa Switchboard/);
     const howto = fs.readFileSync(path.join(home, 'memory', 'HOWTO.md'), 'utf8');
@@ -307,75 +307,75 @@ describe('ensureMasterSession — the listener follows live ∧ enabled', () => 
   });
 });
 
-describe('killMasterSession — the listener dies with a CONFIRMED kill only', () => {
+describe('killAdmin-PMSession — the listener dies with a CONFIRMED kill only', () => {
   let home;
   beforeEach(() => {
     home = tempHome();
-    setMaster({ medusaEnabled: true });
-    master.ensureMasterSession({ refreshFleet: NO_FLEET, home, tmuxLib: fakeTmux(), wsFactory: (u) => new FakeWS(u) });
-    assert.notEqual(master.getMasterMedusaStatus().state, 'off');
+    setAdmin-PM({ medusaEnabled: true });
+    master.ensureAdmin-PMSession({ refreshFleet: NO_FLEET, home, tmuxLib: fakeTmux(), wsFactory: (u) => new FakeWS(u) });
+    assert.notEqual(master.getAdmin-PMMedusaStatus().state, 'off');
   });
   afterEach(() => fs.rmSync(home, { recursive: true, force: true }));
 
-  it('an already-absent Master also drops its listener (#836 shape)', () => {
-    master.killMasterSession({ tmuxLib: fakeTmux({ alive: false }) });
-    assert.equal(master.getMasterMedusaStatus().state, 'off');
+  it('an already-absent Admin-PM also drops its listener (#836 shape)', () => {
+    master.killAdmin-PMSession({ tmuxLib: fakeTmux({ alive: false }) });
+    assert.equal(master.getAdmin-PMMedusaStatus().state, 'off');
   });
 
-  it('an UNCONFIRMED kill keeps the listener — the Master may still be running', () => {
+  it('an UNCONFIRMED kill keeps the listener — Admin-PM may still be running', () => {
     const t = fakeTmux({ alive: true });
     t.killSession = () => false;
-    const r = master.killMasterSession({ tmuxLib: t });
+    const r = master.killAdmin-PMSession({ tmuxLib: t });
     assert.equal(r.killed, false);
-    assert.notEqual(master.getMasterMedusaStatus().state, 'off');
+    assert.notEqual(master.getAdmin-PMMedusaStatus().state, 'off');
   });
 
   it('a silent tmux keeps the listener too', () => {
-    master.killMasterSession({ tmuxLib: fakeTmux({ answered: false }) });
-    assert.notEqual(master.getMasterMedusaStatus().state, 'off');
+    master.killAdmin-PMSession({ tmuxLib: fakeTmux({ answered: false }) });
+    assert.notEqual(master.getAdmin-PMMedusaStatus().state, 'off');
   });
 });
 
-describe('resyncMasterMedusa — the boot half', () => {
+describe('resyncAdmin-PMMedusa — the boot half', () => {
   let home;
   beforeEach(() => { home = tempHome(); });
   afterEach(() => fs.rmSync(home, { recursive: true, force: true }));
 
-  it('starts the listener for a live Master with the setting on', () => {
-    setMaster({ medusaEnabled: true });
-    const r = master.resyncMasterMedusa({ home, tmuxLib: fakeTmux({ alive: true }), wsFactory: (u) => new FakeWS(u) });
+  it('starts the listener for a live Admin-PM with the setting on', () => {
+    setAdmin-PM({ medusaEnabled: true });
+    const r = master.resyncAdmin-PMMedusa({ home, tmuxLib: fakeTmux({ alive: true }), wsFactory: (u) => new FakeWS(u) });
     assert.deepEqual(r, { resynced: true, live: true });
-    assert.notEqual(master.getMasterMedusaStatus().state, 'off');
+    assert.notEqual(master.getAdmin-PMMedusaStatus().state, 'off');
   });
 
-  it('does nothing with the setting off, even for a live Master', () => {
-    setMaster({ medusaEnabled: false });
-    const r = master.resyncMasterMedusa({ home, tmuxLib: fakeTmux({ alive: true }), wsFactory: (u) => new FakeWS(u) });
+  it('does nothing with the setting off, even for a live Admin-PM', () => {
+    setAdmin-PM({ medusaEnabled: false });
+    const r = master.resyncAdmin-PMMedusa({ home, tmuxLib: fakeTmux({ alive: true }), wsFactory: (u) => new FakeWS(u) });
     assert.equal(r.resynced, false);
-    assert.equal(master.getMasterMedusaStatus().state, 'off');
+    assert.equal(master.getAdmin-PMMedusaStatus().state, 'off');
   });
 
-  it('does nothing for an absent Master, and reports unknown for a silent tmux', () => {
-    setMaster({ medusaEnabled: true });
-    assert.deepEqual(master.resyncMasterMedusa({ home, tmuxLib: fakeTmux({ alive: false }), wsFactory: (u) => new FakeWS(u) }), { resynced: false, live: false });
-    assert.equal(master.getMasterMedusaStatus().state, 'off');
-    assert.deepEqual(master.resyncMasterMedusa({ home, tmuxLib: fakeTmux({ answered: false }), wsFactory: (u) => new FakeWS(u) }), { resynced: false, live: null });
-    assert.equal(master.getMasterMedusaStatus().state, 'off');
+  it('does nothing for an absent Admin-PM, and reports unknown for a silent tmux', () => {
+    setAdmin-PM({ medusaEnabled: true });
+    assert.deepEqual(master.resyncAdmin-PMMedusa({ home, tmuxLib: fakeTmux({ alive: false }), wsFactory: (u) => new FakeWS(u) }), { resynced: false, live: false });
+    assert.equal(master.getAdmin-PMMedusaStatus().state, 'off');
+    assert.deepEqual(master.resyncAdmin-PMMedusa({ home, tmuxLib: fakeTmux({ answered: false }), wsFactory: (u) => new FakeWS(u) }), { resynced: false, live: null });
+    assert.equal(master.getAdmin-PMMedusaStatus().state, 'off');
   });
 });
 
-describe('masterWakeRecord / injectMasterCommand — what medusa-wake sees and types', () => {
+describe('masterWakeRecord / injectAdmin-PMCommand — what medusa-wake sees and types', () => {
   // A resolver that answers an engine, for the tests below that are about a
   // DELIVERED command. Without it they resolve against the engine CLIs installed
   // on whatever machine runs them: a host with none (CI) resolves no engine, and
   // the command is then refused, which is correct and is not what they test.
   const RESOLVES = { resolveDefaultEngine: () => 'claude' };
 
-  it('a live Master is a session-shaped record carrying its opt-in and API base', () => {
-    setMaster({ medusaWake: true });
+  it('a live Admin-PM is a session-shaped record carrying its opt-in and API base', () => {
+    setAdmin-PM({ medusaWake: true });
     const rec = master.masterWakeRecord({ tmuxLib: fakeTmux({ alive: true }) });
     assert.equal(rec.id, master.MASTER_MEDUSA_KEY);
-    assert.equal(rec.isMaster, true);
+    assert.equal(rec.isAdmin-PM, true);
     assert.equal(rec.tmuxSession, master.MASTER_TMUX_SESSION);
     assert.equal(rec.sessionMode, 'tmux');
     assert.equal(rec.status, 'active');
@@ -383,21 +383,21 @@ describe('masterWakeRecord / injectMasterCommand — what medusa-wake sees and t
     assert.equal(rec.apiBase, '/api/master/medusa');
   });
 
-  it('an absent Master, or a silent tmux, is null — nothing to type into', () => {
+  it('an absent Admin-PM, or a silent tmux, is null — nothing to type into', () => {
     assert.equal(master.masterWakeRecord({ tmuxLib: fakeTmux({ alive: false }) }), null);
     assert.equal(master.masterWakeRecord({ tmuxLib: fakeTmux({ answered: false }) }), null);
   });
 
   it('injects into the reserved tmux session, Enter included, when live', () => {
     const t = fakeTmux({ alive: true });
-    const r = master.injectMasterCommand('[TangleClaw Switchboard] nudge', { tmuxLib: t, enginesLib: RESOLVES });
+    const r = master.injectAdmin-PMCommand('[TangleClaw Switchboard] nudge', { tmuxLib: t, enginesLib: RESOLVES });
     assert.deepEqual(r, { ok: true, error: null });
     assert.equal(t.typed.length, 1);
     assert.equal(t.typed[0].session, master.MASTER_TMUX_SESSION);
     assert.equal(t.typed[0].options.enter, true);
   });
 
-  it('hands tmux the Master\'s resolved engine, the one its wake record reports (#1507)', () => {
+  it('hands tmux Admin-PM\'s resolved engine, the one its wake record reports (#1507)', () => {
     const t = fakeTmux({ alive: true });
     const config = { master: { engine: 'codex' } };
     const enginesLib = { resolveDefaultEngine: (c) => c.defaultEngine };
@@ -407,7 +407,7 @@ describe('masterWakeRecord / injectMasterCommand — what medusa-wake sees and t
     const codexRow = '› ';
     t.capturePane = () => ({ lines: [codexRow] });
     t.cursorInfo = () => ({ x: [...codexRow].length, y: 0, line: codexRow });
-    assert.equal(master.injectMasterCommand('x', { tmuxLib: t, config, enginesLib }).ok, true);
+    assert.equal(master.injectAdmin-PMCommand('x', { tmuxLib: t, config, enginesLib }).ok, true);
     assert.equal(t.typed[0].options.engineId, 'codex');
     assert.equal(master.masterWakeRecord({ tmuxLib: t, config, enginesLib }).engineId, 'codex',
       'the same resolution the wake monitor judges the pane by');
@@ -415,16 +415,16 @@ describe('masterWakeRecord / injectMasterCommand — what medusa-wake sees and t
 
   it('an unreadable engine resolution REFUSES the send: nothing is typed with the engine unknown (#2128, R17, reversing #1507\'s expectation)', () => {
     // This test used to assert the opposite: the command was delivered with
-    // `engineId: null`. The Master has no session row, so a send that names no
+    // `engineId: null`. Admin-PM has no session row, so a send that names no
     // engine is checked against nothing at all, and the engine resolution
     // throws whenever an installed profile file cannot be read. Ruling R17:
     // no unchecked send.
     const t = fakeTmux({ alive: true });
     const enginesLib = { resolveDefaultEngine: () => { throw new Error('no engines'); } };
-    const r = master.injectMasterCommand('x', { tmuxLib: t, config: {}, enginesLib });
+    const r = master.injectAdmin-PMCommand('x', { tmuxLib: t, config: {}, enginesLib });
     assert.equal(r.ok, false);
     assert.equal(r.code, 'MASTER_ENGINE_UNRESOLVED');
-    assert.match(r.error, /^Nothing was typed into the Project Master: its engine could not be determined \(no engines\), so TangleClaw cannot check its pane before typing\./);
+    assert.match(r.error, /^Nothing was typed into the Admin-PM: its engine could not be determined \(no engines\), so TangleClaw cannot check its pane before typing\./);
     assert.match(r.error, /an engine profile file cannot be read and needs repair, and the server log names the error\.$/);
     assert.equal(t.typed.length, 0);
   });
@@ -433,7 +433,7 @@ describe('masterWakeRecord / injectMasterCommand — what medusa-wake sees and t
     for (const none of [null, undefined, '', 7]) {
       const t = fakeTmux({ alive: true });
       const enginesLib = { resolveDefaultEngine: () => none };
-      const r = master.injectMasterCommand('x', { tmuxLib: t, config: {}, enginesLib });
+      const r = master.injectAdmin-PMCommand('x', { tmuxLib: t, config: {}, enginesLib });
       assert.equal(r.ok, false, String(none));
       assert.equal(r.code, 'MASTER_ENGINE_UNRESOLVED');
       assert.equal(t.typed.length, 0);
@@ -445,7 +445,7 @@ describe('masterWakeRecord / injectMasterCommand — what medusa-wake sees and t
     store.engines.list = () => { throw new SyntaxError('Unexpected token } in JSON at position 41'); };
     try {
       const t = fakeTmux({ alive: true });
-      const r = master.injectMasterCommand('[TangleClaw Switchboard] nudge', { tmuxLib: t });
+      const r = master.injectAdmin-PMCommand('[TangleClaw Switchboard] nudge', { tmuxLib: t });
       assert.equal(r.ok, false);
       assert.equal(r.code, 'MASTER_ENGINE_UNRESOLVED');
       assert.match(r.error, /Unexpected token/);
@@ -457,32 +457,32 @@ describe('masterWakeRecord / injectMasterCommand — what medusa-wake sees and t
     // refusal above runs on the real resolver; this half is pinned, because
     // whether the real one answers an engine depends on the host.
     const t2 = fakeTmux({ alive: true });
-    assert.equal(master.injectMasterCommand('x', { tmuxLib: t2, enginesLib: RESOLVES }).ok, true);
+    assert.equal(master.injectAdmin-PMCommand('x', { tmuxLib: t2, enginesLib: RESOLVES }).ok, true);
     assert.equal(t2.typed.length, 1);
     assert.equal(typeof t2.typed[0].options.engineId, 'string');
   });
 
   it('a resolved engine is always NAMED to the pane writer, which is what arms its check', () => {
     const t = fakeTmux({ alive: true });
-    assert.equal(master.injectMasterCommand('x', { tmuxLib: t, enginesLib: RESOLVES }).ok, true);
+    assert.equal(master.injectAdmin-PMCommand('x', { tmuxLib: t, enginesLib: RESOLVES }).ok, true);
     assert.equal(t.typed[0].options.engineId, 'claude', 'never sent without an engine');
   });
 
-  it('refuses when the Master is not running, when tmux is silent, and over the length cap', () => {
+  it('refuses when Admin-PM is not running, when tmux is silent, and over the length cap', () => {
     const absent = fakeTmux({ alive: false });
-    const notRunning = master.injectMasterCommand('x', { tmuxLib: absent });
+    const notRunning = master.injectAdmin-PMCommand('x', { tmuxLib: absent });
     assert.equal(notRunning.ok, false);
     assert.equal(notRunning.code, 'MASTER_NOT_RUNNING', 'tmux answered, and said no such session');
     assert.equal(absent.typed.length, 0);
 
     const silent = fakeTmux({ answered: false });
-    const unknown = master.injectMasterCommand('x', { tmuxLib: silent });
+    const unknown = master.injectAdmin-PMCommand('x', { tmuxLib: silent });
     assert.equal(unknown.ok, false);
     assert.equal(unknown.code, 'MASTER_LIVENESS_UNKNOWN', 'tmux never answered the probe at all — a different claim than "not running"');
     assert.equal(silent.typed.length, 0);
 
     const live = fakeTmux({ alive: true });
-    const tooLong = master.injectMasterCommand('x'.repeat(4097), { tmuxLib: live });
+    const tooLong = master.injectAdmin-PMCommand('x'.repeat(4097), { tmuxLib: live });
     assert.equal(tooLong.code, 'BAD_REQUEST');
     assert.match(tooLong.error, /4096/);
     assert.equal(live.typed.length, 0);
@@ -495,7 +495,7 @@ describe('masterWakeRecord / injectMasterCommand — what medusa-wake sees and t
     const IDLE_FOOTER = '  ⏵⏵ bypass permissions on (shift+tab to cycle)';
 
     /**
-     * A fake tmux reporting a live Master whose pane holds exactly these rows.
+     * A fake tmux reporting a live Admin-PM whose pane holds exactly these rows.
      * @param {string[]} composerRows - The composer's own rendered rows
      * @param {string} footer - The trailing status row
      * @returns {object} A fakeTmux-shaped stub
@@ -513,7 +513,7 @@ describe('masterWakeRecord / injectMasterCommand — what medusa-wake sees and t
 
     it('refuses when a turn is in flight (busy marker present), typing nothing', () => {
       const t = fakeTmuxWithPane([`❯${NBSP}`], BUSY_FOOTER);
-      const r = master.injectMasterCommand('x', { tmuxLib: t, enginesLib: RESOLVES });
+      const r = master.injectAdmin-PMCommand('x', { tmuxLib: t, enginesLib: RESOLVES });
       assert.equal(r.ok, false);
       assert.equal(r.code, 'MASTER_PANE_BUSY');
       assert.equal(t.typed.length, 0);
@@ -521,7 +521,7 @@ describe('masterWakeRecord / injectMasterCommand — what medusa-wake sees and t
 
     it('refuses when the composer already holds unrelated operator text, typing nothing', () => {
       const t = fakeTmuxWithPane([`❯${NBSP}half-typed reply to someone`], IDLE_FOOTER);
-      const r = master.injectMasterCommand('x', { tmuxLib: t, enginesLib: RESOLVES });
+      const r = master.injectAdmin-PMCommand('x', { tmuxLib: t, enginesLib: RESOLVES });
       assert.equal(r.ok, false);
       assert.equal(r.code, 'MASTER_COMPOSER_OCCUPIED');
       assert.equal(t.typed.length, 0);
@@ -529,7 +529,7 @@ describe('masterWakeRecord / injectMasterCommand — what medusa-wake sees and t
 
     it('delivers normally when the composer is empty and the pane is idle', () => {
       const t = fakeTmuxWithPane([`❯${NBSP}`], IDLE_FOOTER);
-      const r = master.injectMasterCommand('x', { tmuxLib: t, enginesLib: RESOLVES });
+      const r = master.injectAdmin-PMCommand('x', { tmuxLib: t, enginesLib: RESOLVES });
       assert.equal(r.ok, true, JSON.stringify(r));
       assert.equal(t.typed.length, 1);
     });
@@ -537,7 +537,7 @@ describe('masterWakeRecord / injectMasterCommand — what medusa-wake sees and t
     it('a pane that cannot be read fails closed rather than typing blind', () => {
       const t = fakeTmux({ alive: true });
       t.capturePane = () => { throw new Error('tmux gone'); };
-      const r = master.injectMasterCommand('x', { tmuxLib: t, enginesLib: RESOLVES });
+      const r = master.injectAdmin-PMCommand('x', { tmuxLib: t, enginesLib: RESOLVES });
       assert.equal(r.ok, false);
       assert.equal(r.code, 'MASTER_PANE_UNREADABLE');
       assert.equal(t.typed.length, 0);
@@ -552,7 +552,7 @@ describe('masterWakeRecord / injectMasterCommand — what medusa-wake sees and t
     it('refuses when the resolved engine has no wake profile at all, typing nothing', () => {
       const t = fakeTmux({ alive: true });
       const enginesLib = { resolveDefaultEngine: () => 'an-engine-with-no-wake-profile' };
-      const r = master.injectMasterCommand('x', { tmuxLib: t, enginesLib });
+      const r = master.injectAdmin-PMCommand('x', { tmuxLib: t, enginesLib });
       assert.equal(r.ok, false);
       assert.equal(r.code, 'MASTER_ENGINE_PROFILE_MISSING');
       assert.equal(t.typed.length, 0);
@@ -565,7 +565,7 @@ describe('masterWakeRecord / injectMasterCommand — what medusa-wake sees and t
       // as `not-located`, never as "empty".
       t.capturePane = () => ({ lines: ['? Trust this folder?', '> 1. Yes, proceed', '  2. No, exit'] });
       t.cursorInfo = () => ({ x: 2, y: 1, line: '> 1. Yes, proceed' });
-      const r = master.injectMasterCommand('x', { tmuxLib: t, enginesLib: RESOLVES });
+      const r = master.injectAdmin-PMCommand('x', { tmuxLib: t, enginesLib: RESOLVES });
       assert.equal(r.ok, false);
       assert.equal(r.code, 'MASTER_COMPOSER_OCCUPIED');
       assert.equal(t.typed.length, 0);
@@ -580,7 +580,7 @@ describe('masterWakeRecord / injectMasterCommand — what medusa-wake sees and t
       const row = `❯${NBSP}half-typed reply that keeps going`;
       t.capturePane = () => ({ lines: ['⏺ Done — the branch is pushed.', '', DIVIDER, row] });
       t.cursorInfo = () => ({ x: [...row].length, y: 3, line: row });
-      const r = master.injectMasterCommand('x', { tmuxLib: t, enginesLib: RESOLVES });
+      const r = master.injectAdmin-PMCommand('x', { tmuxLib: t, enginesLib: RESOLVES });
       assert.equal(r.ok, false);
       assert.equal(r.code, 'MASTER_COMPOSER_OCCUPIED');
       assert.equal(t.typed.length, 0);
@@ -590,7 +590,7 @@ describe('masterWakeRecord / injectMasterCommand — what medusa-wake sees and t
 
 /**
  * A fake Bridge HTTP server: roster + direct send + loop open, the subset the
- * Master routes under test reach.
+ * Admin-PM routes under test reach.
  * @returns {{server: import('node:http').Server, received: object[], loops: object[]}}
  */
 function makeFakeBridge() {
@@ -610,7 +610,7 @@ function makeFakeBridge() {
           count: 2,
           workspaces: [
             { id: 'live-ws', name: 'Live', listener: { active: true }, connected: true },
-            { id: master.getMasterMedusaStatus().workspaceId, name: 'Project Master', listener: { active: true }, connected: true }
+            { id: master.getAdmin-PMMedusaStatus().workspaceId, name: 'Admin-PM', listener: { active: true }, connected: true }
           ]
         });
       }
@@ -629,7 +629,7 @@ function makeFakeBridge() {
   return { server, received, loops };
 }
 
-describe('API — /api/master/medusa/* is the project route family, mounted for the Master', () => {
+describe('API — /api/master/medusa/* is the project route family, mounted for Admin-PM', () => {
   // #2736 — this block's own `server`/`bridge` are real listening sockets
   // (ephemeral-port `listen(0, ...)`), the one part of this file with
   // genuine OS I/O to be contention-sensitive about; the file's other
@@ -645,7 +645,7 @@ describe('API — /api/master/medusa/* is the project route family, mounted for 
   // before attempt 2 — but never before attempt 1, which must see exactly
   // what this block's OWN `beforeEach` (below) set up (nothing, in this
   // block — no describe block here pre-starts a listener in `beforeEach`,
-  // unlike `killMasterSession`'s elsewhere in this file, which is exactly
+  // unlike `killAdmin-PMSession`'s elsewhere in this file, which is exactly
   // why this wrapper stays local to this block rather than file-wide).
   function it(name, fn) {
     _rawIt(name, () => withContentionRetry(fn, {
@@ -660,8 +660,8 @@ describe('API — /api/master/medusa/* is the project route family, mounted for 
   const real = {};
   let liveness = { live: true, answered: true, cause: null };
   const identityRefreshes = [];
-  // The launch id the live Master pane carries, and the two headers its own
-  // calls send with it. A Master that is not running has no launch id.
+  // The launch id the live Admin-PM pane carries, and the two headers its own
+  // calls send with it. An Admin-PM that is not running has no launch id.
   const MASTER_LAUNCH_ID = 'master-medusa-live';
   const MASTER_PANE = { 'x-tangleclaw-role': 'master', 'x-tangleclaw-launch-id': MASTER_LAUNCH_ID };
   /** @returns {Record<string, string>} The headers the operator's dashboard sends */
@@ -675,24 +675,24 @@ describe('API — /api/master/medusa/* is the project route family, mounted for 
 
     // The routes reach tmux and the real master home through these two
     // exports; standing in for them is how `api-config.test.js` keeps
-    // `applyMasterAccessLevel` off the operator's real home (#755).
+    // `applyAdmin-PMAccessLevel` off the operator's real home (#755).
     real.masterLiveness = master.masterLiveness;
     real.masterMedusaTarget = master.masterMedusaTarget;
-    real.syncMasterMedusa = master.syncMasterMedusa;
+    real.syncAdmin-PMMedusa = master.syncAdmin-PMMedusa;
     // The PATCH route regenerates the identity when medusaEnabled changes, and
     // the real refresher resolves `masterHome()` — the operator's own home.
     // Recorded, never run: the first version of this suite ran it, and
     // `api-config.test.js`'s live-home fingerprint caught it from another
     // process.
-    real.refreshMasterIdentity = master.refreshMasterIdentity;
-    master.refreshMasterIdentity = (opts) => { identityRefreshes.push(opts); return { home: '/stub', refreshed: true }; };
+    real.refreshAdmin-PMIdentity = master.refreshAdmin-PMIdentity;
+    master.refreshAdmin-PMIdentity = (opts) => { identityRefreshes.push(opts); return { home: '/stub', refreshed: true }; };
     master.masterLiveness = () => liveness;
-    real.liveMasterLaunchId = master.liveMasterLaunchId;
-    master.liveMasterLaunchId = () => ({
+    real.liveAdmin-PMLaunchId = master.liveAdmin-PMLaunchId;
+    master.liveAdmin-PMLaunchId = () => ({
       launchId: liveness.live ? MASTER_LAUNCH_ID : null, answered: liveness.answered, cause: liveness.cause
     });
     master.masterMedusaTarget = () => ({ projectPath: home, sessionId: master.MASTER_MEDUSA_KEY, name: master.MASTER_MEDUSA_NAME });
-    master.syncMasterMedusa = (opts) => real.syncMasterMedusa({ ...opts, home, wsFactory: (u) => new FakeWS(u) });
+    master.syncAdmin-PMMedusa = (opts) => real.syncAdmin-PMMedusa({ ...opts, home, wsFactory: (u) => new FakeWS(u) });
 
     server = createServer();
     await new Promise((resolve) => server.listen(0, () => { port = server.address().port; resolve(); }));
@@ -700,7 +700,7 @@ describe('API — /api/master/medusa/* is the project route family, mounted for 
 
   beforeEach(() => {
     liveness = { live: true, answered: true, cause: null };
-    setMaster({ medusaEnabled: false, accessLevel: 'write' });
+    setAdmin-PM({ medusaEnabled: false, accessLevel: 'write' });
     identityRefreshes.length = 0;
   });
 
@@ -742,7 +742,7 @@ describe('API — /api/master/medusa/* is the project route family, mounted for 
     });
   }
 
-  /** Start the Master's listener (through the real service) and register it. @returns {FakeWS} */
+  /** Start Admin-PM's listener (through the real service) and register it. @returns {FakeWS} */
   function startListening() {
     let ws;
     medusa.startSession({ projectPath: home, sessionId: master.MASTER_MEDUSA_KEY, name: master.MASTER_MEDUSA_NAME, wsFactory: (u) => (ws = new FakeWS(u)) });
@@ -750,26 +750,26 @@ describe('API — /api/master/medusa/* is the project route family, mounted for 
     return ws;
   }
 
-  it('status is `off` for a live Master with no listener, and carries the outbound verdict', async () => {
+  it('status is `off` for a live Admin-PM with no listener, and carries the outbound verdict', async () => {
     const { status, data } = await req('/api/master/medusa/status');
     assert.equal(status, 200);
     assert.equal(data.state, 'off');
     assert.deepEqual(data.outbound, { allowed: true, reason: null });
   });
 
-  it('status for a Master that is not running is still 200/off — a read never 409s', async () => {
+  it('status for an Admin-PM that is not running is still 200/off — a read never 409s', async () => {
     liveness = { live: false, answered: true, cause: null };
     const { status, data } = await req('/api/master/medusa/status');
     assert.equal(status, 200);
     assert.equal(data.state, 'off');
   });
 
-  it('toggle 409s when the Master is not running, naming the Master rather than "no active session"', async () => {
+  it('toggle 409s when Admin-PM is not running, naming Admin-PM rather than "no active session"', async () => {
     liveness = { live: false, answered: true, cause: null };
     const { status, data } = await req('/api/master/medusa/toggle', 'POST', { enabled: true }, dashboard());
     assert.equal(status, 409);
     assert.equal(data.code, 'NO_SESSION');
-    assert.match(data.error, /Project Master is not running/);
+    assert.match(data.error, /Admin-PM is not running/);
   });
 
   it('toggle refuses on a silent tmux as UNKNOWN, never as "not running"', async () => {
@@ -805,7 +805,7 @@ describe('API — /api/master/medusa/* is the project route family, mounted for 
     }
   });
 
-  it('the running Master\'s own request is still accepted after the switch is pressed (#4013)', async () => {
+  it('the running Admin-PM\'s own request is still accepted after the switch is pressed (#4013)', async () => {
     const config = store.config.load();
     // Creating a group needs the token, the authority's current generation and the permission to create projects.
     masterAuthority.applyOperatorAuthorityChange(config, { accessLevel: 'write', actor: 'operator' });
@@ -827,7 +827,7 @@ describe('API — /api/master/medusa/* is the project route family, mounted for 
   // Read once, outside the test: `it` retries here, and a first attempt that wrote
   // into the shared object would otherwise be the baseline of the second.
   const defaults = structuredClone(store.DEFAULT_CONFIG.master);
-  it('with no Master settings stored yet, the switch is saved and the built-in defaults stay as they are (#4013)', async () => {
+  it('with no Admin Fleet Settings stored yet, the switch is saved and the built-in defaults stay as they are (#4013)', async () => {
     const { master: _removed, ...config } = store.config.load();
     store.config.save(config);
     const { status } = await req('/api/master/medusa/toggle', 'POST', { enabled: true }, dashboard());
@@ -836,43 +836,43 @@ describe('API — /api/master/medusa/* is the project route family, mounted for 
     assert.deepEqual(store.DEFAULT_CONFIG.master, defaults, 'the shared default object was written to');
   });
 
-  it('messages + read work for the Master inbox', async () => {
+  it('messages + read work for Admin-PM inbox', async () => {
     const ws = startListening();
-    ws._deliver({ id: 'm1', from: 'live-ws', message: 'Master, a shared doc changed' });
+    ws._deliver({ id: 'm1', from: 'live-ws', message: 'Admin-PM, a shared doc changed' });
     const inbox = await req('/api/master/medusa/messages');
     assert.equal(inbox.status, 200);
     assert.equal(inbox.data.messages.length, 1);
-    assert.equal(inbox.data.messages[0].message, 'Master, a shared doc changed');
+    assert.equal(inbox.data.messages[0].message, 'Admin-PM, a shared doc changed');
     assert.equal((await req('/api/master/medusa/status')).data.unread, 1);
     const read = await req('/api/master/medusa/read', 'POST', {}, MASTER_PANE);
     assert.equal(read.status, 200);
     assert.equal(read.data.unread, 0);
   });
 
-  it('roster lists the peers with the Master itself excluded', async () => {
+  it('roster lists the peers with Admin-PM itself excluded', async () => {
     startListening();
     const { status, data } = await req('/api/master/medusa/roster');
     assert.equal(status, 200);
     assert.deepEqual(data.workspaces.map((w) => w.id), ['live-ws']);
   });
 
-  it('lib/medusa.js#getRoster stamps isMaster/role on the Master\'s own entry, never on an ordinary one '
+  it('lib/medusa.js#getRoster stamps isAdmin-PM/role on Admin-PM\'s own entry, never on an ordinary one '
     + '(#2127, Ruling A505-R3.10)', async () => {
     startListening();
-    const masterId = master.getMasterMedusaStatus().workspaceId;
-    // A caller OTHER than the Master itself, so the Master's entry is not
-    // self-excluded and this exercises the stamping a non-Master caller sees.
+    const masterId = master.getAdmin-PMMedusaStatus().workspaceId;
+    // A caller OTHER than Admin-PM itself, so Admin-PM's entry is not
+    // self-excluded and this exercises the stamping a non-Admin-PM caller sees.
     const roster = await medusa.getRoster({ sessionId: 'some-unrelated-caller' });
     const masterEntry = roster.find((w) => w.id === masterId);
     const liveEntry = roster.find((w) => w.id === 'live-ws');
-    assert.ok(masterEntry, 'the Master\'s own entry must still be present for a non-Master caller');
-    assert.equal(masterEntry.isMaster, true);
+    assert.ok(masterEntry, 'Admin-PM\'s own entry must still be present for a non-Admin-PM caller');
+    assert.equal(masterEntry.isAdmin-PM, true);
     assert.equal(masterEntry.role, 'orchestrator');
-    assert.equal(liveEntry.isMaster, undefined, 'an ordinary entry must never be stamped');
+    assert.equal(liveEntry.isAdmin-PM, undefined, 'an ordinary entry must never be stamped');
     assert.equal(liveEntry.role, undefined);
   });
 
-  it('send works at write, and the Bridge sees the Master as the sender', async () => {
+  it('send works at write, and the Bridge sees Admin-PM as the sender', async () => {
     const ws = startListening();
     const from = JSON.parse(ws.sent[0]).workspaceId;
     const { status, data } = await req('/api/master/medusa/send', 'POST', { to: 'live-ws', message: 'please wrap' }, MASTER_PANE);
@@ -881,7 +881,7 @@ describe('API — /api/master/medusa/* is the project route family, mounted for 
     assert.equal(bridge.received.at(-1).from, from);
   });
 
-  it('send refuses a project\'s own verified launch on the Master\'s own mount — 403 (#1865, #1875)', async () => {
+  it('send refuses a project\'s own verified launch on Admin-PM\'s own mount — 403 (#1865, #1875)', async () => {
     const project = store.projects.create({
       name: `project-on-master-mount-${Date.now()}`, path: fs.mkdtempSync(path.join(os.tmpdir(), 'tc-master-proj-')), engine: 'claude'
     });
@@ -893,7 +893,7 @@ describe('API — /api/master/medusa/* is the project route family, mounted for 
     assert.equal(bridge.received.length, before);
   });
 
-  it('send refuses the Master\'s own live launch on a PROJECT\'s mount — 403 (#1865: a Master caller hitting a project route)', async () => {
+  it('send refuses Admin-PM\'s own live launch on a PROJECT\'s mount — 403 (#1865: an Admin-PM caller hitting a project route)', async () => {
     const project = store.projects.create({
       name: `master-on-project-mount-${Date.now()}`, path: fs.mkdtempSync(path.join(os.tmpdir(), 'tc-master-on-proj-')), engine: 'claude'
     });
@@ -903,42 +903,42 @@ describe('API — /api/master/medusa/* is the project route family, mounted for 
     assert.equal(data.code, 'SENDER_PROJECT_MISMATCH');
   });
 
-  it('a project literally named "Project Master" cannot pass as the Master, and the Master\'s own send still works despite '
+  it('a project literally named "Admin-PM" cannot pass as Admin-PM, and Admin-PM\'s own send still works despite '
     + 'it existing', async () => {
     // `masterMedusaTarget()` names the Master's own participant `master.MASTER_MEDUSA_NAME`
-    // ('Project Master'), and project creation permits that exact string — the
+    // ('Admin-PM'), and project creation permits that exact string — the
     // collision `targetProjectId()` must not resolve through a by-name lookup for.
     const collider = store.projects.create({
       name: master.MASTER_MEDUSA_NAME, path: fs.mkdtempSync(path.join(os.tmpdir(), 'tc-master-collide-')), engine: 'claude'
     });
     const colliderPane = bindProject(collider);
-    // The Master's own listener must actually be running for this to exercise
+    // Admin-PM's own listener must actually be running for this to exercise
     // the gate rather than a prior NOT_LISTENING refusal — the collision bug
-    // is specifically about a live Master being impersonated.
+    // is specifically about a live Admin-PM being impersonated.
     const ws = startListening();
     const from = JSON.parse(ws.sent[0]).workspaceId;
     const before = bridge.received.length;
-    const asCollider = await req('/api/master/medusa/send', 'POST', { to: 'live-ws', message: 'impersonating the Master' }, colliderPane.headers);
+    const asCollider = await req('/api/master/medusa/send', 'POST', { to: 'live-ws', message: 'impersonating Admin-PM' }, colliderPane.headers);
     assert.equal(asCollider.status, 403);
     assert.equal(asCollider.data.code, 'SENDER_PROJECT_MISMATCH');
     assert.equal(bridge.received.length, before, 'the colliding project\'s send never reached the Bridge');
 
-    const asMaster = await req('/api/master/medusa/send', 'POST', { to: 'live-ws', message: 'the real Master' }, MASTER_PANE);
-    assert.equal(asMaster.status, 200);
-    assert.equal(asMaster.data.status, 'received');
-    assert.equal(bridge.received.at(-1).from, from, 'the Master\'s own send still works with the colliding project in place');
+    const asAdmin-PM = await req('/api/master/medusa/send', 'POST', { to: 'live-ws', message: 'the real Admin-PM' }, MASTER_PANE);
+    assert.equal(asAdmin-PM.status, 200);
+    assert.equal(asAdmin-PM.data.status, 'received');
+    assert.equal(bridge.received.at(-1).from, from, 'Admin-PM\'s own send still works with the colliding project in place');
 
     // The same collision could mis-credit the colliding project with having
-    // observed a control notice, the moment the Master marks its own mail handled.
+    // observed a control notice, the moment Admin-PM marks its own mail handled.
     const real = controlApi.noticesHandled;
     const calls = [];
     controlApi.noticesHandled = (ids, projectId) => { calls.push({ ids, projectId }); return real(ids, projectId); };
     try {
       const read = await req('/api/master/medusa/read', 'POST', { ids: ['m1'] }, MASTER_PANE);
       assert.equal(read.status, 200);
-      // The Master has no project of its own, so this must never be recorded
+      // Admin-PM has no project of its own, so this must never be recorded
       // as any project observing a notice — least of all the colliding one.
-      assert.equal(calls.length, 0, 'the Master\'s own read must never be attributed to any project, the colliding one included');
+      assert.equal(calls.length, 0, 'Admin-PM\'s own read must never be attributed to any project, the colliding one included');
     } finally {
       controlApi.noticesHandled = real;
     }
@@ -946,7 +946,7 @@ describe('API — /api/master/medusa/* is the project route family, mounted for 
 
   it('send is 403 ACCESS_LEVEL at read-only, and the Bridge never hears about it', async () => {
     startListening();
-    setMaster({ accessLevel: 'read-only' });
+    setAdmin-PM({ accessLevel: 'read-only' });
     const before = bridge.received.length;
     const { status, data } = await req('/api/master/medusa/send', 'POST', { to: 'live-ws', message: 'do X' }, MASTER_PANE);
     assert.equal(status, 403);
@@ -955,7 +955,7 @@ describe('API — /api/master/medusa/* is the project route family, mounted for 
     assert.equal(bridge.received.length, before);
   });
 
-  it('the Master mount carries the same 64 KB message limit — 60 KB delivered, 70 KB refused with sizes (#1514)', async () => {
+  it('Admin-PM mount carries the same 64 KB message limit — 60 KB delivered, 70 KB refused with sizes (#1514)', async () => {
     const { MESSAGE_BODY_LIMIT_BYTES } = require('../server');
     startListening();
     assert.equal((await req('/api/master/medusa/status')).data.messageLimitBytes, MESSAGE_BODY_LIMIT_BYTES);
@@ -974,16 +974,16 @@ describe('API — /api/master/medusa/* is the project route family, mounted for 
 
   it('the gate reads config per request — a flip binds with no restart, both ways', async () => {
     startListening();
-    setMaster({ accessLevel: 'read-only' });
+    setAdmin-PM({ accessLevel: 'read-only' });
     assert.equal((await req('/api/master/medusa/send', 'POST', { to: 'live-ws', message: 'a' }, MASTER_PANE)).status, 403);
-    setMaster({ accessLevel: 'suggest' });
+    setAdmin-PM({ accessLevel: 'suggest' });
     assert.equal((await req('/api/master/medusa/send', 'POST', { to: 'live-ws', message: 'b' }, MASTER_PANE)).status, 200);
-    setMaster({ accessLevel: 'read-only' });
+    setAdmin-PM({ accessLevel: 'read-only' });
     assert.equal((await req('/api/master/medusa/send', 'POST', { to: 'live-ws', message: 'c' }, MASTER_PANE)).status, 403);
   });
 
   it('status reports the refusal so a control can render a disabled send with its reason', async () => {
-    setMaster({ accessLevel: 'read-only' });
+    setAdmin-PM({ accessLevel: 'read-only' });
     const { data } = await req('/api/master/medusa/status');
     assert.equal(data.outbound.allowed, false);
     assert.match(data.outbound.reason, /read-only/);
@@ -991,7 +991,7 @@ describe('API — /api/master/medusa/* is the project route family, mounted for 
 
   it('receiving is NOT gated at read-only — inbox and roster still answer', async () => {
     const ws = startListening();
-    setMaster({ accessLevel: 'read-only' });
+    setAdmin-PM({ accessLevel: 'read-only' });
     ws._deliver({ id: 'm2', from: 'live-ws', message: 'fyi' });
     assert.equal((await req('/api/master/medusa/messages')).data.messages.length, 1);
     assert.equal((await req('/api/master/medusa/roster')).status, 200);
@@ -1001,7 +1001,7 @@ describe('API — /api/master/medusa/* is the project route family, mounted for 
   // roster answers, and refuses with the roster's refusal where it does not.
   it('the peer read is not gated at read-only either — it answers wherever the roster does', async () => {
     startListening();
-    setMaster({ accessLevel: 'read-only' });
+    setAdmin-PM({ accessLevel: 'read-only' });
     const roster = await req('/api/master/medusa/roster');
     const peers = await req('/api/master/medusa/peers/live-ws');
     assert.equal(roster.status, 200);
@@ -1009,13 +1009,13 @@ describe('API — /api/master/medusa/* is the project route family, mounted for 
     assert.deepEqual(peers.data, { workspaceId: 'live-ws', local: false });
   });
 
-  it('the peer read refuses a Master that is not running with the roster\'s own 409', async () => {
+  it('the peer read refuses an Admin-PM that is not running with the roster\'s own 409', async () => {
     liveness = { live: false, answered: true, cause: null };
     const roster = await req('/api/master/medusa/roster');
     const peers = await req('/api/master/medusa/peers/live-ws');
     assert.equal(roster.status, 409);
     assert.deepEqual([peers.status, peers.data.code], [roster.status, roster.data.code]);
-    assert.match(peers.data.error, /Project Master is not running/);
+    assert.match(peers.data.error, /Admin-PM is not running/);
   });
 
   it('loop open is gated the same way: 403 at read-only, 200 at write', async () => {
@@ -1025,11 +1025,11 @@ describe('API — /api/master/medusa/* is the project route family, mounted for 
     // its OWN earlier attempt's write as evidence the read-only gate leaked.
     const loopsBefore = bridge.loops.length;
     startListening();
-    setMaster({ accessLevel: 'read-only' });
+    setAdmin-PM({ accessLevel: 'read-only' });
     const denied = await req('/api/master/medusa/loop', 'POST', { target: 'live-ws', task: 't', doneCriteria: 'd', mode: 'supervised' }, MASTER_PANE);
     assert.equal(denied.status, 403);
     assert.equal(bridge.loops.length, loopsBefore);
-    setMaster({ accessLevel: 'write' });
+    setAdmin-PM({ accessLevel: 'write' });
     const ok = await req('/api/master/medusa/loop', 'POST', { target: 'live-ws', task: 't', doneCriteria: 'd', mode: 'supervised' }, MASTER_PANE);
     assert.equal(ok.status, 200);
     assert.equal(bridge.loops.length, loopsBefore + 1);
@@ -1037,7 +1037,7 @@ describe('API — /api/master/medusa/* is the project route family, mounted for 
 
   it('the loop control verbs refuse at read-only before reaching the Bridge', async () => {
     startListening();
-    setMaster({ accessLevel: 'read-only' });
+    setAdmin-PM({ accessLevel: 'read-only' });
     for (const verb of ['force-done', 'closeout']) {
       const r = await req(`/api/master/medusa/loops/loop-1/${verb}`, 'POST', {}, MASTER_PANE);
       assert.equal(r.status, 403, verb);
@@ -1065,11 +1065,11 @@ describe('API — /api/master/medusa/* is the project route family, mounted for 
     const on = await req('/api/config', 'PATCH', { master: { medusaEnabled: true } }, dashboard());
     assert.equal(on.status, 200);
     assert.equal(master.masterSettings(store.config.load()).medusaEnabled, true);
-    assert.notEqual(master.getMasterMedusaStatus().state, 'off', 'listener started on save, not on the next ensure');
+    assert.notEqual(master.getAdmin-PMMedusaStatus().state, 'off', 'listener started on save, not on the next ensure');
 
     const off = await req('/api/config', 'PATCH', { master: { medusaEnabled: false } }, dashboard());
     assert.equal(off.status, 200);
-    assert.equal(master.getMasterMedusaStatus().state, 'off', 'and stopped on save');
+    assert.equal(master.getAdmin-PMMedusaStatus().state, 'off', 'and stopped on save');
 
     const wakeBad = await req('/api/config', 'PATCH', { master: { medusaWake: 1 } }, dashboard());
     assert.equal(wakeBad.status, 400);
@@ -1079,11 +1079,11 @@ describe('API — /api/master/medusa/* is the project route family, mounted for 
     liveness = { live: false, answered: false, cause: 'read-timed-out' };
     const on = await req('/api/config', 'PATCH', { master: { medusaEnabled: true } }, dashboard());
     assert.equal(on.status, 200, 'the save itself stands');
-    assert.equal(master.getMasterMedusaStatus().state, 'off');
+    assert.equal(master.getAdmin-PMMedusaStatus().state, 'off');
   });
 
   it('GET /api/master/status carries the Medusa status, the outbound verdict, and both settings', async () => {
-    setMaster({ medusaEnabled: true, medusaWake: true });
+    setAdmin-PM({ medusaEnabled: true, medusaWake: true });
     startListening();
     const { status, data } = await req('/api/master/status');
     assert.equal(status, 200);
@@ -1093,7 +1093,7 @@ describe('API — /api/master/medusa/* is the project route family, mounted for 
     // The bar paints its control from THIS payload, so the verdict rides here
     // rather than costing a second request to /api/master/medusa/status.
     assert.deepEqual(data.medusa.outbound, { allowed: true, reason: null });
-    setMaster({ accessLevel: 'read-only' });
+    setAdmin-PM({ accessLevel: 'read-only' });
     const ro = await req('/api/master/status');
     assert.equal(ro.data.medusa.outbound.allowed, false);
     assert.match(ro.data.medusa.outbound.reason, /read-only/);
@@ -1105,7 +1105,7 @@ describe('API — /api/master/medusa/* is the project route family, mounted for 
     // must not count against this attempt's "exactly N refreshes" checks.
     identityRefreshes.length = 0;
     // The gap found the first time this was flipped live: the listener joined
-    // the bus on save while the identity still told the Master it was not a
+    // the bus on save while the identity still told Admin-PM it was not a
     // participant, until an unrelated ensure happened to run.
     await req('/api/config', 'PATCH', { master: { medusaEnabled: true } }, dashboard());
     assert.equal(identityRefreshes.length, 1, 'one refresh for the flip');
@@ -1130,7 +1130,7 @@ describe('API — /api/master/medusa/* is the project route family, mounted for 
     return medusaExchanges.markSendUnknown(x.exchange_id, 'bridge-unreachable');
   }
 
-  it('the verified Master closes its own orphaned send_unknown exchange on its mount (#2554)', async () => {
+  it('the verified Admin-PM closes its own orphaned send_unknown exchange on its mount (#2554)', async () => {
     const x = orphanedSend({ projectId: null, sessionId: master.MASTER_MEDUSA_KEY });
     assert.equal(x.hub_id, null);
     const { status, data } = await req(`/api/master/medusa/exchanges/${x.exchange_id}/close`, 'POST', {}, MASTER_PANE);
@@ -1140,41 +1140,41 @@ describe('API — /api/master/medusa/* is the project route family, mounted for 
   });
 
   /**
-   * Record an exchange from a project TO the Master, Hub-bound — what the
-   * Master sees in its inbox as a reply-required message. Uses the Master's
+   * Record an exchange from a project TO Admin-PM, Hub-bound — what the
+   * Admin-PM sees in its inbox as a reply-required message. Uses Admin-PM's
    * REAL minted workspace id and `sessionId: null`, matching what
    * `localParticipant` actually resolves for it in production (its registry
    * candidate carries no session record) — the reply match in
    * `createSendIntent` is proven against that shape, not a convenient test
-   * stand-in. Requires the Master's listener already started.
+   * stand-in. Requires Admin-PM's listener already started.
    * @param {{projectId: number}} sender - The sending project
    * @param {string} hubId - Hub id to bind
    * @returns {object} The exchange row
    */
-  function sentToMaster(sender, hubId) {
+  function sentToAdmin-PM(sender, hubId) {
     const x = medusaExchanges.createSendIntent({
       meta: medusaExchanges.validateSendMeta({}, { kind: 'project', projectId: sender.projectId }, sender.projectId),
       sender: { projectId: sender.projectId, sessionId: 9, workspaceId: 'proj-ws' },
-      recipient: { workspaceId: master.getMasterMedusaStatus().workspaceId, projectId: null, sessionId: null }
+      recipient: { workspaceId: master.getAdmin-PMMedusaStatus().workspaceId, projectId: null, sessionId: null }
     });
     return medusaExchanges.bindHubId(x.exchange_id, hubId, { hubStatus: 'received' });
   }
 
   it('replies, over its own send route, to a message addressed to it — the inReplyTo deadlock #1988 fixed', async () => {
-    // Before #1988, the Master's own verified launch resolved to `unbound` on
+    // Before #1988, Admin-PM's own verified launch resolved to `unbound` on
     // this route (exchangeCaller had no `master` case), so this exact request
     // was refused at 403 EXCHANGE_BINDING_REQUIRED — never reaching the
     // REPLY_TARGET_UNKNOWN check the fix also touches.
     startListening();
-    const original = sentToMaster({ projectId: 10 }, 'hub-to-master-1988');
+    const original = sentToAdmin-PM({ projectId: 10 }, 'hub-to-master-1988');
     const { status, data } = await req('/api/master/medusa/send', 'POST',
       { to: 'proj-ws', message: 'on it', inReplyTo: 'hub-to-master-1988' }, MASTER_PANE);
     assert.equal(status, 200, JSON.stringify(data));
-    assert.equal(data.exchange.sender.verified, true, 'the Master\'s own verified launch, recorded as such');
+    assert.equal(data.exchange.sender.verified, true, 'Admin-PM\'s own verified launch, recorded as such');
     assert.equal(store.medusaExchanges.get(data.exchange.exchangeId).in_reply_to, original.exchange_id);
   });
 
-  it('still refuses the Master a reply to a message that was not addressed to it (#1988)', async () => {
+  it('still refuses Admin-PM a reply to a message that was not addressed to it (#1988)', async () => {
     startListening();
     const project = store.projects.create({ name: 'master-reply-other', path: fs.mkdtempSync(path.join(os.tmpdir(), 'tc-mro-')) });
     const x = medusaExchanges.createSendIntent({
@@ -1189,19 +1189,19 @@ describe('API — /api/master/medusa/* is the project route family, mounted for 
     assert.equal(data.code, 'REPLY_TARGET_UNKNOWN');
   });
 
-  it('exchangeCaller resolves a verified Master only when the route target has no project', () => {
+  it('exchangeCaller resolves a verified Admin-PM only when the route target has no project', () => {
     // Every current consumer of {kind: 'master'} (validateSendMeta's
-    // _isVerifiedMaster, close()'s _isMasterSend) independently re-derives
+    // _isVerifiedAdmin-PM, close()'s _isAdmin-PMSend) independently re-derives
     // this same restriction from the sender/row shape, so no HTTP response
     // currently differs whether this guard is present or not — the only way
     // to observe the guard ITSELF, rather than its (currently redundant)
     // downstream safety nets, is to call the resolver directly.
     const fakeReq = { headers: { 'x-tangleclaw-role': 'master', 'x-tangleclaw-launch-id': MASTER_LAUNCH_ID } };
-    assert.deepEqual(_exchangeCaller(fakeReq, null), { kind: 'master' }, 'the Master\'s own mount (no project target)');
-    assert.deepEqual(_exchangeCaller(fakeReq, 10), { kind: 'unbound' }, 'a project\'s own mount, even with Master-role headers');
+    assert.deepEqual(_exchangeCaller(fakeReq, null), { kind: 'master' }, 'Admin-PM\'s own mount (no project target)');
+    assert.deepEqual(_exchangeCaller(fakeReq, 10), { kind: 'unbound' }, 'a project\'s own mount, even with Admin-PM-role headers');
   });
 
-  it('the Master close mount refuses an unbound caller, and refuses the Master an exchange a project sent (#2554)', async () => {
+  it('Admin-PM close mount refuses an unbound caller, and refuses Admin-PM an exchange a project sent (#2554)', async () => {
     const mine = orphanedSend({ projectId: null, sessionId: master.MASTER_MEDUSA_KEY });
     const unbound = await req(`/api/master/medusa/exchanges/${mine.exchange_id}/close`, 'POST', {});
     assert.equal(unbound.status, 403);
@@ -1216,7 +1216,7 @@ describe('API — /api/master/medusa/* is the project route family, mounted for 
   });
 
   /**
-   * Record a Hub-bound send from the Master, as its own unbound send route
+   * Record a Hub-bound send from Admin-PM, as its own unbound send route
    * records it (mirrors {@link orphanedSend}, but with a real Hub id so
    * `retract` can look it up).
    * @param {string} hubId - Hub id to bind
@@ -1231,7 +1231,7 @@ describe('API — /api/master/medusa/* is the project route family, mounted for 
     return medusaExchanges.bindHubId(x.exchange_id, hubId, { hubStatus: 'received' });
   }
 
-  it('the verified Master retracts its own send on its mount, and is refused a project\'s send (#1873)', async () => {
+  it('the verified Admin-PM retracts its own send on its mount, and is refused a project\'s send (#1873)', async () => {
     const mine = masterSentWithHub('hub-master-retract-1');
     const { status, data } = await req(`/api/master/medusa/messages/${mine.hub_id}/retract`, 'POST', { reason: 'superseded' }, MASTER_PANE);
     assert.equal(status, 200, JSON.stringify(data));
@@ -1250,7 +1250,7 @@ describe('API — /api/master/medusa/* is the project route family, mounted for 
     assert.equal(store.medusaExchanges.get(theirs.exchange_id).terminal_at, null);
   });
 
-  it('the Master retract mount refuses an unbound caller before retract is asked (#1873)', async () => {
+  it('Admin-PM retract mount refuses an unbound caller before retract is asked (#1873)', async () => {
     const mine = masterSentWithHub('hub-master-retract-3');
     const unbound = await req(`/api/master/medusa/messages/${mine.hub_id}/retract`, 'POST', { reason: 'superseded' });
     assert.equal(unbound.status, 403);
@@ -1275,7 +1275,7 @@ describe('Orchestrator role terminology — vocabulary contract and inventory (#
     });
 
     it('matches every legacy alias as deprecated, resolving to the canonical role', () => {
-      for (const alias of ['Project Master', 'project-master', 'master', '@master']) {
+      for (const alias of ['Admin-PM', 'project-master', 'master', '@master']) {
         const r = master.resolveOrchestratorRoleIdentifier(alias);
         assert.equal(r.matched, true, alias);
         assert.equal(r.canonicalRole, 'Orchestrator');
@@ -1289,7 +1289,7 @@ describe('Orchestrator role terminology — vocabulary contract and inventory (#
     });
 
     it('never collides with a Git branch name that merely contains "master" (#2127 scope)', () => {
-      for (const branchy of ['origin/master', 'refs/heads/master', 'master-branch', 'not-master', 'MasterPlan']) {
+      for (const branchy of ['origin/master', 'refs/heads/master', 'master-branch', 'not-master', 'Admin-PMPlan']) {
         assert.deepEqual(master.resolveOrchestratorRoleIdentifier(branchy), { matched: false }, branchy);
       }
     });
@@ -1345,7 +1345,7 @@ describe('Orchestrator role terminology — vocabulary contract and inventory (#
       canonicalRole: 'Orchestrator',
       canonicalKey: 'orchestrator',
       canonicalHandle: '@orchestrator',
-      legacyRole: 'Project Master',
+      legacyRole: 'Admin-PM',
       legacyKey: 'master',
       legacyHandle: '@master',
       legacyDeprecated: true
@@ -1356,10 +1356,10 @@ describe('Orchestrator role terminology — vocabulary contract and inventory (#
       assert.ok(Object.isFrozen(master.ORCHESTRATOR_ROLE_TERMINOLOGY));
     });
 
-    it('getMasterStatus carries it without disturbing any existing field', () => {
+    it('getAdmin-PMStatus carries it without disturbing any existing field', () => {
       const home = tempHome();
       try {
-        const status = master.getMasterStatus({ home, tmuxLib: fakeTmux({ alive: false }) });
+        const status = master.getAdmin-PMStatus({ home, tmuxLib: fakeTmux({ alive: false }) });
         assert.deepEqual(status.roleTerminology, EXPECTED);
         // The fields this Train's own docstring already pins — present
         // alongside the new one, not replaced by it.
@@ -1391,7 +1391,7 @@ describe('Orchestrator role terminology — vocabulary contract and inventory (#
   });
 
   describe('Team Chat @orchestrator / @master routing (public/api-helper.js, Ruling A505-R3.6/R3.7)', () => {
-    const MASTER_ENTRY = { id: 'project-master-abc12345', name: 'Project Master', isMaster: true, role: 'orchestrator' };
+    const MASTER_ENTRY = { id: 'project-master-abc12345', name: 'Admin-PM', isAdmin-PM: true, role: 'orchestrator' };
     const PROJECT_ENTRY = { id: 'tc-lane-pm-9d85f3aa', name: 'TC-Lane-PM' };
 
     function helper() {
@@ -1414,40 +1414,40 @@ describe('Orchestrator role terminology — vocabulary contract and inventory (#
       return JSON.parse(JSON.stringify(result));
     }
 
-    it('resolves @orchestrator (canonical) to the Master/Orchestrator roster entry', () => {
+    it('resolves @orchestrator (canonical) to Admin-PM/Orchestrator roster entry', () => {
       const result = norm(helper().tcParseMedusaNicknameTags('@orchestrator please look', [MASTER_ENTRY, PROJECT_ENTRY]));
       assert.deepEqual(result.recipients, [{ tag: 'orchestrator', workspaceId: MASTER_ENTRY.id, name: MASTER_ENTRY.name }]);
       assert.deepEqual(result.unresolved, []);
     });
 
-    it('resolves @master (deprecated alias) to the same Master/Orchestrator roster entry', () => {
+    it('resolves @master (deprecated alias) to the same Admin-PM/Orchestrator roster entry', () => {
       const result = norm(helper().tcParseMedusaNicknameTags('@master please look', [MASTER_ENTRY, PROJECT_ENTRY]));
       assert.deepEqual(result.recipients, [{ tag: 'master', workspaceId: MASTER_ENTRY.id, name: MASTER_ENTRY.name }]);
     });
 
-    it('resolves @project-master (deprecated alias) to the same Master/Orchestrator roster entry', () => {
+    it('resolves @project-master (deprecated alias) to the same Admin-PM/Orchestrator roster entry', () => {
       const result = norm(helper().tcParseMedusaNicknameTags('@project-master please look', [MASTER_ENTRY, PROJECT_ENTRY]));
       assert.deepEqual(result.recipients, [{ tag: 'project-master', workspaceId: MASTER_ENTRY.id, name: MASTER_ENTRY.name }]);
     });
 
     it('also matches a future canonical "Orchestrator" display name once it carries the authoritative role stamp', () => {
-      const orchestratorEntry = { id: 'orchestrator-deadbeef', name: 'Orchestrator', isMaster: true, role: 'orchestrator' };
+      const orchestratorEntry = { id: 'orchestrator-deadbeef', name: 'Orchestrator', isAdmin-PM: true, role: 'orchestrator' };
       const r1 = norm(helper().tcParseMedusaNicknameTags('@orchestrator', [orchestratorEntry]));
       assert.deepEqual(r1.recipients, [{ tag: 'orchestrator', workspaceId: orchestratorEntry.id, name: 'Orchestrator' }]);
-      const r2 = norm(helper().tcParseMedusaNicknameTags('@master', [{ id: 'some-id', name: 'anything', isMaster: true }]));
+      const r2 = norm(helper().tcParseMedusaNicknameTags('@master', [{ id: 'some-id', name: 'anything', isAdmin-PM: true }]));
       assert.equal(r2.recipients[0].workspaceId, 'some-id');
       const r3 = norm(helper().tcParseMedusaNicknameTags('@project-master', [{ id: 'other-id', name: 'anything else', role: 'orchestrator' }]));
-      assert.equal(r3.recipients[0].workspaceId, 'other-id', 'role: "orchestrator" alone is authoritative too, not just isMaster');
+      assert.equal(r3.recipients[0].workspaceId, 'other-id', 'role: "orchestrator" alone is authoritative too, not just isAdmin-PM');
     });
 
-    it('leaves @orchestrator/@master unresolved when no roster entry is the Master', () => {
+    it('leaves @orchestrator/@master unresolved when no roster entry is Admin-PM', () => {
       const result = norm(helper().tcParseMedusaNicknameTags('@orchestrator @master', [PROJECT_ENTRY]));
       assert.deepEqual(result.recipients, []);
       assert.deepEqual(result.unresolved.sort(), ['master', 'orchestrator']);
     });
 
     it('refuses as ambiguous, fail-closed, when an ordinary project named "orchestrator" shadows the real '
-      + 'Master/Orchestrator entry — never silently routes to whichever came first (#2127 I-Gate Round 2 C1)', () => {
+      + 'Admin-PM/Orchestrator entry — never silently routes to whichever came first (#2127 I-Gate Round 2 C1)', () => {
       const shadowProject = { id: 'proj-orchestrator-real', name: 'orchestrator' };
       const result = norm(helper().tcParseMedusaNicknameTags('@orchestrator private', [shadowProject, MASTER_ENTRY]));
       assert.deepEqual(result.recipients, []);
@@ -1456,7 +1456,7 @@ describe('Orchestrator role terminology — vocabulary contract and inventory (#
       assert.deepEqual(result.ambiguous[0].candidates.sort(), [MASTER_ENTRY.id, shadowProject.id].sort());
     });
 
-    it('refuses as ambiguous when an ordinary project named "master" shadows the real Master/Orchestrator '
+    it('refuses as ambiguous when an ordinary project named "master" shadows the real Admin-PM/Orchestrator '
       + 'entry (#2127 I-Gate Round 2 C1)', () => {
       const shadowProject = { id: 'proj-master-real', name: 'master' };
       const result = norm(helper().tcParseMedusaNicknameTags('@master', [shadowProject, MASTER_ENTRY]));
@@ -1467,10 +1467,10 @@ describe('Orchestrator role terminology — vocabulary contract and inventory (#
     });
 
     it('fails closed (unresolved, never ambiguous-but-pickable) when the roster carries TWO "Project '
-      + 'Master"-named entries and NEITHER carries the authoritative role stamp — name/id-prefix alone is '
+      + 'Admin-PM"-named entries and NEITHER carries the authoritative role stamp — name/id-prefix alone is '
       + 'no longer proof of the real Orchestrator (#2127, I-Gate Round 3 #5799693931 C1, Ruling A505-R3.10)', () => {
-      const first = { id: 'project-master-11111111', name: 'Project Master' };
-      const second = { id: 'project-master-22222222', name: 'Project Master' };
+      const first = { id: 'project-master-11111111', name: 'Admin-PM' };
+      const second = { id: 'project-master-22222222', name: 'Admin-PM' };
       const result = norm(helper().tcParseMedusaNicknameTags('@orchestrator private', [first, second]));
       assert.deepEqual(result.recipients, []);
       assert.deepEqual(result.ambiguous, []);
@@ -1480,9 +1480,9 @@ describe('Orchestrator role terminology — vocabulary contract and inventory (#
     it('fails closed when the real Orchestrator is ABSENT and the only entry present is a lone ordinary '
       + 'lookalike named/prefixed like it, for all three reserved tags (#2127, I-Gate Round 3 #5799693931 C1, '
       + 'Ruling A505-R3.10)', () => {
-      const projectMasterLookalike = { id: 'project-master-11111111', name: 'Project Master' };
+      const projectAdmin-PMLookalike = { id: 'project-master-11111111', name: 'Admin-PM' };
       const orchestratorLookalike = { id: 'orchestrator-11111111', name: 'orchestrator' };
-      for (const lookalike of [projectMasterLookalike, orchestratorLookalike]) {
+      for (const lookalike of [projectAdmin-PMLookalike, orchestratorLookalike]) {
         const result = norm(helper().tcParseMedusaNicknameTags('@orchestrator @master @project-master', [lookalike]));
         assert.deepEqual(result.recipients, [], JSON.stringify(lookalike));
         assert.deepEqual(result.ambiguous, [], JSON.stringify(lookalike));

@@ -2454,7 +2454,7 @@ describe('tc sessions isolation — a session under the operator\'s override (#2
 
   /**
    * One inventory row, in the shape `GET /api/launch/isolation` answers.
-   * @param {number|null} sessionId - The session; null for the Project Master
+   * @param {number|null} sessionId - The session; null for the Admin-PM
    * @param {string} verdict - Its verdict
    * @param {*} [override] - The row's `override` field
    * @returns {object}
@@ -2591,8 +2591,8 @@ describe('tc and the launch-isolation inventory\'s own rows for an override (#22
   const RECORD = { id: 1, eventType: sessions.ISOLATION_OVERRIDDEN_EVENT, createdAt: '2026-10-12 20:00:00' };
 
   /**
-   * The inventory of a fleet of four project sessions and the Project Master:
-   * session 1 and the Master started under the override with their record
+   * The inventory of a fleet of four project sessions and the Admin-PM:
+   * session 1 and Admin-PM started under the override with their record
    * kept, session 2 with the same command and no record, session 3 by the
    * bare command name, session 4 isolated.
    * @returns {Promise<object>}
@@ -2646,7 +2646,7 @@ describe('tc and the launch-isolation inventory\'s own rows for an override (#22
     const marked = line({ state: 'verified', role: 'project', sessionId: 1 });
     assert.match(marked, /\(session 1\) is recorded as not isolated, started under the operator's override \(a relaunch can isolate it only on a Codex version TangleClaw has verified; /);
     assert.ok(marked.indexOf('started under the operator\'s override') < marked.indexOf(inv.sessions[0].reason));
-    assert.match(line({ state: 'verified', role: 'master', sessionId: null }), /\(the Project Master\) is recorded as not isolated, started under the operator's override /);
+    assert.match(line({ state: 'verified', role: 'master', sessionId: null }), /\(the Admin-PM\) is recorded as not isolated, started under the operator's override /);
     const unproved = line({ state: 'verified', role: 'project', sessionId: 2 });
     assert.equal(unproved, `Server's record (not a verdict about this shell): the launch this shell's binding names (session 2) is recorded as not isolated. ${inv.sessions[1].reason} That does not show this shell is that launch.`);
     assert.ok(unproved.includes(inventory.OVERRIDE_UNPROVED));

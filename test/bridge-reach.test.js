@@ -2,9 +2,9 @@
 
 // #2031 (ADR 0023 Decision 9a): which projects the operator bridge may reach,
 // and how one is named. One resolver answers for the gateway's suggestions,
-// the Project Master's route writes and the launch checks, so these tests are
+// the Admin-PM's route writes and the launch checks, so these tests are
 // about that one answer: worked out from the registry each time, scoped to the
-// Master's scope, failing closed, and never guessing.
+// Admin-PM's scope, failing closed, and never guessing.
 
 const { describe, it, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
@@ -90,7 +90,7 @@ describe('bridge: what may be reached, and how it is named (#2031)', () => {
     assert.deepEqual([reach.outOfReach(store.projects.get(alpha.id)), reach.outOfReach(null), reach.outOfReach(store.projects.get(beta.id))], ['archived', 'unknown', null]);
   });
 
-  it('the Master\'s scope bounds it, and a scope that cannot be resolved reaches nothing', () => {
+  it('Admin-PM\'s scope bounds it, and a scope that cannot be resolved reaches nothing', () => {
     const inside = project('Inside');
     const outside = project('Outside');
     const group = store.projectGroups.create({ name: 'Fleet' });
@@ -104,7 +104,7 @@ describe('bridge: what may be reached, and how it is named (#2031)', () => {
     store.projectGroups.removeMember(group.id, inside.id);
     assert.deepEqual(names(), ['Outside']);
 
-    // The group is deleted. The Master's identity text falls back to every project; the bridge does not.
+    // The group is deleted. Admin-PM's identity text falls back to every project; the bridge does not.
     store.projectGroups.delete(group.id);
     assert.deepEqual([reach.scope(), names()], [{ kind: 'unresolved', cause: 'group-missing' }, []]);
     assert.equal(reach.outOfReach(store.projects.get(inside.id)), 'scope-unresolved');
@@ -118,7 +118,7 @@ describe('bridge: what may be reached, and how it is named (#2031)', () => {
     }
     assert.equal(reach.scopeSummary().why, 'it is not a scope the bridge understands');
     reach._deps.masterScope = () => { throw new Error('config unreadable'); };
-    assert.deepEqual([reach.scope(), names(), reach.scopeSummary().why], [{ kind: 'unresolved', cause: 'unreadable' }, [], 'the Master settings could not be read']);
+    assert.deepEqual([reach.scope(), names(), reach.scopeSummary().why], [{ kind: 'unresolved', cause: 'unreadable' }, [], 'the Admin Fleet Settings could not be read']);
     reach._deps.masterScope = () => 'all';
     assert.deepEqual(names(), ['Inside', 'Outside']);
   });
@@ -165,10 +165,10 @@ describe('bridge: what may be reached, and how it is named (#2031)', () => {
     assert.deepEqual([reach.nicknameClash('pilot'), reach.nicknameClash('PILOT'.toLowerCase())], ['collides', 'collides'], 'a reachable project\'s name');
   });
 
-  it('what the Master names in a write is resolved by the same rule, and a refusal says why', () => {
+  it('what Admin-PM names in a write is resolved by the same rule, and a refusal says why', () => {
     const alpha = project('Alpha One');
     const beta = project('Beta');
-    assert.deepEqual(reach.resolve('master'), { destination: { kind: 'master', projectId: null, label: 'Project Master' } });
+    assert.deepEqual(reach.resolve('master'), { destination: { kind: 'master', projectId: null, label: 'Admin-PM' } });
     for (const to of [alpha.id, 'Alpha One', 'alpha one', 'alpha-one']) {
       assert.deepEqual(reach.resolve(to), { destination: { kind: 'project', projectId: alpha.id, label: 'Alpha One' } }, JSON.stringify(to));
     }
@@ -178,7 +178,7 @@ describe('bridge: what may be reached, and how it is named (#2031)', () => {
     const group = store.projectGroups.create({ name: 'Fleet' });
     scope = { type: 'group', groupId: group.id };
     assert.deepEqual([reach.resolve('Alpha One'), reach.resolve(alpha.id)], [{ refusal: 'out-of-scope' }, { refusal: 'out-of-scope' }]);
-    assert.deepEqual(reach.resolve('master'), { destination: { kind: 'master', projectId: null, label: 'Project Master' } }, 'the Master itself is always reachable');
+    assert.deepEqual(reach.resolve('master'), { destination: { kind: 'master', projectId: null, label: 'Admin-PM' } }, 'Admin-PM itself is always reachable');
     store.projectGroups.delete(group.id);
     assert.deepEqual(reach.resolve(alpha.id), { refusal: 'scope-unresolved' });
   });

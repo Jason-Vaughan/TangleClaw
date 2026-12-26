@@ -93,24 +93,24 @@ describe('tc whoami: the launch binding (#2233)', () => {
     assert.doesNotMatch(out, /You are a TangleClaw-managed session of project/);
   });
 
-  it('gives the Project Master its own verified line', () => {
+  it('gives the Admin-PM its own verified line', () => {
     const out = verbs.renderWhoami({
       role: 'master', project: null, sessionId: null,
       binding: { state: 'verified', reason: null, role: 'master', projectId: null, sessionId: null, cause: null, recovery: null },
       api: { origin: 'http://localhost:3102' }, operator: { host: null, note: 'note' }, capabilities: []
     });
-    assert.match(out, /Launch binding: verified \(this is the live Project Master's launch\)/);
+    assert.match(out, /Launch binding: verified \(this is the live Admin-PM's launch\)/);
   });
 
-  it('does not let a stale Master binding read as the Project Master', () => {
+  it('does not let a stale Admin-PM binding read as the Admin-PM', () => {
     const out = verbs.renderWhoami({
       role: 'master', project: null, sessionId: null,
-      binding: { ...STALE, reason: 'master-launch-stale', cause: 'The launch id is not the one the live Project Master was started with.' },
+      binding: { ...STALE, reason: 'master-launch-stale', cause: 'The launch id is not the one the live Admin-PM was started with.' },
       api: { origin: 'http://localhost:3102' }, operator: { host: null, note: 'note' }, capabilities: []
     });
     assert.match(out.split('\n')[0], /^LAUNCH BINDING STALE \(master-launch-stale\)/);
-    assert.doesNotMatch(out, /You are the TangleClaw Project Master/);
-    assert.match(out, /You claim to be the Project Master\. TangleClaw has not verified that\./);
+    assert.doesNotMatch(out, /You are the TangleClaw Admin-PM/);
+    assert.match(out, /You claim to be the Admin-PM\. TangleClaw has not verified that\./);
   });
 
   it('prints the exact sentence the generated guide tells a session to look for', () => {
@@ -207,7 +207,7 @@ describe('tc: the pane\'s own launch identity (#2233)', () => {
       assert.deepEqual(v, { verdict: 'match', reason: null, differences: [] });
     });
 
-    it('match: the Project Master, which carries a role and no project', () => {
+    it('match: the Admin-PM, which carries a role and no project', () => {
       const env = { TMUX: 's', TMUX_PANE: '%1', TANGLECLAW_LAUNCH_ID: 'L-m', TANGLECLAW_ROLE: 'master' };
       assert.equal(verbs.judgePaneIdentity({ env, pane: pane({ TANGLECLAW_LAUNCH_ID: 'L-m', TANGLECLAW_ROLE: 'master' }) }).verdict, 'match');
     });
@@ -812,11 +812,11 @@ describe('tc: the launch-isolation lines (#2228)', () => {
       assert.match(own, /ask the operator to end this session and launch it again\.$/, 'the own advice is what the pane\'s command earns, whatever the binding\'s row says');
     });
 
-    it('the Project Master\'s row carries it too', async () => {
+    it('the Admin-PM\'s row carries it too', async () => {
       const master = { role: 'master', binding: { state: 'verified', role: 'master', projectId: null, sessionId: null }, api: { origin: 'x' }, operator: { host: null, note: 'n' } };
-      const inventory = { sessions: [{ sessionId: null, role: 'master', verdict: 'not-isolated', reason: 'Master reason.', override: { ...MARK, scope: 'install' } }, ...overridden(null).sessions] };
+      const inventory = { sessions: [{ sessionId: null, role: 'master', verdict: 'not-isolated', reason: 'Admin-PM reason.', override: { ...MARK, scope: 'install' } }, ...overridden(null).sessions] };
       const lines = await verbs.ownIsolationLines(isolationCtx({ read: started('codex'), inventory }).ctx, master);
-      assert.ok(lines[1].includes(`(the Project Master) is recorded as not isolated, ${ADVICE}. Master reason.`), lines[1]);
+      assert.ok(lines[1].includes(`(the Admin-PM) is recorded as not isolated, ${ADVICE}. Admin-PM reason.`), lines[1]);
     });
 
     it('reads nothing but a true mark on a not-isolated row', async () => {
@@ -851,12 +851,12 @@ describe('tc: the launch-isolation lines (#2228)', () => {
     });
   });
 
-  it('gives the Project Master the Master\'s row, never a project\'s', async () => {
+  it('gives the Admin-PM Admin-PM\'s row, never a project\'s', async () => {
     const master = { role: 'master', binding: { state: 'verified', role: 'master', projectId: null, sessionId: null }, api: { origin: 'x' }, operator: { host: null, note: 'n' } };
-    const inventory = { sessions: [{ sessionId: null, role: 'master', verdict: 'not-isolated', reason: 'Master reason.' }, ...inventoryOf(140, 'isolated').sessions] };
+    const inventory = { sessions: [{ sessionId: null, role: 'master', verdict: 'not-isolated', reason: 'Admin-PM reason.' }, ...inventoryOf(140, 'isolated').sessions] };
     const { ctx } = isolationCtx({ read: started('codex'), inventory });
     const lines = await verbs.ownIsolationLines(ctx, master);
-    assert.match(lines[1], /\(the Project Master\) is recorded as not isolated\. Master reason\./);
+    assert.match(lines[1], /\(the Admin-PM\) is recorded as not isolated\. Admin-PM reason\./);
   });
 
   it('never prints ISOLATED as the caller\'s own verdict, for any reading, binding or server answer', async () => {

@@ -1,10 +1,10 @@
 'use strict';
 
 /*
- * #2197 — the Master settings modal must not carry one engine's launch mode
+ * #2197 — the Admin Fleet Settings modal must not carry one engine's launch mode
  * onto another, and must say when a save reset one.
  *
- * The server ties the Master's launch mode to the engine it was chosen for
+ * The server ties Admin-PM's launch mode to the engine it was chosen for
  * (`test/master-launch-mode.test.js`, `test/api-config.test.js`). That alone
  * left the modal wrong in three ways: it sent the launch mode on every save,
  * read from a control drawn for the engine stored before the operator moved the
@@ -58,7 +58,7 @@ function offeredBy(id) {
 }
 
 /**
- * `status.settings` for a Master pinned to one engine that is the one running.
+ * `status.settings` for an Admin-PM pinned to one engine that is the one running.
  * @param {string} engine - The pinned engine
  * @param {string} mode - The stored launch mode
  * @param {object} [over] - Fields to replace
@@ -182,7 +182,7 @@ function openForm(settings, options = {}) {
   };
   api.lastError = options.lastError || null;
 
-  const component = loadHelper().tcCreateMasterSettings({
+  const component = loadHelper().tcCreateAdmin-PMSettings({
     api,
     apiMutate: async (_url, _method, body) => {
       sent.push(body.master);
@@ -227,7 +227,7 @@ function openForm(settings, options = {}) {
   };
 }
 
-describe('#2197 — the Master settings modal and an engine change', () => {
+describe('#2197 — the Admin Fleet Settings modal and an engine change', () => {
   const store = require('../lib/store');
   const master = require('../lib/master');
   const { setLevel } = require('../lib/logger');
@@ -249,7 +249,7 @@ describe('#2197 — the Master settings modal and an engine change', () => {
   });
 
   /**
-   * A form opened on a stored Master block, whose saves are answered by the
+   * A form opened on a stored Admin-PM block, whose saves are answered by the
    * server's own rule: `masterLaunchModeAfterPatch` decides what is stored and
    * the two notice functions word `warnings`, as `PATCH /api/config` does. A
    * mode the rule refuses fails the save. The status read after a save
@@ -301,7 +301,7 @@ describe('#2197 — the Master settings modal and an engine change', () => {
    * @returns {object}
    */
   const view = (settings, pin, defaultEngine = 'claude') =>
-    helpers.tcMasterLaunchModeView(settings, ROSTER, pin, defaultEngine);
+    helpers.tcAdmin-PMLaunchModeView(settings, ROSTER, pin, defaultEngine);
   /**
    * The ids of a list of modes. `Array.from` because a list the helper built
    * belongs to the sandbox's realm, and `deepEqual` compares prototypes.
@@ -310,29 +310,29 @@ describe('#2197 — the Master settings modal and an engine change', () => {
    */
   const ids = (modes) => Array.from(modes, (m) => m.id);
 
-  describe('tcMasterEngineModes — an engine\'s modes from the roster', () => {
+  describe('tcAdmin-PMEngineModes — an engine\'s modes from the roster', () => {
     it('lists each bundled engine\'s honored modes with their labels and warnings', () => {
       for (const id of ENGINE_IDS) {
-        assert.deepEqual(JSON.parse(JSON.stringify(helpers.tcMasterEngineModes(ROSTER, id))), offeredBy(id), id);
+        assert.deepEqual(JSON.parse(JSON.stringify(helpers.tcAdmin-PMEngineModes(ROSTER, id))), offeredBy(id), id);
       }
     });
 
     it('leaves out a disabled mode and falls back to the key for a missing label', () => {
       const roster = [{ id: 'x', launchModes: { default: {}, off: { label: 'Off', disabled: true }, warned: { label: 'W', warning: 'careful' } } }];
-      assert.deepEqual(JSON.parse(JSON.stringify(helpers.tcMasterEngineModes(roster, 'x'))), [
+      assert.deepEqual(JSON.parse(JSON.stringify(helpers.tcAdmin-PMEngineModes(roster, 'x'))), [
         { id: 'default', label: 'default', warning: null },
         { id: 'warned', label: 'W', warning: 'careful' }
       ]);
     });
 
     it('answers an empty list for an engine the roster does not hold, or no roster', () => {
-      assert.equal(helpers.tcMasterEngineModes(ROSTER, 'nonesuch').length, 0);
-      assert.equal(helpers.tcMasterEngineModes(ROSTER, null).length, 0);
-      assert.equal(helpers.tcMasterEngineModes(null, 'claude').length, 0);
+      assert.equal(helpers.tcAdmin-PMEngineModes(ROSTER, 'nonesuch').length, 0);
+      assert.equal(helpers.tcAdmin-PMEngineModes(ROSTER, null).length, 0);
+      assert.equal(helpers.tcAdmin-PMEngineModes(null, 'claude').length, 0);
     });
   });
 
-  describe('tcMasterLaunchModeView — what the control shows, and whether a save sends it', () => {
+  describe('tcAdmin-PMLaunchModeView — what the control shows, and whether a save sends it', () => {
     it('shows the stored mode on the stored engine and does not send it untouched', () => {
       for (const engine of ENGINE_IDS) {
         for (const mode of ids(offeredBy(engine))) {
@@ -372,7 +372,7 @@ describe('#2197 — the Master settings modal and an engine change', () => {
       const follows = settingsOn('claude', 'plan', { engine: null });
       assert.equal(view(follows, '', 'claude').moved, false);
       assert.equal(view(follows, '', 'claude').selected, 'plan');
-      // Pinning the engine the Master already follows changes no engine, and
+      // Pinning the engine Admin-PM already follows changes no engine, and
       // the server reads it the same way.
       const pinned = view(follows, 'claude', 'claude');
       assert.equal(pinned.moved, false);
@@ -405,7 +405,7 @@ describe('#2197 — the Master settings modal and an engine change', () => {
     });
 
     it('shows a mode already recorded for the engine being switched to', () => {
-      // Stored for Codex while the Master is set to Claude Code: an engine
+      // Stored for Codex while Admin-PM is set to Claude Code: an engine
       // change no save saw. It is not Claude Code's, and it is Codex's.
       const s = settingsOn('claude', 'bypassPermissions', { launchModeEngine: 'codex', resolvedLaunchMode: 'default' });
       const here = view(s, 'claude');
@@ -455,7 +455,7 @@ describe('#2197 — the Master settings modal and an engine change', () => {
       assert.deepEqual(ids(v.modes), ids(offeredBy('claude')), 'a mode is chosen for the engine set, never the stand-in');
       assert.equal(v.selected, 'acceptEdits');
       assert.equal(v.send, false);
-      // The same reading when the Master follows a default engine that is missing.
+      // The same reading when Admin-PM follows a default engine that is missing.
       const following = view({ ...s, engine: null }, '', 'claude');
       assert.equal(following.standIn, true);
       assert.deepEqual(ids(following.modes), ids(offeredBy('claude')));
@@ -478,14 +478,14 @@ describe('#2197 — the Master settings modal and an engine change', () => {
     });
 
     it('answers default for no settings at all', () => {
-      const v = helpers.tcMasterLaunchModeView(null, ROSTER, '', null);
+      const v = helpers.tcAdmin-PMLaunchModeView(null, ROSTER, '', null);
       assert.equal(v.selected, 'default');
       assert.equal(v.modes.length, 0);
       assert.equal(v.moved, false);
     });
   });
 
-  describe('tcMasterLaunchModeView — the engine the server says is set (settings.configuredEngine)', () => {
+  describe('tcAdmin-PMLaunchModeView — the engine the server says is set (settings.configuredEngine)', () => {
     // No pin. Claude Code is the default engine and the mode was chosen for it;
     // Codex is installed and standing in.
     const standIn = (over = {}) => settingsOn('codex', 'bypassPermissions', {
@@ -579,7 +579,7 @@ describe('#2197 — the Master settings modal and an engine change', () => {
             ...saved, defaultEngine: null,
             master: { accessLevel: 'read-only', engine: null, launchMode: 'bypassPermissions', launchModeEngine: recordedFor, scope: 'all', autoStart: false }
           });
-          const { settings } = master.getMasterStatus({
+          const { settings } = master.getAdmin-PMStatus({
             home: tmpDir, tmuxLib,
             enginesLib: { resolveDefaultEngine: (config) => realEngines.resolveDefaultEngine(config, list) }
           });
@@ -598,7 +598,7 @@ describe('#2197 — the Master settings modal and an engine change', () => {
 
     it('reads what the server\'s own status payload states, while another engine stands in', () => {
       // The producer and this reader, joined: the key the view reads is the key
-      // `getMasterStatus` writes, and with Claude Code set and only Codex
+      // `getAdmin-PMStatus` writes, and with Claude Code set and only Codex
       // installed the two do not agree on any other field.
       const realEngines = require('../lib/engines');
       const saved = store.config.load();
@@ -609,7 +609,7 @@ describe('#2197 — the Master settings modal and an engine change', () => {
           ...saved, defaultEngine: 'claude',
           master: { accessLevel: 'read-only', engine: null, launchMode: 'bypassPermissions', launchModeEngine: 'claude', scope: 'all', autoStart: false }
         });
-        const { settings } = master.getMasterStatus({
+        const { settings } = master.getAdmin-PMStatus({
           home: tmpDir, tmuxLib,
           enginesLib: { resolveDefaultEngine: (config) => realEngines.resolveDefaultEngine(config, list) }
         });
@@ -802,7 +802,7 @@ describe('#2197 — the Master settings modal and an engine change', () => {
       assert.deepEqual(outcome.reset, { mode: 'bypassPermissions', fromEngine: 'claude', toEngine: 'codex' },
         'the server saw a reset, not a choice');
       assert.match(form.group(),
-        /<div class="form-hint"><strong>The Master's launch mode is reset to Interactive\. Bypass was chosen for Claude Code and does not carry to Codex\./);
+        /<div class="form-hint"><strong>Admin-PM's launch mode is reset to Interactive\. Bypass was chosen for Claude Code and does not carry to Codex\./);
       assert.match(form.statusLine().textContent, /Settings saved, with a notice under Launch mode/);
       assert.match(form.statusLine().textContent, /launch mode and scope apply on the next Admin-PM start/);
       assert.match(form.statusLine().className, /rules-status-ok/);
@@ -899,8 +899,8 @@ describe('#2197 — the Master settings modal and an engine change', () => {
       assert.doesNotMatch(form.group(), /Saving this form stores/);
     });
 
-    it('with the engine stated by the server, an untouched save clears a foreign mode on a Master with no pin', async () => {
-      // Full Auto is recorded for Codex and the Master follows the default
+    it('with the engine stated by the server, an untouched save clears a foreign mode on an Admin-PM with no pin', async () => {
+      // Full Auto is recorded for Codex and Admin-PM follows the default
       // engine, Claude Code. No pin, and a page that holds no config at all.
       const stored = { engine: null, launchMode: 'fullAuto', launchModeEngine: 'codex' };
       const form = serverForm(stored, {

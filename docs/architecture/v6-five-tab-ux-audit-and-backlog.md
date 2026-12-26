@@ -1,6 +1,6 @@
 # V6 Workspace Five-Tab Functional & UX Architecture Audit, and Design Backlog
 
-**SSOT Master Document Registry**: `V6_FIVE_TAB_UX_AUDIT_AND_BACKLOG`, document id
+**SSOT Admin-PM Document Registry**: `V6_FIVE_TAB_UX_AUDIT_AND_BACKLOG`, document id
 `12a47503-e6bd-4058-9ba3-4bcc23978152`, group `TangleClaw-shared`
 (`a5c992b7-0565-4421-bca4-1c991d8712a5`) — verified against the live registry
 (`GET /api/shared-docs?groupId=...`) before citing it here, not copied from the dispatch

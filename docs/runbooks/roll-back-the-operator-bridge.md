@@ -22,7 +22,7 @@ conditions.
 1. **Operator:** press **Disable the bridge**. It asks nothing and acts at once.
    → Expected: the Bridge line says **disabled**. If it already does, and the buttons beside it
    are **Enable the bridge** and **Refresh**, go on.
-   From now the bridge takes no new message, hands the helper nothing, and refuses every Master
+   From now the bridge takes no new message, hands the helper nothing, and refuses every Admin-PM
    write that could lead to a post. Until steps 3 and 4 are done, a post the helper was already
    making can still land, and the helper still answers the Operator in Discord with "Not
    delivered: the TangleClaw operator bridge is turned off."
@@ -59,16 +59,16 @@ conditions.
    Why now: revoking the token ends every lease the helper held, at once. After this no route's
    close can be refused for an item in the helper's hands.
 
-5. **Master:** close every route still open. In its own pane: `tc bridge routes`, then for each
+5. **Admin-PM:** close every route still open. In its own pane: `tc bridge routes`, then for each
    one `tc bridge close <route-id> --version <n>`.
    → Expected: `tc bridge routes` prints `No routes in those states.`
    Why: a route still waiting on a project keeps its message to that project open, and with the
    bridge off nothing will ever answer the operator for it. Closing a route ends that message,
    clears its text and withdraws what was released for it. Answering is refused while the
    bridge is disabled, so close.
-   → The Master declines, saying its rules forbid it: its stored first rule is the old one. Do
-   [the Master rule step](activate-the-operator-bridge.md#master-rule) and then
-   [the Master relaunch step](activate-the-operator-bridge.md#master-relaunch) of the activation
+   → Admin-PM declines, saying its rules forbid it: its stored first rule is the old one. Do
+   [Admin-PM rule step](activate-the-operator-bridge.md#master-rule) and then
+   [Admin-PM relaunch step](activate-the-operator-bridge.md#master-relaunch) of the activation
    runbook, then repeat this step.
    Nothing reaches Discord meanwhile: steps 3 and 4 saw to that.
    → `refused [OUTBOUND_IN_FLIGHT]`: step 4 has not been done. Do it, then close: with the token
@@ -97,7 +97,7 @@ conditions.
 
 ## Done when
 
-`tc_helper status` says `helper: not running`. `tc bridge routes`, run by the Master,
+`tc_helper status` says `helper: not running`. `tc bridge routes`, run by Admin-PM,
 prints `No routes in those states.` The panel says "Nothing is queued without a route." A
 message the Operator writes in the channel gets no ✅ and no reply.
 

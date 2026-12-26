@@ -124,7 +124,7 @@ function outbound(over = {}) {
 }
 
 /**
- * The Master takes a waiting message as its own, with its route write. Every
+ * Admin-PM takes a waiting message as its own, with its route write. Every
  * inbound waits for that decision before it can be answered.
  * @param {string} routeId - The route.
  * @returns {Promise<number>} The route's version afterwards.
@@ -139,8 +139,8 @@ async function masterTakesIt(routeId) {
 }
 
 /**
- * The operator writes, the helper hands it over, and the Master routes it to itself and answers.
- * @param {string} text - The Master's answer.
+ * The operator writes, the helper hands it over, and Admin-PM routes it to itself and answers.
+ * @param {string} text - Admin-PM's answer.
  * @returns {Promise<{routeId: string, messageId: string, outboundId: number}>}
  */
 async function answered(text) {
@@ -176,7 +176,7 @@ function discordBusy() {
 }
 
 /**
- * The Project Master decides about an item that was set aside, over its own route.
+ * The Admin-PM decides about an item that was set aside, over its own route.
  * @param {number} outboundId - The item.
  * @param {('requeue'|'withdraw')} what - The decision.
  * @returns {Promise<{status: number, body: object}>}
@@ -247,8 +247,8 @@ describe('bridge helper: the relay against the real server (#2031)', () => {
       now: () => new Date(clock).toISOString(),
       master: () => ({
         masterLiveness: () => ({ live: true, answered: true }),
-        ensureMasterSession: () => ({ created: false }),
-        getMasterMedusaStatus: () => ({ workspaceId: 'master-ws' }),
+        ensureAdmin-PMSession: () => ({ created: false }),
+        getAdmin-PMMedusaStatus: () => ({ workspaceId: 'master-ws' }),
         masterListenerEnabled: () => true
       })
     });
@@ -419,7 +419,7 @@ describe('bridge helper: the relay against the real server (#2031)', () => {
       assert.equal(discord.posts.length, 1);
       const [post] = discord.posts;
       assert.deepEqual([post.channelId, post.content, post.replyTo, post.allowedMentions],
-        [IDS.channelId, '**Project Master**\nTwo sessions are working. @everyone', messageId, { parse: [] }]);
+        [IDS.channelId, '**Admin-PM**\nTwo sessions are working. @everyone', messageId, { parse: [] }]);
       assert.equal(post.nonce, nonceFor(relay.state.salt, outboundId, 0));
 
       assert.deepEqual(atBridge(outboundId), ['delivered', post.id], 'the bridge holds Discord\'s own id for the post');
@@ -439,7 +439,7 @@ describe('bridge helper: the relay against the real server (#2031)', () => {
       const { messageId, outboundId } = await answered(long);
       assert.deepEqual(await outbound().pass(), { ok: true, posted: 1, acked: 1, held: 0 });
       assert.ok(discord.posts.length > 1 && discord.posts.every((p) => Array.from(p.content).length <= PART_MAX));
-      assert.equal(discord.posts.map((p) => p.content).join(''), `**Project Master**\n${long}`);
+      assert.equal(discord.posts.map((p) => p.content).join(''), `**Admin-PM**\n${long}`);
       assert.deepEqual(discord.posts.map((p) => p.replyTo), [messageId, ...discord.posts.slice(1).map(() => null)], 'only the first part is a reply');
       assert.equal(new Set(discord.posts.map((p) => p.nonce)).size, discord.posts.length);
       assert.deepEqual(atBridge(outboundId), ['delivered', discord.posts[0].id]);
@@ -554,7 +554,7 @@ describe('bridge helper: the relay against the real server (#2031)', () => {
       assert.deepEqual(discord.posts.slice(1).map((p) => p.content), [`**TangleClaw**\n${gateway.BLOCKED_NOTICE}`], 'one notice, once');
       assert.equal(logged().filter((c) => c === 'outbound-uncertain').length, 1);
 
-      // The operator looks in the channel, sees it, and says so; the Master puts the item back.
+      // The operator looks in the channel, sees it, and says so; Admin-PM puts the item back.
       assert.throws(() => settleHeld(relay.state, outboundId, {}), (err) => err instanceof SettleError && err.code === 'bad-settlement');
       assert.throws(() => settleHeld(relay.state, outboundId, { posted: 'abc' }), { code: 'bad-id' });
       assert.throws(() => settleHeld(relay.state, outboundId + 1000, { repost: true }), { code: 'not-held' });
@@ -590,7 +590,7 @@ describe('bridge helper: the relay against the real server (#2031)', () => {
       discord.script.push({ status: 400, body: { code: 50035 } });
       const relay = outbound();
       assert.deepEqual(await relay.pass(), { ok: true, posted: 1, acked: 1, held: 0 });
-      assert.deepEqual(discord.posts.map((p) => p.content), ['**Project Master**\nthe one after it']);
+      assert.deepEqual(discord.posts.map((p) => p.content), ['**Admin-PM**\nthe one after it']);
       assert.deepEqual([atBridge(bad.outboundId)[0], atBridge(good.outboundId)[0]], ['blocked', 'delivered']);
       assert.equal(bridgeStore.outbound.get(bad.outboundId).blockCode, 'rejected-by-chat');
       assert.equal(bridgeStore.outbound.get(bad.outboundId).text, 'the one Discord refuses', 'its text is still held: nothing was discarded');
@@ -603,7 +603,7 @@ describe('bridge helper: the relay against the real server (#2031)', () => {
       clock += bridgeStore.LEASE_MS + 1000;
       assert.deepEqual(await relay.pass(), { ok: true, posted: 0, acked: 0, held: 0 });
 
-      // The Master puts it back, and this time Discord takes it.
+      // Admin-PM puts it back, and this time Discord takes it.
       assert.equal((await masterDecides(bad.outboundId, 'requeue')).status, 200);
       assert.deepEqual(await relay.pass(), { ok: true, posted: 1, acked: 1, held: 0 });
       assert.equal(atBridge(bad.outboundId)[0], 'delivered');
@@ -639,14 +639,14 @@ describe('bridge helper: the relay against the real server (#2031)', () => {
       assert.equal(store.getDb().prepare('SELECT COUNT(*) AS n FROM bridge_outbound_leases').get().n, leases, 'and no lease was issued');
       assert.equal(bridgeStore.circuit.open().episodeId, episode.episodeId, 'and it is still the one episode');
 
-      // The channel is put right and the Master resets the circuit: both answers go out, once each.
+      // The channel is put right and Admin-PM resets the circuit: both answers go out, once each.
       const res = await fetch(`${origin}/api/bridge/master/circuit/reset`, {
         method: 'POST', headers: { 'content-type': 'application/json', 'x-tangleclaw-bridge-credential': masterCredential },
         body: JSON.stringify({ requestId: `req-reset-${++seq}-0000`, decision: 'requeue' })
       });
       assert.equal(res.status, 200);
       assert.deepEqual(await relay.pass(), { ok: true, posted: 2, acked: 2, held: 0 });
-      assert.deepEqual(discord.posts.map((p) => p.content).sort(), ['**Project Master**\nfirst', '**Project Master**\nsecond']);
+      assert.deepEqual(discord.posts.map((p) => p.content).sort(), ['**Admin-PM**\nfirst', '**Admin-PM**\nsecond']);
       assert.deepEqual([atBridge(one.outboundId)[0], atBridge(two.outboundId)[0]], ['delivered', 'delivered']);
     });
 
@@ -668,7 +668,7 @@ describe('bridge helper: the relay against the real server (#2031)', () => {
         const calls = discord.calls();
         assert.deepEqual(await outbound().pass(), { ok: true, posted: 1, acked: 1, held: 0 }, JSON.stringify(refusal));
         assert.equal(discord.calls() - calls, 2, 'the threaded attempt, and exactly one more');
-        assert.deepEqual(discord.posts.map((p) => [p.content, p.replyTo]), [['**Project Master**\nthe answer', null]]);
+        assert.deepEqual(discord.posts.map((p) => [p.content, p.replyTo]), [['**Admin-PM**\nthe answer', null]]);
         assert.deepEqual([atBridge(outboundId)[0], bridgeStore.circuit.open()], ['delivered', null]);
       }
       assert.equal(logged().filter((c) => c === 'outbound-reply-target-missing').length, 3);
@@ -792,7 +792,7 @@ describe('bridge helper: the relay against the real server (#2031)', () => {
       assert.equal(discord.calls() - calls, 3, 'one more call: by itself, not as a reply again');
       assert.equal(discord.script.length, 1, 'the refusal waiting for a reply was never asked for');
       discord.script.length = 0;
-      assert.deepEqual(discord.posts.map((p) => [p.content, p.replyTo, p.nonce]), [['**Project Master**\nthe answer', null, nonceFor(relay.state.salt, outboundId, 0)]]);
+      assert.deepEqual(discord.posts.map((p) => [p.content, p.replyTo, p.nonce]), [['**Admin-PM**\nthe answer', null, nonceFor(relay.state.salt, outboundId, 0)]]);
       assert.deepEqual(atBridge(outboundId), ['delivered', discord.posts[0].id]);
     });
 
@@ -1058,7 +1058,7 @@ describe('bridge helper: the relay against the real server (#2031)', () => {
       const fresh = outbound();
       assert.deepEqual(fresh.state.entries(), []);
       assert.deepEqual(await fresh.pass(), { ok: true, posted: 1, acked: 1, held: 0 });
-      assert.equal(discord.posts.map((p) => p.content).join(''), `**Project Master**\n${long}`, 'every part once, in order');
+      assert.equal(discord.posts.map((p) => p.content).join(''), `**Admin-PM**\n${long}`, 'every part once, in order');
       assert.deepEqual(bridgeStore.parts.forItem(outboundId), discord.posts.map((p) => p.id));
       assert.deepEqual(atBridge(outboundId), ['delivered', discord.posts[0].id]);
       assert.equal(discord.posts[0].replyTo, messageId);
@@ -1075,12 +1075,12 @@ describe('bridge helper: the relay against the real server (#2031)', () => {
       const since = relay.state.get(outboundId).since;
       assert.ok(since);
       // Meanwhile the part is recorded at the bridge (an operator settled it, or another holder reported it).
-      bridgeStore.parts.insert(outboundId, 0, split(`**Project Master**\n${long}`).length, discord.posts[0].id, new Date(clock).toISOString());
+      bridgeStore.parts.insert(outboundId, 0, split(`**Admin-PM**\n${long}`).length, discord.posts[0].id, new Date(clock).toISOString());
 
       // Long after the nonce window, the item comes round again. The old mark is not about the next part.
       clock += NONCE_WINDOW_MS + bridgeStore.LEASE_MS + 1000;
       assert.deepEqual(await relay.pass(), { ok: true, posted: 1, acked: 1, held: 0 }, 'not held as uncertain on a mark that was already settled');
-      assert.equal(discord.posts.map((p) => p.content).join(''), `**Project Master**\n${long}`, 'every part once');
+      assert.equal(discord.posts.map((p) => p.content).join(''), `**Admin-PM**\n${long}`, 'every part once');
       assert.deepEqual(atBridge(outboundId), ['delivered', discord.posts[0].id]);
     });
 
@@ -1094,7 +1094,7 @@ describe('bridge helper: the relay against the real server (#2031)', () => {
       assert.deepEqual(relay.state.get(outboundId).parts, [discord.posts[0].id], 'the helper\'s own record has it');
 
       assert.deepEqual(await relay.pass(), { ok: true, posted: 1, acked: 1, held: 0 });
-      assert.equal(discord.posts.map((p) => p.content).join(''), `**Project Master**\n${long}`, 'the first part was not posted again');
+      assert.equal(discord.posts.map((p) => p.content).join(''), `**Admin-PM**\n${long}`, 'the first part was not posted again');
       assert.deepEqual(bridgeStore.parts.forItem(outboundId), discord.posts.map((p) => p.id));
     });
 
@@ -1126,7 +1126,7 @@ describe('bridge helper: the relay against the real server (#2031)', () => {
       assert.deepEqual([total(), discord.posts.length], [1, 2], 'two parts are in the channel; the bridge knows of one');
       assert.deepEqual([relay.state.get(outboundId).status, relay.state.get(outboundId).parts.length], ['posted', 2]);
 
-      // The Master closes the route once the lease has lapsed: the item is withdrawn and will never be handed over again.
+      // Admin-PM closes the route once the lease has lapsed: the item is withdrawn and will never be handed over again.
       clock += bridgeStore.LEASE_MS + 1000;
       const res = await fetch(`${origin}/api/bridge/master/routes/${routeId}/close`, {
         method: 'POST', headers: { 'content-type': 'application/json', 'x-tangleclaw-bridge-credential': masterCredential },
@@ -1200,8 +1200,8 @@ describe('bridge helper: the relay against the real server (#2031)', () => {
     }
 
     /**
-     * The operator writes a DM, the helper hands it over, and the Master routes it to itself and answers.
-     * @param {string} text - The Master's answer.
+     * The operator writes a DM, the helper hands it over, and Admin-PM routes it to itself and answers.
+     * @param {string} text - Admin-PM's answer.
      * @returns {Promise<{routeId: string, outboundId: number}>}
      */
     async function dmAnswered(text) {
@@ -1490,7 +1490,7 @@ describe('bridge helper: the relay against the real server (#2031)', () => {
       await until(() => discord.reactions.length === 1, 'the reaction');
       assert.equal(store.getDb().prepare('SELECT COUNT(*) AS n FROM bridge_routes WHERE author_id = ?').get('100000000000000099').n, 0);
 
-      // The Master takes it and answers; the helper's next pass posts it and acknowledges it.
+      // Admin-PM takes it and answers; the helper's next pass posts it and acknowledges it.
       await masterTakesIt(route.routeId);
       const res = await fetch(`${origin}/api/bridge/master/routes/${route.routeId}/answer`, {
         method: 'POST', headers: { 'content-type': 'application/json', 'x-tangleclaw-bridge-credential': masterCredential },
@@ -1500,7 +1500,7 @@ describe('bridge helper: the relay against the real server (#2031)', () => {
       const waiting = await until(() => sleeps.find((s) => s.ms === 5000), 'the helper to finish a pass');
       waiting.resolve();
       await until(() => bridgeStore.routes.get(route.routeId).state === 'closed', 'the route to close');
-      assert.deepEqual(discord.posts.map((p) => [p.content, p.replyTo]), [['**Project Master**\nTwo sessions are working.', message.id]]);
+      assert.deepEqual(discord.posts.map((p) => [p.content, p.replyTo]), [['**Admin-PM**\nTwo sessions are working.', message.id]]);
 
       // The first pass wrote a snapshot before the session was ready; the one after says so.
       const snapshot = await until(() => {

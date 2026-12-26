@@ -93,7 +93,7 @@
         { "anchor": "roadmap", "heading": "Roadmap" },
         { "anchor": "closed-loop-observer-kaizen-ledger", "heading": "Closed-loop Observer Kaizen ledger" },
         { "anchor": "operator-notification-candidates", "heading": "Operator notification candidates" },
-        { "anchor": "operator-bridge-project-master-only", "heading": "Operator bridge (Project Master only)" },
+        { "anchor": "operator-bridge-admin-pm-only", "heading": "Operator bridge (Admin-PM only)" },
         { "anchor": "durable-control-state", "heading": "Durable control state" },
         { "anchor": "launch-onboarding-and-re-entry", "heading": "Launch onboarding and re-entry" },
         { "anchor": "workload-receipts", "heading": "Workload receipts" },
