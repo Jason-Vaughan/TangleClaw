@@ -3,7 +3,7 @@
 /*
  * #950 — the fleet map carries state, and says where it has none.
  *
- * FLEET.md is the Admin-PM's whole picture of what it coordinates. It
+ * FLEET.md is the Project Master's whole picture of what it coordinates. It
  * used to carry name, engine and path: enough to say a project EXISTS, nothing
  * about what it is DOING.
  *
@@ -389,7 +389,7 @@ describe('#950 — the state pass is wired, and wired where home resolves', () =
   const path = require('node:path');
   const store = require('../lib/store');
 
-  // `refreshAdmin-PMIdentity` loads config, so this suite needs a store — an
+  // `refreshMasterIdentity` loads config, so this suite needs a store — an
   // ISOLATED one, on its own base path, exactly as test/master.test.js does.
   let storeDir;
   before(() => {
@@ -403,15 +403,15 @@ describe('#950 — the state pass is wired, and wired where home resolves', () =
   });
 
   /**
-   * Run `refreshAdmin-PMIdentity` against a temp home with the fleet read stubbed.
-   * @param {object} opts - Extra options for refreshAdmin-PMIdentity.
+   * Run `refreshMasterIdentity` against a temp home with the fleet read stubbed.
+   * @param {object} opts - Extra options for refreshMasterIdentity.
    * @returns {{home: string, asked: () => number, settle: () => Promise<void>}}
    */
   function driveIdentity(opts) {
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-fleet-wire-'));
     let asked = 0;
     let seenHome = null;
-    master.refreshAdmin-PMIdentity({
+    master.refreshMasterIdentity({
       home,
       refreshFleet: async (o) => { asked += 1; seenHome = o.home; return { refreshed: false, count: 0 }; },
       ...opts
@@ -419,7 +419,7 @@ describe('#950 — the state pass is wired, and wired where home resolves', () =
     return { home, asked: () => asked, seenHome: () => seenHome };
   }
 
-  it('refreshAdmin-PMIdentity starts the state pass only when asked', () => {
+  it('refreshMasterIdentity starts the state pass only when asked', () => {
     // Opt-in on purpose: most callers of this function are tests that want file
     // writes and nothing else, and an always-on read would make every one of
     // them enumerate the real fleet.
@@ -442,16 +442,16 @@ describe('#950 — the state pass is wired, and wired where home resolves', () =
     // next build item compares it against the master's own observed-at notes.
     // An identity-only map with no stamp is undatable.
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-fleet-stamp-'));
-    master._refreshAdmin-PMMemory(home, { projects: [], generatedAt: '2026-08-16T22:00:00Z' });
+    master._refreshMasterMemory(home, { projects: [], generatedAt: '2026-08-16T22:00:00Z' });
     const md = fs.readFileSync(path.join(home, 'memory', 'FLEET.md'), 'utf8');
     assert.match(md, /generated-at: 2026-08-16T22:00:00Z/);
   });
 
-  it('_refreshAdmin-PMMemory renders the projects it is handed', () => {
-    // The seam refreshAdmin-PMIdentity uses; without a caller-supplied list it
+  it('_refreshMasterMemory renders the projects it is handed', () => {
+    // The seam refreshMasterIdentity uses; without a caller-supplied list it
     // falls back to the raw store rows, which is the identity-only path.
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-fleet-seam-'));
-    master._refreshAdmin-PMMemory(home, {
+    master._refreshMasterMemory(home, {
       projects: [{
         name: 'Handed', engineId: 'claude', path: '/p/Handed', archived: false,
         version: '9.9.9', unreadable: null,
@@ -487,9 +487,9 @@ describe('#950 — the production wiring is pinned, not just the seam', () => {
   // anything asks — dropping `fleetState: true` at either production site left
   // the whole suite green. These pin the two call sites that exist.
 
-  it('ensureAdmin-PMSession asks for the state pass, and forwards a test override', () => {
+  it('ensureMasterSession asks for the state pass, and forwards a test override', () => {
     const src = fs.readFileSync(path.join(__dirname, '..', 'lib', 'master.js'), 'utf8');
-    const fn = src.slice(src.indexOf('function ensureAdmin-PMSession'));
+    const fn = src.slice(src.indexOf('function ensureMasterSession'));
     const body = fn.slice(0, fn.indexOf('\nfunction '));
     assert.match(body, /fleetState: true/,
       'opening the master is when its fleet map most needs to be current');
@@ -499,7 +499,7 @@ describe('#950 — the production wiring is pinned, not just the seam', () => {
 
   it('server boot asks for the state pass', () => {
     const src = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
-    assert.match(src, /refreshAdmin-PMIdentity\(\{ skipIfAbsent: true, fleetState: true \}\)/,
+    assert.match(src, /refreshMasterIdentity\(\{ skipIfAbsent: true, fleetState: true \}\)/,
       'boot must start the state pass, or FLEET.md stays identity-only until someone opens the master');
     assert.doesNotMatch(src, /master\.refreshFleetMap\(/,
       'server.js must NOT call it directly — that resolved os.homedir() past any caller-supplied home');

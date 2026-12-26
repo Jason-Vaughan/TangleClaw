@@ -2,9 +2,9 @@
 
 // #2031 (ADR 0023): the operator bridge's gateway, driven through its real
 // store, real project, session and launch rows, and the real tracked-send
-// path; only the Hub's wire, Admin-PM pane and the clock are stand-ins. A
+// path; only the Hub's wire, the Master pane and the clock are stand-ins. A
 // message goes in from the helper, to its destination, and comes back held;
-// nothing a destination says is relayed until Admin-PM releases it; and only the
+// nothing a destination says is relayed until Master releases it; and only the
 // exact session the message was sent to can answer it.
 
 const { describe, it, beforeEach, afterEach } = require('node:test');
@@ -65,7 +65,7 @@ function operatorWrites(externalId, text, over = {}) {
 }
 
 /**
- * The operator writes, and the Admin-PM routes the message where the
+ * The operator writes, and the Project Master routes the message where the
  * gateway suggested. Every inbound waits for that decision; most of this file
  * is about what happens after it. What comes back is the accept's own answer,
  * with the route's state as the decision left it.
@@ -82,8 +82,8 @@ async function operatorSays(externalId, text, over = {}) {
 }
 
 /**
- * A route written straight into the store is handed to Admin-PM, and the
- * Admin-PM routes it where the gateway suggested.
+ * A route written straight into the store is handed to the Master, and the
+ * Master routes it where the gateway suggested.
  * @param {string} routeId - Route id.
  * @param {object} [options] - `advance: false` leaves it routed and not yet sent.
  * @returns {Promise<object|null>} The route afterwards.
@@ -94,7 +94,7 @@ async function handedOverAndRouted(routeId, options = {}) {
 }
 
 /**
- * What the gateway suggested for a route when it handed it to Admin-PM.
+ * What the gateway suggested for a route when it handed it to the Master.
  * @param {string} routeId - Route id.
  * @returns {{by: (string|null), to: (string|null), projectId: (number|null), reason: (string|null)}|null}
  */
@@ -168,13 +168,13 @@ describe('bridge gateway (#2031)', () => {
     Object.assign(gateway._deps, {
       master: () => ({
         masterLiveness: () => ({ live: masterState.live, answered: true, cause: null }),
-        ensureAdmin-PMSession: () => {
+        ensureMasterSession: () => {
           masterState.ensures += 1;
           if (masterState.ensureError) return { created: false, error: masterState.ensureError };
           masterState.live = true;
           return { created: true };
         },
-        getAdmin-PMMedusaStatus: () => ({ workspaceId: masterState.listening ? MASTER_WS : null }),
+        getMasterMedusaStatus: () => ({ workspaceId: masterState.listening ? MASTER_WS : null }),
         masterListenerEnabled: () => true,
         MASTER_MEDUSA_KEY: master.MASTER_MEDUSA_KEY
       }),
@@ -206,7 +206,7 @@ describe('bridge gateway (#2031)', () => {
       const r = await operatorSays('m1', 'hello');
       assert.deepEqual([r.status, r.body.code], [409, 'BRIDGE_DISABLED']);
       assert.equal(bridgeStore.routes.list().length, 0);
-      assert.equal(masterState.ensures, 0, 'a disabled bridge cannot launch Admin-PM');
+      assert.equal(masterState.ensures, 0, 'a disabled bridge cannot launch the Master');
     });
 
     it('refuses anyone but the allowlisted author, space and channel, keeping none of the message', async () => {
@@ -241,7 +241,7 @@ describe('bridge gateway (#2031)', () => {
   });
 
   describe('resolving', () => {
-    it('no inbound goes anywhere until Admin-PM routes it: an address, a reply, a pin and the default are suggestions only', async () => {
+    it('no inbound goes anywhere until the Master routes it: an address, a reply, a pin and the default are suggestions only', async () => {
       const alpha = liveProject('Alpha');
       const beta = liveProject('Beta');
       bridgeStore.aliases.set('arch', { kind: 'project', projectId: beta.project.id });
@@ -281,7 +281,7 @@ describe('bridge gateway (#2031)', () => {
       for (const id of ids) assert.deepEqual([bridgeStore.routes.get(id).state, bridgeStore.routes.get(id).destination], ['awaiting-master', null]);
       // The suggestion on record is the one made when the route arrived, not rewritten by the later pin.
       assert.equal(suggested(ids[5]).by, 'default');
-      // Admin-PM's decision is what moves one, and it may differ from the suggestion.
+      // The Master's decision is what moves one, and it may differ from the suggestion.
       const decided = bridgeStore.applyRouteWrite({
         op: 'route', requestId: 'req-decide-against-0001', routeId: ids[0], expectedVersion: bridgeStore.routes.get(ids[0]).version,
         actor: 'master', proof: 'master-launch', masterGeneration: 1, at: clock,
@@ -290,19 +290,19 @@ describe('bridge gateway (#2031)', () => {
       });
       assert.equal(decided.outcome, 'applied');
       const routed = await gateway.advance(ids[0]);
-      assert.deepEqual([routed.state, routed.resolvedBy, routed.destination.projectId], ['routed', 'master', beta.project.id], 'sent where Admin-PM said, not where the address pointed');
+      assert.deepEqual([routed.state, routed.resolvedBy, routed.destination.projectId], ['routed', 'master', beta.project.id], 'sent where the Master said, not where the address pointed');
       assert.equal(hub.fromGateway().at(-1).to, beta.workspaceId);
       assert.equal(hub.fromGateway().length, sentBefore + 1);
       assert.deepEqual(bridgeStore.audit.forRoute(ids[0]).filter((a) => a.outcome === 'applied').map((a) => [a.op, a.actor]), [['suggest', 'gateway'], ['route', 'master'], ['dispatch', 'gateway']]);
     });
 
-    it('sends an unaddressed message to Admin-PM itself, with no Medusa round trip', async () => {
+    it('sends an unaddressed message to the Master itself, with no Medusa round trip', async () => {
       const r = await operatorSays('m1', 'what is the fleet doing?');
       const route = bridgeStore.routes.get(r.body.routeId);
-      assert.deepEqual([route.state, route.resolvedBy, route.destination.kind], ['routed', 'master', 'master'], 'routed by Admin-PM\'s own decision');
+      assert.deepEqual([route.state, route.resolvedBy, route.destination.kind], ['routed', 'master', 'master'], 'routed by the Master\'s own decision');
       assert.deepEqual(suggested(route.routeId), { by: 'default', to: 'master', projectId: null, reason: null }, 'the default was only what the gateway suggested');
       assert.equal(hub.fromGateway().length, 0);
-      // Admin-PM is told once that the route waits for its decision, and once more when the route is its own to answer.
+      // The Master is told once that the route waits for its decision, and once more when the route is its own to answer.
       assert.equal(hub.system.length, 2);
       for (const told of hub.system) {
         assert.equal(told.to, MASTER_WS);
@@ -334,13 +334,13 @@ describe('bridge gateway (#2031)', () => {
       bridgeStore.aliases.set('arch', { kind: 'project', projectId: alpha.project.id });
       const byAlias = bridgeStore.routes.get((await operatorSays('m1', '@arch hi')).body.routeId);
       const byId = bridgeStore.routes.get((await operatorSays('m2', `@${alpha.project.id} hi`)).body.routeId);
-      const toAdmin-PM = bridgeStore.routes.get((await operatorSays('m3', '@Admin-PM hi')).body.routeId);
+      const toMaster = bridgeStore.routes.get((await operatorSays('m3', '@Master hi')).body.routeId);
       assert.equal(byAlias.destination.projectId, alpha.project.id);
       assert.equal(byId.destination.projectId, alpha.project.id);
-      assert.equal(toAdmin-PM.destination.kind, 'master');
+      assert.equal(toMaster.destination.kind, 'master');
     });
 
-    it('never guesses: an unmatched or ambiguous address waits for Admin-PM', async () => {
+    it('never guesses: an unmatched or ambiguous address waits for Master', async () => {
       const alpha = liveProject('Alpha');
       const beta = liveProject('Beta');
       const unknown = bridgeStore.routes.get((await operatorSays('m1', '@nobody hi')).body.routeId);
@@ -363,7 +363,7 @@ describe('bridge gateway (#2031)', () => {
       assert.deepEqual([mention.destination.kind, middle.destination.kind], ['master', 'master']);
     });
 
-    it('a reply inherits its route; a pin outranks the default; the operator\'s pin outranks Admin-PM\'s', async () => {
+    it('a reply inherits its route; a pin outranks the default; the operator\'s pin outranks Master\'s', async () => {
       const alpha = liveProject('Alpha');
       const beta = liveProject('Beta');
       await operatorSays('m1', '@alpha first');
@@ -390,7 +390,7 @@ describe('bridge gateway (#2031)', () => {
   });
 
   describe('holding the reply', () => {
-    it('holds the destination\'s reply for Admin-PM and posts nothing', async () => {
+    it('holds the destination\'s reply for Master and posts nothing', async () => {
       const alpha = liveProject('Alpha');
       const r = await operatorSays('m1', '@alpha status?');
       const sent = await hub.sessionSends(alpha, { inReplyTo: hub.fromGateway()[0].hubId, text: 'all green' });
@@ -401,7 +401,7 @@ describe('bridge gateway (#2031)', () => {
       const route = bridgeStore.routes.get(r.body.routeId);
       assert.equal(route.state, 'reply-held');
       assert.equal(bridgeStore.routes.body(route.routeId, 'reply').text, 'all green');
-      assert.deepEqual(waitingForHelper(), [], 'nothing reaches the helper before Admin-PM releases it');
+      assert.deepEqual(waitingForHelper(), [], 'nothing reaches the helper before Master releases it');
       assert.deepEqual(hub.handled, [sent.body.id]);
       assert.match(hub.system[hub.system.length - 1].message, /has a reply held for your release/);
       const audit = bridgeStore.audit.forRoute(route.routeId).pop();
@@ -555,7 +555,7 @@ describe('bridge gateway (#2031)', () => {
       const alpha = liveProject('Alpha');
       const r = await operatorSays('m1', '@alpha status?');
       const first = hub.fromGateway()[0].hubId;
-      // The first send is reported undeliverable; Admin-PM routes it again.
+      // The first send is reported undeliverable; Master routes it again.
       store.getDb().prepare("UPDATE medusa_exchanges SET state = 'undeliverable' WHERE hub_id = ? AND origin = 'send'").run(first);
       await gateway.tick();
       const waiting = bridgeStore.routes.get(r.body.routeId);
@@ -651,7 +651,7 @@ describe('bridge gateway (#2031)', () => {
       bridgeStore.routes.accept({ routeId: 'rt_planted', externalId: 'm-planted', ...ALLOWED, text: '@alpha is this yours?', digest: bridgeStore.digest('@alpha is this yours?'), at: clock });
       const route = await handedOverAndRouted('rt_planted');
 
-      assert.deepEqual([route.state, route.failureCode], ['awaiting-master', 'request-id-collision'], 'back to Admin-PM, not resting on somebody else\'s message');
+      assert.deepEqual([route.state, route.failureCode], ['awaiting-master', 'request-id-collision'], 'back to the Master, not resting on somebody else\'s message');
       assert.equal(bridgeStore.proofs.latestToTarget('rt_planted'), null, 'no proof was taken from it');
       assert.equal(hub.fromGateway().length, sentBefore, 'and nothing was sent under an id already taken');
       const after = db.prepare('SELECT state, terminal_at FROM medusa_exchanges WHERE exchange_id = ?').get(before.exchange_id);
@@ -669,7 +669,7 @@ describe('bridge gateway (#2031)', () => {
       assert.equal(rerouted.outcome, 'applied');
       const again = await gateway.advance('rt_planted');
       assert.equal(again.state, 'routed');
-      // Back with Admin-PM after the failure, and routed again: the route still has the one suggestion it arrived with.
+      // Back with the Master after the failure, and routed again: the route still has the one suggestion it arrived with.
       assert.equal(bridgeStore.audit.forRoute('rt_planted').filter((a) => a.op === 'suggest').length, 1);
       assert.deepEqual(suggested('rt_planted'), { by: 'alias', to: 'project', projectId: alpha.project.id, reason: null });
       const own = db.prepare("SELECT request_id, sender_session_id FROM medusa_exchanges WHERE hub_id = ?").get(bridgeStore.proofs.latestToTarget('rt_planted').hubId);
@@ -765,7 +765,7 @@ describe('bridge gateway (#2031)', () => {
       const realSend = require('../lib/medusa').sendMessage;
       require('../lib/medusa').sendMessage = async (args) => {
         const out = await realSend(args);
-        // Admin-PM pins the conversation while the gateway waits on the Hub.
+        // Master pins the conversation while the gateway waits on the Hub.
         const route = bridgeStore.routes.get('rt_pin');
         bridgeStore.applyRouteWrite({
           op: 'pin', requestId: 'req-pin-000001', routeId: 'rt_pin', expectedVersion: route.version,
@@ -781,7 +781,7 @@ describe('bridge gateway (#2031)', () => {
       assert.ok(alpha.sessionId);
     });
 
-    it('a send whose outcome is unknown is never sent again, by a pass, a restart or Admin-PM', async () => {
+    it('a send whose outcome is unknown is never sent again, by a pass, a restart or the Master', async () => {
       liveProject('Alpha');
       hub.failSend = 'unknown';
       const r = await operatorSays('m1', '@alpha hello');
@@ -798,9 +798,9 @@ describe('bridge gateway (#2031)', () => {
       assert.equal(route.state, 'accepted');
       assert.equal(bridgeStore.audit.forRoute(routeId).filter((a) => a.op === 'send-unconfirmed').length, 1, 'marked once');
       assert.deepEqual(waitingForHelper().map((i) => i.kind).sort(), ['failure', 'status']);
-      assert.match(hub.system[0].message, new RegExp(`route ${routeId} is waiting for you`), 'Admin-PM is told');
+      assert.match(hub.system[0].message, new RegExp(`route ${routeId} is waiting for you`), 'the Master is told');
 
-      // Admin-PM cannot route it again: only a proven failure reopens routing.
+      // The Master cannot route it again: only a proven failure reopens routing.
       const reroute = bridgeStore.applyRouteWrite({
         op: 'route', requestId: 'req-reroute-0002', routeId, expectedVersion: route.version, actor: 'master', proof: 'master-launch', masterGeneration: 1,
         change: (current) => (current.state !== 'awaiting-master' ? { refuse: 'not-awaiting-master' } : { set: {} })
@@ -934,7 +934,7 @@ describe('bridge gateway (#2031)', () => {
       const notices = store.getDb().prepare("SELECT text FROM bridge_outbound WHERE idem_key LIKE 'route:rt_gone:send-unconfirmed:v%'").all();
       assert.deepEqual(notices.map((n) => n.text), [
         'Your message was handed over, but the session it went to can no longer be identified, so its reply could not be accepted. '
-        + 'It has not been sent again. The Admin-PM will follow up.'
+        + 'It has not been sent again. Admin-PM will follow up.'
       ], 'the operator is told what is known, not that nothing is');
     });
 
@@ -982,14 +982,14 @@ describe('bridge gateway (#2031)', () => {
       assert.equal(hub.fromGateway().length, 0);
     });
 
-    it('a routed message whose recipient retires goes back to Admin-PM, and is not resent on its own', async () => {
+    it('a routed message whose recipient retires goes back to the Master, and is not resent on its own', async () => {
       const alpha = liveProject('Alpha');
       const routeId = (await operatorSays('m1', '@alpha hello')).body.routeId;
       exchanges.markRecipientRetired(alpha.workspaceId);
       for (let i = 0; i < 3; i++) await gateway.tick();
       const route = bridgeStore.routes.get(routeId);
       assert.deepEqual([route.state, route.failureCode], ['awaiting-master', 'exchange-recipient-retired']);
-      assert.equal(hub.fromGateway().length, 1, 'only Admin-PM\'s explicit route makes another send');
+      assert.equal(hub.fromGateway().length, 1, 'only the Master\'s explicit route makes another send');
     });
 
     it('a Hub answer the exchange could never store is noted once, not on every pass', async () => {
@@ -1015,7 +1015,7 @@ describe('bridge gateway (#2031)', () => {
       assert.deepEqual([bridgeStore.routes.get(routeId).state, bridgeStore.routes.get(routeId).failureCode], ['accepted', 'send-unconfirmed']);
     });
 
-    it('a send the Hub refused is proven undelivered, and only then may Admin-PM route it again', async () => {
+    it('a send the Hub refused is proven undelivered, and only then may the Master route it again', async () => {
       const alpha = liveProject('Alpha');
       hub.failSend = 'refused';
       const routeId = (await operatorSays('m1', '@alpha hello')).body.routeId;
@@ -1043,7 +1043,7 @@ describe('bridge gateway (#2031)', () => {
     };
 
     for (const [ending, end] of Object.entries(ENDINGS)) {
-      it(`${ending} after the message was routed: one notice, as a reply to the operator's own message, and the route goes back to Admin-PM`, async () => {
+      it(`${ending} after the message was routed: one notice, as a reply to the operator's own message, and the route goes back to the Master`, async () => {
         const alpha = liveProject('Alpha');
         const routeId = (await operatorSays('m1', `@alpha the code is ${SECRET}`)).body.routeId;
         assert.equal(bridgeStore.routes.get(routeId).state, 'routed', 'it was accepted and sent on');
@@ -1059,7 +1059,7 @@ describe('bridge gateway (#2031)', () => {
         const [item] = failures();
         assert.deepEqual(item, {
           outboundId: rows[0].outbound_id, kind: 'failure', sourceLabel: 'TangleClaw',
-          text: 'Your message did not reach its destination. It is waiting for the Admin-PM to route it.',
+          text: 'Your message did not reach its destination. It is waiting for Admin-PM to route it.',
           inReplyTo: { externalId: 'm1' }
         });
         // The write that handed the route back is the write that queued the notice.
@@ -1163,7 +1163,7 @@ describe('bridge gateway (#2031)', () => {
       assert.equal(bridgeStore.audit.forRoute(routeId).filter((a) => a.op === 'target-failed' && a.outcome === 'applied').length, 1);
     });
 
-    it('a message that fails again after Admin-PM routes it again is a new failure, with its own one notice', async () => {
+    it('a message that fails again after the Master routes it again is a new failure, with its own one notice', async () => {
       const alpha = liveProject('Alpha');
       const routeId = (await operatorSays('m1', '@alpha hello')).body.routeId;
       ENDINGS.undeliverable();
@@ -1188,12 +1188,12 @@ describe('bridge gateway (#2031)', () => {
       const routeId = (await operatorSays('m1', '@alpha hello')).body.routeId;
       hub.failSend = null;
       assert.equal(bridgeStore.routes.get(routeId).failureCode, 'send-unconfirmed');
-      // The first send is later proven never to have reached the Hub, so the route goes back to Admin-PM.
+      // The first send is later proven never to have reached the Hub, so the route goes back to the Master.
       store.getDb().prepare("UPDATE medusa_exchanges SET state = 'undeliverable' WHERE request_id = ?").run(`bridge:${routeId}:send1`);
       for (let i = 0; i < 2; i++) await gateway.tick();
       const back = bridgeStore.routes.get(routeId);
       assert.deepEqual([back.state, back.failureCode], ['awaiting-master', 'exchange-undeliverable']);
-      // Admin-PM routes it again, and that send is not learned either.
+      // The Master routes it again, and that send is not learned either.
       bridgeStore.applyRouteWrite({
         op: 'route', requestId: 'req-reroute-2005b', routeId, expectedVersion: back.version, actor: 'master', proof: 'master-launch', masterGeneration: 1,
         change: () => ({ set: { state: 'accepted', resolved_by: 'master', destination_kind: 'project', destination_project_id: alpha.project.id, resolved_generation: 1, failure_code: null } })
@@ -1240,13 +1240,13 @@ describe('bridge gateway (#2031)', () => {
       for (const [what, value] of [['the message', SECRET], ['the Hub id', hubId], ['the workspace', alpha.workspaceId], ['the launch', alpha.launchId], ['the helper token', token.token || token.tokenId]]) {
         assert.ok(value && !everything.includes(String(value)), `${what} is not in the notice or its record`);
       }
-      assert.equal(claimed[0].text, 'Your message did not reach its destination. It is waiting for the Admin-PM to route it.');
+      assert.equal(claimed[0].text, 'Your message did not reach its destination. It is waiting for Admin-PM to route it.');
       assert.equal(row.digest, bridgeStore.digest(claimed[0].text));
     });
   });
 
-  describe('failure, waiting and Admin-PM', () => {
-    it('hands a route back to Admin-PM when the target has no live session, and tells the operator once', async () => {
+  describe('failure, waiting and the Master', () => {
+    it('hands a route back to Master when the target has no live session, and tells the operator once', async () => {
       const project = store.projects.create({ name: 'Offline', path: path.join(tmpDir, 'Offline') });
       const r = await operatorSays('m1', '@offline hello');
       const route = bridgeStore.routes.get(r.body.routeId);
@@ -1259,7 +1259,7 @@ describe('bridge gateway (#2031)', () => {
       assert.ok(project.id);
     });
 
-    it('turns a delivery failure on the exchange into one notice and a decision for Admin-PM', async () => {
+    it('turns a delivery failure on the exchange into one notice and a decision for Master', async () => {
       const alpha = liveProject('Alpha');
       const r = await operatorSays('m1', '@alpha hello');
       store.getDb().prepare("UPDATE medusa_exchanges SET state = 'undeliverable' WHERE hub_id = ? AND origin = 'send'")
@@ -1286,7 +1286,7 @@ describe('bridge gateway (#2031)', () => {
       assert.match(items[0].text, /^Still waiting/);
     });
 
-    it('ensures an absent Admin-PM with backoff, queues the route, and tells the operator once', async () => {
+    it('ensures an absent Master with backoff, queues the route, and tells the operator once', async () => {
       masterState.live = false;
       masterState.ensureError = 'tmux did not answer';
       const r = await operatorSays('m1', '@nobody hello');
@@ -1302,13 +1302,13 @@ describe('bridge gateway (#2031)', () => {
       await gateway.tick();
       assert.equal(masterState.ensures, 2, 'the window doubled');
       assert.deepEqual(waitingForHelper().map((i) => [i.kind, i.text]),
-        [['status', 'Your message is queued: the Admin-PM is not available right now.']]);
+        [['status', 'Your message is queued: Admin-PM is not available right now.']]);
 
       masterState.ensureError = null;
       later(60 * 1000);
       await gateway.tick();
       assert.equal(bridgeStore.routes.get(r.body.routeId).state, 'awaiting-master');
-      assert.equal(hub.system.length, 1, 'Admin-PM is told once it is back');
+      assert.equal(hub.system.length, 1, 'Master is told once it is back');
       await gateway.tick();
       assert.equal(hub.system.length, 1, 'and not again for the same state');
     });
@@ -1323,7 +1323,7 @@ describe('bridge gateway (#2031)', () => {
       gateway._reset();
       const pass = await gateway.tick();
       assert.equal(pass.advanced, 1);
-      assert.equal(bridgeStore.routes.get('rt_restart').state, 'awaiting-master', 'handed to Admin-PM: a restart decides nothing either');
+      assert.equal(bridgeStore.routes.get('rt_restart').state, 'awaiting-master', 'handed to the Master: a restart decides nothing either');
       assert.equal(hub.fromGateway().length, 0);
       await masterTakesSuggestion('rt_restart', { at: clock });
       assert.equal(bridgeStore.routes.get('rt_restart').state, 'routed');
@@ -1344,10 +1344,10 @@ describe('bridge gateway (#2031)', () => {
       assert.equal(hub.system.length + hub.fromGateway().length + masterState.ensures, 0);
     });
 
-    it('tells Admin-PM again when a notice could not be sent, and for each new reason', async () => {
+    it('tells the Master again when a notice could not be sent, and for each new reason', async () => {
       const alpha = liveProject('Alpha');
       hub.systemFails = true;
-      const r = await operatorSays('m1', 'unaddressed, so it is Admin-PM\'s');
+      const r = await operatorSays('m1', 'unaddressed, so it is the Master\'s');
       assert.equal(hub.system.length, 0);
       assert.equal(bridgeStore.routes.get(r.body.routeId).masterWakeAt, null, 'a notice that failed is not recorded as given');
       hub.systemFails = false;
@@ -1356,7 +1356,7 @@ describe('bridge gateway (#2031)', () => {
       await gateway.tick();
       assert.equal(hub.system.length, 1);
 
-      // A route handed back to Admin-PM after a failure is a new reason.
+      // A route handed back to the Master after a failure is a new reason.
       const routed = await operatorSays('m2', '@alpha hello');
       assert.equal(hub.system.length, 2, 'told that the second route waited for its decision');
       // The session ends, by the path production takes.
@@ -1366,23 +1366,23 @@ describe('bridge gateway (#2031)', () => {
       assert.equal(bridgeStore.routes.get(routed.body.routeId).state, 'awaiting-master');
       assert.equal(hub.system.length, 3, 'and told again when it came back after the failure');
       assert.ok(alpha.sessionId);
-      assert.equal(gateway.routesAdmin-PMNotTold(), 0, 'both routes were told of the state they are in');
+      assert.equal(gateway.routesMasterNotTold(), 0, 'both routes were told of the state they are in');
 
       // A route told once and since moved on is untold of where it is now,
-      // and is counted so until Admin-PM is told again.
+      // and is counted so until the Master is told again.
       masterState.listening = false;
       later(1000);
       store.getDb().prepare('UPDATE bridge_routes SET version = version + 1, updated_at = ? WHERE route_id = ?').run(clock, routed.body.routeId);
       await gateway.tick();
       assert.equal(hub.system.length, 3, 'nothing more while it is away');
       assert.ok(bridgeStore.routes.get(routed.body.routeId).masterWakeAt, 'it was told once');
-      assert.equal(gateway.routesAdmin-PMNotTold(), 1, 'having been told of an earlier state does not count');
+      assert.equal(gateway.routesMasterNotTold(), 1, 'having been told of an earlier state does not count');
       masterState.listening = true;
       await gateway.tick();
-      assert.deepEqual([hub.system.length, gateway.routesAdmin-PMNotTold()], [4, 0]);
+      assert.deepEqual([hub.system.length, gateway.routesMasterNotTold()], [4, 0]);
     });
 
-    it('keeps trying to tell an Admin-PM that was away when a reply was held', async () => {
+    it('keeps trying to tell a Master that was away when a reply was held', async () => {
       const alpha = liveProject('Alpha');
       const r = await operatorSays('m1', '@alpha status?');
       const toldBefore = hub.system.length;
@@ -1399,7 +1399,7 @@ describe('bridge gateway (#2031)', () => {
       assert.match(hub.system.at(-1).message, /has a reply held for your release/);
     });
 
-    it('says once per route state that Admin-PM has no listener, not on every pass', async () => {
+    it('says once per route state that the Master has no listener, not on every pass', async () => {
       masterState.listening = false;
       const logger = require('../lib/logger');
       const lines = [];
@@ -1410,7 +1410,7 @@ describe('bridge gateway (#2031)', () => {
       process.stderr.write = capture;
       process.stdout.write = capture;
       try {
-        await operatorWrites('m1', 'for Admin-PM');
+        await operatorWrites('m1', 'for the Master');
         for (let i = 0; i < 4; i++) await gateway.tick();
       } finally {
         process.stderr.write = realWrite;
@@ -1454,7 +1454,7 @@ describe('bridge gateway (#2031)', () => {
       assert.equal(bridgeStore.outbound.get(fetched.outboundId).state, 'dropped');
     });
 
-    it('tells Admin-PM of an open configuration circuit until Admin-PM says it has taken it up', async () => {
+    it('tells the Master of an open configuration circuit until the Master says it has taken it up', async () => {
       /**
        * The helper finds the chat closed to it: one item is set aside and an episode opens.
        * @param {string} name - Distinguishes the item.
@@ -1470,7 +1470,7 @@ describe('bridge gateway (#2031)', () => {
       };
       const aboutCircuit = () => hub.system.filter((m) => m.message.includes('configuration circuit'));
       /**
-       * An Admin-PM is launched: a new generation, live from now.
+       * A Master is launched: a new generation, live from now.
        * @param {string} c - One hex digit, to make its credential's hash.
        * @returns {number} The generation.
        */
@@ -1505,10 +1505,10 @@ describe('bridge gateway (#2031)', () => {
       assert.throws(() => store.getDb().exec('UPDATE bridge_config_circuit SET master_acked_at = NULL, master_acked_generation = NULL'), /fixed once opened/);
       later(10 * gateway.CIRCUIT_RETELL_MS);
       assert.equal((await gateway.tick()).circuitTold, false);
-      assert.equal(aboutCircuit().length, 2, 'Admin-PM that acknowledged is not told again, however long the episode stays open');
+      assert.equal(aboutCircuit().length, 2, 'the Master that acknowledged is not told again, however long the episode stays open');
       assert.equal(bridgeStore.circuit.open().episodeId, episode, 'acknowledging does not close it');
 
-      // What an Admin-PM knows leaves with it. One launched since has not been
+      // What a Master knows leaves with it. One launched since has not been
       // told, so it is: at once, then every five minutes until it acknowledges
       // for itself.
       const second = masterLaunched('b');
@@ -1529,7 +1529,7 @@ describe('bridge gateway (#2031)', () => {
       assert.throws(() => store.getDb().prepare('UPDATE bridge_config_circuit SET master_acked_generation = ?').run(first), /fixed once opened/,
         'an acknowledgement is replaced only by a later generation\'s');
       assert.throws(() => store.getDb().prepare("UPDATE bridge_config_circuit SET master_acked_at = '2020-01-01T00:00:00.000Z'").run(), /fixed once opened/);
-      // At once means at once: a third Admin-PM, launched the moment the second
+      // At once means at once: a third Master, launched the moment the second
       // acknowledged, is told without waiting out what the second was told.
       const third = masterLaunched('c');
       assert.equal((await gateway.tick()).circuitTold, true);
@@ -1539,7 +1539,7 @@ describe('bridge gateway (#2031)', () => {
       assert.equal((await gateway.tick()).circuitTold, false);
       assert.equal(aboutCircuit().length, 5);
 
-      // With no Admin-PM live there is nobody whose acknowledgement stands.
+      // With no Master live there is nobody whose acknowledgement stands.
       bridgeStore.masterCredentials.revoke('master-not-live', { at: clock });
       assert.equal((await gateway.tick()).circuitTold, true);
       masterLaunched('d');
@@ -1551,10 +1551,10 @@ describe('bridge gateway (#2031)', () => {
       assert.match(aboutCircuit()[aboutCircuit().length - 1].message, new RegExp(`episode ${next},`));
     });
 
-    it('an Admin-PM launched while the chat is closed is told on the next pass, whatever its predecessor was told', async () => {
+    it('a Master launched while the chat is closed is told on the next pass, whatever its predecessor was told', async () => {
       const aboutCircuit = () => hub.system.filter((m) => m.message.includes('configuration circuit'));
       /**
-       * An Admin-PM is launched: a new generation, live from now.
+       * A Master is launched: a new generation, live from now.
        * @param {string} c - One hex digit, to make its credential's hash.
        * @returns {number} The generation.
        */
@@ -1588,7 +1588,7 @@ describe('bridge gateway (#2031)', () => {
       assert.equal((await gateway.tick()).circuitTold, true);
       assert.equal(aboutCircuit().length, 3);
 
-      // A restart forgets nothing: the same Admin-PM is not told early, and a
+      // A restart forgets nothing: the same Master is not told early, and a
       // new one is still told at once.
       gateway._reset();
       later(1000);
@@ -1605,7 +1605,7 @@ describe('bridge gateway (#2031)', () => {
       assert.equal((await gateway.tick()).circuitTold, true);
       assert.deepEqual([aboutCircuit().length, told()], [5, [clock, fourth]]);
 
-      // With no Admin-PM generation live the telling is recorded against none,
+      // With no Master generation live the telling is recorded against none,
       // and paced like any other repeat.
       bridgeStore.masterCredentials.revoke('master-not-live', { at: clock });
       assert.equal((await gateway.tick()).circuitTold, true);
@@ -1613,7 +1613,7 @@ describe('bridge gateway (#2031)', () => {
       assert.equal((await gateway.tick()).circuitTold, false);
     });
 
-    it('an Admin-PM with no listener cannot be told of the circuit that way; it is told once it has one', async () => {
+    it('a Master with no listener cannot be told of the circuit that way; it is told once it has one', async () => {
       const text = 'notice x';
       const id = bridgeStore.outbound.enqueue({ idemKey: 'notify:operator-needed:x', kind: 'notification', notifyType: 'operator-needed', sourceLabel: 'TangleClaw', text, digest: bridgeStore.digest(text), at: clock }).outboundId;
       const item = helperClaims().body.items.find((i) => i.outboundId === id);
@@ -1643,7 +1643,7 @@ describe('bridge gateway (#2031)', () => {
         store.projects.list = realGet;
       }
       assert.equal(bridgeStore.routes.get('rt_a').state, 'accepted', 'the one that failed is where it was, to be tried on the next pass');
-      assert.equal(bridgeStore.routes.get('rt_b').state, 'awaiting-master', 'the other was handed to Admin-PM in the same pass');
+      assert.equal(bridgeStore.routes.get('rt_b').state, 'awaiting-master', 'the other was handed to the Master in the same pass');
       assert.equal(suggested('rt_b').by, 'alias');
     });
 
@@ -1663,7 +1663,7 @@ describe('bridge gateway (#2031)', () => {
     });
   });
 
-  describe('a submitted candidate wakes Admin-PM (#2547)', () => {
+  describe('a submitted candidate wakes the Master (#2547)', () => {
     let seq = 0;
     /**
      * A candidate as a session's submit stores it.
@@ -1677,7 +1677,7 @@ describe('bridge gateway (#2031)', () => {
       text, receipts: [{ kind: 'workload', id: String(seq), digest: 'b'.repeat(64) }], at: clock
     }).candidate;
     /**
-     * Admin-PM decides a candidate, as its `tc bridge` write leaves the row.
+     * The Master decides a candidate, as its `tc bridge` write leaves the row.
      * @param {string} candidateId - Its id.
      * @returns {void}
      */
@@ -1685,7 +1685,7 @@ describe('bridge gateway (#2031)', () => {
       .prepare("UPDATE bridge_candidates SET state = 'rejected', version = version + 1, decided_at = ? WHERE candidate_id = ?").run(clock, candidateId);
     const aboutCandidates = () => hub.system.filter((m) => m.message.includes('candidate'));
 
-    it('tells Admin-PM once, by id only, and not again while it waits', async () => {
+    it('tells the Master once, by id only, and not again while it waits', async () => {
       submitted('cd_one');
       assert.equal((await gateway.tick()).candidatesTold, 1);
       assert.equal(aboutCandidates().length, 1);
@@ -1722,7 +1722,7 @@ describe('bridge gateway (#2031)', () => {
       assert.equal((await gateway.tick()).candidatesTold, 0);
     });
 
-    it('forgets a candidate once Admin-PM has decided it, and still tells new ones', async () => {
+    it('forgets a candidate once the Master has decided it, and still tells new ones', async () => {
       submitted('cd_one');
       await gateway.tick();
       decided('cd_one');
@@ -1737,7 +1737,7 @@ describe('bridge gateway (#2031)', () => {
       submitted('cd_one');
       await gateway.tick();
       store.getDb().prepare("UPDATE bridge_candidates SET version = version + 1 WHERE candidate_id = 'cd_one'").run();
-      assert.equal((await gateway.tick()).candidatesTold, 0, 'Admin-PM made the merge, so it already knows');
+      assert.equal((await gateway.tick()).candidatesTold, 0, 'the Master made the merge, so it already knows');
     });
 
     it('retries a notice that could not be sent, and remembers nothing of it', async () => {
@@ -1750,7 +1750,7 @@ describe('bridge gateway (#2031)', () => {
       assert.equal(aboutCandidates().length, 1);
     });
 
-    it('sends nothing to an Admin-PM with no listener, and logs that once', async () => {
+    it('sends nothing to a Master with no listener, and logs that once', async () => {
       const { setConsoleStream } = require('../lib/logger');
       let out = '';
       setConsoleStream({ write: (s) => { out += s; } });
@@ -1762,12 +1762,12 @@ describe('bridge gateway (#2031)', () => {
         await gateway.tick();
       } finally { setLevel('error'); setConsoleStream(null); }
       assert.equal(aboutCandidates().length, 0);
-      assert.equal(out.match(/cannot tell the Admin-PM of waiting candidates/g).length, 1);
+      assert.equal(out.match(/cannot tell Admin-PM of waiting candidates/g).length, 1);
       masterState.listening = true;
       assert.equal((await gateway.tick()).candidatesTold, 1, 'told once it listens');
     });
 
-    it('starts a stopped Admin-PM under the same backoff a route has', async () => {
+    it('starts a stopped Master under the same backoff a route has', async () => {
       masterState.live = false;
       masterState.ensureError = 'tmux did not answer';
       submitted('cd_one');
@@ -1775,7 +1775,7 @@ describe('bridge gateway (#2031)', () => {
       assert.equal(masterState.ensures, 1);
       await gateway.tick();
       assert.equal(masterState.ensures, 1, 'not retried inside the backoff window');
-      assert.equal(aboutCandidates().length, 0, 'an Admin-PM that is not there is not told');
+      assert.equal(aboutCandidates().length, 0, 'a Master that is not there is not told');
       masterState.ensureError = null;
       later(16 * 1000);
       assert.equal((await gateway.tick()).candidatesTold, 1);
@@ -1844,7 +1844,7 @@ describe('bridge gateway (#2031)', () => {
       assert.equal(hub.masterInbox.length, 0, 'withdrawn once the inbox read recovers');
     });
 
-    it('retires an obsolete candidate summary when Admin-PM status has no workspace id but the registered inbox remains readable', async () => {
+    it('retires an obsolete candidate summary when Master status has no workspace id but the registered inbox remains readable', async () => {
       submitted('cd_one');
       await gateway.tick();
       assert.equal(hub.masterInbox.length, 1);
@@ -1861,7 +1861,7 @@ describe('bridge gateway (#2031)', () => {
       assert.equal(hub.masterInbox.length, 0, 'withdrawn despite the stale/null workspace status, since the inbox itself was reachable all along');
     });
 
-    it('a truly unregistered Admin-PM listener safely no-ops, and the obsolete summary is withdrawn once it is registered again', async () => {
+    it('a truly unregistered Master listener safely no-ops, and the obsolete summary is withdrawn once it is registered again', async () => {
       // Distinguishes this from the test above: there, workspaceId read
       // null/stale while the real listener stayed registered throughout
       // (the status/reachability mismatch the fix targets). Here the
@@ -1903,10 +1903,10 @@ describe('bridge gateway (#2031)', () => {
     /**
      * A route accepted and left exactly as accept leaves it: 'awaiting-master',
      * no destination -- `operatorWrites` alone, deliberately not
-     * `operatorSays`, since letting Admin-PM take the suggestion attempts
+     * `operatorSays`, since letting the Master take the suggestion attempts
      * to route it to the (session-less) project and bounces it back with an
      * extra version bump and notice of its own, muddying the single stable
-     * notice this whole block needs to exercise `_tellAdmin-PM` being
+     * notice this whole block needs to exercise `_tellMaster` being
      * re-invoked tick after tick with nothing else moving.
      * @param {string} externalId - Chat message id.
      * @returns {Promise<{status: number, body: object}>}
@@ -1952,14 +1952,14 @@ describe('bridge gateway (#2031)', () => {
       assert.equal(hub.system.length, 1, 'nothing was sent in its place -- no all-clear');
     });
 
-    it('reconciles correctly after a real _reset(), with Admin-PM\'s inbox preserved (#3536 req 4/5)', async () => {
+    it('reconciles correctly after a real _reset(), with the Master\'s inbox preserved (#3536 req 4/5)', async () => {
       const r = await offlineRoute('m1');
       assert.equal(hub.system.length, 1);
       assert.ok(bridgeStore.routes.get(r.body.routeId).masterWakeAt);
       gateway._reset();
       await gateway.tick();
-      assert.equal(hub.system.length, 1, 'the inbox already proves Admin-PM was told; nothing is resent after the reset');
-      assert.equal(gateway.routesAdmin-PMNotTold(), 0, 'the durable record (not any in-memory set) is what this reads');
+      assert.equal(hub.system.length, 1, 'the inbox already proves the Master was told; nothing is resent after the reset');
+      assert.equal(gateway.routesMasterNotTold(), 0, 'the durable record (not any in-memory set) is what this reads');
     });
 
     it('refreshes a same-content route notice once it has sat unread past the staleness bound', async () => {
@@ -2021,7 +2021,7 @@ describe('bridge gateway (#2031)', () => {
       const r = await offlineRoute('m1');
       later(1000);
       store.getDb().prepare('UPDATE bridge_routes SET version = version + 1, updated_at = ? WHERE route_id = ?').run(clock, r.body.routeId);
-      assert.equal(gateway.routesAdmin-PMNotTold(), 1);
+      assert.equal(gateway.routesMasterNotTold(), 1);
       const medusa = require('../lib/medusa');
       const mocked = medusa.markHandled;
       medusa.markHandled = (key, ids) => { if (String(key) === 'master') throw new Error('hub down'); return mocked(key, ids); };
@@ -2031,10 +2031,10 @@ describe('bridge gateway (#2031)', () => {
         medusa.markHandled = mocked;
       }
       assert.equal(hub.system.length, 1, 'withdrawal failed, so the fresh notice was withheld rather than sent beside the stale one');
-      assert.equal(gateway.routesAdmin-PMNotTold(), 1, 'still not told of the new state, so the next pass retries');
+      assert.equal(gateway.routesMasterNotTold(), 1, 'still not told of the new state, so the next pass retries');
       await gateway.tick();
       assert.equal(hub.system.length, 2, 'retried successfully once the hub recovers');
-      assert.equal(gateway.routesAdmin-PMNotTold(), 0);
+      assert.equal(gateway.routesMasterNotTold(), 0);
     });
 
     it('serializes an overlapping tick so a route whose fingerprint just changed is told exactly once', async () => {
@@ -2072,10 +2072,10 @@ describe('bridge gateway (#2031)', () => {
         medusa.getMessages = mocked;
       }
       assert.equal(hub.system.length, 1, 'the read failed, so nothing new was sent');
-      assert.equal(gateway.routesAdmin-PMNotTold(), 1, 'still not told of the new state');
+      assert.equal(gateway.routesMasterNotTold(), 1, 'still not told of the new state');
       await gateway.tick();
       assert.equal(hub.system.length, 2, 'retried successfully once the inbox read recovers');
-      assert.equal(gateway.routesAdmin-PMNotTold(), 0);
+      assert.equal(gateway.routesMasterNotTold(), 0);
     });
 
     it('retires nothing for a closed route when reading the inbox itself fails, and recovers next pass', async () => {
@@ -2110,14 +2110,14 @@ describe('bridge gateway (#2031)', () => {
       assert.equal(hub.masterInbox.length, 1, 'the reply-held notice is sitting unread');
       const before = hub.system.length;
       // 'released' is a real, non-closed state -- `_retireObsoleteRouteNotices`
-      // must not treat it as still needing its notice, since `_needsAdmin-PM`
+      // must not treat it as still needing its notice, since `_needsMaster`
       // never fires for a released route again.
       bridgeStore.applyRouteWrite({
         op: 'release', requestId: 'req-3536-release-1', routeId: route.routeId, expectedVersion: route.version,
         actor: 'master', proof: 'master-launch', masterGeneration: 1, at: clock,
         change: (current) => ({
           set: { state: 'released' },
-          outbound: { idemKey: `route:${current.routeId}:answer`, kind: 'reply', sourceLabel: 'Admin-PM', text: 'all clear', digest: bridgeStore.digest('all clear'), releasedGeneration: 1 }
+          outbound: { idemKey: `route:${current.routeId}:answer`, kind: 'reply', sourceLabel: 'Project Master', text: 'all clear', digest: bridgeStore.digest('all clear'), releasedGeneration: 1 }
         })
       });
       await gateway.tick();
@@ -2242,7 +2242,7 @@ describe('bridge gateway (#2031)', () => {
       assert.equal(sendOf(sent.hub_id).terminal_at, null, 'no pass closes it while the route waits');
       assert.equal(exchanges.pendingWakeCount(alpha.workspaceId), 1);
 
-      // The session ends. Its exchange records that, and the route goes back to Admin-PM.
+      // The session ends. Its exchange records that, and the route goes back to the Master.
       exchanges.markRecipientRetired(alpha.workspaceId);
       assert.equal(sendOf(sent.hub_id).state, 'recipient_retired');
       await gateway.tick();
@@ -2418,7 +2418,7 @@ describe('bridge gateway (#2031)', () => {
       const open = () => exchanges.openSystemOwned(gateway.GATEWAY_KEY).map((x) => x.request_id).sort();
       assert.deepEqual(open(), [`bridge:${first.body.routeId}:send1`, `bridge:${other.body.routeId}:send1`].sort());
 
-      // Alpha's session ends; Admin-PM sends the message to Beta instead.
+      // Alpha's session ends; the Master sends the message to Beta instead.
       exchanges.markRecipientRetired(alpha.workspaceId);
       await gateway.tick();
       let route = bridgeStore.routes.get(first.body.routeId);
@@ -2458,7 +2458,7 @@ describe('bridge gateway (#2031)', () => {
         'the new attempt is the one waited on; the first ended with its recipient');
       assert.equal(sendOf(firstHub).state, 'recipient_retired', 'an exchange that already ended is left as it ended');
 
-      // Admin-PM closes the other route. Its send is closed with it, and nothing else is.
+      // The Master closes the other route. Its send is closed with it, and nothing else is.
       route = bridgeStore.routes.get(other.body.routeId);
       const done = bridgeStore.applyRouteWrite({
         op: 'close', requestId: 'req-close-own-0001', routeId: route.routeId, expectedVersion: route.version,

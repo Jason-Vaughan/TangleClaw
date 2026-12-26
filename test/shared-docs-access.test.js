@@ -32,7 +32,7 @@ function fakeDeps() {
     getLaunch: (id) => launches[id] || null,
     getSession: (id) => sessions[id] || null,
     groupsForProject: (pid) => groups[pid] || [],
-    liveAdmin-PMLaunch: () => ({ launchId: 'master-live', answered: true, cause: null })
+    liveMasterLaunch: () => ({ launchId: 'master-live', answered: true, cause: null })
   };
 }
 
@@ -133,22 +133,22 @@ describe('resolveAccess — project binding', () => {
 
 const MASTER = { 'x-tangleclaw-role': 'master', 'x-tangleclaw-launch-id': 'master-live' };
 
-describe('resolveAccess — Admin-PM binding', () => {
-  it('the live Admin-PM\'s launch id with the role header is Admin-PM', () => {
+describe('resolveAccess — Project Master binding', () => {
+  it('the live Master\'s launch id with the role header is the Master', () => {
     const a = access.resolveAccess(req(MASTER), fakeDeps());
     assert.deepEqual(a, { kind: KINDS.MASTER, projectId: null, groupIds: [], reason: null });
   });
 
-  it('a replaced or ended Admin-PM\'s id is invalid, never Admin-PM', () => {
+  it('a replaced or ended Master\'s id is invalid, never the Master', () => {
     const a = access.resolveAccess(req({ ...MASTER, 'x-tangleclaw-launch-id': 'master-before-relaunch' }), fakeDeps());
     assert.equal(a.kind, KINDS.INVALID);
     assert.equal(a.reason, INVALID_REASONS.MASTER_LAUNCH_STALE);
-    const ended = { ...fakeDeps(), liveAdmin-PMLaunch: () => ({ launchId: null, answered: true, cause: null }) };
+    const ended = { ...fakeDeps(), liveMasterLaunch: () => ({ launchId: null, answered: true, cause: null }) };
     assert.equal(access.resolveAccess(req(MASTER), ended).reason, INVALID_REASONS.MASTER_LAUNCH_STALE);
   });
 
-  it('refuses when tmux cannot say which id is the live Admin-PM\'s', () => {
-    const silent = { ...fakeDeps(), liveAdmin-PMLaunch: () => ({ launchId: null, answered: false, cause: 'read-timed-out' }) };
+  it('refuses when tmux cannot say which id is the live Master\'s', () => {
+    const silent = { ...fakeDeps(), liveMasterLaunch: () => ({ launchId: null, answered: false, cause: 'read-timed-out' }) };
     const a = access.resolveAccess(req(MASTER), silent);
     assert.equal(a.kind, KINDS.INVALID);
     assert.equal(a.reason, INVALID_REASONS.MASTER_UNVERIFIABLE);
@@ -159,7 +159,7 @@ describe('resolveAccess — Admin-PM binding', () => {
     assert.equal(access.resolveAccess(req({ 'x-tangleclaw-role': 'master' }), fakeDeps()).kind, KINDS.UNBOUND);
   });
 
-  it('a project launch id with the role header is that project, never Admin-PM', () => {
+  it('a project launch id with the role header is that project, never the Master', () => {
     const a = access.resolveAccess(req({ ...BOUND_7, 'x-tangleclaw-role': 'master' }), fakeDeps());
     assert.equal(a.kind, KINDS.PROJECT);
     assert.equal(a.projectId, 7);
@@ -169,15 +169,15 @@ describe('resolveAccess — Admin-PM binding', () => {
     assert.equal(noClaim.reason, INVALID_REASONS.PROJECT_CLAIM_MISSING);
   });
 
-  it('the live Admin-PM\'s id without the role header is not Admin-PM', () => {
+  it('the live Master\'s id without the role header is not the Master', () => {
     const a = access.resolveAccess(req({ 'x-tangleclaw-launch-id': 'master-live', 'x-tangleclaw-project-id': '7' }), fakeDeps());
     assert.equal(a.kind, KINDS.INVALID);
     assert.equal(a.reason, INVALID_REASONS.UNKNOWN_LAUNCH);
   });
 
-  it('asks tmux only for a request that claims Admin-PM role', () => {
+  it('asks tmux only for a request that claims the Master role', () => {
     let asked = 0;
-    const counting = { ...fakeDeps(), liveAdmin-PMLaunch: () => { asked += 1; return { launchId: 'master-live', answered: true, cause: null }; } };
+    const counting = { ...fakeDeps(), liveMasterLaunch: () => { asked += 1; return { launchId: 'master-live', answered: true, cause: null }; } };
     access.resolveAccess(req(BOUND_7), counting);
     access.resolveAccess(req({ 'x-tangleclaw-launch-id': 'forged', 'x-tangleclaw-project-id': '7' }), counting);
     access.resolveAccess(req({ ...BOUND_7, 'x-tangleclaw-role': 'master' }), counting);
@@ -187,7 +187,7 @@ describe('resolveAccess — Admin-PM binding', () => {
   });
 
   it('a role other than master changes nothing', () => {
-    const a = access.resolveAccess(req({ ...MASTER, 'x-tangleclaw-role': 'Admin-PM' }), fakeDeps());
+    const a = access.resolveAccess(req({ ...MASTER, 'x-tangleclaw-role': 'Master' }), fakeDeps());
     assert.equal(a.kind, KINDS.INVALID);
     assert.equal(a.reason, INVALID_REASONS.PROJECT_CLAIM_MISSING);
   });
@@ -203,7 +203,7 @@ describe('canSeeGroup', () => {
     assert.equal(access.canSeeGroup({ kind: KINDS.INVALID, groupIds: ['g-a'] }, 'g-a'), false);
   });
 
-  it('the bound Admin-PM sees every group', () => {
+  it('the bound Master sees every group', () => {
     const m = access.resolveAccess(req(MASTER), fakeDeps());
     assert.equal(access.canSeeGroup(m, 'g-a'), true);
     assert.equal(access.canSeeGroup(m, 'g-z'), true);
@@ -217,7 +217,7 @@ describe('canWriteGroup', () => {
     assert.equal(access.canWriteGroup({ kind: KINDS.PROJECT, groupIds: ['g1'] }, 'g2'), false);
   });
 
-  it('never lets Admin-PM write, although it may see every group', () => {
+  it('never lets the Master write, although it may see every group', () => {
     const masterAccess = { kind: KINDS.MASTER, groupIds: [] };
     assert.equal(access.canSeeGroup(masterAccess, 'g1'), true);
     assert.equal(access.canWriteGroup(masterAccess, 'g1'), false);
@@ -251,20 +251,20 @@ describe('refusalFor', () => {
     assert.equal(access.refusalFor({ kind: KINDS.MASTER, reason: null }), null);
   });
 
-  it('tells a refused Admin-PM how Admin-PM binds, not how a project does', () => {
+  it('tells a refused Master how the Master binds, not how a project does', () => {
     for (const reason of [INVALID_REASONS.MASTER_LAUNCH_STALE, INVALID_REASONS.MASTER_UNVERIFIABLE]) {
       const r = access.refusalFor({ kind: KINDS.INVALID, reason });
       assert.equal(r.status, 403);
       assert.equal(r.code, 'SHARED_DOCS_BINDING_INVALID');
       assert.ok(r.message.includes(reason));
-      for (const needle of ['x-tangleclaw-role: master', 'x-tangleclaw-launch-id', '$TANGLECLAW_LAUNCH_ID', 'relaunch the Admin-PM']) {
+      for (const needle of ['x-tangleclaw-role: master', 'x-tangleclaw-launch-id', '$TANGLECLAW_LAUNCH_ID', 'relaunch the Project Master']) {
         assert.ok(r.message.includes(needle), `${reason} names ${needle}`);
       }
-      assert.ok(!r.message.includes('$TANGLECLAW_PROJECT_ID'), 'Admin-PM has no project id to send');
+      assert.ok(!r.message.includes('$TANGLECLAW_PROJECT_ID'), 'the Master has no project id to send');
     }
   });
 
-  it('a write admits the operator and a bound project, and refuses Admin-PM as read-only', () => {
+  it('a write admits the operator and a bound project, and refuses the Master as read-only', () => {
     const { WRITE } = access.NEEDS;
     assert.equal(access.refusalFor({ kind: KINDS.OPERATOR, reason: null }, WRITE), null);
     assert.equal(access.refusalFor({ kind: KINDS.PROJECT, reason: null }, WRITE), null);
@@ -332,7 +332,7 @@ describe('canChangeProject', () => {
     assert.equal(access.canChangeProject(bound, 8, NOT_A_COORDINATOR_DEPS), false);
   });
 
-  it('lets Admin-PM, an unbound and an invalid caller change none', () => {
+  it('lets the Master, an unbound and an invalid caller change none', () => {
     const m = access.resolveAccess(req(MASTER), fakeDeps());
     assert.equal(access.canChangeProject(m, 7), false);
     assert.equal(access.canChangeProject({ kind: KINDS.UNBOUND, projectId: null }, 7), false);
@@ -428,7 +428,7 @@ describe('projectRefusalFor (#1752)', () => {
     }
   });
 
-  it('refuses Admin-PM on an own-project route, and says its access level grants no API authority', () => {
+  it('refuses the Master on an own-project route, and says its access level grants no API authority', () => {
     const r = access.projectRefusalFor({ kind: KINDS.MASTER, reason: null }, OWN_PROJECT);
     assert.equal(r.status, 403);
     assert.equal(r.code, 'PROJECT_READ_ONLY');
@@ -436,7 +436,7 @@ describe('projectRefusalFor (#1752)', () => {
     assert.match(r.message, /#966/);
   });
 
-  it('a refused Admin-PM binding keeps Admin-PM instructions and the project code', () => {
+  it('a refused Master binding keeps the Master instructions and the project code', () => {
     const r = access.projectRefusalFor({ kind: KINDS.INVALID, reason: INVALID_REASONS.MASTER_LAUNCH_STALE }, OWN_PROJECT);
     assert.equal(r.code, 'PROJECT_BINDING_INVALID');
     assert.ok(r.message.includes('x-tangleclaw-role: master'));
@@ -536,12 +536,12 @@ describe('resolveAccess against a real store', () => {
     assert.equal(access.canChangeProject(a, other.id), false);
   });
 
-  it('by default asks lib/master for the live Admin-PM\'s id, after the store says the id is no project\'s', () => {
+  it('by default asks lib/master for the live Master\'s id, after the store says the id is no project\'s', () => {
     // Patched on the module object the lazy require returns, so this never
-    // reads Admin-PM session actually running on the test host.
+    // reads the Master session actually running on the test host.
     const master = require('../lib/master');
-    const real = master.liveAdmin-PMLaunchId;
-    master.liveAdmin-PMLaunchId = () => ({ launchId: 'master-live', answered: true, cause: null });
+    const real = master.liveMasterLaunchId;
+    master.liveMasterLaunchId = () => ({ launchId: 'master-live', answered: true, cause: null });
     try {
       assert.equal(access.resolveAccess(req({ 'x-tangleclaw-role': 'master', 'x-tangleclaw-launch-id': 'master-live' })).kind, KINDS.MASTER);
       const promoted = access.resolveAccess(req({
@@ -549,7 +549,7 @@ describe('resolveAccess against a real store', () => {
       }));
       assert.equal(promoted.kind, KINDS.PROJECT, 'a real project launch id stays that project\'s');
     } finally {
-      master.liveAdmin-PMLaunchId = real;
+      master.liveMasterLaunchId = real;
     }
   });
 

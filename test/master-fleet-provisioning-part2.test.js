@@ -6,13 +6,13 @@
  * `group-member-remove`, `shared-doc-create`, `group-sync`) and Fleet
  * Governance wiring (`session-rule-propose`, `control-assignment-create`).
  * `control-assignment-create` is wired through a SECOND, separate primitive
- * (`control.createForAdmin-PMFleetProvisionedAssignment`, Architect Ruling
+ * (`control.createForMasterFleetProvisionedAssignment`, Architect Ruling
  * `A6818-G0-R9`), never through the generic, Operator-only `control.create`
  * — `test/control-state.test.js` has that primitive's own unit coverage;
  * the tests here are the HTTP-route-level half (gate failures write
- * nothing, generic create() stays refused for an Admin-PM caller too).
+ * nothing, generic create() stays refused for a Master caller too).
  * Integration-level, against the real HTTP routes in `server.js` — the same
- * `master.liveAdmin-PMLaunchId` stubbing and `provisioningAdmin-PM` harness
+ * `master.liveMasterLaunchId` stubbing and `provisioningMaster` harness
  * `test/api-projects-master-provisioning.test.js` uses for Part 1.
  *
  * @module test/master-fleet-provisioning-part2
@@ -70,7 +70,7 @@ describe('Admin-PM fleet-provisioning grant, Part 2 — Groups/Shared Docs + con
   let tmpDir;
   let server;
   let projectsDir;
-  const realLiveAdmin-PMLaunchId = master.liveAdmin-PMLaunchId;
+  const realLiveMasterLaunchId = master.liveMasterLaunchId;
 
   before(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-fleet-provisioning-p2-'));
@@ -88,7 +88,7 @@ describe('Admin-PM fleet-provisioning grant, Part 2 — Groups/Shared Docs + con
   });
 
   after(async () => {
-    master.liveAdmin-PMLaunchId = realLiveAdmin-PMLaunchId;
+    master.liveMasterLaunchId = realLiveMasterLaunchId;
     // The shared-doc-create and group-sync tests below register real
     // `fs.watch` handles (`server.js#refreshSharedDocWatchers`), which keep
     // the event loop alive past suite completion unless closed here — same
@@ -101,7 +101,7 @@ describe('Admin-PM fleet-provisioning grant, Part 2 — Groups/Shared Docs + con
   });
 
   beforeEach(() => {
-    master.liveAdmin-PMLaunchId = realLiveAdmin-PMLaunchId;
+    master.liveMasterLaunchId = realLiveMasterLaunchId;
     const config = store.config.load();
     delete config.master;
     store.config.save(config);
@@ -113,8 +113,8 @@ describe('Admin-PM fleet-provisioning grant, Part 2 — Groups/Shared Docs + con
    * PRR correction: a test asserting the admitted generation needs the real
    * value to assert against, not merely that the audited field is a number).
    */
-  function provisioningAdmin-PM(launchId) {
-    master.liveAdmin-PMLaunchId = () => ({ launchId, answered: true, cause: null });
+  function provisioningMaster(launchId) {
+    master.liveMasterLaunchId = () => ({ launchId, answered: true, cause: null });
     const config = store.config.load();
     if (config.master && typeof config.master === 'object') config.master = { ...config.master };
     const next = masterAuthority.applyOperatorFleetProvisioningChange(config, { enabled: true, actor: 'test-operator' });
@@ -138,27 +138,27 @@ describe('Admin-PM fleet-provisioning grant, Part 2 — Groups/Shared Docs + con
   }
 
   /**
-   * A LIVE Admin-PM with no fleet-provisioning grant enabled and no API token
+   * A LIVE Master with no fleet-provisioning grant enabled and no API token
    * configured — isolates "the grant is missing" from "this isn't really a
-   * live Admin-PM at all" (an unstubbed `master.liveAdmin-PMLaunchId` resolves to
+   * live Master at all" (an unstubbed `master.liveMasterLaunchId` resolves to
    * `KINDS.INVALID`, not `KINDS.MASTER`, and would be refused generically by
    * every route whether or not this feature existed, proving nothing about it).
    */
-  function liveAdmin-PMWithNoGrant(launchId) {
-    master.liveAdmin-PMLaunchId = () => ({ launchId, answered: true, cause: null });
+  function liveMasterWithNoGrant(launchId) {
+    master.liveMasterLaunchId = () => ({ launchId, answered: true, cause: null });
     return masterHeaders(launchId);
   }
 
   describe('Groups & Shared Docs (#3738 Part 2)', () => {
     it('group-create: Admin-PM may create a group under the grant', async () => {
-      const { headers } = provisioningAdmin-PM('m-group-create');
+      const { headers } = provisioningMaster('m-group-create');
       const res = await request(server, 'POST', '/api/groups', { name: 'p2-group-create' }, headers);
       assert.equal(res.status, 201, JSON.stringify(res.body));
       assert.equal(res.body.name, 'p2-group-create');
     });
 
-    it('group-create: a live Admin-PM is refused when the grant is not enabled', async () => {
-      const headers = liveAdmin-PMWithNoGrant('m-group-no-grant');
+    it('group-create: a live Master is refused when the grant is not enabled', async () => {
+      const headers = liveMasterWithNoGrant('m-group-no-grant');
       const res = await request(server, 'POST', '/api/groups', { name: 'p2-group-refused' }, headers);
       assert.equal(res.status, 403);
       assert.equal(res.body.code, 'MASTER_API_TOKEN_DISABLED');
@@ -166,7 +166,7 @@ describe('Admin-PM fleet-provisioning grant, Part 2 — Groups/Shared Docs + con
 
     it('group-update: Admin-PM may change a group\'s name/sharedDir under the grant', async () => {
       const created = await operatorRequest(server, 'POST', '/api/groups', { name: 'p2-group-update-target' });
-      const { headers } = provisioningAdmin-PM('m-group-update');
+      const { headers } = provisioningMaster('m-group-update');
       const res = await request(server, 'PUT', `/api/groups/${created.body.id}`, { description: 'updated by Admin-PM' }, headers);
       assert.equal(res.status, 200, JSON.stringify(res.body));
       assert.equal(res.body.description, 'updated by Admin-PM');
@@ -175,7 +175,7 @@ describe('Admin-PM fleet-provisioning grant, Part 2 — Groups/Shared Docs + con
     it('group-member-add / group-member-remove: Admin-PM may manage membership under the grant', async () => {
       const group = (await operatorRequest(server, 'POST', '/api/groups', { name: 'p2-group-members' })).body;
       const project = await createProject('p2-member-project');
-      const { headers } = provisioningAdmin-PM('m-group-members');
+      const { headers } = provisioningMaster('m-group-members');
 
       const added = await request(server, 'POST', `/api/groups/${group.id}/members`, { projectId: project.id }, headers);
       assert.equal(added.status, 200, JSON.stringify(added.body));
@@ -194,7 +194,7 @@ describe('Admin-PM fleet-provisioning grant, Part 2 — Groups/Shared Docs + con
       const group = (await operatorRequest(server, 'POST', '/api/groups', { name: 'p2-shared-doc-group' })).body;
       const docPath = path.join(tmpDir, 'p2-doc.md');
       fs.writeFileSync(docPath, '# Admin-PM registered this\n');
-      const { headers } = provisioningAdmin-PM('m-shared-doc-create');
+      const { headers } = provisioningMaster('m-shared-doc-create');
       const res = await request(server, 'POST', '/api/shared-docs',
         { groupId: group.id, name: 'P2_DOC', filePath: docPath }, headers);
       assert.equal(res.status, 201, JSON.stringify(res.body));
@@ -206,14 +206,14 @@ describe('Admin-PM fleet-provisioning grant, Part 2 — Groups/Shared Docs + con
       fs.mkdirSync(sharedDir, { recursive: true });
       fs.writeFileSync(path.join(sharedDir, 'SYNCED.md'), '# synced\n');
       const group = (await operatorRequest(server, 'POST', '/api/groups', { name: 'p2-sync-group', sharedDir })).body;
-      const { headers } = provisioningAdmin-PM('m-group-sync');
+      const { headers } = provisioningMaster('m-group-sync');
       const res = await request(server, 'POST', `/api/groups/${group.id}/sync`, undefined, headers);
       assert.equal(res.status, 200, JSON.stringify(res.body));
       assert.equal(res.body.ok, true);
     });
 
     it('records a master.fleet-provisioning-mutation audit entry for group-create', async () => {
-      const { headers } = provisioningAdmin-PM('m-group-audit');
+      const { headers } = provisioningMaster('m-group-audit');
       const created = await request(server, 'POST', '/api/groups', { name: 'p2-group-audit-unique' }, headers);
       assert.equal(created.status, 201, JSON.stringify(created.body));
       // `created_at` has 1-second resolution, so several audit rows in the
@@ -230,7 +230,7 @@ describe('Admin-PM fleet-provisioning grant, Part 2 — Groups/Shared Docs + con
   describe('Fleet Governance Wiring (#3738 Part 2)', () => {
     it('control-assignment-create: Admin-PM opens the INITIAL assignment for a subordinate fleet seat with zero history, under the grant', async () => {
       const project = await createProject('p2-control-subordinate');
-      const { headers } = provisioningAdmin-PM('m-control-create');
+      const { headers } = provisioningMaster('m-control-create');
       const res = await request(server, 'POST', '/api/control/assignments',
         { projectId: project.id, authority: { lifecycle: ['operator'] } }, headers);
       assert.equal(res.status, 201, JSON.stringify(res.body));
@@ -238,9 +238,9 @@ describe('Admin-PM fleet-provisioning grant, Part 2 — Groups/Shared Docs + con
       assert.equal(res.body.replayed, false);
     });
 
-    it('control-assignment-create: a live Admin-PM is refused when the grant is not enabled, and nothing is written', async () => {
+    it('control-assignment-create: a live Master is refused when the grant is not enabled, and nothing is written', async () => {
       const project = await createProject('p2-control-no-grant');
-      const headers = liveAdmin-PMWithNoGrant('m-control-no-grant');
+      const headers = liveMasterWithNoGrant('m-control-no-grant');
       const res = await request(server, 'POST', '/api/control/assignments', { projectId: project.id }, headers);
       assert.equal(res.status, 403);
       assert.equal(res.body.code, 'MASTER_API_TOKEN_DISABLED');
@@ -249,7 +249,7 @@ describe('Admin-PM fleet-provisioning grant, Part 2 — Groups/Shared Docs + con
 
     it('control-assignment-create: a wrong (stale) authority generation is refused, and nothing is written', async () => {
       const project = await createProject('p2-control-stale-gen');
-      const { headers } = provisioningAdmin-PM('m-control-stale-gen');
+      const { headers } = provisioningMaster('m-control-stale-gen');
       const staleHeaders = { ...headers, [sharedDocsAccess.AUTHORITY_GENERATION_HEADER]: '999999' };
       const res = await request(server, 'POST', '/api/control/assignments', { projectId: project.id }, staleHeaders);
       assert.equal(res.status, 409);
@@ -261,7 +261,7 @@ describe('Admin-PM fleet-provisioning grant, Part 2 — Groups/Shared Docs + con
     it('control-assignment-create: refuses a target that already has control_assignments history, under the grant, and leaves it untouched', async () => {
       const project = await createProject('p2-control-has-history');
       await operatorRequest(server, 'POST', '/api/control/assignments', { projectId: project.id, requestId: 'p2-existing-history' });
-      const { headers } = provisioningAdmin-PM('m-control-has-history');
+      const { headers } = provisioningMaster('m-control-has-history');
       const res = await request(server, 'POST', '/api/control/assignments', { projectId: project.id }, headers);
       assert.equal(res.status, 409);
       assert.equal(res.body.code, 'ASSIGNMENT_HISTORY_EXISTS');
@@ -273,7 +273,7 @@ describe('Admin-PM fleet-provisioning grant, Part 2 — Groups/Shared Docs + con
 
     it('session-rule-propose: Admin-PM may propose a (non-master) rule for a managed project under the grant, landing `proposed`/`ai`, with exactly one audit entry', async () => {
       const project = await createProject('p2-session-rule-target');
-      const { headers, generation } = provisioningAdmin-PM('m-session-rule-propose');
+      const { headers, generation } = provisioningMaster('m-session-rule-propose');
       const res = await request(server, 'POST', '/api/session-rules',
         { content: 'Admin-PM proposed this startup rule.', projectId: project.id }, headers);
       assert.equal(res.status, 201, JSON.stringify(res.body));
@@ -295,7 +295,7 @@ describe('Admin-PM fleet-provisioning grant, Part 2 — Groups/Shared Docs + con
 
     it('session-rule-propose: a route-rejected proposal (empty content) under a valid grant creates neither a rule nor an audit entry', async () => {
       const project = await createProject('p2-session-rule-rejected');
-      const { headers } = provisioningAdmin-PM('m-session-rule-rejected');
+      const { headers } = provisioningMaster('m-session-rule-rejected');
       const before = store.activity.query({ eventType: 'master.fleet-provisioning-mutation', limit: 100 }).length;
       const res = await request(server, 'POST', '/api/session-rules', { content: '   ', projectId: project.id }, headers);
       assert.equal(res.status, 400, JSON.stringify(res.body));
@@ -305,7 +305,7 @@ describe('Admin-PM fleet-provisioning grant, Part 2 — Groups/Shared Docs + con
     });
 
     it('session-rule-propose: a store-rejected proposal (nonexistent projectId) under a valid grant creates neither a rule nor an audit entry', async () => {
-      const { headers } = provisioningAdmin-PM('m-session-rule-invalid-store');
+      const { headers } = provisioningMaster('m-session-rule-invalid-store');
       const before = store.activity.query({ eventType: 'master.fleet-provisioning-mutation', limit: 100 }).length;
       const res = await request(server, 'POST', '/api/session-rules',
         { content: 'valid content, invalid target project', projectId: 999999999 }, headers);
@@ -316,7 +316,7 @@ describe('Admin-PM fleet-provisioning grant, Part 2 — Groups/Shared Docs + con
     });
 
     it('session-rule-propose: never a `kind: \'master\'` rule, even under the grant (Hard Exclusion)', async () => {
-      const { headers } = provisioningAdmin-PM('m-session-rule-master-kind');
+      const { headers } = provisioningMaster('m-session-rule-master-kind');
       const res = await request(server, 'POST', '/api/session-rules',
         { content: 'Admin-PM should never be able to propose this.', kind: 'master' }, headers);
       assert.equal(res.status, 403);
@@ -324,8 +324,8 @@ describe('Admin-PM fleet-provisioning grant, Part 2 — Groups/Shared Docs + con
       assert.match(res.body.error, /\. Admin-PM's fleet-provisioning grant never covers Admin-PM's own rules\.$/);
     });
 
-    it('session-rule-propose: a live Admin-PM is refused when the grant is not enabled', async () => {
-      const headers = liveAdmin-PMWithNoGrant('m-session-rule-no-grant');
+    it('session-rule-propose: a live Master is refused when the grant is not enabled', async () => {
+      const headers = liveMasterWithNoGrant('m-session-rule-no-grant');
       const res = await request(server, 'POST', '/api/session-rules',
         { content: 'no grant', projectId: 1 }, headers);
       assert.equal(res.status, 403);

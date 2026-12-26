@@ -7,8 +7,8 @@
  * workspace-relocation plan/execute split (plan is additive; execute stays
  * Operator-only even under the grant). Integration-level, against the real
  * HTTP routes in `server.js` — `test/session-lifecycle-authz.test.js`'s own
- * `master.liveAdmin-PMLaunchId` stubbing pattern is reused here for the same
- * reason: simulating a live Admin-PM caller needs no real tmux.
+ * `master.liveMasterLaunchId` stubbing pattern is reused here for the same
+ * reason: simulating a live Master caller needs no real tmux.
  *
  * @module test/api-projects-master-provisioning
  */
@@ -75,7 +75,7 @@ describe('Admin-PM fleet-provisioning grant (#3697)', () => {
   // `GET /api/auth/me` — same pattern as `test/master.test.js`'s own
   // `operatorWriteHeaders` setup for `/api/master/authority`.
   let operatorWriteHeaders;
-  const realLiveAdmin-PMLaunchId = master.liveAdmin-PMLaunchId;
+  const realLiveMasterLaunchId = master.liveMasterLaunchId;
 
   before(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-fleet-provisioning-'));
@@ -99,14 +99,14 @@ describe('Admin-PM fleet-provisioning grant (#3697)', () => {
   });
 
   after(async () => {
-    master.liveAdmin-PMLaunchId = realLiveAdmin-PMLaunchId;
+    master.liveMasterLaunchId = realLiveMasterLaunchId;
     await new Promise((resolve) => server.close(resolve));
     store.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
   beforeEach(() => {
-    master.liveAdmin-PMLaunchId = realLiveAdmin-PMLaunchId;
+    master.liveMasterLaunchId = realLiveMasterLaunchId;
     const config = store.config.load();
     delete config.master;
     store.config.save(config);
@@ -118,8 +118,8 @@ describe('Admin-PM fleet-provisioning grant (#3697)', () => {
    * requires it on every call, not optional, so every "this succeeds" test
    * below needs the real one.
    */
-  function provisioningAdmin-PM(launchId) {
-    master.liveAdmin-PMLaunchId = () => ({ launchId, answered: true, cause: null });
+  function provisioningMaster(launchId) {
+    master.liveMasterLaunchId = () => ({ launchId, answered: true, cause: null });
     const config = store.config.load();
     // `load()` can hand back the literal shared `DEFAULT_CONFIG.master`
     // object when the saved file has no `master` key of its own (the same
@@ -145,13 +145,13 @@ describe('Admin-PM fleet-provisioning grant (#3697)', () => {
 
   describe('the authority generation header is REQUIRED, not optional (#3697)', () => {
     it('succeeds with the exact current generation', async () => {
-      const { headers } = provisioningAdmin-PM('m-gen-current');
+      const { headers } = provisioningMaster('m-gen-current');
       const res = await request(server, 'POST', '/api/projects', { name: 'gen-current' }, headers);
       assert.equal(res.status, 201, JSON.stringify(res.body));
     });
 
     it('fails closed when the generation header is MISSING entirely', async () => {
-      const { headers } = provisioningAdmin-PM('m-gen-missing');
+      const { headers } = provisioningMaster('m-gen-missing');
       const noGen = { ...headers };
       delete noGen[sharedDocsAccess.AUTHORITY_GENERATION_HEADER];
       const res = await request(server, 'POST', '/api/projects', { name: 'gen-missing' }, noGen);
@@ -160,7 +160,7 @@ describe('Admin-PM fleet-provisioning grant (#3697)', () => {
     });
 
     it('fails closed when the generation header is MALFORMED (non-numeric)', async () => {
-      const { headers } = provisioningAdmin-PM('m-gen-malformed');
+      const { headers } = provisioningMaster('m-gen-malformed');
       const badGen = { ...headers, [sharedDocsAccess.AUTHORITY_GENERATION_HEADER]: 'not-a-number' };
       const res = await request(server, 'POST', '/api/projects', { name: 'gen-malformed' }, badGen);
       assert.equal(res.status, 400);
@@ -168,9 +168,9 @@ describe('Admin-PM fleet-provisioning grant (#3697)', () => {
     });
 
     it('fails closed when the generation header is STALE (a real but outdated integer)', async () => {
-      const { headers, generation } = provisioningAdmin-PM('m-gen-stale');
+      const { headers, generation } = provisioningMaster('m-gen-stale');
       // Bump the shared generation again (an unrelated lifecycle-authority
-      // transition), so the generation this Admin-PM presented is now stale —
+      // transition), so the generation this Master presented is now stale —
       // the exact "instant revocation via existing authority-generation
       // bump" scenario #3697's own Audit & Revocation section names.
       const config = store.config.load();
@@ -184,18 +184,18 @@ describe('Admin-PM fleet-provisioning grant (#3697)', () => {
     });
 
     it('fails closed when the generation header names a FUTURE generation that does not exist yet', async () => {
-      const { headers, generation } = provisioningAdmin-PM('m-gen-future');
+      const { headers, generation } = provisioningMaster('m-gen-future');
       const futureGen = { ...headers, [sharedDocsAccess.AUTHORITY_GENERATION_HEADER]: String(generation + 1000) };
       const res = await request(server, 'POST', '/api/projects', { name: 'gen-future' }, futureGen);
       assert.equal(res.status, 409);
       assert.equal(res.body.code, 'AUTHORITY_GENERATION_STALE');
     });
 
-    it('a stale Admin-PM that omits the header after a generation bump is still refused, not silently waved through', async () => {
-      // The exact scenario BLOCKING 1 described: an Admin-PM that simply never
+    it('a stale Master that omits the header after a generation bump is still refused, not silently waved through', async () => {
+      // The exact scenario BLOCKING 1 described: a Master that simply never
       // sends the header at all must not be able to keep calling forever
       // regardless of how many times the generation bumps.
-      const { headers } = provisioningAdmin-PM('m-gen-omit-after-bump');
+      const { headers } = provisioningMaster('m-gen-omit-after-bump');
       const config = store.config.load();
       masterAuthority.applyOperatorAuthorityChange(config, { accessLevel: 'write', actor: 'test-operator' });
       store.config.save(config);
@@ -208,7 +208,7 @@ describe('Admin-PM fleet-provisioning grant (#3697)', () => {
 
     it('the requirement applies to the safe-PATCH branch too', async () => {
       await operatorRequest(server, 'POST', '/api/projects', { name: 'gen-patch-target' });
-      const { headers } = provisioningAdmin-PM('m-gen-patch');
+      const { headers } = provisioningMaster('m-gen-patch');
       const noGen = { ...headers };
       delete noGen[sharedDocsAccess.AUTHORITY_GENERATION_HEADER];
       const res = await request(server, 'PATCH', '/api/projects/gen-patch-target', { tags: ['x'] }, noGen);
@@ -217,7 +217,7 @@ describe('Admin-PM fleet-provisioning grant (#3697)', () => {
     });
 
     it('the requirement applies to workspace-relocation/plan too', async () => {
-      const { headers } = provisioningAdmin-PM('m-gen-relocate');
+      const { headers } = provisioningMaster('m-gen-relocate');
       const noGen = { ...headers };
       delete noGen[sharedDocsAccess.AUTHORITY_GENERATION_HEADER];
       const res = await request(server, 'POST', '/api/master/workspace-relocation/plan', {}, noGen);
@@ -228,7 +228,7 @@ describe('Admin-PM fleet-provisioning grant (#3697)', () => {
 
   describe('a downgrade to read-only/suggest revokes fleet-provisioning at the real route, not just at the evaluator (#3697)', () => {
     it('a downgrade to read-only refuses the real route even with the brand-new current generation', async () => {
-      const { headers } = provisioningAdmin-PM('m-downgrade-route-1');
+      const { headers } = provisioningMaster('m-downgrade-route-1');
       const config = store.config.load();
       masterAuthority.applyOperatorAuthorityChange(config, { accessLevel: 'read-only', actor: 'test-operator' });
       store.config.save(config);
@@ -243,7 +243,7 @@ describe('Admin-PM fleet-provisioning grant (#3697)', () => {
 
     it('a downgrade to suggest refuses the safe-PATCH branch too', async () => {
       await operatorRequest(server, 'POST', '/api/projects', { name: 'downgrade-patch-target' });
-      const { headers } = provisioningAdmin-PM('m-downgrade-route-2');
+      const { headers } = provisioningMaster('m-downgrade-route-2');
       const config = store.config.load();
       masterAuthority.applyOperatorAuthorityChange(config, { accessLevel: 'suggest', actor: 'test-operator' });
       store.config.save(config);
@@ -255,7 +255,7 @@ describe('Admin-PM fleet-provisioning grant (#3697)', () => {
     });
 
     it('explicit re-enable after a downgrade restores the real route', async () => {
-      const { headers } = provisioningAdmin-PM('m-downgrade-route-3');
+      const { headers } = provisioningMaster('m-downgrade-route-3');
       const config = store.config.load();
       masterAuthority.applyOperatorAuthorityChange(config, { accessLevel: 'read-only', actor: 'test-operator' });
       store.config.save(config);
@@ -280,8 +280,8 @@ describe('Admin-PM fleet-provisioning grant (#3697)', () => {
       assert.equal(res.body.fleetProvisioningEnabled, true);
     });
 
-    it('Admin-PM cannot grant itself the capability (#2132 criterion 2, same trust boundary)', async () => {
-      master.liveAdmin-PMLaunchId = () => ({ launchId: 'm-self-grant', answered: true, cause: null });
+    it('the Master cannot grant itself the capability (#2132 criterion 2, same trust boundary)', async () => {
+      master.liveMasterLaunchId = () => ({ launchId: 'm-self-grant', answered: true, cause: null });
       const res = await request(server, 'POST', '/api/master/fleet-provisioning', { enabled: true }, masterHeaders('m-self-grant'));
       assert.notEqual(res.status, 200);
     });
@@ -299,15 +299,15 @@ describe('Admin-PM fleet-provisioning grant (#3697)', () => {
       assert.equal(res.status, 201);
     });
 
-    it('an Admin-PM with the grant enabled may create', async () => {
-      const { headers } = provisioningAdmin-PM('m-create-1');
+    it('a Master with the grant enabled may create', async () => {
+      const { headers } = provisioningMaster('m-create-1');
       const res = await request(server, 'POST', '/api/projects', { name: 'master-created' }, headers);
       assert.equal(res.status, 201, JSON.stringify(res.body));
       assert.equal(res.body.name, 'master-created');
     });
 
-    it('an Admin-PM WITHOUT the grant is refused with a specific, non-generic reason', async () => {
-      master.liveAdmin-PMLaunchId = () => ({ launchId: 'm-create-2', answered: true, cause: null });
+    it('a Master WITHOUT the grant is refused with a specific, non-generic reason', async () => {
+      master.liveMasterLaunchId = () => ({ launchId: 'm-create-2', answered: true, cause: null });
       const config = store.config.load();
       config.master = { apiTokenEnabled: true };
       masterAuthority.ensureApiTokenWhenEnabled(config);
@@ -325,8 +325,8 @@ describe('Admin-PM fleet-provisioning grant (#3697)', () => {
       assert.equal(res.body.code, 'FLEET_PROVISIONING_DISABLED');
     });
 
-    it('an Admin-PM with a wrong token is refused (401)', async () => {
-      master.liveAdmin-PMLaunchId = () => ({ launchId: 'm-create-3', answered: true, cause: null });
+    it('a Master with a wrong token is refused (401)', async () => {
+      master.liveMasterLaunchId = () => ({ launchId: 'm-create-3', answered: true, cause: null });
       const config = store.config.load();
       masterAuthority.applyOperatorFleetProvisioningChange(config, { enabled: true, actor: 'x' });
       config.master.apiTokenEnabled = true;
@@ -339,14 +339,14 @@ describe('Admin-PM fleet-provisioning grant (#3697)', () => {
     });
   });
 
-  describe('POST /api/projects: what an Admin-PM may send', () => {
+  describe('POST /api/projects: what a Master may send', () => {
     const CREATE_FIELDS = 'name, gitInit, model, engine, medusaEnabled, medusaWake, tags, defaultLaunchMode, showLaunchModePicker';
     let headers;
     let realCreate;
     let creations;
 
     beforeEach(() => {
-      ({ headers } = provisioningAdmin-PM('m-create-fields'));
+      ({ headers } = provisioningMaster('m-create-fields'));
       creations = [];
       realCreate = projects.createProject;
       projects.createProject = (...args) => { creations.push(args); return realCreate(...args); };
@@ -355,7 +355,7 @@ describe('Admin-PM fleet-provisioning grant (#3697)', () => {
 
     const audited = () => store.activity.query({ eventType: 'master.fleet-provisioning-mutation' }).length;
 
-    /** Send one create request as Admin-PM and hold that a refusal left nothing behind. */
+    /** Send one create request as the Master and hold that a refusal left nothing behind. */
     async function refused(name, body, code) {
       const before = audited();
       const res = await request(server, 'POST', '/api/projects', body, headers);
@@ -389,7 +389,7 @@ describe('Admin-PM fleet-provisioning grant (#3697)', () => {
       };
       for (const [field, value] of Object.entries(others)) {
         for (const extra of [{}, { engine: 'claude', medusaEnabled: true }]) {
-          // The list in this text is pinned: a field added to what Admin-PM
+          // The list in this text is pinned: a field added to what the Master
           // may change on a project has to be decided for creation as well.
           assert.equal(await refused('master-refused', { name: 'master-refused', ...extra, [field]: value }, 'FORBIDDEN'),
             `The Admin-PM may send only ${CREATE_FIELDS} when it creates a project, not "${field}". No project was created.`);
@@ -487,9 +487,9 @@ describe('Admin-PM fleet-provisioning grant (#3697)', () => {
   });
 
   describe('POST /api/projects/:name/archive and DELETE (non-destructive only)', () => {
-    it('an Admin-PM with the grant may archive and unregister, but never a destructive delete', async () => {
+    it('a Master with the grant may archive and unregister, but never a destructive delete', async () => {
       await operatorRequest(server, 'POST', '/api/projects', { name: 'for-master-archive' });
-      const { headers } = provisioningAdmin-PM('m-archive-1');
+      const { headers } = provisioningMaster('m-archive-1');
 
       const archiveRes = await request(server, 'POST', '/api/projects/for-master-archive/archive', undefined, headers);
       assert.equal(archiveRes.status, 200, JSON.stringify(archiveRes.body));
@@ -506,32 +506,32 @@ describe('Admin-PM fleet-provisioning grant (#3697)', () => {
   });
 
   describe('PATCH /api/projects/:name — safe-field allowlist only', () => {
-    it('an Admin-PM with the grant may PATCH an allowlisted field (medusaEnabled)', async () => {
+    it('a Master with the grant may PATCH an allowlisted field (medusaEnabled)', async () => {
       await operatorRequest(server, 'POST', '/api/projects', { name: 'for-master-patch' });
-      const { headers } = provisioningAdmin-PM('m-patch-1');
+      const { headers } = provisioningMaster('m-patch-1');
       const res = await request(server, 'PATCH', '/api/projects/for-master-patch', { medusaEnabled: true }, headers);
       assert.equal(res.status, 200, JSON.stringify(res.body));
       assert.equal(res.body.medusaEnabled, true);
     });
 
-    it('an Admin-PM is refused for a field outside the safe allowlist (name)', async () => {
+    it('a Master is refused for a field outside the safe allowlist (name)', async () => {
       await operatorRequest(server, 'POST', '/api/projects', { name: 'for-master-patch-2' });
-      const { headers } = provisioningAdmin-PM('m-patch-2');
+      const { headers } = provisioningMaster('m-patch-2');
       const res = await request(server, 'PATCH', '/api/projects/for-master-patch-2', { name: 'renamed' }, headers);
       assert.notEqual(res.status, 200);
     });
 
-    it('an Admin-PM is refused for launchSequence.recoveryMode even alongside a safe field', async () => {
+    it('a Master is refused for launchSequence.recoveryMode even alongside a safe field', async () => {
       await operatorRequest(server, 'POST', '/api/projects', { name: 'for-master-patch-3' });
-      const { headers } = provisioningAdmin-PM('m-patch-3');
+      const { headers } = provisioningMaster('m-patch-3');
       const res = await request(server, 'PATCH', '/api/projects/for-master-patch-3',
         { engine: 'claude', launchSequence: { recoveryMode: 'advisory' } }, headers);
       assert.notEqual(res.status, 200);
     });
 
-    it('an Admin-PM is refused for acceptFolderTrust even alongside a safe field: the Operator decides it (#4267)', async () => {
+    it('a Master is refused for acceptFolderTrust even alongside a safe field: the Operator decides it (#4267)', async () => {
       await operatorRequest(server, 'POST', '/api/projects', { name: 'for-master-patch-4' });
-      const { headers } = provisioningAdmin-PM('m-patch-4');
+      const { headers } = provisioningMaster('m-patch-4');
       for (const body of [{ acceptFolderTrust: false }, { medusaEnabled: false, acceptFolderTrust: false }]) {
         const res = await request(server, 'PATCH', '/api/projects/for-master-patch-4', body, headers);
         assert.equal(res.status, 403, JSON.stringify(res.body));
@@ -543,8 +543,8 @@ describe('Admin-PM fleet-provisioning grant (#3697)', () => {
   });
 
   describe('workspace relocation — plan is additive, execute stays Operator-only', () => {
-    it('an Admin-PM with the grant may PLAN a relocation (read-only)', async () => {
-      const { headers } = provisioningAdmin-PM('m-relocate-1');
+    it('a Master with the grant may PLAN a relocation (read-only)', async () => {
+      const { headers } = provisioningMaster('m-relocate-1');
       const res = await request(server, 'POST', '/api/master/workspace-relocation/plan', {}, headers);
       assert.equal(res.status, 200, JSON.stringify(res.body));
       assert.equal(res.body.dryRun, true);
@@ -555,11 +555,11 @@ describe('Admin-PM fleet-provisioning grant (#3697)', () => {
       assert.equal(res.status, 200, JSON.stringify(res.body));
     });
 
-    it('an Admin-PM is REFUSED executing a relocation, even with the grant enabled (Hard Exclusion)', async () => {
-      const { headers } = provisioningAdmin-PM('m-relocate-2');
+    it('a Master is REFUSED executing a relocation, even with the grant enabled (Hard Exclusion)', async () => {
+      const { headers } = provisioningMaster('m-relocate-2');
       const plan = await request(server, 'POST', '/api/master/workspace-relocation/plan', {}, headers);
       const res = await request(server, 'POST', '/api/master/workspace-relocation/execute', { plan: plan.body }, headers);
-      assert.notEqual(res.status, 200, 'execute must never succeed for an Admin-PM-only caller');
+      assert.notEqual(res.status, 200, 'execute must never succeed for a Master-only caller');
     });
   });
 });

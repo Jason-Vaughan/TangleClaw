@@ -161,8 +161,8 @@ describe('the Operator Bridge panel (#2031)', () => {
     Object.assign(gateway._deps, {
       master: () => ({
         masterLiveness: () => ({ live: true, answered: true }),
-        ensureAdmin-PMSession: () => ({ created: false }),
-        getAdmin-PMMedusaStatus: () => ({ state: 'listening', workspaceId: 'master-ws' }),
+        ensureMasterSession: () => ({ created: false }),
+        getMasterMedusaStatus: () => ({ state: 'listening', workspaceId: 'master-ws' }),
         masterListenerEnabled: () => true
       })
     });
@@ -472,7 +472,7 @@ describe('the Operator Bridge panel (#2031)', () => {
           configurationCircuit: { episodeId: 4, openedAt: 't', reason: '"><script>' },
           setAsideItems: [{ outboundId: 9, kind: 'reply', notifyType: null, blockCode: '<i>', attempts: 1, partsPosted: 0 }],
           routelessItems: [{ ref: 'item', id: 4, kind: '<u>k</u>', state: '<s>', createdAt: '<t>' }, { ref: 'candidate', id: 'c"><x', kind: 'candidate:<k>', state: 'undecided', createdAt: 'when' }],
-          candidatesPrimed: true, candidatePrimerOmitted: { projectId: 91, length: 2835, cap: 2820, at: 'then' }, routesAdmin-PMNotTold: 2
+          candidatesPrimed: true, candidatePrimerOmitted: { projectId: 91, length: 2835, cap: 2820, at: 'then' }, routesMasterNotTold: 2
         }
       })));
       await hostile.panel.load();
@@ -784,7 +784,7 @@ describe('the Operator Bridge panel (#2031)', () => {
       let html = panel.html();
       assert.match(html, /What the bridge may reach/);
       assert.match(html, /Scope<\/span> <span class="ob-value">every project on this install/);
-      assert.match(html, /Taking one out of reach is done here and nowhere else:\s+the Admin-PM cannot do it, and nothing said in the chat can\./);
+      assert.match(html, /Taking one out of reach is done here and nowhere else:\s+Admin-PM cannot do it, and nothing said in the chat can\./);
       assert.ok(html.includes(`data-bridge-reachable="${alpha.id}">project ${alpha.id}: ${alpha.name} `), 'drawn from the server\'s answer');
       assert.ok(html.includes(`data-bridge-action="opt-out" data-bridge-project="${alpha.id}">Take out of reach</button>`));
 
@@ -849,10 +849,10 @@ describe('the Operator Bridge panel (#2031)', () => {
       const { panel, asked } = controller(wires, { confirm: () => false });
       await panel.load();
       const html = panel.html();
-      assert.match(html, /Set, renamed and forgotten by asking the Admin-PM in the chat/);
+      assert.match(html, /Set, renamed and forgotten by asking Admin-PM in the chat/);
       assert.match(html, /A nickname is only a suggestion to Admin-PM: it routes nothing and grants nothing\./);
-      assert.ok(html.includes(`data-bridge-nickname="tc-arc">@TC-ARC means project ${project.id}: ${project.name}; set by the Admin-PM on your message rt_instruction, 2026-10-05T01:00:00.000Z `), html.slice(html.indexOf('Nicknames'), html.indexOf('Nicknames') + 900));
-      assert.ok(html.includes('data-bridge-nickname="mine">@Mine means the Admin-PM; set by you, 2026-10-05T02:00:00.000Z '));
+      assert.ok(html.includes(`data-bridge-nickname="tc-arc">@TC-ARC means project ${project.id}: ${project.name}; set by Admin-PM on your message rt_instruction, 2026-10-05T01:00:00.000Z `), html.slice(html.indexOf('Nicknames'), html.indexOf('Nicknames') + 900));
+      assert.ok(html.includes('data-bridge-nickname="mine">@Mine means Admin-PM; set by you, 2026-10-05T02:00:00.000Z '));
       assert.ok(html.includes('data-bridge-action="forget-nickname" data-bridge-nickname="tc-arc">Forget</button>'));
       // Removing asks first, and a no sends nothing.
       assert.equal(await panel.act('forget-nickname', { nickname: 'tc-arc' }), 'declined');
@@ -878,7 +878,7 @@ describe('the Operator Bridge panel (#2031)', () => {
         const { panel } = controller(real(SIGNED_IN));
         await panel.load();
         const html = panel.html();
-        assert.match(html, /<strong>UNRESOLVED<\/strong>: the Admin-PM's scope cannot be resolved \(it names a project group that no longer exists\), so the bridge reaches <strong>no project<\/strong>\. Put the scope right in the Admin Fleet Settings\./);
+        assert.match(html, /<strong>UNRESOLVED<\/strong>: Admin-PM's scope cannot be resolved \(it names a project group that no longer exists\), so the bridge reaches <strong>no project<\/strong>\. Put the scope right in Admin Fleet Settings\./);
         assert.match(html, /No project is within reach\./);
         assert.ok(!/data-bridge-reachable=/.test(html));
       } finally { bridgeReach._deps.masterScope = real_; }

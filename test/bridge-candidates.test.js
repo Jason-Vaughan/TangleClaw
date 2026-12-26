@@ -1,8 +1,8 @@
 'use strict';
 
 // #2031 (ADR 0023 Decision 8): the candidate lane, over HTTP against the real
-// server. Any verified session may offer Admin-PM a milestone or an operator
-// action, resting on its own workload receipts; only Admin-PM can turn one
+// server. Any verified session may offer the Master a milestone or an operator
+// action, resting on its own workload receipts; only the Master can turn one
 // into something the operator reads; and what a candidate rests on is checked
 // when it is offered and again when it is approved.
 
@@ -21,7 +21,7 @@ const bridgeStore = require('../lib/bridge-store');
 const handoff = require('../lib/bridge-handoff');
 const gateway = require('../lib/bridge-gateway');
 const { baseDir } = require('../lib/tangleclaw-home');
-const { pinAdmin-PMLiveness } = require('./_master-liveness');
+const { pinMasterLiveness } = require('./_master-liveness');
 const { bindProject } = require('./_shared-docs-callers');
 const { install: installHub } = require('./_bridge-hub');
 
@@ -93,7 +93,7 @@ function offers(session, over = {}) {
 }
 
 /**
- * Admin-PM decides a candidate.
+ * The Master decides a candidate.
  * @param {string} id - Candidate id.
  * @param {string} op - `approve`, `reject` or `merge`.
  * @param {object} [body] - Fields beyond the request id.
@@ -129,8 +129,8 @@ describe('bridge candidates (#2031)', () => {
     masterGeneration = bridgeStore.masterCredentials.mint(minted.hash);
     bridgeStore.masterCredentials.activate(masterGeneration, minted.hash);
     masterCredential = minted.credential;
-    // tmux's answer about Admin-PM is the test's to give, never the machine's: see _master-liveness.js.
-    liveness = pinAdmin-PMLiveness();
+    // tmux's answer about the Master is the test's to give, never the machine's: see _master-liveness.js.
+    liveness = pinMasterLiveness();
   });
 
   after(async () => {
@@ -253,7 +253,7 @@ describe('bridge candidates (#2031)', () => {
     }
   });
 
-  it('Admin-PM approves once: one item for the helper, in its words or the session\'s, with its generation', async () => {
+  it('the Master approves once: one item for the helper, in its words or the session\'s, with its generation', async () => {
     const session = liveSession();
     reports(session);
     const id = (await offers(session, { text: 'PR 12 merged.' })).body.candidateId;
@@ -360,7 +360,7 @@ describe('bridge candidates (#2031)', () => {
     assert.equal((await master(id, 'reject', { expectedVersion: undefined })).body.code, 'EXPECTED_VERSION_REQUIRED');
   });
 
-  it('works end to end through the real tc, from a pane and from Admin-PM', async () => {
+  it('works end to end through the real tc, from a pane and from the Master', async () => {
     const session = liveSession();
     const receiptSeq = reports(session);
     const run = (args, env) => new Promise((resolve) => {
@@ -372,7 +372,7 @@ describe('bridge candidates (#2031)', () => {
 
     const submitted = await run(['candidate', 'submit', '--kind', 'operator-action-required', '--receipt', `workload:${receiptSeq}`, '--text', 'Needs your sign-off.'], pane);
     assert.equal(submitted.code, 0, submitted.stderr);
-    assert.match(submitted.stdout, /is with the Admin-PM\. Nothing has been posted/);
+    assert.match(submitted.stdout, /is with the Admin-PM. Nothing has been posted/);
     const id = /Candidate (\S+) /.exec(submitted.stdout)[1];
 
     assert.equal((await run(['candidate', 'submit', '--kind', 'milestone', '--text', 'x'], pane)).code, 1, 'no receipt named');
@@ -482,7 +482,7 @@ describe('bridge candidates (#2031)', () => {
       db.prepare("UPDATE bridge_outbound SET state = 'blocked', block_code = 'rejected-by-chat' WHERE outbound_id = ?").run(aside);
       assert.equal((await inventory()).length, 4);
 
-      // Disabling withdraws nothing by itself, and Admin-PM's own decisions are refused from then on.
+      // Disabling withdraws nothing by itself, and the Master's own decisions are refused from then on.
       bridgeStore.settings.set('enabled', 'false');
       assert.equal((await inventory()).length, 4);
       assert.deepEqual([(await master(undecided, 'reject')).status, (await master(undecided, 'reject')).body.code], [409, 'BRIDGE_DISABLED']);
@@ -523,7 +523,7 @@ describe('bridge candidates (#2031)', () => {
       assert.deepEqual(audited.map((r) => [r.actor, r.proof, r.outcome, r.master_generation, JSON.parse(r.detail_json).user, JSON.parse(r.detail_json).candidateId]),
         [['operator', 'verified-session', 'applied', null, 'rosie', undecided]]);
       const row = db.prepare('SELECT state, decided_generation, decided_at FROM bridge_candidates WHERE candidate_id = ?').get(undecided);
-      assert.deepEqual([row.state, row.decided_generation, typeof row.decided_at], ['rejected', null, 'string'], 'decided by the operator, not by an Admin-PM generation');
+      assert.deepEqual([row.state, row.decided_generation, typeof row.decided_at], ['rejected', null, 'string'], 'decided by the operator, not by a Master generation');
       // It can never be approved now.
       bridgeStore.settings.set('enabled', 'true');
       assert.equal((await master(undecided, 'approve', { expectedVersion: 2 })).status, 409);
@@ -585,14 +585,14 @@ describe('bridge candidates (#2031)', () => {
     before(() => { hub = installHub(); });
     after(() => { hub.restore(); });
 
-    it('reads waiting, posted and discarded outcomes, after the gateway tick wakes Admin-PM (#2133) — never another project\'s candidate or Admin-PM\'s reworded text', async () => {
+    it('reads waiting, posted and discarded outcomes, after the gateway tick wakes the Master (#2133) — never another project\'s candidate or the Master\'s reworded text', async () => {
       const session = liveSession();
       const receiptSeq = reports(session);
       const other = liveSession();
       reports(other);
 
       // #2133 (already fixed by #2547/8343e1c5): the gateway's own tick, not
-      // a second notify path, wakes Admin-PM as soon as it next runs.
+      // a second notify path, wakes the Master as soon as it next runs.
       const waitingId = (await offers(session, { receipts: [{ kind: 'workload', seq: receiptSeq }] })).body.candidateId;
       assert.equal((await gateway.tick()).candidatesTold, 1);
       assert.ok(hub.system.some((m) => m.to === 'master-ws' && m.message.includes(waitingId)));
@@ -601,9 +601,9 @@ describe('bridge candidates (#2031)', () => {
       const waitingRead = await reads(session, waitingId);
       assert.deepEqual([waitingRead.status, waitingRead.body.outcome, waitingRead.body.submittedByThisLaunch], [200, 'waiting', true]);
       const waitingCli = await statusCli(session, waitingId);
-      assert.match(waitingCli.stdout, /waiting for Admin-PM/);
+      assert.match(waitingCli.stdout, /waiting for the Master/);
 
-      // Approved, with Admin-PM's own wording, and posted in two parts.
+      // Approved, with the Master's own wording, and posted in two parts.
       const postedId = (await offers(session, { receipts: [{ kind: 'workload', seq: receiptSeq }] })).body.candidateId;
       assert.equal((await master(postedId, 'approve', { text: 'A session needs your sign-off.' })).status, 200);
       const postedOutboundId = candidateItems().find((i) => i.candidate_id === postedId).outbound_id;
@@ -643,7 +643,7 @@ describe('bridge candidates (#2031)', () => {
       const blockedCli = await statusCli(session, blockedId);
       assert.match(blockedCli.stdout, /approved, blocked \(rejected-by-chat\)/);
 
-      // Rejected by Admin-PM: decided_generation is set.
+      // Rejected by the Master: decided_generation is set.
       const rejectedId = (await offers(session, { receipts: [{ kind: 'workload', seq: receiptSeq }] })).body.candidateId;
       assert.equal((await master(rejectedId, 'reject')).status, 200);
       assert.deepEqual((await reads(session, rejectedId)).body, {
@@ -673,7 +673,7 @@ describe('bridge candidates (#2031)', () => {
       const otherList = await reads(other);
       assert.deepEqual(otherList.body.candidates, []);
 
-      // A caller that is not a verified project launch (Admin-PM's own
+      // A caller that is not a verified project launch (the Master's own
       // credential, or nothing at all) is refused the same way #2214 asked:
       // 403, not a silent empty read.
       for (const headers of [{ 'x-tangleclaw-bridge-credential': masterCredential }, {}]) {

@@ -2454,7 +2454,7 @@ describe('tc sessions isolation — a session under the operator\'s override (#2
 
   /**
    * One inventory row, in the shape `GET /api/launch/isolation` answers.
-   * @param {number|null} sessionId - The session; null for the Admin-PM
+   * @param {number|null} sessionId - The session; null for the Project Master
    * @param {string} verdict - Its verdict
    * @param {*} [override] - The row's `override` field
    * @returns {object}
@@ -2591,8 +2591,8 @@ describe('tc and the launch-isolation inventory\'s own rows for an override (#22
   const RECORD = { id: 1, eventType: sessions.ISOLATION_OVERRIDDEN_EVENT, createdAt: '2026-10-12 20:00:00' };
 
   /**
-   * The inventory of a fleet of four project sessions and the Admin-PM:
-   * session 1 and Admin-PM started under the override with their record
+   * The inventory of a fleet of four project sessions and the Project Master:
+   * session 1 and the Master started under the override with their record
    * kept, session 2 with the same command and no record, session 3 by the
    * bare command name, session 4 isolated.
    * @returns {Promise<object>}

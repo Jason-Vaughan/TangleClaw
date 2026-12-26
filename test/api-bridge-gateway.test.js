@@ -2,8 +2,8 @@
 
 // #2031 (ADR 0023): the operator bridge end to end over HTTP, against the real
 // server. An operator message goes in through the helper's route, reaches a
-// project's session, comes back held, is released by Admin-PM and is handed
-// to the helper; the Hub and Admin-PM pane are stand-ins. Three callers,
+// project's session, comes back held, is released by the Master and is handed
+// to the helper; the Hub and the Master pane are stand-ins. Three callers,
 // three proofs, and none of them opens another's door.
 
 const { describe, it, before, after, beforeEach, afterEach } = require('node:test');
@@ -113,15 +113,15 @@ function ackItem(item, deliveredRef) {
 }
 
 /**
- * Headers for an Admin-PM request.
+ * Headers for a Master request.
  * @returns {object}
  */
-function asAdmin-PM() {
+function asMaster() {
   return { 'x-tangleclaw-bridge-credential': masterCredential };
 }
 
 /**
- * An Admin-PM write to a route.
+ * A Master write to a route.
  * @param {string} routeId - Route id.
  * @param {string} op - `route`, `answer`, `release`, `pin` or `close`.
  * @param {object} body - Fields beyond the request id.
@@ -129,7 +129,7 @@ function asAdmin-PM() {
  */
 function masterWrites(routeId, op, body) {
   return call('POST', `/api/bridge/master/routes/${routeId}/${op}`, {
-    headers: asAdmin-PM(), body: { requestId: `req-${op}-${++seq}-0000`, ...body }
+    headers: asMaster(), body: { requestId: `req-${op}-${++seq}-0000`, ...body }
   });
 }
 
@@ -144,7 +144,7 @@ function operatorWrites(externalId, text) {
 }
 
 /**
- * The operator writes, and the Admin-PM routes the message where the
+ * The operator writes, and the Project Master routes the message where the
  * gateway suggested, with its own route write over HTTP. Every inbound waits
  * for that decision; most of this file is about what happens after it.
  * @param {string} externalId - Chat message id.
@@ -159,10 +159,10 @@ async function operatorSays(externalId, text) {
   const suggestion = bridgeStore.audit.suggestionFor(routeId);
   if (!route || route.state !== 'awaiting-master' || !suggestion || !suggestion.to) return accepted;
   const routed = await masterWrites(routeId, 'route', { expectedVersion: route.version, to: suggestion.to === 'master' ? 'master' : suggestion.projectId });
-  // A suggested project that is not running is not routed to: the message stays held, as it would with a real Admin-PM.
+  // A suggested project that is not running is not routed to: the message stays held, as it would with a real Master.
   // (This file's one store keeps an earlier test's conversation pin, which suggests its long-gone project.)
   if (routed.status === 409 && routed.body.code === 'TARGET_OFFLINE') return accepted;
-  assert.equal(routed.status, 200, `Admin-PM's route write: ${JSON.stringify(routed.body)}`);
+  assert.equal(routed.status, 200, `the Master's route write: ${JSON.stringify(routed.body)}`);
   return { status: accepted.status, body: { ...accepted.body, state: routed.body.route.state } };
 }
 
@@ -201,7 +201,7 @@ function asOperator(method, apiPath, request = {}) {
 }
 
 /**
- * Run the real `bin/tc` as Admin-PM pane would.
+ * Run the real `bin/tc` as the Master pane would.
  * @param {string[]} args - Arguments.
  * @param {object} [over] - Environment overrides.
  * @returns {Promise<{code: number, stdout: string, stderr: string}>}
@@ -242,8 +242,8 @@ describe('bridge API: the round trip (#2031)', () => {
     Object.assign(gateway._deps, {
       master: () => ({
         masterLiveness: () => ({ live: true, answered: true }),
-        ensureAdmin-PMSession: () => ({ created: false }),
-        getAdmin-PMMedusaStatus: () => ({ workspaceId: 'master-ws' }),
+        ensureMasterSession: () => ({ created: false }),
+        getMasterMedusaStatus: () => ({ workspaceId: 'master-ws' }),
         masterListenerEnabled: () => true
       })
     });
@@ -261,7 +261,7 @@ describe('bridge API: the round trip (#2031)', () => {
     assert.equal((await asOperator('POST', '/api/bridge/operator/enable')).status, 200);
   });
 
-  it('carries a message to a project and its answer back, releasing nothing until Admin-PM does', async () => {
+  it('carries a message to a project and its answer back, releasing nothing until the Master does', async () => {
     const alpha = liveProject(`Alpha${++seq}`);
     const accepted = await operatorSays(`m${++seq}`, `@${alpha.project.name} is the build green?`);
     assert.equal(accepted.status, 202);
@@ -273,7 +273,7 @@ describe('bridge API: the round trip (#2031)', () => {
     assert.deepEqual((await claim()).body.items, [],
       'a held reply is not handed to the helper');
 
-    const read = await call('GET', `/api/bridge/master/routes/${routeId}`, { headers: asAdmin-PM() });
+    const read = await call('GET', `/api/bridge/master/routes/${routeId}`, { headers: asMaster() });
     assert.equal(read.body.route.state, 'reply-held');
     assert.deepEqual(read.body.bodies.map((b) => b.role), ['inbound', 'reply']);
 
@@ -296,7 +296,7 @@ describe('bridge API: the round trip (#2031)', () => {
     assert.equal(bridgeStore.audit.forRoute(routeId).find((a) => a.op === 'release').masterGeneration, masterGeneration);
   });
 
-  it('lets Admin-PM answer an unaddressed message itself, with no session involved', async () => {
+  it('lets the Master answer an unaddressed message itself, with no session involved', async () => {
     const accepted = await operatorSays(`m${++seq}`, 'what is the fleet doing?');
     const routeId = accepted.body.routeId;
     const answered = await masterWrites(routeId, 'answer', { expectedVersion: bridgeStore.routes.get(routeId).version, text: 'Two sessions are working.' });
@@ -319,15 +319,16 @@ describe('bridge API: the round trip (#2031)', () => {
     const alpha = liveProject(`Label${++seq}`);
     const accepted = await operatorSays(`m${++seq}`, `@${alpha.project.name} label check?`);
     const routeId = accepted.body.routeId;
-    await sessionReplies(alpha, hub.fromGateway()[0].hubId, 'reply');
-    const read = await call('GET', `/api/bridge/master/routes/${routeId}`, { headers: asAdmin-PM() });
-    assert.equal((await masterWrites(routeId, 'release', { expectedVersion: read.body.route.version })).status, 200);
+    const read = await call('GET', `/api/bridge/master/routes/${routeId}`, { headers: asMaster() });
+    assert.equal((await masterWrites(routeId, 'route', { expectedVersion: read.body.route.version, to: alpha.project.id })).status, 200);
+    const routed = await call('GET', `/api/bridge/master/routes/${routeId}`, { headers: asMaster() });
+    assert.equal((await masterWrites(routeId, 'release', { expectedVersion: routed.body.route.version })).status, 200);
 
     const fresh = (await claim()).body.items.find((item) => item.kind === 'reply');
     assert.equal(fresh.sourceLabel, `Admin-PM, relaying ${alpha.project.name}`);
   });
 
-  it('has Admin-PM route what the gateway could not, and never re-resolves its choice', async () => {
+  it('has the Master route what the gateway could not, and never re-resolves its choice', async () => {
     const alpha = liveProject(`Alpha${++seq}`);
     const accepted = await operatorSays(`m${++seq}`, '@nobody please look at this');
     const routeId = accepted.body.routeId;
@@ -358,16 +359,16 @@ describe('bridge API: the round trip (#2031)', () => {
     assert.equal((await claim()).body.items.length >= 1, true);
   });
 
-  it('an answer needs a routing decision behind it: a route nobody has routed cannot be answered, Admin-PM\'s own included', async () => {
+  it('an answer needs a routing decision behind it: a route nobody has routed cannot be answered, the Master\'s own included', async () => {
     const version = (id) => bridgeStore.routes.get(id).version;
-    // A message addressed to Admin-PM: suggested for Admin-PM, and still waiting for Admin-PM to say so.
+    // A message addressed to the Master: suggested for the Master, and still waiting for the Master to say so.
     const waiting = (await operatorWrites(`m${++seq}`, '@master what is the fleet doing?')).body.routeId;
     assert.deepEqual([bridgeStore.routes.get(waiting).state, bridgeStore.audit.suggestionFor(waiting).to], ['awaiting-master', 'master']);
     const early = await masterWrites(waiting, 'answer', { expectedVersion: version(waiting), text: 'All quiet.' });
     assert.deepEqual([early.status, early.body.code, early.body.route.state], [409, 'NOT_ANSWERABLE', 'awaiting-master']);
     assert.equal(store.getDb().prepare("SELECT COUNT(*) AS n FROM bridge_outbound WHERE route_id = ? AND kind = 'reply'").get(waiting).n, 0, 'nothing was queued for the operator');
     assert.equal(bridgeStore.routes.body(waiting, 'answer'), null, 'and no answer text was stored');
-    // The same from the real tc, in the words Admin-PM will see.
+    // The same from the real tc, in the words the Master will see.
     const typed = await tc(['bridge', 'answer', waiting, '--version', String(version(waiting)), '--text', 'All quiet.']);
     assert.deepEqual([typed.code, /NOT_ANSWERABLE/.test(typed.stderr)], [2, true]);
     // Routed to itself, it is answerable, and the audit shows the decision before the answer.
@@ -376,7 +377,7 @@ describe('bridge API: the round trip (#2031)', () => {
     const answered = await masterWrites(waiting, 'answer', { expectedVersion: version(waiting), text: 'All quiet.' });
     assert.deepEqual([answered.status, answered.body.route.state], [200, 'released']);
     assert.deepEqual(bridgeStore.audit.forRoute(waiting).filter((a) => a.outcome === 'applied').map((a) => a.op), ['suggest', 'route', 'dispatch', 'answer']);
-    // A route that came back to Admin-PM after a failed send is the same: it is routed again before anything is said for it.
+    // A route that came back to the Master after a failed send is the same: it is routed again before anything is said for it.
     const name = liveProject(`Gone${++seq}`).project.name;
     hub.failSend = 'refused';
     const back = (await operatorWrites(`m${++seq}`, `@${name} hello`)).body.routeId;
@@ -388,7 +389,7 @@ describe('bridge API: the round trip (#2031)', () => {
     assert.equal((await masterWrites(back, 'answer', { expectedVersion: version(back), text: 'It could not be delivered.' })).status, 200);
   });
 
-  it('lets Admin-PM pin a conversation, and only a conversation', async () => {
+  it('lets the Master pin a conversation, and only a conversation', async () => {
     const alpha = liveProject(`Alpha${++seq}`);
     const first = await operatorSays(`m${++seq}`, '@master hello');
     const routeId = first.body.routeId;
@@ -399,11 +400,11 @@ describe('bridge API: the round trip (#2031)', () => {
 
     const next = await operatorSays(`m${++seq}`, 'and this');
     assert.deepEqual([bridgeStore.audit.suggestionFor(next.body.routeId).by, bridgeStore.routes.get(next.body.routeId).resolvedBy, hub.fromGateway().length], ['pin', 'master', 1],
-      'the pin is what the gateway suggested; Admin-PM routed it');
+      'the pin is what the gateway suggested; the Master routed it');
     assert.equal((await asOperator('DELETE', '/api/bridge/operator/pins/:pinId', { params: { pinId: pin.pinId } })).status, 200);
   });
 
-  it('Admin-PM drives every routing verb through the real tc', async () => {
+  it('the Master drives every routing verb through the real tc', async () => {
     const alpha = liveProject(`Alpha${++seq}`);
     const waiting = (await operatorSays(`m${++seq}`, '@nobody look at this')).body.routeId;
     const version = (id) => String(bridgeStore.routes.get(id).version);
@@ -419,7 +420,7 @@ describe('bridge API: the round trip (#2031)', () => {
     assert.equal(released.code, 0, released.stderr);
     assert.match(released.stdout, /held reply .* is released to the operator as your answer/);
 
-    const own = (await operatorSays(`m${++seq}`, '@master a question for Admin-PM')).body.routeId;
+    const own = (await operatorSays(`m${++seq}`, '@master a question for the Master')).body.routeId;
     const pinned = await tc(['bridge', 'pin', own, '--version', version(own), '--to', alpha.project.name]);
     assert.equal(pinned.code, 0, pinned.stderr);
     const file = path.join(tmpDir, 'answer.txt');
@@ -438,7 +439,7 @@ describe('bridge API: the round trip (#2031)', () => {
     assert.deepEqual([noTo.code, /needs --to/.test(noTo.stderr)], [1, true]);
   });
 
-  it('a disabled bridge answers exactly what winds it down, and refuses every other Admin-PM, helper and session route', async () => {
+  it('a disabled bridge answers exactly what winds it down, and refuses every other Master, helper and session route', async () => {
     // The whole list, from the route table itself: adding to it, or taking from it, is a decision.
     const answered = bridgeApi.ROUTES.filter((r) => r.whileDisabled).map((r) => `${r.method} ${r.path}`).sort();
     assert.deepEqual(answered, [
@@ -457,7 +458,7 @@ describe('bridge API: the round trip (#2031)', () => {
     ]);
     const session = liveProject(`Gamma${++seq}`);
     const headersFor = {
-      master: () => asAdmin-PM(),
+      master: () => asMaster(),
       helper: () => asHelper(),
       session: () => ({ 'x-tangleclaw-project-id': String(session.project.id), 'x-tangleclaw-launch-id': session.launchId })
     };
@@ -484,14 +485,14 @@ describe('bridge API: the round trip (#2031)', () => {
     bridgeApi._resetRateLimits();
   });
 
-  it('rollback, as the runbook has it: disable, then Admin-PM lists the open routes and closes each, and no exchange is left open', async () => {
+  it('rollback, as the runbook has it: disable, then the Master lists the open routes and closes each, and no exchange is left open', async () => {
     const exchanges = require('../lib/medusa-exchanges');
     const alpha = liveProject(`Alpha${++seq}`);
     const beta = liveProject(`Beta${++seq}`);
     const routed = (await operatorSays(`m${++seq}`, `@${alpha.project.name} still waiting on a project`)).body.routeId;
     const other = (await operatorSays(`m${++seq}`, `@${beta.project.name} and another`)).body.routeId;
-    const forAdmin-PM = (await operatorSays(`m${++seq}`, 'unaddressed, so it waits on Admin-PM')).body.routeId;
-    const mine = [routed, other, forAdmin-PM];
+    const forMaster = (await operatorSays(`m${++seq}`, 'unaddressed, so it waits on the Master')).body.routeId;
+    const mine = [routed, other, forMaster];
     /** @returns {string[]} The gateway's open sends for this test's routes. */
     const openSends = () => exchanges.openSystemOwned(gateway.GATEWAY_KEY).map((x) => x.request_id).filter((id) => mine.some((r) => id.startsWith(`bridge:${r}:`))).sort();
     assert.deepEqual(openSends(), [`bridge:${other}:send1`, `bridge:${routed}:send1`].sort());
@@ -500,19 +501,19 @@ describe('bridge API: the round trip (#2031)', () => {
     assert.equal((await asOperator('POST', '/api/bridge/operator/disable')).status, 200);
     assert.deepEqual(openSends(), [`bridge:${other}:send1`, `bridge:${routed}:send1`].sort(), 'disabling alone closes nothing: those routes still wait');
 
-    // Step 1b: Admin-PM lists what is open. Disabled, it can still see it, and how many.
+    // Step 1b: the Master lists what is open. Disabled, it can still see it, and how many.
     const status = await tc(['bridge', 'status']);
-    // Disabled, Admin-PM is still told how many routes are open: they are what it is there to close.
+    // Disabled, the Master is still told how many routes are open: they are what it is there to close.
     assert.match(status.stdout, new RegExp(`^Operator bridge: DISABLED; ${bridgeStore.routes.list().length} open route\\(s\\) — enabling it is the operator's alone`));
     assert.ok(bridgeStore.routes.list().length >= 3);
-    const count = (await call('GET', '/api/bridge/master/status', { headers: asAdmin-PM() })).body.openRoutes;
-    const listed = await call('GET', '/api/bridge/master/routes', { headers: asAdmin-PM() });
+    const count = (await call('GET', '/api/bridge/master/status', { headers: asMaster() })).body.openRoutes;
+    const listed = await call('GET', '/api/bridge/master/routes', { headers: asMaster() });
     assert.equal(listed.status, 200, JSON.stringify(listed.body));
     assert.equal(listed.body.routes.length, count, 'status reports the true count');
     for (const routeId of mine) assert.ok(listed.body.routes.some((r) => r.routeId === routeId), `${routeId} is listed`);
     assert.match((await tc(['bridge', 'routes'])).stdout, new RegExp(`^${count} route\\(s\\), oldest first:`));
     // It cannot answer or reroute one: only close.
-    const refused = await masterWrites(forAdmin-PM, 'answer', { expectedVersion: bridgeStore.routes.get(forAdmin-PM).version, text: 'too late' });
+    const refused = await masterWrites(forMaster, 'answer', { expectedVersion: bridgeStore.routes.get(forMaster).version, text: 'too late' });
     assert.deepEqual([refused.status, refused.body.code], [409, 'BRIDGE_DISABLED']);
 
     // It closes each with the version the listing gave it.
@@ -522,7 +523,7 @@ describe('bridge API: the round trip (#2031)', () => {
     }
     // → Expected: the listing is empty, and nothing of the gateway's is left open.
     assert.match((await tc(['bridge', 'routes'])).stdout, /^No routes in those states\./);
-    assert.equal((await call('GET', '/api/bridge/master/status', { headers: asAdmin-PM() })).body.openRoutes, 0);
+    assert.equal((await call('GET', '/api/bridge/master/status', { headers: asMaster() })).body.openRoutes, 0);
     assert.deepEqual(openSends(), []);
     for (const routeId of [routed, other]) {
       const send = store.medusaExchanges.getByRequestId(`bridge:${routeId}:send1`);
@@ -532,7 +533,7 @@ describe('bridge API: the round trip (#2031)', () => {
     assert.equal(exchanges.pendingWakeCount(alpha.workspaceId), 0, 'nothing nudges the project for a message nobody will answer');
   });
 
-  it('Admin-PM moving a route ends the gateway\'s own exchange for it at once, and leaves none open that nothing waits on', async () => {
+  it('the Master moving a route ends the gateway\'s own exchange for it at once, and leaves none open that nothing waits on', async () => {
     const exchanges = require('../lib/medusa-exchanges');
     /** @returns {string[]} The gateway's open sends, by request id. */
     const open = () => exchanges.openSystemOwned(gateway.GATEWAY_KEY).map((x) => x.request_id).sort();
@@ -540,7 +541,7 @@ describe('bridge API: the round trip (#2031)', () => {
     const alpha = liveProject(`Alpha${++seq}`);
     const beta = liveProject(`Beta${++seq}`);
 
-    // Closed by Admin-PM while routed: no pass is needed for its exchange to end.
+    // Closed by the Master while routed: no pass is needed for its exchange to end.
     const one = (await operatorSays(`m${++seq}`, `@${alpha.project.name} first`)).body.routeId;
     assert.deepEqual(open(), [...startedWith, `bridge:${one}:send1`].sort());
     const closed = await masterWrites(one, 'close', { expectedVersion: bridgeStore.routes.get(one).version });
@@ -549,15 +550,15 @@ describe('bridge API: the round trip (#2031)', () => {
     assert.deepEqual([ended.state, ended.terminal_code], ['closed', 'system-owner-closed']);
     assert.deepEqual(open(), startedWith);
 
-    // Answered by Admin-PM while routed, without waiting for the session: the same.
+    // Answered by the Master while routed, without waiting for the session: the same.
     const two = (await operatorSays(`m${++seq}`, `@${alpha.project.name} second`)).body.routeId;
-    const read = await call('GET', `/api/bridge/master/routes/${two}`, { headers: asAdmin-PM() });
+    const read = await call('GET', `/api/bridge/master/routes/${two}`, { headers: asMaster() });
     const answered = await masterWrites(two, 'answer', { expectedVersion: read.body.route.version, text: 'I will answer this one myself.' });
     assert.equal(answered.body.route.state, 'released', JSON.stringify(answered.body));
     assert.equal(store.medusaExchanges.getByRequestId(`bridge:${two}:send1`).terminal_code, 'system-owner-closed');
     assert.deepEqual(open(), startedWith);
 
-    // Rerouted by Admin-PM after its target went away: the new attempt is open and the old one is not.
+    // Rerouted by the Master after its target went away: the new attempt is open and the old one is not.
     const three = (await operatorSays(`m${++seq}`, `@${alpha.project.name} third`)).body.routeId;
     exchanges.markRecipientRetired(alpha.workspaceId);
     await gateway.tick();
@@ -573,12 +574,12 @@ describe('bridge API: the round trip (#2031)', () => {
 
   it('withdrawing a route\'s answer before it is posted closes the route and clears its text', async () => {
     /**
-     * The operator writes, and Admin-PM answers: a released route and its one unposted answer.
+     * The operator writes, and the Master answers: a released route and its one unposted answer.
      * @param {string} text - The answer.
      * @returns {Promise<{routeId: string, itemId: number}>}
      */
     const answered = async (text) => {
-      const routeId = (await operatorSays(`m${++seq}`, '@master a question for Admin-PM')).body.routeId;
+      const routeId = (await operatorSays(`m${++seq}`, '@master a question for the Master')).body.routeId;
       const done = await masterWrites(routeId, 'answer', { expectedVersion: bridgeStore.routes.get(routeId).version, text });
       assert.equal(done.body.route.state, 'released');
       const item = store.getDb().prepare("SELECT outbound_id FROM bridge_outbound WHERE route_id = ? AND kind = 'reply'").get(routeId);
@@ -586,8 +587,8 @@ describe('bridge API: the round trip (#2031)', () => {
     };
     const closures = (routeId) => bridgeStore.audit.forRoute(routeId).filter((a) => a.op === 'answer-withdrawn');
 
-    // By Admin-PM, with its command.
-    const one = await answered('An answer Admin-PM thinks better of.');
+    // By the Master, with its command.
+    const one = await answered('An answer the Master thinks better of.');
     assert.ok(bridgeStore.routes.body(one.routeId, 'answer').text, 'precondition: the answer\'s text is held');
     // A notice about the same route is waiting too. It must not post for a route that is closed.
     assert.equal(bridgeStore.outbound.enqueueStatus(one.routeId, 'pending').created, true);
@@ -607,7 +608,7 @@ describe('bridge API: the round trip (#2031)', () => {
     assert.ok(waitingNotices().some(([state, why]) => state === 'dropped' && why === 'withdrawn'));
     assert.equal(closures(one.routeId)[0].detail.withdrawn, queued);
     assert.deepEqual([bridgeStore.outbound.get(one.itemId).state, bridgeStore.outbound.get(one.itemId).dropCode], ['dropped', 'withdrawn']);
-    // Admin-PM cannot answer it again: the operator writes again to be answered.
+    // The Master cannot answer it again: the operator writes again to be answered.
     const late = await masterWrites(one.routeId, 'answer', { expectedVersion: route.version, text: 'second thoughts' });
     assert.equal(late.status, 409);
 
@@ -677,7 +678,7 @@ describe('bridge API: the round trip (#2031)', () => {
     assert.equal(bridgeStore.routes.get(four.routeId).state, 'released');
   });
 
-  it('a send that could not be confirmed is Admin-PM\'s to answer, and cannot be routed again', async () => {
+  it('a send that could not be confirmed is the Master\'s to answer, and cannot be routed again', async () => {
     const name = liveProject(`Alpha${++seq}`).project.name;
     hub.failSend = 'unknown';
     const routeId = (await operatorSays(`m${++seq}`, `@${name} hello`)).body.routeId;
@@ -687,7 +688,7 @@ describe('bridge API: the round trip (#2031)', () => {
 
     const reroute = await masterWrites(routeId, 'route', { expectedVersion: version(), to: name });
     assert.deepEqual([reroute.status, reroute.body.code], [409, 'NOT_AWAITING_MASTER']);
-    assert.equal(hub.fromGateway().length, 0, 'Admin-PM\'s route does not send it either');
+    assert.equal(hub.fromGateway().length, 0, 'the Master\'s route does not send it either');
 
     const answered = await masterWrites(routeId, 'answer', { expectedVersion: version(), text: 'I could not confirm that reached them. I will follow up.' });
     assert.deepEqual([answered.status, answered.body.route.state], [200, 'released']);
@@ -696,7 +697,7 @@ describe('bridge API: the round trip (#2031)', () => {
       .filter((i) => i.inReplyTo && i.inReplyTo.externalId === externalId);
     assert.deepEqual(items.map((i) => i.kind).sort(), ['failure', 'reply'], 'one notice that it is unconfirmed, and one answer');
 
-    // An accepted route with no such mark is still being resolved or sent: not Admin-PM's to answer.
+    // An accepted route with no such mark is still being resolved or sent: not the Master's to answer.
     bridgeStore.routes.accept({ routeId: 'rt_plain', externalId: `m${++seq}`, ...ALLOWED, text: 'x', digest: bridgeStore.digest('x') });
     const plain = await masterWrites('rt_plain', 'answer', { expectedVersion: 1, text: 'too early' });
     assert.deepEqual([plain.status, plain.body.code], [409, 'NOT_ANSWERABLE']);
@@ -767,7 +768,7 @@ describe('bridge API: the round trip (#2031)', () => {
     assert.equal(bridgeStore.routes.get(routeId).state, 'closed');
   });
 
-  it('records every part over the route, and a reply to any of them is Admin-PM\'s to read as a reply to that item', async () => {
+  it('records every part over the route, and a reply to any of them is the Master\'s to read as a reply to that item', async () => {
     const text = 'Milestone: the suite is green.';
     const id = bridgeStore.outbound.enqueue({
       idemKey: `notify:operator-needed:parts-${++seq}`, kind: 'notification', notifyType: 'operator-needed', sourceLabel: 'TangleClaw',
@@ -781,7 +782,7 @@ describe('bridge API: the round trip (#2031)', () => {
     assert.deepEqual([partial.status, partial.body.code], [400, 'BAD_ACK']);
     const noToken = await post({ leaseId: item.leaseId, parts, partCount: 3 }, { [bridgeApi.HELPER_NONCE_HEADER]: crypto.randomBytes(16).toString('hex') });
     assert.deepEqual([noToken.status, noToken.body.code], [401, 'HELPER_TOKEN_REQUIRED']);
-    assert.equal((await post({ leaseId: item.leaseId, parts, partCount: 3 }, asAdmin-PM())).status, 401, 'Admin-PM\'s credential does not acknowledge');
+    assert.equal((await post({ leaseId: item.leaseId, parts, partCount: 3 }, asMaster())).status, 401, 'the Master\'s credential does not acknowledge');
     assert.equal(bridgeStore.outbound.get(id).state, 'ready');
 
     const done = await post({ leaseId: item.leaseId, parts, partCount: 3 });
@@ -793,11 +794,11 @@ describe('bridge API: the round trip (#2031)', () => {
     const replyId = `m${++seq}`;
     const reply = await call('POST', '/api/bridge/helper/inbound', { headers: asHelper(), body: { externalId: replyId, ...ALLOWED, replyToExternalId: parts[1], text: 'who needs me?' } });
     assert.equal(reply.status, 202);
-    const read = await call('GET', `/api/bridge/master/routes/${reply.body.routeId}`, { headers: asAdmin-PM() });
+    const read = await call('GET', `/api/bridge/master/routes/${reply.body.routeId}`, { headers: asMaster() });
     assert.deepEqual([read.body.route.state, read.body.route.destination, read.body.route.suggestion],
-      ['awaiting-master', null, { by: 'outbound-correlation', to: 'master', projectId: null, reason: null }], 'Admin-PM is shown what it answers as a suggestion, and decides');
+      ['awaiting-master', null, { by: 'outbound-correlation', to: 'master', projectId: null, reason: null }], 'the Master is shown what it answers as a suggestion, and decides');
     // The list of waiting routes shows the same, for every route on it.
-    const waitingList = await call('GET', '/api/bridge/master/routes?states=awaiting-master', { headers: asAdmin-PM() });
+    const waitingList = await call('GET', '/api/bridge/master/routes?states=awaiting-master', { headers: asMaster() });
     const listedRoute = waitingList.body.routes.find((r) => r.routeId === reply.body.routeId);
     assert.deepEqual(listedRoute.suggestion, read.body.route.suggestion);
     assert.ok(waitingList.body.routes.every((r) => 'suggestion' in r), 'each listed route says what was suggested, or null');
@@ -824,7 +825,7 @@ describe('bridge API: the round trip (#2031)', () => {
     try {
       const accepted = await operatorSays(`m${++seq}`, '@master hello');
       const routeId = accepted.body.routeId;
-      await masterWrites(routeId, 'answer', { expectedVersion: bridgeStore.routes.get(routeId).version, text: 'an answer Admin-PM thinks better of' });
+      await masterWrites(routeId, 'answer', { expectedVersion: bridgeStore.routes.get(routeId).version, text: 'an answer the Master thinks better of' });
       const externalId = bridgeStore.routes.get(routeId).externalId;
       const item = (await claim()).body.items.find((i) => i.kind === 'reply' && i.inReplyTo.externalId === externalId);
       const version = () => bridgeStore.routes.get(routeId).version;
@@ -868,7 +869,7 @@ describe('bridge API: the round trip (#2031)', () => {
     assert.equal(bridgeStore.outbound.get(id).state, 'delivered');
   });
 
-  it('Admin-PM sees what was set aside and decides, over its own routes and with `tc bridge`', async () => {
+  it('the Master sees what was set aside and decides, over its own routes and with `tc bridge`', async () => {
     const make = (name) => {
       const text = `notice ${name}`;
       return bridgeStore.outbound.enqueue({
@@ -882,15 +883,15 @@ describe('bridge API: the round trip (#2031)', () => {
 
     const unknown = await report(a, { leaseId: lease(a), reason: 'discard' });
     assert.deepEqual([unknown.status, unknown.body.code], [400, 'BAD_FAILURE'], 'the helper has no way to discard');
-    assert.equal((await report(a, { leaseId: lease(a), reason: 'rejected-by-chat' }, asAdmin-PM())).status, 200);
+    assert.equal((await report(a, { leaseId: lease(a), reason: 'rejected-by-chat' }, asMaster())).status, 200);
     const part = await call('POST', `/api/bridge/helper/outbound/${b}/parts`, { headers: asHelper(), body: { leaseId: lease(b), partIndex: 0, partCount: 2, externalId: `p${++seq}x` } });
     assert.deepEqual([part.status, part.body.replayed], [200, false]);
     assert.equal((await report(b, { leaseId: lease(b), reason: 'part-conflict' })).body.state, 'blocked');
     for (const [method, apiPath] of [['POST', `/api/bridge/helper/outbound/${a}/failure`], ['POST', `/api/bridge/helper/outbound/${a}/parts`]]) {
-      assert.equal((await call(method, apiPath, { headers: asAdmin-PM(), body: { leaseId: lease(a) } })).status, 401, 'the helper\'s routes are the helper\'s');
+      assert.equal((await call(method, apiPath, { headers: asMaster(), body: { leaseId: lease(a) } })).status, 401, 'the helper\'s routes are the helper\'s');
     }
 
-    const blocked = await call('GET', '/api/bridge/master/outbound/blocked', { headers: asAdmin-PM() });
+    const blocked = await call('GET', '/api/bridge/master/outbound/blocked', { headers: asMaster() });
     const mine = blocked.body.items.filter((i) => [a, b].includes(i.outboundId));
     assert.deepEqual(mine.map((i) => [i.outboundId, i.notifyType, i.blockCode, i.attempts, i.partsPosted]),
       [[a, 'operator-needed', 'rejected-by-chat', 1, 0], [b, 'operator-needed', 'part-conflict', 1, 1]]);
@@ -925,7 +926,7 @@ describe('bridge API: the round trip (#2031)', () => {
     assert.equal(ambient.status, 403, 'a dashboard-shaped request on an open gate decides nothing');
   });
 
-  it('a closed chat stops every claim over the route until Admin-PM or the operator resets it', async () => {
+  it('a closed chat stops every claim over the route until the Master or the operator resets it', async () => {
     const text = 'notice for a closed chat';
     const id = bridgeStore.outbound.enqueue({
       idemKey: `notify:operator-needed:circuit-${++seq}`, kind: 'notification', notifyType: 'operator-needed', sourceLabel: 'TangleClaw', text, digest: bridgeStore.digest(text)
@@ -939,14 +940,14 @@ describe('bridge API: the round trip (#2031)', () => {
       const blocked = await claim(headers);
       assert.deepEqual([blocked.status, blocked.body.code, blocked.body.episodeId, blocked.body.reason], [409, 'BRIDGE_CONFIGURATION_BLOCKED', episodeId, 'chat-channel-missing']);
     }
-    // The operator and Admin-PM both see it where they look, with no chat needed to tell them.
+    // The operator and the Master both see it where they look, with no chat needed to tell them.
     const forOperator = await asOperator('GET', '/api/bridge/operator/status');
     assert.deepEqual([forOperator.body.configurationCircuit.episodeId, forOperator.body.configurationCircuit.reason], [episodeId, 'chat-channel-missing']);
     const shown = await tc(['bridge', 'status']);
     assert.match(shown.stdout, new RegExp(`CONFIGURATION CIRCUIT OPEN, episode ${episodeId}, since .* \\(chat-channel-missing\\)`));
     assert.match(shown.stdout, new RegExp(`a release is not a delivery\\. You have not been told of it by message\\. NOT YET ACKNOWLEDGED: tell the operator, then \`tc bridge circuit ack ${episodeId}\``));
 
-    // Admin-PM takes it up. Nobody else can say it has.
+    // The Master takes it up. Nobody else can say it has.
     const ackAs = (headers) => call('POST', `/api/bridge/master/circuit/${episodeId}/ack`, { headers, body: {} });
     assert.equal((await ackAs(asHelper())).status, 401);
     assert.equal((await ackAs({})).status, 401);
@@ -957,18 +958,18 @@ describe('bridge API: the round trip (#2031)', () => {
     const wrong = await tc(['bridge', 'circuit', 'ack', String(episodeId + 50)]);
     assert.deepEqual([wrong.code, /CIRCUIT_NOT_OPEN/.test(wrong.stderr)], [2, true]);
     assert.match((await tc(['bridge', 'status'])).stdout, /Acknowledged 20\d\d-/);
-    // The acknowledgement was that Admin-PM's. One launched since sees the
+    // The acknowledgement was that Master's. One launched since sees the
     // episode as its own to take up, is told so, and acknowledges for itself.
     const firstGeneration = masterGeneration;
-    // Admin-PM that acknowledged had been told. That telling was its own too.
-    bridgeStore.circuit.noteAdmin-PMTold(episodeId, firstGeneration, { at: '2026-10-04T08:00:00.000Z' });
+    // The Master that acknowledged had been told. That telling was its own too.
+    bridgeStore.circuit.noteMasterTold(episodeId, firstGeneration, { at: '2026-10-04T08:00:00.000Z' });
     assert.match((await tc(['bridge', 'status'])).stdout, /You were last told 2026-10-04T08:00:00\.000Z\. Acknowledged/);
     const relaunched = handoff.mintCredential();
     masterGeneration = bridgeStore.masterCredentials.mint(relaunched.hash);
     bridgeStore.masterCredentials.activate(masterGeneration, relaunched.hash);
     masterCredential = relaunched.credential;
     assert.match((await tc(['bridge', 'status'])).stdout, /You have not been told of it by message\. NOT YET ACKNOWLEDGED by you/, 'what its predecessor was told is not what it was told');
-    bridgeStore.circuit.noteAdmin-PMTold(episodeId, masterGeneration, { at: '2026-10-04T09:00:00.000Z' });
+    bridgeStore.circuit.noteMasterTold(episodeId, masterGeneration, { at: '2026-10-04T09:00:00.000Z' });
     const successor = (await tc(['bridge', 'status'])).stdout;
     assert.match(successor, /You were last told 2026-10-04T09:00:00\.000Z\. NOT YET ACKNOWLEDGED by you \(an earlier Admin-PM did\): tell the operator/);
     assert.ok(!/Acknowledged 20/.test(successor));
@@ -977,15 +978,15 @@ describe('bridge API: the round trip (#2031)', () => {
     assert.match((await tc(['bridge', 'status'])).stdout, /You were last told 2026-10-04T09:00:00\.000Z\. Acknowledged 20\d\d-/);
     assert.equal((await claim()).body.code, 'BRIDGE_CONFIGURATION_BLOCKED', 'acknowledging it does not open the queue');
 
-    // Only Admin-PM or a signed-in operator resets it.
+    // Only the Master or a signed-in operator resets it.
     const reset = (headers, body) => call('POST', '/api/bridge/master/circuit/reset', { headers, body });
     assert.equal((await reset(asHelper(), { requestId: `req-r-${++seq}-0000`, decision: 'requeue' })).status, 401);
     assert.equal((await reset({}, { requestId: `req-r-${++seq}-0000`, decision: 'requeue' })).status, 401);
     const ambient = await bridgeApi.handle(bridgeApi.routeFor('POST', '/api/bridge/operator/circuit/reset'),
       { req: AMBIENT, headers: AMBIENT.headers, params: {}, body: { requestId: `req-r-${++seq}-0000`, decision: 'requeue' } });
     assert.equal(ambient.status, 403);
-    assert.equal((await reset(asAdmin-PM(), { requestId: `req-r-${++seq}-0000` })).body.code, 'DECISION_REQUIRED');
-    assert.equal((await reset(asAdmin-PM(), { requestId: `req-r-${++seq}-0000`, decision: 'ignore' })).body.code, 'DECISION_REQUIRED');
+    assert.equal((await reset(asMaster(), { requestId: `req-r-${++seq}-0000` })).body.code, 'DECISION_REQUIRED');
+    assert.equal((await reset(asMaster(), { requestId: `req-r-${++seq}-0000`, decision: 'ignore' })).body.code, 'DECISION_REQUIRED');
     assert.equal(bridgeStore.circuit.open().episodeId, episodeId, 'none of those closed it');
 
     const usage = await tc(['bridge', 'reset']);
@@ -1075,7 +1076,7 @@ describe('bridge API: the round trip (#2031)', () => {
       assert.equal(bridgeStore.routes.get(accepted.body.routeId).state, 'awaiting-master');
       return accepted.body.routeId;
     };
-    /** Admin-PM asks, the helper posts the question, and the chat's id for the post is returned. */
+    /** The Master asks, the helper posts the question, and the chat's id for the post is returned. */
     const askedAndPosted = async (routeId, text = 'Which project did you mean?') => {
       const asked = await masterWrites(routeId, 'ask', { expectedVersion: version(routeId), text });
       assert.equal(asked.status, 200, JSON.stringify(asked.body));
@@ -1138,7 +1139,7 @@ describe('bridge API: the round trip (#2031)', () => {
       assert.equal(bridgeStore.routes.get(routeId).state, 'awaiting-master', 'a delivered question closes nothing and releases nothing');
       assert.equal(inbound(routeId).text, '@nobody-by-that-name can you look at the build?');
 
-      const read = await call('GET', `/api/bridge/master/routes/${routeId}`, { headers: asAdmin-PM() });
+      const read = await call('GET', `/api/bridge/master/routes/${routeId}`, { headers: asMaster() });
       assert.deepEqual([read.body.route.openQuestion.questionId, read.body.route.openQuestion.purpose], [question.question_id, 'clarify']);
       assert.equal(Date.parse(read.body.route.openQuestion.expiresAt) - Date.parse(read.body.route.openQuestion.askedAt), 24 * HOUR);
       const audit = store.getDb().prepare("SELECT outcome, detail_json FROM bridge_audit WHERE op = 'ask' AND route_id = ?").get(routeId);
@@ -1174,7 +1175,7 @@ describe('bridge API: the round trip (#2031)', () => {
       const reply = await operatorReplies(posted, `I meant ${alpha.project.name}`);
       const replyRoute = bridgeStore.routes.get(reply);
       assert.equal(replyRoute.state, 'awaiting-master', 'the reply is itself held: it routes nothing by arriving');
-      assert.deepEqual(bridgeStore.audit.suggestionFor(reply), { by: 'question-answer', to: 'master', projectId: null, reason: null }, 'and is shown to Admin-PM as an answer to its question');
+      assert.deepEqual(bridgeStore.audit.suggestionFor(reply), { by: 'question-answer', to: 'master', projectId: null, reason: null }, 'and is shown to the Master as an answer to its question');
       assert.deepEqual([replyRoute.replyContext.kind, replyRoute.replyContext.routeId, replyRoute.replyContext.questionId], ['question', routeId, questionsOf(routeId)[0].question_id]);
       assert.deepEqual(hub.fromGateway(), [], 'nothing has been sent yet');
 
@@ -1221,8 +1222,8 @@ describe('bridge API: the round trip (#2031)', () => {
       await refusedWith('rt_no_such_route', 409, 'NOT_AN_ANSWER', 'a route that does not exist');
       for (const bad of ['', 'has spaces', 42, null, 'x'.repeat(65)]) await refusedWith(bad, 400, 'BAD_ANSWERED_BY', `answeredBy ${JSON.stringify(bad)}`);
 
-      // A reply to the question that Admin-PM has already routed somewhere as a message of its own is no longer held.
-      const spent = await operatorReplies(posted, 'tell Admin-PM instead');
+      // A reply to the question that the Master has already routed somewhere as a message of its own is no longer held.
+      const spent = await operatorReplies(posted, 'tell the Master instead');
       assert.equal((await masterWrites(spent, 'route', { expectedVersion: version(spent), to: 'master' })).status, 200);
       await refusedWith(spent, 409, 'REPLY_NOT_HELD', 'a reply already routed as a message in its own right');
       // The real answer, once: a second reply to the same question finds it settled.
@@ -1230,18 +1231,18 @@ describe('bridge API: the round trip (#2031)', () => {
       const again = await operatorReplies(posted, 'yes, really');
       const routedOnce = await masterWrites(routeId, 'route', { expectedVersion: version(routeId), to: 'master', answeredBy: answer });
       assert.equal(routedOnce.status, 200, JSON.stringify(routedOnce.body));
-      assert.equal(hub.fromGateway().length, 0, 'routed to Admin-PM itself: nothing goes to a session');
+      assert.equal(hub.fromGateway().length, 0, 'routed to the Master itself: nothing goes to a session');
       const reused = await masterWrites(other, 'route', { expectedVersion: version(other), to: 'master', answeredBy: answer });
       assert.deepEqual([reused.status, reused.body.code], [409, 'NOT_AN_ANSWER'], 'an answer already used answers nothing else');
       const dup = await masterWrites(other, 'route', { expectedVersion: version(other), to: 'master', answeredBy: again });
       assert.deepEqual([dup.status, dup.body.code], [409, 'NOT_AN_ANSWER'], 'nor does a second reply to the first question answer the second');
-      assert.equal(bridgeStore.routes.get(again).state, 'awaiting-master', 'the duplicate is left for Admin-PM to close');
+      assert.equal(bridgeStore.routes.get(again).state, 'awaiting-master', 'the duplicate is left for the Master to close');
     });
 
     it('an answer is not adopted while the helper is posting something about it, and is once that has settled', async () => {
       const routeId = await held();
       const posted = await askedAndPosted(routeId);
-      const reply = await operatorReplies(posted, 'Admin-PM');
+      const reply = await operatorReplies(posted, 'the Master');
       // Five minutes on, the reply's own "still waiting" notice is in the helper's hands.
       await later(6 * 60 * 1000, async () => {
         await gateway.tick();
@@ -1283,7 +1284,7 @@ describe('bridge API: the round trip (#2031)', () => {
         assert.equal(questionsOf(routeId)[0].state, 'expired');
         const route = bridgeStore.routes.get(routeId);
         assert.deepEqual([route.state, route.destination], ['awaiting-master', null], 'the message is not closed and not routed');
-        assert.equal(route.version, heldVersion + 1, 'its version moved, so Admin-PM is told');
+        assert.equal(route.version, heldVersion + 1, 'its version moved, so the Master is told');
         assert.equal(inbound(routeId).text, '@nobody-by-that-name can you look at the build?', 'and its text is still held');
         assert.deepEqual(hub.fromGateway().filter((m) => m.to === alpha.workspaceId), [], 'nothing was sent to the project');
         const notices = about((await claimAll()), routeId);
@@ -1295,7 +1296,7 @@ describe('bridge API: the round trip (#2031)', () => {
         assert.deepEqual([res.status, res.body.code], [409, 'QUESTION_SETTLED']);
         await gateway.tick();
         assert.equal(store.getDb().prepare("SELECT COUNT(*) AS n FROM bridge_outbound WHERE kind = 'failure' AND route_id = ?").get(routeId).n, 1, 'told once');
-        // Admin-PM may ask again, or route it on its own reading.
+        // The Master may ask again, or route it on its own reading.
         const asked = await masterWrites(routeId, 'ask', { expectedVersion: version(routeId), text: 'Still want this?' });
         assert.equal(asked.status, 200);
       });
@@ -1315,16 +1316,16 @@ describe('bridge API: the round trip (#2031)', () => {
       });
     });
 
-    it('Admin-PM going away and coming back changes nothing about a question that is open', async () => {
+    it('the Master going away and coming back changes nothing about a question that is open', async () => {
       const alpha = liveProject(`Alpha${++seq}`);
       const routeId = await held();
       const posted = await askedAndPosted(routeId);
       const live = gateway._deps.master;
-      gateway._deps.master = () => ({ ...live(), masterLiveness: () => ({ live: false, answered: true }), ensureAdmin-PMSession: () => ({ created: false, error: 'tmux did not answer' }) });
+      gateway._deps.master = () => ({ ...live(), masterLiveness: () => ({ live: false, answered: true }), ensureMasterSession: () => ({ created: false, error: 'tmux did not answer' }) });
       await gateway.tick();
-      assert.equal(bridgeStore.routes.get(routeId).state, 'queued-master-unavailable', 'the message is queued while Admin-PM is away');
+      assert.equal(bridgeStore.routes.get(routeId).state, 'queued-master-unavailable', 'the message is queued while the Master is away');
       assert.equal(questionsOf(routeId)[0].state, 'open', 'and is still held: what was asked about it stands');
-      // The operator answers while Admin-PM is away.
+      // The operator answers while the Master is away.
       const reply = await operatorReplies(posted, alpha.project.name);
       gateway._deps.master = live;
       await later(60 * 1000, async () => {
@@ -1341,7 +1342,7 @@ describe('bridge API: the round trip (#2031)', () => {
       const routeId = await held();
       const posted = await askedAndPosted(routeId);
       const reply = await operatorReplies(posted, 'the usual one');
-      // Admin-PM asks what "the usual one" means, then routes the original on its own reading of the first answer.
+      // The Master asks what "the usual one" means, then routes the original on its own reading of the first answer.
       const second = await askedAndPosted(reply, 'Which is the usual one?');
       const routed = await masterWrites(routeId, 'route', { expectedVersion: version(routeId), to: 'master', answeredBy: reply });
       assert.equal(routed.status, 200, JSON.stringify(routed.body));
@@ -1374,14 +1375,14 @@ describe('bridge API: the round trip (#2031)', () => {
       assert.deepEqual([refused.status, refused.body.code], [409, 'OUTBOUND_IN_FLIGHT']);
       assert.equal(everything(second), before, 'nothing moved: the question is still open and the message still held');
       assert.equal((await ackItem(handed[0], `dq${++seq}`)).status, 200);
-      assert.equal((await masterWrites(second, 'route', { expectedVersion: version(second), to: 'master' })).status, 200, 'once it is posted Admin-PM may decide');
+      assert.equal((await masterWrites(second, 'route', { expectedVersion: version(second), to: 'master' })).status, 200, 'once it is posted the Master may decide');
     });
 
     it('withdrawing a question\'s text ends the question, and the message can be asked about again', async () => {
       const routeId = await held();
       assert.equal((await masterWrites(routeId, 'ask', { expectedVersion: version(routeId), text: 'Which?' })).status, 200);
       const item = store.getDb().prepare("SELECT outbound_id FROM bridge_outbound WHERE kind = 'question' AND route_id = ?").get(routeId).outbound_id;
-      const withdrawn = await call('POST', `/api/bridge/master/outbound/${item}/withdraw`, { headers: asAdmin-PM(), body: { requestId: `req-wd-${++seq}-0000` } });
+      const withdrawn = await call('POST', `/api/bridge/master/outbound/${item}/withdraw`, { headers: asMaster(), body: { requestId: `req-wd-${++seq}-0000` } });
       assert.equal(withdrawn.status, 200, JSON.stringify(withdrawn.body));
       assert.deepEqual(questionsOf(routeId).map((q) => q.state), ['cancelled'], 'a question that will never be posted cannot be answered');
       assert.equal(bridgeStore.routes.get(routeId).state, 'awaiting-master', 'the message itself is untouched');
@@ -1391,7 +1392,7 @@ describe('bridge API: the round trip (#2031)', () => {
       const other = await held('@nobody-here either');
       assert.equal((await masterWrites(other, 'ask', { expectedVersion: version(other), text: 'Who?' })).status, 200);
       const otherItem = store.getDb().prepare("SELECT outbound_id FROM bridge_outbound WHERE kind = 'question' AND route_id = ?").get(other).outbound_id;
-      assert.equal((await call('POST', `/api/bridge/master/outbound/${otherItem}/withdraw`, { headers: asAdmin-PM(), body: { requestId: `req-wd-${++seq}-0000` } })).status, 200);
+      assert.equal((await call('POST', `/api/bridge/master/outbound/${otherItem}/withdraw`, { headers: asMaster(), body: { requestId: `req-wd-${++seq}-0000` } })).status, 200);
       await later(6 * 60 * 1000, async () => {
         await gateway.tick();
         assert.equal(store.getDb().prepare("SELECT COUNT(*) AS n FROM bridge_outbound WHERE kind = 'status' AND route_id = ?").get(other).n, 1);
@@ -1401,18 +1402,18 @@ describe('bridge API: the round trip (#2031)', () => {
     it('an adoption under the longest request id the bridge accepts is applied', async () => {
       const routeId = await held();
       const posted = await askedAndPosted(routeId);
-      const reply = await operatorReplies(posted, 'Admin-PM');
-      const res = await call('POST', `/api/bridge/master/routes/${routeId}/route`, { headers: asAdmin-PM(), body: { requestId: 'r'.repeat(128), expectedVersion: version(routeId), to: 'master', answeredBy: reply } });
+      const reply = await operatorReplies(posted, 'the Master');
+      const res = await call('POST', `/api/bridge/master/routes/${routeId}/route`, { headers: asMaster(), body: { requestId: 'r'.repeat(128), expectedVersion: version(routeId), to: 'master', answeredBy: reply } });
       assert.equal(res.status, 200, JSON.stringify(res.body));
       assert.equal(bridgeStore.routes.get(reply).state, 'closed');
     });
 
-    it('routing or closing the message on Admin-PM\'s own reading ends the question', async () => {
+    it('routing or closing the message on the Master\'s own reading ends the question', async () => {
       const alpha = liveProject(`Alpha${++seq}`);
       const first = await held();
       const posted = await askedAndPosted(first);
       const routed = await masterWrites(first, 'route', { expectedVersion: version(first), to: alpha.project.id });
-      assert.deepEqual([routed.status, routed.body.route.state], [200, 'routed'], 'Admin-PM may decide without waiting for the answer');
+      assert.deepEqual([routed.status, routed.body.route.state], [200, 'routed'], 'the Master may decide without waiting for the answer');
       assert.equal(questionsOf(first)[0].state, 'cancelled');
       // An answer that arrives afterwards answers nothing.
       const tooLate = await operatorReplies(posted, 'never mind');
@@ -1452,7 +1453,7 @@ describe('bridge API: the round trip (#2031)', () => {
       assert.match(read.stdout, /you asked the operator a question about it \(q_[A-Za-z0-9_-]+, [0-9T:.Z-]+\); it can be answered until [0-9T:.Z-]+/);
       const items = about((await claimAll()), routeId).filter((i) => i.kind === 'question');
       assert.equal((await ackItem(items[0], 'dq-cli')).status, 200);
-      const reply = await operatorReplies('dq-cli', 'Admin-PM itself');
+      const reply = await operatorReplies('dq-cli', 'the Master itself');
       const listed = await tc(['bridge', 'read', reply]);
       assert.match(listed.stdout, new RegExp(`answers posted question of route ${routeId}`), 'the reply is shown as an answer to that question');
       const wrong = await tc(['bridge', 'answer', routeId, '--version', String(version(routeId)), '--text', 'x', '--answered-by', reply]);
@@ -1522,7 +1523,7 @@ describe('bridge API: the round trip (#2031)', () => {
     const stopped = () => store.projects.create({ name: `Stopped${++seq}`, path: path.join(tmpDir, `Stopped${seq}`) });
     /** The session a launch waits for says it is READY, as `tc start ready` records it. */
     const becomesReady = (sessionId) => db().prepare("UPDATE launch_sequences SET ready_at = datetime('now'), ready_artifact = 'attested', ready_digest = ? WHERE session_id = ?").run('d'.repeat(64), sessionId);
-    /** A message for a stopped project, held; Admin-PM has asked whether to launch, and the question is posted. */
+    /** A message for a stopped project, held; the Master has asked whether to launch, and the question is posted. */
     const asked = async (project = stopped()) => {
       const accepted = await operatorWrites(`m${++seq}`, `@${project.name} please run the nightly`);
       const routeId = accepted.body.routeId;
@@ -1540,7 +1541,7 @@ describe('bridge API: the round trip (#2031)', () => {
       assert.equal(res.status, 202, JSON.stringify(res.body));
       return res.body.routeId;
     };
-    /** Asked, answered yes, and Admin-PM has adopted that answer as consent. */
+    /** Asked, answered yes, and the Master has adopted that answer as consent. */
     const consented = async (project) => {
       const a = await asked(project);
       const reply = await operatorReplies(a.posted, 'yes');
@@ -1597,7 +1598,7 @@ describe('bridge API: the round trip (#2031)', () => {
         assert.equal(launchOf(a.routeId), null);
         assert.equal(bridgeStore.routes.get(a.routeId).state, 'awaiting-master');
 
-        // What cannot be asked: a second question, a project that is running, Admin-PM, a name that is nobody's, an opted-out project.
+        // What cannot be asked: a second question, a project that is running, the Master, a name that is nobody's, an opted-out project.
         const again = await masterWrites(a.routeId, 'ask-launch', { expectedVersion: version(a.routeId), project: a.project.id });
         assert.deepEqual([again.status, again.body.code], [409, 'QUESTION_OPEN']);
         const other = (await operatorWrites(`m${++seq}`, '@nobody-at-all hello')).body.routeId;
@@ -1619,7 +1620,7 @@ describe('bridge API: the round trip (#2031)', () => {
         const c = await consented();
         assert.equal(bridgeStore.routes.get(c.routeId).state, 'awaiting-master', 'recording consent sends nothing: the message is still held');
         assert.deepEqual([launchOf(c.routeId).state, launchOf(c.routeId).projectId], ['queued', c.project.id], 'and the launch it recorded is not undone by its own write');
-        assert.deepEqual(launched, [], 'Admin-PM\'s write launched nothing itself');
+        assert.deepEqual(launched, [], 'the Master\'s write launched nothing itself');
         const twice = await masterWrites(c.routeId, 'ask-launch', { expectedVersion: version(c.routeId), project: c.project.id });
         assert.deepEqual([twice.status, twice.body.code], [409, 'LAUNCH_IN_PROGRESS'], 'a message with a launch under way is not asked about launching again');
         assert.deepEqual([bridgeStore.routes.get(c.reply).state, questionOf(c.routeId).state, questionOf(c.routeId).adopted_for], ['closed', 'adopted', 'launch']);
@@ -1644,7 +1645,7 @@ describe('bridge API: the round trip (#2031)', () => {
         assert.ok(!sent[0].message.includes('yes'));
         assert.deepEqual([bridgeStore.routes.get(c.routeId).state, launchOf(c.routeId).state], ['routed', 'dispatched']);
         const route = bridgeStore.routes.get(c.routeId);
-        assert.deepEqual([route.resolvedBy, route.destination.projectId], ['master', c.project.id], 'sent on Admin-PM\'s decision, to the project consent was given for');
+        assert.deepEqual([route.resolvedBy, route.destination.projectId], ['master', c.project.id], 'sent on the Master\'s decision, to the project consent was given for');
         for (let i = 0; i < 2; i++) await gateway.tick();
         assert.deepEqual([launched.length, sentTo(workspace).length], [1, 1], 'once');
         const trail = db().prepare("SELECT op, outcome FROM bridge_audit WHERE route_id = ? AND op IN ('ask-launch','launch','launch-dispatch') ORDER BY audit_seq").all(c.routeId).map((r) => `${r.op}:${r.outcome}`);
@@ -1778,7 +1779,7 @@ describe('bridge API: the round trip (#2031)', () => {
       } finally { restore(); }
     });
 
-    it('a launch that is refused, fails, or throws is not retried and tries no other target; the operator and Admin-PM are told the code', async () => {
+    it('a launch that is refused, fails, or throws is not retried and tries no other target; the operator and the Master are told the code', async () => {
       try {
         const CASES = [
           [() => ({ session: null, error: 'stranded', code: 'STRANDED_WRAPS' }), 'launch-refused:STRANDED_WRAPS'],
@@ -1797,7 +1798,7 @@ describe('bridge API: the round trip (#2031)', () => {
           assert.deepEqual([launch.state, launch.failureCode], ['failed', code]);
           const route = bridgeStore.routes.get(c.routeId);
           assert.deepEqual([route.state, route.failureCode, route.destination], ['awaiting-master', code.slice(0, 40), null], `${code}: the message goes back to waiting, saying why`);
-          assert.ok(route.version > heldVersion, 'its version moves, so Admin-PM is told');
+          assert.ok(route.version > heldVersion, 'its version moves, so the Master is told');
           assert.equal(bridgeStore.routes.body(c.routeId, 'inbound').text, `@${c.project.name} please run the nightly`);
           const notices = about(await claimAll(), c.routeId).filter((i) => i.kind === 'failure').map((i) => i.text);
           assert.deepEqual(notices, [`I could not get a session ready for your message (${code}). Your message is still held, and nothing was sent on.`]);
@@ -2088,8 +2089,8 @@ describe('bridge API: the round trip (#2031)', () => {
         await gateway.advance(raced.routeId);
         const bounced = bridgeStore.routes.get(raced.routeId);
         assert.deepEqual([bounced.state, bounced.failureCode], ['awaiting-master', 'identity-changed']);
-        assert.deepEqual([sentTo(newcomer.workspaceId), sentTo(hub.workspaces.get(String(original.id)))], [[], []], 'sent to neither: Admin-PM decides again');
-        // And Admin-PM's next decision is its own: the launch that is over does not stand in the way of the session that is live now.
+        assert.deepEqual([sentTo(newcomer.workspaceId), sentTo(hub.workspaces.get(String(original.id)))], [[], []], 'sent to neither: the Master decides again');
+        // And the Master's next decision is its own: the launch that is over does not stand in the way of the session that is live now.
         const rerouted = await masterWrites(raced.routeId, 'route', { expectedVersion: version(raced.routeId), to: raced.project.id });
         assert.deepEqual([rerouted.status, rerouted.body.route.state], [200, 'routed'], JSON.stringify(rerouted.body));
         assert.equal(sentTo(newcomer.workspaceId).length, 1, 'a settled launch governs the one send it made, and no later one');
@@ -2124,10 +2125,10 @@ describe('bridge API: the round trip (#2031)', () => {
         assert.deepEqual([JSON.parse(audit[2].detail_json).code, JSON.parse(audit[2].detail_json).sessionId], ['ready-not-applicable', session.id]);
         // The held original is never sent on by the launch.
         assert.deepEqual(sentTo(workspace), [], 'the original was not dispatched');
-        // It is back with Admin-PM, still held, with the code on it and its text intact.
+        // It is back with the Master, still held, with the code on it and its text intact.
         const route = bridgeStore.routes.get(c.routeId);
         assert.deepEqual([route.state, route.failureCode, route.destination], ['awaiting-master', 'ready-not-applicable', null]);
-        assert.ok(route.version > heldVersion, 'its version moved, so Admin-PM is told');
+        assert.ok(route.version > heldVersion, 'its version moved, so the Master is told');
         assert.equal(bridgeStore.routes.body(c.routeId, 'inbound').text, `@${c.project.name} please run the nightly`);
         // The operator gets the fixed sentence, once.
         const notices = about(await claimAll(), c.routeId).filter((i) => i.kind === 'failure').map((i) => i.text);
@@ -2140,14 +2141,14 @@ describe('bridge API: the round trip (#2031)', () => {
         assert.equal(db().prepare('SELECT COUNT(*) AS n FROM bridge_launches WHERE route_id = ?').get(c.routeId).n, 1);
         assert.equal(db().prepare("SELECT COUNT(*) AS n FROM bridge_outbound WHERE route_id = ? AND kind = 'failure' AND idem_key LIKE '%launch-failed%'").get(c.routeId).n, 1, 'told once');
 
-        // Sending it there now is Admin-PM's own, new decision, under the ordinary rules for a live session.
+        // Sending it there now is the Master's own, new decision, under the ordinary rules for a live session.
         const again = await masterWrites(c.routeId, 'ask-launch', { expectedVersion: version(c.routeId), project: c.project.id });
         assert.deepEqual([again.status, again.body.code], [409, 'TARGET_LIVE'], 'there is nothing to launch: the project is running');
         const routed = await masterWrites(c.routeId, 'route', { expectedVersion: version(c.routeId), to: c.project.id });
         assert.deepEqual([routed.status, routed.body.route.state], [200, 'routed'], JSON.stringify(routed.body));
         assert.equal(sentTo(workspace).length, 1);
         const decision = db().prepare("SELECT actor, detail_json FROM bridge_audit WHERE op = 'route' AND route_id = ? AND outcome = 'applied' ORDER BY audit_seq DESC LIMIT 1").get(c.routeId);
-        assert.equal(decision.actor, 'master', 'on Admin-PM\'s route write, not the gateway\'s launch-dispatch');
+        assert.equal(decision.actor, 'master', 'on the Master\'s route write, not the gateway\'s launch-dispatch');
         assert.equal(db().prepare("SELECT COUNT(*) AS n FROM bridge_audit WHERE op = 'launch-dispatch' AND route_id = ?").get(c.routeId).n, 0, 'the failed launch dispatched nothing, then or later');
         assert.equal(launchOf(c.routeId).state, 'failed', 'and it is still a failed launch: the route did not continue it');
       } finally { restore(); }
@@ -2179,7 +2180,7 @@ describe('bridge API: the round trip (#2031)', () => {
           // The original is still held, with the code on it, its text intact, and was sent to nobody.
           const route = bridgeStore.routes.get(c.routeId);
           assert.deepEqual([route.state, route.failureCode, route.destination], ['awaiting-master', 'ready-timeout', null]);
-          assert.ok(route.version > heldVersion, 'its version moved, so Admin-PM is told');
+          assert.ok(route.version > heldVersion, 'its version moved, so the Master is told');
           assert.equal(bridgeStore.routes.body(c.routeId, 'inbound').text, `@${c.project.name} please run the nightly`);
           assert.equal(hub.fromGateway().filter((m) => m.message.includes(c.project.name)).length, 0, 'nothing was dispatched');
           // The operator is told once, in the fixed words.
@@ -2502,7 +2503,7 @@ describe('bridge API: the round trip (#2031)', () => {
     const restore = () => { bridgeReach._deps.masterScope = realScope; };
     /** An inbound, held, as it arrived. */
     const inbound = async (text) => (await operatorWrites(`m${++seq}`, text)).body.routeId;
-    /** An Admin-PM route write that must be refused and leave the route exactly as it was. */
+    /** A Master route write that must be refused and leave the route exactly as it was. */
     const refusedRoute = async (routeId, to, status, code, why) => {
       const before = JSON.stringify(bridgeStore.routes.get(routeId));
       const sent = hub.fromGateway().length;
@@ -2524,7 +2525,7 @@ describe('bridge API: the round trip (#2031)', () => {
           const res = await masterWrites(routeId, 'route', { expectedVersion: version(routeId), to });
           assert.deepEqual([res.status, res.body.code || null, res.body.route && res.body.route.state, res.body.route && res.body.route.destination && res.body.route.destination.projectId], [200, null, 'routed', fresh.project.id], `${JSON.stringify(to)}: ${res.body.route && res.body.route.failureCode}`);
         }
-        const listed = await call('GET', '/api/bridge/master/destinations', { headers: asAdmin-PM() });
+        const listed = await call('GET', '/api/bridge/master/destinations', { headers: asMaster() });
         assert.equal(listed.status, 200);
         assert.deepEqual(listed.body.destinations.find((d) => d.projectId === fresh.project.id), { projectId: fresh.project.id, name: fresh.project.name, slug, nicknames: [], live: 'live' });
         assert.deepEqual(listed.body.scope, { kind: 'all' });
@@ -2534,8 +2535,8 @@ describe('bridge API: the round trip (#2031)', () => {
     it('opting a project out is the signed-in operator\'s alone, takes effect at once, and is undone the same way', async () => {
       try {
         const target = liveProject(`Reach${++seq}`);
-        // Not Admin-PM, not the helper, not a caller who only looks like the dashboard.
-        for (const [who, headers] of [['Admin-PM', asAdmin-PM()], ['the helper', asHelper()], ['nobody', {}]]) {
+        // Not the Master, not the helper, not a caller who only looks like the dashboard.
+        for (const [who, headers] of [['the Master', asMaster()], ['the helper', asHelper()], ['nobody', {}]]) {
           const res = await call('POST', '/api/bridge/operator/optouts', { headers, body: { project: target.project.id } });
           assert.ok([401, 403].includes(res.status), `${who}: ${res.status}`);
         }
@@ -2562,15 +2563,15 @@ describe('bridge API: the round trip (#2031)', () => {
         assert.deepEqual([ask.status, ask.body.code], [409, 'DESTINATION_OPTED_OUT']);
         const pin = await masterWrites(addressed, 'pin', { expectedVersion: version(addressed), to: target.project.id });
         assert.deepEqual([pin.status, pin.body.code], [409, 'DESTINATION_OPTED_OUT'], 'nor pinned to');
-        const listed = (await call('GET', '/api/bridge/master/destinations', { headers: asAdmin-PM() })).body;
+        const listed = (await call('GET', '/api/bridge/master/destinations', { headers: asMaster() })).body;
         assert.equal(listed.destinations.some((d) => d.projectId === target.project.id), false);
-        assert.ok(listed.optedOut >= 1, 'Admin-PM is told that some are out of reach, and not which');
+        assert.ok(listed.optedOut >= 1, 'the Master is told that some are out of reach, and not which');
         const status = (await asOperator('GET', '/api/bridge/operator/status')).body;
         assert.deepEqual(status.reach.optouts.filter((o) => o.projectId === target.project.id).map((o) => o.name), [target.project.name]);
         assert.equal(status.reach.reachable.some((p) => p.projectId === target.project.id), false);
 
         // Undone by the operator, and only by the operator.
-        const stranger = await call('DELETE', `/api/bridge/operator/optouts/${target.project.id}`, { headers: asAdmin-PM() });
+        const stranger = await call('DELETE', `/api/bridge/operator/optouts/${target.project.id}`, { headers: asMaster() });
         assert.ok([401, 403].includes(stranger.status));
         const back = await asOperator('DELETE', '/api/bridge/operator/optouts/:projectId', { params: { projectId: String(target.project.id) } });
         assert.deepEqual([back.status, back.body], [200, { projectId: target.project.id, optedOut: false }]);
@@ -2585,7 +2586,7 @@ describe('bridge API: the round trip (#2031)', () => {
       } finally { restore(); }
     });
 
-    it('Admin-PM\'s scope bounds what it may route to, and a scope that cannot be resolved reaches nothing and says so', async () => {
+    it('the Master\'s scope bounds what it may route to, and a scope that cannot be resolved reaches nothing and says so', async () => {
       try {
         const inside = liveProject(`Inside${++seq}`);
         const outside = liveProject(`Outside${++seq}`);
@@ -2595,20 +2596,20 @@ describe('bridge API: the round trip (#2031)', () => {
         const routeId = await inbound(`@${outside.project.name} hello`);
         assert.equal(suggestion(routeId).reason, 'address-out-of-reach', 'a project outside the scope is not even suggested');
         await refusedRoute(routeId, outside.project.id, 409, 'DESTINATION_OUT_OF_SCOPE', 'outside the scope');
-        const listed = (await call('GET', '/api/bridge/master/destinations', { headers: asAdmin-PM() })).body;
+        const listed = (await call('GET', '/api/bridge/master/destinations', { headers: asMaster() })).body;
         assert.deepEqual([listed.scope, listed.destinations.map((d) => d.projectId)], [{ kind: 'group', groupName: group.name }, [inside.project.id]]);
         assert.match((await tc(['bridge', 'destinations'])).stdout, new RegExp(`1 reachable project\\(s\\) \\(your scope, the ${group.name} group\\), worked out just now\\.`));
 
         // The group is deleted: nothing is reachable, and it is not shown as an empty fleet.
         store.projectGroups.delete(group.id);
         await refusedRoute(routeId, inside.project.id, 409, 'SCOPE_UNRESOLVED', 'scope unresolved, even for a project that was inside');
-        const toAdmin-PM = await inbound('@master are you there?');
-        assert.equal((await masterWrites(toAdmin-PM, 'route', { expectedVersion: version(toAdmin-PM), to: 'master' })).status, 200, 'Admin-PM itself is always reachable');
-        const empty = (await call('GET', '/api/bridge/master/destinations', { headers: asAdmin-PM() })).body;
+        const toMaster = await inbound('@master are you there?');
+        assert.equal((await masterWrites(toMaster, 'route', { expectedVersion: version(toMaster), to: 'master' })).status, 200, 'the Master itself is always reachable');
+        const empty = (await call('GET', '/api/bridge/master/destinations', { headers: asMaster() })).body;
         const unresolved = { kind: 'unresolved', cause: 'group-missing', why: 'it names a project group that no longer exists' };
         assert.deepEqual([empty.scope, empty.destinations], [unresolved, []]);
         const refusal = await masterWrites(routeId, 'route', { expectedVersion: version(routeId), to: inside.project.id });
-        assert.match(refusal.body.error, /The Admin-PM's scope cannot be resolved \(it names a project group that no longer exists\), so no project is reachable\./, 'the refusal says which thing is wrong');
+        assert.match(refusal.body.error, /The Project Master's scope cannot be resolved \(it names a project group that no longer exists\), so no project is reachable\./, 'the refusal says which thing is wrong');
         const shown = await tc(['bridge', 'destinations']);
         assert.match(shown.stdout, /^SCOPE UNRESOLVED: your scope cannot be resolved \(it names a project group that no longer exists\), so the bridge reaches no project at all\.\nThis is not an empty fleet\./);
         assert.match((await tc(['bridge', 'status'])).stdout, /SCOPE UNRESOLVED: your scope cannot be resolved \(it names a project group that no longer exists\), so the bridge reaches no project\./);
@@ -2653,7 +2654,7 @@ describe('bridge API: the round trip (#2031)', () => {
       } finally { restore(); }
     });
 
-    it('an Admin-PM write refused for where it points is on the audit, by its code, and a route already decided is asked again at the send', async () => {
+    it('a Master write refused for where it points is on the audit, by its code, and a route already decided is asked again at the send', async () => {
       try {
         const target = liveProject(`Audited${++seq}`);
         const routeId = await inbound('@nobody-known hello');
@@ -2663,7 +2664,7 @@ describe('bridge API: the round trip (#2031)', () => {
         await refusedRoute(routeId, 'No Such Project', 400, 'UNKNOWN_DESTINATION', 'unknown');
         assert.equal((await masterWrites(routeId, 'ask-launch', { expectedVersion: version(routeId), project: target.project.id })).status, 409);
         assert.equal((await masterWrites(routeId, 'pin', { expectedVersion: version(routeId), to: target.project.id })).status, 409);
-        assert.deepEqual(rows(), ['route:destination-opted-out', 'route:unknown-destination', 'ask-launch:destination-opted-out', 'pin:destination-opted-out'], 'every Admin-PM write leaves a row, applied or refused');
+        assert.deepEqual(rows(), ['route:destination-opted-out', 'route:unknown-destination', 'ask-launch:destination-opted-out', 'pin:destination-opted-out'], 'every Master write leaves a row, applied or refused');
         assert.equal((await asOperator('DELETE', '/api/bridge/operator/optouts/:projectId', { params: { projectId: String(target.project.id) } })).status, 200);
 
         // Decided while reachable, opted out before the send (a restart falls here): not sent.
@@ -2700,10 +2701,10 @@ describe('bridge API: the round trip (#2031)', () => {
         await refusedRoute(routeId, alpha.project.id, 409, 'TARGET_AMBIGUOUS', 'two live sessions');
         const ask = await masterWrites(routeId, 'ask-launch', { expectedVersion: version(routeId), project: alpha.project.id });
         assert.deepEqual([ask.status, ask.body.code], [409, 'TARGET_AMBIGUOUS'], 'and there is nothing to launch');
-        const listed = (await call('GET', '/api/bridge/master/destinations', { headers: asAdmin-PM() })).body;
+        const listed = (await call('GET', '/api/bridge/master/destinations', { headers: asMaster() })).body;
         assert.equal(listed.destinations.find((d) => d.projectId === alpha.project.id).live, 'several-live');
         assert.match((await tc(['bridge', 'destinations'])).stdout, new RegExp(`#${alpha.project.id}  ${alpha.project.name}  MORE THAN ONE LIVE SESSION \\(nothing is sent until the operator says which is meant\\)`));
-        // It becomes two between Admin-PM's decision and the send: bounced, to neither.
+        // It becomes two between the Master's decision and the send: bounced, to neither.
         store.sessions.kill(second.sessionId, 'ended');
         const late = await inbound(`@${alpha.project.name} and now?`);
         const decided = bridgeStore.applyRouteWrite({
@@ -2767,9 +2768,9 @@ describe('bridge API: the round trip (#2031)', () => {
       }
       return all;
     };
-    /** An Admin-PM nickname write. */
-    const nick = (apiPath, body) => call('POST', `/api/bridge/master/nicknames${apiPath}`, { headers: asAdmin-PM(), body: { requestId: `req-nick-${++seq}-0000`, ...body } });
-    /** The operator writes to Admin-PM, and Admin-PM takes the message as one for itself. */
+    /** A Master nickname write. */
+    const nick = (apiPath, body) => call('POST', `/api/bridge/master/nicknames${apiPath}`, { headers: asMaster(), body: { requestId: `req-nick-${++seq}-0000`, ...body } });
+    /** The operator writes to the Master, and the Master takes the message as one for itself. */
     const instruction = async (text) => {
       const routeId = (await operatorWrites(`m${++seq}`, text)).body.routeId;
       const routed = await masterWrites(routeId, 'route', { expectedVersion: version(routeId), to: 'master' });
@@ -2792,7 +2793,7 @@ describe('bridge API: the round trip (#2031)', () => {
       assert.deepEqual([stored.status, stored.body.outcome, stored.body.nickname, stored.body.projectId, stored.body.via], [200, 'applied', name.toLowerCase(), target.project.id, 'instruction'], JSON.stringify(stored.body));
       const record = bridgeStore.aliases.record(name.toLowerCase());
       assert.deepEqual([record.display, record.destination, record.createdBy, record.changedBy, record.confirmedRouteId],
-        [name, { kind: 'project', projectId: target.project.id }, 'master', 'master', asked], 'as typed, pointing at the project id, by Admin-PM, on that message');
+        [name, { kind: 'project', projectId: target.project.id }, 'master', 'master', asked], 'as typed, pointing at the project id, by the Master, on that message');
       assert.ok(record.changedAt && record.createdAt);
       assert.equal(hub.fromGateway().length, sentBefore, 'storing a name sends nothing anywhere');
       // The audit names the nickname, the target and the message. None of the message's words.
@@ -2800,35 +2801,35 @@ describe('bridge API: the round trip (#2031)', () => {
       assert.deepEqual([audit.outcome, JSON.parse(audit.detail_json)], ['applied', { nickname: name.toLowerCase(), to: 'project', projectId: target.project.id, via: 'instruction', questionId: null }]);
       assert.ok(!/remember|means/.test(audit.detail_json));
 
-      // A message addressed by it is suggested for that project, and goes nowhere until Admin-PM routes it.
+      // A message addressed by it is suggested for that project, and goes nowhere until the Master routes it.
       const addressed = (await operatorWrites(`m${++seq}`, `@${name.toUpperCase()} are you there?`)).body.routeId;
       assert.deepEqual(suggestion(addressed), { by: 'alias', to: 'project', projectId: target.project.id, reason: null }, 'without regard to case');
       assert.equal(bridgeStore.routes.get(addressed).state, 'awaiting-master');
       assert.equal(hub.fromGateway().length, sentBefore, 'a nickname is a suggestion: it routes nothing');
       const routed = await masterWrites(addressed, 'route', { expectedVersion: version(addressed), to: name.toLowerCase() });
-      assert.deepEqual([routed.status, routed.body.route.destination.projectId], [200, target.project.id], 'and Admin-PM may route by the nickname');
+      assert.deepEqual([routed.status, routed.body.route.destination.projectId], [200, target.project.id], 'and the Master may route by the nickname');
 
-      // Admin-PM tells the operator in the same conversation: an answer on the instructing message.
+      // The Master tells the operator in the same conversation: an answer on the instructing message.
       const told = await masterWrites(asked, 'answer', { expectedVersion: version(asked), text: `Stored: @${name.toLowerCase()} is ${target.project.name}.` });
       assert.equal(told.status, 200, JSON.stringify(told.body));
       assert.deepEqual(about(await claimAll(), asked).filter((i) => i.kind === 'reply').map((i) => i.text), [`Stored: @${name.toLowerCase()} is ${target.project.name}.`]);
 
       // Listed and explained.
-      const listed = (await call('GET', '/api/bridge/master/nicknames', { headers: asAdmin-PM() })).body.nicknames.find((n) => n.nickname === name.toLowerCase());
+      const listed = (await call('GET', '/api/bridge/master/nicknames', { headers: asMaster() })).body.nicknames.find((n) => n.nickname === name.toLowerCase());
       assert.deepEqual([listed.display, listed.destination, listed.reachable, listed.live, listed.changedBy, listed.confirmedRouteId],
         [name, { kind: 'project', projectId: target.project.id, name: target.project.name }, true, 'live', 'master', asked]);
-      const one = await call('GET', `/api/bridge/master/nicknames/${name.toLowerCase()}`, { headers: asAdmin-PM() });
+      const one = await call('GET', `/api/bridge/master/nicknames/${name.toLowerCase()}`, { headers: asMaster() });
       assert.deepEqual([one.status, one.body.nickname.nickname], [200, name.toLowerCase()]);
-      assert.equal((await call('GET', '/api/bridge/master/nicknames/no-such-nickname', { headers: asAdmin-PM() })).status, 404);
+      assert.equal((await call('GET', '/api/bridge/master/nicknames/no-such-nickname', { headers: asMaster() })).status, 404);
     });
 
     it('one operator message authorises one change, and a repeat of the same request changes nothing', async () => {
       const target = liveProject(`Once${++seq}`);
       const asked = await instruction(`@master remember @once${seq} means ${target.project.name}`);
       const body = { requestId: `req-nick-once-${seq}-0000`, name: `once${seq}`, to: target.project.id, answeredBy: asked };
-      const first = await call('POST', '/api/bridge/master/nicknames', { headers: asAdmin-PM(), body });
+      const first = await call('POST', '/api/bridge/master/nicknames', { headers: asMaster(), body });
       assert.deepEqual([first.status, first.body.replayed], [200, false]);
-      const again = await call('POST', '/api/bridge/master/nicknames', { headers: asAdmin-PM(), body });
+      const again = await call('POST', '/api/bridge/master/nicknames', { headers: asMaster(), body });
       assert.deepEqual([again.status, again.body.replayed, again.body.nickname], [200, true, `once${seq}`], 'the same request, answered as it was the first time');
       const before = names();
       for (const [apiPath, more] of [['', { name: `twice${seq}`, to: target.project.id }], [`/once${seq}/rename`, { to: `renamed${seq}` }], [`/once${seq}/forget`, {}]]) {
@@ -2839,7 +2840,7 @@ describe('bridge API: the round trip (#2031)', () => {
       assert.equal(db().prepare("SELECT COUNT(*) AS n FROM bridge_audit WHERE route_id = ? AND op LIKE 'nickname-%' AND outcome = 'applied'").get(asked).n, 1);
     });
 
-    it('only a message the operator sent to Admin-PM, or their reply to its question, authorises anything', async () => {
+    it('only a message the operator sent to the Master, or their reply to its question, authorises anything', async () => {
       const target = liveProject(`Auth${++seq}`);
       const before = names();
       const refused = async (answeredBy, status, code, why) => {
@@ -2847,10 +2848,10 @@ describe('bridge API: the round trip (#2031)', () => {
         assert.deepEqual([res.status, res.body.code], [status, code], why);
         assert.equal(names(), before, `${why}: nothing was stored`);
       };
-      // Still waiting for Admin-PM: no routing decision has made it Admin-PM's message.
+      // Still waiting for the Master: no routing decision has made it the Master's message.
       const waiting = (await operatorWrites(`m${++seq}`, '@master remember @x means y')).body.routeId;
-      await refused(waiting, 409, 'NOT_AN_INSTRUCTION', 'a message Admin-PM has not taken');
-      // Routed to a project: it was not for Admin-PM.
+      await refused(waiting, 409, 'NOT_AN_INSTRUCTION', 'a message the Master has not taken');
+      // Routed to a project: it was not for the Master.
       const elsewhere = (await operatorSays(`m${++seq}`, `@${target.project.name} remember @x means y`)).body.routeId;
       await refused(elsewhere, 409, 'NOT_AN_INSTRUCTION', 'a message that went to a project');
       // Closed.
@@ -2859,7 +2860,7 @@ describe('bridge API: the round trip (#2031)', () => {
       await refused(closed, 409, 'NOT_AN_INSTRUCTION', 'a closed message');
       await refused('rt_no_such_route', 409, 'NOT_AN_INSTRUCTION', 'no such message');
       for (const bad of [undefined, '', 'has spaces', 7]) await refused(bad, 400, 'BAD_ANSWERED_BY', JSON.stringify(bad));
-      // Taken by Admin-PM, but never written to @master: to nobody, or to a nickname that means Admin-PM.
+      // Taken by the Master, but never written to @master: to nobody, or to a nickname that means the Master.
       const unaddressed = (await operatorWrites(`m${++seq}`, 'remember @x means y')).body.routeId;
       assert.notEqual(suggestion(unaddressed).by, 'alias', 'it carries no address');
       assert.equal((await masterWrites(unaddressed, 'route', { expectedVersion: version(unaddressed), to: 'master' })).status, 200);
@@ -2871,7 +2872,7 @@ describe('bridge API: the round trip (#2031)', () => {
       assert.equal((await masterWrites(viaNickname, 'route', { expectedVersion: version(viaNickname), to: 'master' })).status, 200);
       const namesWithBoss = names();
       const viaBoss = await nick('', { name: `auth${++seq}`, to: target.project.id, answeredBy: viaNickname });
-      assert.deepEqual([viaBoss.status, viaBoss.body.code], [409, 'NOT_AN_INSTRUCTION'], 'a nickname that means Admin-PM is not @master');
+      assert.deepEqual([viaBoss.status, viaBoss.body.code], [409, 'NOT_AN_INSTRUCTION'], 'a nickname that means the Master is not @master');
       assert.equal(names(), namesWithBoss);
       bridgeStore.aliases.remove(boss);
       // Written to @master in any case of letters is written to @master.
@@ -2888,8 +2889,8 @@ describe('bridge API: the round trip (#2031)', () => {
       assert.equal((await ackItem(question, `dn${++seq}`)).status, 200);
       const yes = await operatorReplies(`dn${seq}`, 'yes, and call it @x');
       await refused(yes, 409, 'QUESTION_PURPOSE', 'a reply to a launch question');
-      // No write without a request id, and none by anyone but Admin-PM.
-      const bare = await call('POST', '/api/bridge/master/nicknames', { headers: asAdmin-PM(), body: { name: 'x', to: target.project.id, answeredBy: closed } });
+      // No write without a request id, and none by anyone but the Master.
+      const bare = await call('POST', '/api/bridge/master/nicknames', { headers: asMaster(), body: { name: 'x', to: target.project.id, answeredBy: closed } });
       assert.deepEqual([bare.status, bare.body.code], [400, 'REQUEST_ID_REQUIRED']);
       for (const headers of [asHelper(), {}]) {
         const res = await call('POST', '/api/bridge/master/nicknames', { headers, body: { requestId: 'req-nick-stranger-0000', name: 'x', to: target.project.id, answeredBy: closed } });
@@ -2901,14 +2902,14 @@ describe('bridge API: the round trip (#2031)', () => {
     it('a message written to a project gains no authority over nicknames by being asked about (Architect ruling)', async () => {
       const target = liveProject(`Borrow${++seq}`);
       const before = names();
-      /** Admin-PM asks a clarifying question about a held message, and the operator replies to it. */
+      /** The Master asks a clarifying question about a held message, and the operator replies to it. */
       const askedAndAnswered = async (routeId, answer) => {
         assert.equal((await masterWrites(routeId, 'ask', { expectedVersion: version(routeId), text: 'Which did you mean?' })).status, 200);
         const question = about(await claimAll(), routeId).filter((i) => i.kind === 'question').pop();
         assert.equal((await ackItem(question, `dn${++seq}`)).status, 200);
         return operatorReplies(`dn${seq}`, answer);
       };
-      // Written to a project. Admin-PM asks about it; the reply is a real, correlated answer to a real question.
+      // Written to a project. The Master asks about it; the reply is a real, correlated answer to a real question.
       const toProject = (await operatorWrites(`m${++seq}`, `@${target.project.name} carry on, and call yourself @bo`)).body.routeId;
       assert.deepEqual([suggestion(toProject).by, suggestion(toProject).to], ['alias', 'project']);
       // The reply opening with @master makes no difference: it is the message asked about that is read.
@@ -2923,40 +2924,40 @@ describe('bridge API: the round trip (#2031)', () => {
       const marked = { by: 'alias', to: 'master', projectId: null, reason: null, reserved: true };
       const ghost = `rt_only_row_${++seq}`;
       bridgeStore.audit.append({ op: 'suggest', requestId: `forged-suggest-${seq}`, actor: 'master', proof: 'test', masterGeneration: 1, routeId: ghost, outcome: 'applied', detail: marked });
-      assert.equal(bridgeStore.audit.addressedToAdmin-PM(ghost), false, 'another writer\'s row is not the gateway\'s');
+      assert.equal(bridgeStore.audit.addressedToMaster(ghost), false, 'another writer\'s row is not the gateway\'s');
       bridgeStore.audit.append({ op: 'suggest', requestId: `gateway-suggest-${seq}`, actor: 'gateway', proof: 'gateway', routeId: ghost, outcome: 'applied', detail: marked });
-      assert.equal(bridgeStore.audit.addressedToAdmin-PM(ghost), true, 'the gateway\'s own is');
-      assert.equal(bridgeStore.audit.addressedToAdmin-PM(`rt_no_row_${seq}`), false, 'and no record at all is not');
+      assert.equal(bridgeStore.audit.addressedToMaster(ghost), true, 'the gateway\'s own is');
+      assert.equal(bridgeStore.audit.addressedToMaster(`rt_no_row_${seq}`), false, 'and no record at all is not');
       // The refusal used nothing up: the question is still open, and its reply still does what a reply may do.
       assert.equal(db().prepare("SELECT state FROM bridge_questions WHERE route_id = ? ORDER BY rowid DESC LIMIT 1").get(toProject).state, 'open');
       const routed = await masterWrites(toProject, 'route', { expectedVersion: version(toProject), to: target.project.id, answeredBy: reply });
       assert.equal(routed.status, 200, JSON.stringify(routed.body));
-      // Routing that message to Admin-PM afterwards changes nothing: it is what the operator wrote that counts.
+      // Routing that message to the Master afterwards changes nothing: it is what the operator wrote that counts.
       const rerouted = (await operatorWrites(`m${++seq}`, `@${target.project.name} remember @bo means you`)).body.routeId;
       assert.equal((await masterWrites(rerouted, 'route', { expectedVersion: version(rerouted), to: 'master' })).status, 200);
       const direct = await nick('', { name: `bo${seq}`, to: target.project.id, answeredBy: rerouted });
-      assert.deepEqual([direct.status, direct.body.code], [409, 'NOT_AN_INSTRUCTION'], 'a project-addressed message Admin-PM took for itself');
+      assert.deepEqual([direct.status, direct.body.code], [409, 'NOT_AN_INSTRUCTION'], 'a project-addressed message the Master took for itself');
       assert.equal(names(), before);
       // A message written to @master is untouched by any of that, and one of them authorises one change in all:
       // a second question about it, answered, authorises nothing more.
-      const toAdmin-PM = (await operatorWrites(`m${++seq}`, '@master remember @bo means Borrow')).body.routeId;
-      const first = await askedAndAnswered(toAdmin-PM, 'the live one');
+      const toMaster = (await operatorWrites(`m${++seq}`, '@master remember @bo means Borrow')).body.routeId;
+      const first = await askedAndAnswered(toMaster, 'the live one');
       const name = `bo${++seq}`;
       const stored = await nick('', { name, to: target.project.id, answeredBy: first });
       assert.deepEqual([stored.status, stored.body.via], [200, 'reply'], JSON.stringify(stored.body));
       const after = names();
-      // A second question can only be asked if the message comes back to Admin-PM, as one does after a failure.
-      const again0 = await masterWrites(toAdmin-PM, 'ask', { expectedVersion: version(toAdmin-PM), text: 'And?' });
+      // A second question can only be asked if the message comes back to the Master, as one does after a failure.
+      const again0 = await masterWrites(toMaster, 'ask', { expectedVersion: version(toMaster), text: 'And?' });
       assert.deepEqual([again0.status, again0.body.code], [409, 'NOT_AWAITING_MASTER'], 'taken with the change, it is no longer waiting to be asked about');
-      db().prepare("UPDATE bridge_routes SET state = 'awaiting-master', version = version + 1 WHERE route_id = ?").run(toAdmin-PM);
-      const second = await askedAndAnswered(toAdmin-PM, 'and also @bo2');
+      db().prepare("UPDATE bridge_routes SET state = 'awaiting-master', version = version + 1 WHERE route_id = ?").run(toMaster);
+      const second = await askedAndAnswered(toMaster, 'and also @bo2');
       const again = await nick('', { name: `${name}-two`, to: target.project.id, answeredBy: second });
       assert.deepEqual([again.status, again.body.code], [409, 'INSTRUCTION_USED'], 'one message, one change, however many questions are asked about it');
       assert.equal(names(), after);
       bridgeStore.aliases.remove(name);
     });
 
-    it('a change made on a reply takes the message it was about for Admin-PM in the same write: all of it or none (Architect ruling)', async () => {
+    it('a change made on a reply takes the message it was about for the Master in the same write: all of it or none (Architect ruling)', async () => {
       const target = liveProject(`Atomic${++seq}`);
       const name = `at${seq}`;
       const asked = (await operatorWrites(`m${++seq}`, `@master remember @${name} means Atomic`)).body.routeId;
@@ -2976,7 +2977,7 @@ describe('bridge API: the round trip (#2031)', () => {
       const before = standing();
       const startVersion = version(asked);
 
-      // The message cannot be routed to Admin-PM as it stands: refused, and nothing is used.
+      // The message cannot be routed to the Master as it stands: refused, and nothing is used.
       db().prepare("UPDATE bridge_routes SET state = 'queued-master-unavailable' WHERE route_id = ?").run(asked);
       const held = await nick('', { name, to: target.project.id, answeredBy: reply });
       assert.deepEqual([held.status, held.body.code], [409, 'NOT_AWAITING_MASTER'], JSON.stringify(held.body));
@@ -2995,7 +2996,7 @@ describe('bridge API: the round trip (#2031)', () => {
       assert.equal(standing(), before, 'rolled back whole');
       assert.equal(db().prepare('SELECT COUNT(*) AS n FROM bridge_audit WHERE request_id = ?').get(`req-inject-${seq}-0000`).n, 0);
 
-      // A change that is itself refused takes nothing for Admin-PM either.
+      // A change that is itself refused takes nothing for the Master either.
       const taken = `taken${++seq}`;
       bridgeStore.aliases.set(taken, { kind: 'project', projectId: target.project.id });
       const clash = await nick('', { name: taken, to: target.project.id, answeredBy: reply });
@@ -3012,17 +3013,17 @@ describe('bridge API: the round trip (#2031)', () => {
       db().prepare("INSERT INTO bridge_launches (route_id, question_id, consent_route_id, project_id, master_generation, state, requested_at) VALUES (?, ?, ?, ?, 1, 'queued', ?)")
         .run(asked, `q_launch_${seq}`, consent, target.project.id, now);
       const requestId = `req-atomic-${++seq}-0000`;
-      const write = () => call('POST', '/api/bridge/master/nicknames', { headers: asAdmin-PM(), body: { requestId, name, to: target.project.id, answeredBy: reply } });
+      const write = () => call('POST', '/api/bridge/master/nicknames', { headers: asMaster(), body: { requestId, name, to: target.project.id, answeredBy: reply } });
       const stored = await write();
       assert.deepEqual([stored.status, stored.body.via, stored.body.instructionRouteId], [200, 'reply', asked], JSON.stringify(stored.body));
       const instruction = bridgeStore.routes.get(asked);
-      assert.deepEqual([instruction.state, instruction.destination.kind, instruction.resolvedBy], ['routed', 'master', 'master'], 'no longer awaiting Admin-PM');
+      assert.deepEqual([instruction.state, instruction.destination.kind, instruction.resolvedBy], ['routed', 'master', 'master'], 'no longer awaiting the Master');
       assert.ok(instruction.version > startVersion);
       assert.deepEqual(stored.body.instruction, { routeId: asked, state: 'routed', version: instruction.version });
       assert.equal(bridgeStore.aliases.record(name).confirmedRouteId, reply);
       assert.deepEqual({ ...db().prepare('SELECT state, adopted_route_id, adopted_for FROM bridge_questions WHERE question_id = ?').get(questionId) }, { state: 'adopted', adopted_route_id: reply, adopted_for: 'nickname' });
       assert.equal(bridgeStore.routes.get(reply).state, 'closed');
-      // Admin-PM's decision about that message is on that message's own record, by Admin-PM, at the version it had.
+      // The Master's decision about that message is on that message's own record, by the Master, at the version it had.
       const decided = db().prepare("SELECT actor, expected_version, master_generation, detail_json FROM bridge_audit WHERE route_id = ? AND op = 'route' AND outcome = 'applied'").all(asked);
       assert.equal(decided.length, 1);
       assert.deepEqual([decided[0].actor, decided[0].expected_version, typeof decided[0].master_generation], ['master', startVersion, 'number']);
@@ -3036,7 +3037,7 @@ describe('bridge API: the round trip (#2031)', () => {
       const replay = await write();
       assert.deepEqual([replay.status, replay.body.replayed, replay.body.instruction], [200, true, stored.body.instruction]);
       assert.equal(standing(), after);
-      // And Admin-PM answers the instruction in the same conversation, with no route step of its own.
+      // And the Master answers the instruction in the same conversation, with no route step of its own.
       assert.equal((await masterWrites(asked, 'answer', { expectedVersion: version(asked), text: `Stored: @${name} is ${target.project.name}.` })).status, 200);
 
       // The same holds for every kind of change, not only a new name: here a forget, then a rename.
@@ -3058,7 +3059,7 @@ describe('bridge API: the round trip (#2031)', () => {
       const committed = db().prepare('SELECT state, version, destination_kind, resolved_by FROM bridge_routes WHERE route_id = ?').get(renameIt.routeId);
       assert.deepEqual({ ...committed }, { state: 'accepted', version: stood + 1, destination_kind: 'master', resolved_by: 'master' });
       // Had the first attempt stopped there, the retry with the same request id finishes the carrying and changes nothing else.
-      const retried = await call('POST', `/api/bridge/master/nicknames/${name}/rename`, { headers: asAdmin-PM(), body: { requestId: `req-direct-${seq}-0000`, to: `${name}-b`, answeredBy: renameIt.reply } });
+      const retried = await call('POST', `/api/bridge/master/nicknames/${name}/rename`, { headers: asMaster(), body: { requestId: `req-direct-${seq}-0000`, to: `${name}-b`, answeredBy: renameIt.reply } });
       assert.deepEqual([retried.status, retried.body.replayed, retried.body.instruction.state], [200, true, 'routed'], JSON.stringify(retried.body));
       assert.equal(bridgeStore.routes.get(renameIt.routeId).state, 'routed');
       assert.equal(db().prepare("SELECT COUNT(*) AS n FROM bridge_audit WHERE route_id = ? AND op = 'route' AND outcome = 'applied'").get(renameIt.routeId).n, 1);
@@ -3070,11 +3071,11 @@ describe('bridge API: the round trip (#2031)', () => {
       assert.equal(bridgeStore.aliases.record(`${name}-b`), null);
     });
 
-    it('when the message does not say exactly one thing, Admin-PM asks, and the operator\'s reply is what authorises it', async () => {
+    it('when the message does not say exactly one thing, the Master asks, and the operator\'s reply is what authorises it', async () => {
       const one = liveProject(`Alpha_One_${++seq}`);
       liveProject(`Alpha_Two_${++seq}`);
       const al = `al${seq}`;
-      // "@master remember @al means Alpha": which Alpha? Admin-PM asks before it has taken the message.
+      // "@master remember @al means Alpha": which Alpha? The Master asks before it has taken the message.
       const asked = (await operatorWrites(`m${++seq}`, `@master remember @${al} means Alpha`)).body.routeId;
       assert.equal((await masterWrites(asked, 'ask', { expectedVersion: version(asked), text: `Which did you mean: ${one.project.name}, or the other?` })).status, 200);
       const question = about(await claimAll(), asked).find((i) => i.kind === 'question');
@@ -3089,7 +3090,7 @@ describe('bridge API: the round trip (#2031)', () => {
       // The reply is used: it authorises nothing more, and routes nothing.
       const twice = await nick('', { name: `${al}-again`, to: one.project.id, answeredBy: reply });
       assert.deepEqual([twice.status, twice.body.code], [409, 'QUESTION_SETTLED']);
-      // The write itself took the instruction for Admin-PM: there is no later route step, and it is answered in the same conversation.
+      // The write itself took the instruction for the Master: there is no later route step, and it is answered in the same conversation.
       const taken = bridgeStore.routes.get(asked);
       assert.deepEqual([taken.state, taken.destination.kind, taken.resolvedBy], ['routed', 'master', 'master']);
       assert.deepEqual(stored.body.instruction, { routeId: asked, state: 'routed', version: taken.version });
@@ -3143,7 +3144,7 @@ describe('bridge API: the round trip (#2031)', () => {
       try {
         const noScope = await nick('', { name: fine, to: other.project.id, answeredBy: asked });
         assert.deepEqual([noScope.status, noScope.body.code], [409, 'SCOPE_UNRESOLVED']);
-        assert.match(noScope.body.error, /^The nickname was not changed\. The Admin-PM's scope cannot be resolved \(it is not a scope the bridge understands\)/);
+        assert.match(noScope.body.error, /^The nickname was not changed\. The Project Master's scope cannot be resolved \(it is not a scope the bridge understands\)/);
       } finally { bridgeReach._deps.masterScope = scopeWas; }
       // Every one of those refusals is on the audit, against the message, with the nickname it was about and none of the message's words.
       const refusals = db().prepare("SELECT outcome, detail_json FROM bridge_audit WHERE op = 'nickname-set' AND route_id = ? AND outcome <> 'applied' ORDER BY audit_seq").all(asked);
@@ -3166,9 +3167,9 @@ describe('bridge API: the round trip (#2031)', () => {
       // And none of it used the operator's message up: the corrected change still goes through on it.
       const good = await nick('', { name: fine, to: target.project.id, answeredBy: asked });
       assert.deepEqual([good.status, good.body.nickname], [200, fine], JSON.stringify(good.body));
-      // A nickname may point at Admin-PM itself.
-      const forAdmin-PM = await instruction('@master call yourself @boss');
-      assert.equal((await nick('', { name: boss, to: 'master', answeredBy: forAdmin-PM })).status, 200);
+      // A nickname may point at the Master itself.
+      const forMaster = await instruction('@master call yourself @boss');
+      assert.equal((await nick('', { name: boss, to: 'master', answeredBy: forMaster })).status, 200);
       assert.deepEqual(suggestion((await operatorWrites(`m${++seq}`, `@${boss} hello`)).body.routeId), { by: 'alias', to: 'master', projectId: null, reason: null });
     });
 
@@ -3197,7 +3198,7 @@ describe('bridge API: the round trip (#2031)', () => {
 
       // The project goes out of reach: the nickname stays on record, names nothing, and is explained as that.
       store.projects.archive(target.project.id);
-      const stale = (await call('GET', `/api/bridge/master/nicknames/${second}`, { headers: asAdmin-PM() })).body.nickname;
+      const stale = (await call('GET', `/api/bridge/master/nicknames/${second}`, { headers: asMaster() })).body.nickname;
       assert.deepEqual([stale.reachable, stale.outOfReach, stale.live], [false, 'archived', null]);
       assert.equal(suggestion((await operatorWrites(`m${++seq}`, `@${second} hello?`)).body.routeId).reason, 'address-out-of-reach');
       const shown = await tc(['bridge', 'nickname', second]);
@@ -3230,7 +3231,7 @@ describe('bridge API: the round trip (#2031)', () => {
       const stored = await tc(['bridge', 'nickname', 'set', `@${name.toUpperCase()}`, '--to', bridgeReach.slugOf(target.project.name), '--answered-by', asked]);
       assert.equal(stored.code, 0, stored.stderr);
       assert.equal(stored.stdout, `Stored: @${name} now means project #${target.project.id}. Tell the operator in the same conversation with tc bridge answer.\n`);
-      // On a reply, the command says which message is now Admin-PM's to answer, so that it is not routed again.
+      // On a reply, the command says which message is now the Master's to answer, so that it is not routed again.
       const unclear = (await operatorWrites(`m${++seq}`, '@master remember @that means Cli')).body.routeId;
       assert.equal((await masterWrites(unclear, 'ask', { expectedVersion: version(unclear), text: 'Which, and called what?' })).status, 200);
       assert.equal((await ackItem(about(await claimAll(), unclear).find((i) => i.kind === 'question'), `dn${++seq}`)).status, 200);
@@ -3241,7 +3242,7 @@ describe('bridge API: the round trip (#2031)', () => {
       assert.equal(bridgeStore.routes.get(unclear).state, 'routed');
       bridgeStore.aliases.remove(`${name}-r`);
       const listed = await tc(['bridge', 'nicknames']);
-      assert.ok(listed.stdout.includes(`  @${name.toUpperCase()} means project #${target.project.id} ${target.project.name}, running\n      set by you (an earlier or the present Admin-PM), on the operator's message ${asked}, `), listed.stdout);
+      assert.ok(listed.stdout.includes(`  @${name.toUpperCase()} means project #${target.project.id} ${target.project.name}, running\n      set by you (an earlier or the present Master), on the operator's message ${asked}, `), listed.stdout);
       assert.match(listed.stdout, /A nickname is only ever a suggestion: nothing is sent until you route it\.\n$/);
       const refused = await tc(['bridge', 'nickname', 'forget', name, '--answered-by', asked]);
       assert.deepEqual([refused.code, /refused \[INSTRUCTION_USED\]/.test(refused.stderr)], [2, true]);
@@ -3262,7 +3263,7 @@ describe('bridge API: the round trip (#2031)', () => {
       assert.equal((await asOperator('POST', '/api/bridge/operator/aliases', { body: { alias: `Op${seq}`, to: target.project.id } })).status, 200);
       const mine = bridgeStore.aliases.record(op);
       assert.deepEqual([mine.createdBy, mine.changedBy, mine.confirmedRouteId, mine.display], ['operator', 'operator', null, `O${op.slice(1)}`]);
-      // Written with its @ or without, it is the same nickname: one reading for the operator's route and Admin-PM's.
+      // Written with its @ or without, it is the same nickname: one reading for the operator's route and the Master's.
       assert.equal((await asOperator('POST', '/api/bridge/operator/aliases', { body: { alias: `@${op}`, to: 'master' } })).status, 200);
       assert.deepEqual(bridgeStore.aliases.record(op).destination, { kind: 'master', projectId: null });
       assert.equal(bridgeStore.aliases.record(`@${op}`), null, 'no second nickname with the @ in its name');
@@ -3319,11 +3320,11 @@ describe('bridge API: the round trip (#2031)', () => {
 
     /**
      * The reading as each of its two readers is given it.
-     * @returns {Promise<object[]>} The operator's, then Admin-PM's.
+     * @returns {Promise<object[]>} The operator's, then the Master's.
      */
     const readings = async () => [
       (await asOperator('GET', '/api/bridge/operator/status')).body.discordGateway,
-      (await call('GET', '/api/bridge/master/status', { headers: asAdmin-PM() })).body.discordGateway
+      (await call('GET', '/api/bridge/master/status', { headers: asMaster() })).body.discordGateway
     ];
 
     /**
@@ -3511,7 +3512,7 @@ describe('bridge API: the round trip (#2031)', () => {
         assert.deepEqual((await readings())[0], worded({ reading: 'connected', ...report, reportedAt: '2026-10-11T05:00:10.000Z' }));
       });
       // The circuit is closed again, and its item withdrawn, so the cases after this one find the bridge as they expect it.
-      const reset = await call('POST', '/api/bridge/master/circuit/reset', { headers: asAdmin-PM(), body: { requestId: `req-r-${++seq}-0000`, decision: 'withdraw' } });
+      const reset = await call('POST', '/api/bridge/master/circuit/reset', { headers: asMaster(), body: { requestId: `req-r-${++seq}-0000`, decision: 'withdraw' } });
       assert.equal(reset.status, 200, JSON.stringify(reset.body));
       assert.equal(bridgeStore.circuit.open(), null);
     });
@@ -3527,7 +3528,7 @@ describe('bridge API: the round trip (#2031)', () => {
         await new Promise((resolve) => old.listen(0, '127.0.0.1', resolve));
         try {
           const shown = await tc(['bridge', 'status'], { TANGLECLAW_API: `http://127.0.0.1:${old.address().port}` });
-          assert.equal(shown.stdout, 'Operator bridge: enabled; 0 open route(s). You are Admin-PM generation 1 (master-launch).\n', what);
+          assert.equal(shown.stdout, 'Operator bridge: enabled; 0 open route(s). You are Master generation 1 (master-launch).\n', what);
         } finally {
           await new Promise((resolve) => old.close(resolve));
         }
@@ -3568,7 +3569,7 @@ describe('bridge API: the round trip (#2031)', () => {
   describe('who may call what', () => {
     it('the helper routes answer only the active helper token, with a fresh nonce on every write', async () => {
       const body = { externalId: `m${++seq}`, ...ALLOWED, text: 'hello' };
-      for (const headers of [{}, asHelper({ [bridgeApi.HELPER_TOKEN_HEADER]: 'bht_wrong' }), asAdmin-PM(), operatorHeaders(server)]) {
+      for (const headers of [{}, asHelper({ [bridgeApi.HELPER_TOKEN_HEADER]: 'bht_wrong' }), asMaster(), operatorHeaders(server)]) {
         const r = await call('POST', '/api/bridge/helper/inbound', { headers, body });
         assert.deepEqual([r.status, r.body.code], [401, 'HELPER_TOKEN_REQUIRED']);
         assert.equal((await claim(headers)).status, 401);
@@ -3594,19 +3595,19 @@ describe('bridge API: the round trip (#2031)', () => {
       const routeId = (await operatorSays(`m${++seq}`, '@master hello')).body.routeId;
       // Through a proxy: the headers one leaves behind are enough to refuse, whatever credential comes with them.
       for (const proxied of [{ 'x-forwarded-for': '203.0.113.9' }, { forwarded: 'for=203.0.113.9' }, { via: '1.1 caddy' }, { 'x-real-ip': '203.0.113.9' }, { 'x-forwarded-proto': 'https' }]) {
-        const asM = await call('GET', '/api/bridge/master/status', { headers: { ...asAdmin-PM(), ...proxied } });
+        const asM = await call('GET', '/api/bridge/master/status', { headers: { ...asMaster(), ...proxied } });
         const asH = await call('POST', '/api/bridge/helper/outbound/claim', { headers: { ...asHelper(), ...proxied }, body: {} });
         assert.deepEqual([asM.status, asM.body.code, asH.status, asH.body.code], [403, 'LOOPBACK_REQUIRED', 403, 'LOOPBACK_REQUIRED'], Object.keys(proxied)[0]);
       }
       // From another machine: judged on the socket, before the credential is looked at.
       const remote = (address) => ({ socket: { remoteAddress: address }, headers: {} });
       for (const address of ['203.0.113.9', '10.0.0.5', '::ffff:10.0.0.5', undefined]) {
-        const m = await bridgeApi.handle(bridgeApi.routeFor('GET', '/api/bridge/master/routes/:routeId'), { req: remote(address), headers: asAdmin-PM(), params: { routeId } });
+        const m = await bridgeApi.handle(bridgeApi.routeFor('GET', '/api/bridge/master/routes/:routeId'), { req: remote(address), headers: asMaster(), params: { routeId } });
         const h = await bridgeApi.handle(bridgeApi.routeFor('POST', '/api/bridge/helper/inbound'), { req: remote(address), headers: asHelper(), body: { externalId: `m${++seq}`, ...ALLOWED, text: 'x' } });
         assert.deepEqual([m.status, m.body.code, h.status, h.body.code], [403, 'LOOPBACK_REQUIRED', 403, 'LOOPBACK_REQUIRED'], String(address));
       }
       for (const address of ['127.0.0.1', '::1', '::ffff:127.0.0.1']) {
-        const m = await bridgeApi.handle(bridgeApi.routeFor('GET', '/api/bridge/master/status'), { req: remote(address), headers: asAdmin-PM() });
+        const m = await bridgeApi.handle(bridgeApi.routeFor('GET', '/api/bridge/master/status'), { req: remote(address), headers: asMaster() });
         assert.equal(m.status, 200, address);
       }
       assert.ok(bridgeStore.masterCredentials.live(), 'a refused request spends nothing: the credential is still live');
@@ -3618,41 +3619,41 @@ describe('bridge API: the round trip (#2031)', () => {
       assert.ok(!away.stderr.includes(masterCredential));
     });
 
-    it('an Admin-PM that tmux says is gone loses its credential on the spot; an unanswered probe changes nothing', async () => {
+    it('a Master that tmux says is gone loses its credential on the spot; an unanswered probe changes nothing', async () => {
       const master = gateway._deps.master();
       const withLiveness = (liveness) => { gateway._deps.master = () => ({ ...master, masterLiveness: () => liveness }); };
       try {
         withLiveness({ live: false, answered: false, cause: 'tmux did not answer' });
-        assert.equal((await call('GET', '/api/bridge/master/status', { headers: asAdmin-PM() })).status, 200, 'tmux not answering is not Admin-PM being gone');
+        assert.equal((await call('GET', '/api/bridge/master/status', { headers: asMaster() })).status, 200, 'tmux not answering is not the Master being gone');
         assert.ok(bridgeStore.masterCredentials.live());
 
         withLiveness({ live: false, answered: true, cause: null });
-        const refused = await call('GET', '/api/bridge/master/status', { headers: asAdmin-PM() });
+        const refused = await call('GET', '/api/bridge/master/status', { headers: asMaster() });
         assert.deepEqual([refused.status, refused.body.code], [401, 'BRIDGE_CREDENTIAL_REQUIRED']);
         assert.equal(bridgeStore.masterCredentials.live(), null, 'and the credential is revoked');
         const why = store.getDb().prepare("SELECT revoke_reason FROM bridge_master_credentials WHERE status = 'revoked' ORDER BY generation DESC LIMIT 1").get();
         assert.equal(why.revoke_reason, 'master-not-live');
 
-        // Even if an Admin-PM appears again, that credential is spent: a new Admin-PM gets a new one.
+        // Even if a Master appears again, that credential is spent: a new Master gets a new one.
         withLiveness({ live: true, answered: true, cause: null });
-        assert.equal((await call('GET', '/api/bridge/master/status', { headers: asAdmin-PM() })).status, 401);
+        assert.equal((await call('GET', '/api/bridge/master/status', { headers: asMaster() })).status, 401);
       } finally {
         gateway._deps.master = () => master;
       }
     });
 
-    it('the bridge is not enabled while Admin-PM could not be told of a message', async () => {
+    it('the bridge is not enabled while the Master could not be told of a message', async () => {
       const master = gateway._deps.master();
       try {
         await asOperator('POST', '/api/bridge/operator/disable');
-        gateway._deps.master = () => ({ ...master, masterListenerEnabled: () => false, getAdmin-PMMedusaStatus: () => ({ state: 'off', workspaceId: null }) });
+        gateway._deps.master = () => ({ ...master, masterListenerEnabled: () => false, getMasterMedusaStatus: () => ({ state: 'off', workspaceId: null }) });
         const refused = await asOperator('POST', '/api/bridge/operator/enable');
         assert.deepEqual([refused.status, refused.body.code], [409, 'MASTER_LISTENER_OFF']);
         assert.equal(bridgeStore.settings.isEnabled(), false);
         const status = await asOperator('GET', '/api/bridge/operator/status');
         assert.deepEqual(status.body.masterListener, { enabled: false, state: 'off' });
 
-        gateway._deps.master = () => ({ ...master, getAdmin-PMMedusaStatus: () => ({ state: 'listening', workspaceId: 'master-ws' }) });
+        gateway._deps.master = () => ({ ...master, getMasterMedusaStatus: () => ({ state: 'listening', workspaceId: 'master-ws' }) });
         assert.equal((await asOperator('POST', '/api/bridge/operator/enable')).status, 200);
         const after = await asOperator('GET', '/api/bridge/operator/status');
         assert.deepEqual(after.body.masterListener, { enabled: true, state: 'listening' });
@@ -3663,7 +3664,7 @@ describe('bridge API: the round trip (#2031)', () => {
         assert.ok(now.body.openRoutesByState[bridgeStore.routes.get(waiting.body.routeId).state] >= 1);
         assert.match(now.body.oldestOpenRouteAt, /^20\d\d-\d\d-\d\dT/);
         assert.ok(!JSON.stringify(now.body).includes('status never shows'));
-        assert.equal(Number.isInteger(after.body.routesAdmin-PMNotTold), true);
+        assert.equal(Number.isInteger(after.body.routesMasterNotTold), true);
       } finally {
         gateway._deps.master = () => master;
       }
@@ -3717,7 +3718,7 @@ describe('bridge API: the round trip (#2031)', () => {
 
       // It is the helper's alone, from this machine, and still answers while the bridge is off.
       assert.equal((await ask(ALLOWED, {})).status, 401);
-      assert.equal((await ask(ALLOWED, asAdmin-PM())).status, 401);
+      assert.equal((await ask(ALLOWED, asMaster())).status, 401);
       assert.equal((await ask(ALLOWED, { [bridgeApi.HELPER_TOKEN_HEADER]: helperToken, 'x-forwarded-for': '203.0.113.9' })).body.code, 'LOOPBACK_REQUIRED');
       await asOperator('POST', '/api/bridge/operator/disable');
       bridgeApi._resetRateLimits();
@@ -3849,9 +3850,9 @@ describe('bridge API: the round trip (#2031)', () => {
         [['candidate-primer-on', 'verified-session', 'rosie'], ['candidate-primer-off', 'verified-session', 'rosie']]);
     });
 
-    it('Admin-PM credential opens neither the helper routes nor the operator routes', async () => {
-      assert.equal((await claim(asAdmin-PM())).status, 401);
-      assert.equal((await call('POST', '/api/bridge/operator/enable', { headers: asAdmin-PM() })).status, 403);
+    it('the Master credential opens neither the helper routes nor the operator routes', async () => {
+      assert.equal((await claim(asMaster())).status, 401);
+      assert.equal((await call('POST', '/api/bridge/operator/enable', { headers: asMaster() })).status, 403);
     });
 
     it('tc sends the credential to the bridge\'s own routes and nowhere else, whatever the verb (migrated from test/api-bridge.test.js, #3491)', async () => {
@@ -3863,7 +3864,7 @@ describe('bridge API: the round trip (#2031)', () => {
         res.end('{}');
       });
       await new Promise((resolve) => spy.listen(0, '127.0.0.1', resolve));
-      // A launch id, as every Admin-PM pane has: it is what makes `tc` add its
+      // A launch id, as every Master pane has: it is what makes `tc` add its
       // control-banner lookup to a bridge call.
       const over = { TANGLECLAW_LAUNCH_ID: 'launch-for-this-test', TANGLECLAW_API: `http://127.0.0.1:${spy.address().port}` };
       try {
@@ -3956,7 +3957,7 @@ describe('bridge API: the round trip (#2031)', () => {
       assert.deepEqual(status.body.droppedArrivals, { count: 0, recent: [] });
       assert.ok(!JSON.stringify(status.body).includes(helperToken));
 
-      assert.equal((await asOperator('POST', '/api/bridge/operator/aliases', { body: { alias: 'Admin-PM', to: 'master' } })).body.code, 'ALIAS_RESERVED');
+      assert.equal((await asOperator('POST', '/api/bridge/operator/aliases', { body: { alias: 'Master', to: 'master' } })).body.code, 'ALIAS_RESERVED');
       assert.equal((await asOperator('POST', '/api/bridge/operator/aliases', { body: { alias: 'boss', to: 'master' } })).status, 200);
       assert.equal((await asOperator('DELETE', '/api/bridge/operator/aliases/:alias', { params: { alias: 'boss' } })).status, 200);
 
@@ -4009,7 +4010,7 @@ describe('bridge API: the round trip (#2031)', () => {
       const project = store.projects.create({ name: `Caller${++seq}`, path: path.join(tmpDir, `Caller${seq}`) });
       const sessionHeaders = require('./_shared-docs-callers').bindProject(project).headers;
       const proofs = {
-        master: { headers: asAdmin-PM(), req: { headers: {} } },
+        master: { headers: asMaster(), req: { headers: {} } },
         helper: { headers: asHelper(), req: { headers: {} } },
         operator: { headers: {}, req: SIGNED_IN },
         session: { headers: sessionHeaders, req: { headers: sessionHeaders } }
@@ -4025,7 +4026,7 @@ describe('bridge API: the round trip (#2031)', () => {
       }
     });
 
-    it('a disabled bridge refuses the helper and every Admin-PM write', async () => {
+    it('a disabled bridge refuses the helper and every Master write', async () => {
       const accepted = await operatorSays(`m${++seq}`, '@master hello');
       const routeId = accepted.body.routeId;
       await asOperator('POST', '/api/bridge/operator/disable');
@@ -4114,18 +4115,18 @@ describe('bridge API: the round trip (#2031)', () => {
       assert.equal(key(caller, { channelId: DM_ID }), 'inbound:tok-dm-test:guild', 'the surface must be enabled, not merely pinned, to key separately');
     });
 
-    it('exposes the DM surface\'s own open episode additively at both the operator and Admin-PM status routes, leaving configurationCircuit unchanged', async () => {
+    it('exposes the DM surface\'s own open episode additively at both the operator and Master status routes, leaving configurationCircuit unchanged', async () => {
       const beforeOp = await asOperator('GET', '/api/bridge/operator/status');
-      const beforeAdmin-PM = await call('GET', '/api/bridge/master/status', { headers: asAdmin-PM() });
-      assert.deepEqual([beforeOp.body.configurationCircuitDm, beforeAdmin-PM.body.configurationCircuitDm], [null, null], 'nothing open yet');
+      const beforeMaster = await call('GET', '/api/bridge/master/status', { headers: asMaster() });
+      assert.deepEqual([beforeOp.body.configurationCircuitDm, beforeMaster.body.configurationCircuitDm], [null, null], 'nothing open yet');
       const dmOutboundId = Number(store.getDb().prepare(
         "INSERT INTO bridge_outbound (idem_key, kind, notify_type, surface_kind, source_label, text, digest, state, created_at, updated_at) "
         + "VALUES (?, 'notification', 'operator-needed', 'bot-dm', 'TangleClaw', 'x', ?, 'ready', ?, ?)"
       ).run(`notify:operator-needed:dm-circuit-${++seq}`, bridgeStore.digest('x'), gateway._deps.now(), gateway._deps.now()).lastInsertRowid);
       bridgeStore.circuit.trip('chat-channel-missing', dmOutboundId, { at: gateway._deps.now() });
       const afterOp = await asOperator('GET', '/api/bridge/operator/status');
-      const afterAdmin-PM = await call('GET', '/api/bridge/master/status', { headers: asAdmin-PM() });
-      for (const body of [afterOp.body, afterAdmin-PM.body]) {
+      const afterMaster = await call('GET', '/api/bridge/master/status', { headers: asMaster() });
+      for (const body of [afterOp.body, afterMaster.body]) {
         assert.deepEqual([body.configurationCircuitDm.reason, body.configurationCircuitDm.outboundId], ['chat-channel-missing', dmOutboundId]);
         assert.equal(body.configurationCircuit, null, 'the guild surface has no episode of its own -- unaffected, same shape as before #2433');
       }
@@ -4174,7 +4175,7 @@ describe('bridge API: the round trip (#2031)', () => {
     // request -- so without a stub, every test below would depend on a
     // REAL claude process actually running (slow, and liable to leave the
     // route `released` instead of `awaiting-master`). These tests are
-    // about Admin-PM's own authority over a held advisory route -- a
+    // about Master's own authority over a held advisory route -- a
     // defense-in-depth invariant this car does not change (the refusal
     // functions and CHECK constraints are untouched) -- so a reliably
     // FAILING stub keeps every route exactly where these tests need it:
@@ -4244,7 +4245,7 @@ describe('bridge API: the round trip (#2031)', () => {
       assert.deepEqual([stranger.status, stranger.body.code], [403, 'NOT_ALLOWLISTED']);
     });
 
-    it('suggests only Admin-PM, never reserved, for an advisory-channel route -- no @name, reply or pin lookup ever runs', async () => {
+    it('suggests only Master, never reserved, for an advisory-channel route -- no @name, reply or pin lookup ever runs', async () => {
       await setAdvisoryAllowlist(true);
       const accepted = await advisorySays(PEER_HUMAN_ID, '@master this should still never be reserved');
       assert.equal(accepted.status, 202, JSON.stringify(accepted.body));
@@ -4262,8 +4263,8 @@ describe('bridge API: the round trip (#2031)', () => {
       const { project } = liveProject(`adv-proj-${seq}`);
       const toProject = await masterWrites(routeId, 'route', { expectedVersion: bridgeStore.routes.get(routeId).version, to: project.id });
       assert.deepEqual([toProject.status, toProject.body.code], [409, 'ADVISORY_ROUTE_CANNOT_TARGET_PROJECT']);
-      const toAdmin-PM = await masterWrites(routeId, 'route', { expectedVersion: bridgeStore.routes.get(routeId).version, to: 'master' });
-      assert.equal(toAdmin-PM.status, 200, JSON.stringify(toAdmin-PM.body));
+      const toMaster = await masterWrites(routeId, 'route', { expectedVersion: bridgeStore.routes.get(routeId).version, to: 'master' });
+      assert.equal(toMaster.status, 200, JSON.stringify(toMaster.body));
     });
 
     it('refuses ask-launch, pin, ask, launch and decline on an advisory-channel route', async () => {
@@ -4296,10 +4297,10 @@ describe('bridge API: the round trip (#2031)', () => {
     it('readRoute reports authority advisory-only for an advisory-channel route, conversation-only for an operator route', async () => {
       await setAdvisoryAllowlist(true);
       const accepted = await advisorySays(PEER_HUMAN_ID, 'read me');
-      const read = await call('GET', `/api/bridge/master/routes/${accepted.body.routeId}`, { headers: asAdmin-PM() });
+      const read = await call('GET', `/api/bridge/master/routes/${accepted.body.routeId}`, { headers: asMaster() });
       assert.equal(read.body.authority, 'advisory-only');
       const op = await operatorWrites(`op${++seq}`, 'read me too');
-      const opRead = await call('GET', `/api/bridge/master/routes/${op.body.routeId}`, { headers: asAdmin-PM() });
+      const opRead = await call('GET', `/api/bridge/master/routes/${op.body.routeId}`, { headers: asMaster() });
       assert.equal(opRead.body.authority, 'conversation-only');
     });
 

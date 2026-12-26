@@ -713,10 +713,10 @@ describe('api-sessions', () => {
       }
     });
 
-    it('refuses a leading slash from Admin-PM with 403 SLASH_COMMAND_OPERATOR_ONLY', async () => {
+    it('refuses a leading slash from the Master with 403 SLASH_COMMAND_OPERATOR_ONLY', async () => {
       const master = require('../lib/master');
-      const real = master.liveAdmin-PMLaunchId;
-      master.liveAdmin-PMLaunchId = () => ({ launchId: 'master-2402-launch', answered: true, cause: null });
+      const real = master.liveMasterLaunchId;
+      master.liveMasterLaunchId = () => ({ launchId: 'master-2402-launch', answered: true, cause: null });
       const primed = primeInjectableSession();
       try {
         const res = await request(server, 'POST', '/api/sessions/api-sess-test/command',
@@ -726,14 +726,14 @@ describe('api-sessions', () => {
         assert.equal(res.body.code, 'SLASH_COMMAND_OPERATOR_ONLY');
         assert.equal(primed.typed.length, 0);
       } finally {
-        master.liveAdmin-PMLaunchId = real;
+        master.liveMasterLaunchId = real;
         primed.cleanup();
       }
     });
 
     it('an unbound (no-header) caller never reaches the slash guard — the launch binding floor (#2233) refuses it first', async () => {
       // `lib/launch-binding-guard.js` already floors every mutating route,
-      // this one included, to operator/project/Admin-PM. A bare request is
+      // this one included, to operator/project/Master. A bare request is
       // refused there before the handler — and so before this car's
       // slash-guard — ever runs. Documented here as a regression guard: were
       // that floor ever to exempt this route, the slash guard is the layer
@@ -823,10 +823,10 @@ describe('api-sessions', () => {
       }
     });
 
-    it('stamps an ordinary command from Admin-PM, and returns a receipt', async () => {
+    it('stamps an ordinary command from the Master, and returns a receipt', async () => {
       const master = require('../lib/master');
-      const real = master.liveAdmin-PMLaunchId;
-      master.liveAdmin-PMLaunchId = () => ({ launchId: 'master-2402b-launch', answered: true, cause: null });
+      const real = master.liveMasterLaunchId;
+      master.liveMasterLaunchId = () => ({ launchId: 'master-2402b-launch', answered: true, cause: null });
       const primed = primeInjectableSession();
       try {
         const res = await request(server, 'POST', '/api/sessions/api-sess-test/command',
@@ -835,10 +835,10 @@ describe('api-sessions', () => {
         assert.equal(res.status, 200);
         assert.equal(primed.typed.length, 1);
         // #2854: single-line command, so the stamp joins with a space, not a newline.
-        assert.equal(primed.typed[0], '[DIRECT INPUT from the Admin-PM, verified by TangleClaw] ls -la');
+        assert.equal(primed.typed[0], '[DIRECT INPUT from Admin-PM, verified by TangleClaw] ls -la');
         assert.deepEqual(res.body.receipt.verifiedCaller, { kind: 'master' });
       } finally {
-        master.liveAdmin-PMLaunchId = real;
+        master.liveMasterLaunchId = real;
         primed.cleanup();
       }
     });
@@ -1187,7 +1187,7 @@ describe('api-sessions', () => {
     // ready yet gets a retryable 409 naming the lane's composed state; anyone
     // without the authority, and any slash command but an exact `/clear`,
     // gets the same 403 whatever the target's state, so it is no oracle.
-    describe('authority before readiness: retryable 409 TARGET_NOT_SAFE_TO_CLEAR (#3687) and Admin-PM /clear (#3707)', () => {
+    describe('authority before readiness: retryable 409 TARGET_NOT_SAFE_TO_CLEAR (#3687) and Project Master /clear (#3707)', () => {
       const master = require('../lib/master');
       const masterAuthority = require('../lib/master-authority');
       const sessionsMod = require('../lib/sessions');
@@ -1223,21 +1223,21 @@ describe('api-sessions', () => {
       }
 
       /**
-       * Give the install a live, read-write Admin-PM: an enabled API
+       * Give the install a live, read-write Project Master: an enabled API
        * token and an operator-recorded write grant, through the real
        * `masterAuthority` (nothing about its verdict is stubbed), and a live
-       * Admin-PM launch id for `resolveAccess` to bind.
+       * Master launch id for `resolveAccess` to bind.
        * @param {string} [accessLevel] - `write` (default) or `read-only`
        * @returns {{generation: number, headers: Function, restore: Function}}
        */
-      function liveAdmin-PM(accessLevel = 'write') {
+      function liveMaster(accessLevel = 'write') {
         const saved = JSON.parse(JSON.stringify(store.config.load()));
         const cfg = store.config.load();
         cfg.master = Object.assign({}, cfg.master, { apiTokenEnabled: true, apiToken: MASTER_TOKEN });
         const next = masterAuthority.applyOperatorAuthorityChange(cfg, { accessLevel, actor: 'test-operator-3707' });
         store.config.save(cfg);
-        const realLaunch = master.liveAdmin-PMLaunchId;
-        master.liveAdmin-PMLaunchId = () => ({ launchId: MASTER_LAUNCH, answered: true, cause: null });
+        const realLaunch = master.liveMasterLaunchId;
+        master.liveMasterLaunchId = () => ({ launchId: MASTER_LAUNCH, answered: true, cause: null });
         const headers = (over = {}) => {
           const h = {
             'x-tangleclaw-role': 'master', 'x-tangleclaw-launch-id': MASTER_LAUNCH,
@@ -1249,7 +1249,7 @@ describe('api-sessions', () => {
         return {
           generation: next.generation,
           headers,
-          restore: () => { master.liveAdmin-PMLaunchId = realLaunch; store.config.save(saved); }
+          restore: () => { master.liveMasterLaunchId = realLaunch; store.config.save(saved); }
         };
       }
 
@@ -1370,17 +1370,17 @@ describe('api-sessions', () => {
         }
       });
 
-      // ── Admin-PM (#3707 item 1) ──
+      // ── Project Master (#3707 item 1) ──
 
       for (const [label, receipt] of [
         ['AVAILABLE (complete/safe-to-clear)', { state: 'complete', clearance: 'safe-to-clear' }],
         ['WAITING + safe-to-clear', { state: 'waiting-external', clearance: 'safe-to-clear', wait: 'review' }]
       ]) {
-        it(`the Admin-PM with live read-write authority may /clear a target that is ${label} and at rest`, async () => {
+        it(`the Project Master with live read-write authority may /clear a target that is ${label} and at rest`, async () => {
           const target = newProject('target-3707');
           const targetBound = bindProject(target);
           const restore = await setLane(targetBound, receipt, 'at-rest');
-          const m = liveAdmin-PM();
+          const m = liveMaster();
           const cap = captureInject();
           try {
             const res = await send(target, '/clear', m.headers());
@@ -1402,11 +1402,11 @@ describe('api-sessions', () => {
         ['do-not-clear', { state: 'complete', clearance: 'do-not-clear' }, 'at-rest', { clearance: 'do-not-clear' }],
         ['busy', { state: 'working', clearance: 'do-not-clear' }, 'busy', { workloadState: 'WORKING', engineState: 'busy' }]
       ]) {
-        it(`the Admin-PM gets 409 TARGET_NOT_SAFE_TO_CLEAR when the target is ${label}`, async () => {
+        it(`the Project Master gets 409 TARGET_NOT_SAFE_TO_CLEAR when the target is ${label}`, async () => {
           const target = newProject('target-3707n');
           const targetBound = bindProject(target);
           const restore = await setLane(targetBound, receipt, activity);
-          const m = liveAdmin-PM();
+          const m = liveMaster();
           const cap = captureInject();
           try {
             const res = await send(target, '/clear', m.headers());
@@ -1428,11 +1428,11 @@ describe('api-sessions', () => {
         ['safe-to-clear', { state: 'complete', clearance: 'safe-to-clear' }, 'at-rest'],
         ['busy', { state: 'working', clearance: 'do-not-clear' }, 'busy']
       ]) {
-        it(`a Admin-PM call without live read-write authority gets 403 on a ${laneLabel} target, never the lane's state`, async () => {
+        it(`a Project Master call without live read-write authority gets 403 on a ${laneLabel} target, never the lane's state`, async () => {
           const target = newProject('target-3707f');
           const targetBound = bindProject(target);
           const restore = await setLane(targetBound, receipt, activity);
-          const m = liveAdmin-PM();
+          const m = liveMaster();
           const cap = captureInject();
           try {
             for (const [why, headers] of [
@@ -1460,11 +1460,11 @@ describe('api-sessions', () => {
         });
       }
 
-      it('a read-only (revoked) Admin-PM gets 403 on a safe-to-clear target', async () => {
+      it('a read-only (revoked) Project Master gets 403 on a safe-to-clear target', async () => {
         const target = newProject('target-3707ro');
         const targetBound = bindProject(target);
         const restore = await setLane(targetBound, { state: 'complete', clearance: 'safe-to-clear' }, 'at-rest');
-        const m = liveAdmin-PM('read-only');
+        const m = liveMaster('read-only');
         const cap = captureInject();
         try {
           const res = await send(target, '/clear', m.headers());
@@ -1528,19 +1528,19 @@ describe('api-sessions', () => {
           const crossBound = bindProject(crossPm);
           await grantLifecycleAuthority(theirs, crossPm);
           const restoreLane = await setLane(targetBound, { state: 'complete', clearance: 'safe-to-clear' }, 'at-rest');
-          const m = liveAdmin-PM();
+          const m = liveMaster();
           const restoreGate = gateTarget(kind, target);
           const cap = captureInject();
           try {
             for (const [who, command, headers] of [
               ['unprivileged sibling /clear', '/clear', sibBound.headers],
               ['cross-fleet coordinator /clear', '/clear', crossBound.headers],
-              ['Admin-PM at a stale generation /clear', '/clear', m.headers({ 'x-tangleclaw-authority-generation': String(m.generation - 1) })],
-              ['Admin-PM with no generation /clear', '/clear', m.headers({ 'x-tangleclaw-authority-generation': undefined })],
-              ['Admin-PM with a wrong token /clear', '/clear', m.headers({ authorization: 'Bearer nope' })],
+              ['Master at a stale generation /clear', '/clear', m.headers({ 'x-tangleclaw-authority-generation': String(m.generation - 1) })],
+              ['Master with no generation /clear', '/clear', m.headers({ 'x-tangleclaw-authority-generation': undefined })],
+              ['Master with a wrong token /clear', '/clear', m.headers({ authorization: 'Bearer nope' })],
               ['authorized coordinator /compact', '/compact', pmBound.headers],
               ['authorized coordinator /clear extra', '/clear extra', pmBound.headers],
-              ['valid Admin-PM /compact', '/compact', m.headers()]
+              ['valid Master /compact', '/compact', m.headers()]
             ]) {
               const res = await send(target, command, headers);
               assert.equal(res.status, 403, `${who}: ${JSON.stringify(res.body)}`);
@@ -1556,19 +1556,19 @@ describe('api-sessions', () => {
           }
         });
 
-        it(`a ${kind} target: an AUTHORIZED /clear (coordinator or Admin-PM) still meets that gate, never bypasses it`, async () => {
+        it(`a ${kind} target: an AUTHORIZED /clear (coordinator or Master) still meets that gate, never bypasses it`, async () => {
           const pm = newProject('pm-3687h');
           const target = newProject('target-3687h');
           const pmBound = bindProject(pm);
           const targetBound = bindProject(target);
           await grantLifecycleAuthority(target, pm);
           const restoreLane = await setLane(targetBound, { state: 'complete', clearance: 'safe-to-clear' }, 'at-rest');
-          const m = liveAdmin-PM();
+          const m = liveMaster();
           const restoreGate = gateTarget(kind, target);
           const cap = captureInject();
           try {
             const wantCode = { HOLD: 'CONTROL_HELD', STOP: 'CONTROL_STOPPED', FENCED: 'COORDINATOR_REFRESH_FENCED' }[kind];
-            for (const [who, headers] of [['coordinator', pmBound.headers], ['Admin-PM', m.headers()]]) {
+            for (const [who, headers] of [['coordinator', pmBound.headers], ['Master', m.headers()]]) {
               const res = await send(target, '/clear', headers);
               assert.equal(res.body.code, wantCode, `${who}: ${JSON.stringify(res.body)}`);
             }
@@ -1600,10 +1600,10 @@ describe('api-sessions', () => {
         }
       });
 
-      // ── Round 1 M2: every Admin-PM /clear attempt writes exactly one authority receipt ──
+      // ── Round 1 M2: every Master /clear attempt writes exactly one authority receipt ──
 
       /**
-       * Admin-PM's `clear` authority decisions, newest (highest row id)
+       * The Master's `clear` authority decisions, newest (highest row id)
        * first: rows written within the same second come back in no fixed
        * order, so the id, not the timestamp, says which is new.
        * @returns {object[]}
@@ -1613,13 +1613,13 @@ describe('api-sessions', () => {
         .filter((d) => d && d.action === 'clear')
         .sort((a, b) => b.id - a.id);
 
-      it('every Admin-PM /clear attempt, admitted or refused, writes exactly one authority receipt', async () => {
+      it('every Project Master /clear attempt, admitted or refused, writes exactly one authority receipt', async () => {
         const target = newProject('target-3707a');
         const targetBound = bindProject(target);
         const restoreLane = await setLane(targetBound, { state: 'complete', clearance: 'safe-to-clear' }, 'at-rest');
         const cap = captureInject();
         try {
-          let m = liveAdmin-PM();
+          let m = liveMaster();
           const cases = [
             ['admitted', m.headers(), 200, 'allow', 'ok'],
             ['missing generation', m.headers({ 'x-tangleclaw-authority-generation': undefined }), 403, 'refuse', 'generation-stale'],
@@ -1639,7 +1639,7 @@ describe('api-sessions', () => {
             if (reason) assert.equal(after[0].reason, reason, why);
           }
           m.restore();
-          m = liveAdmin-PM('read-only');
+          m = liveMaster('read-only');
           const before = clearDecisions().length;
           const ro = await send(target, '/clear', m.headers());
           assert.equal(ro.status, 403);
@@ -1648,7 +1648,7 @@ describe('api-sessions', () => {
           assert.deepEqual([after[0].decision, after[0].reason], ['refuse', 'read-only']);
           m.restore();
           const notClear = clearDecisions().length;
-          m = liveAdmin-PM();
+          m = liveMaster();
           await send(target, '/compact', m.headers());
           assert.equal(clearDecisions().length, notClear, 'a non-/clear slash command is no clear attempt and writes no clear receipt');
           m.restore();
@@ -3023,8 +3023,8 @@ describe('api-sessions', () => {
       const tmux = require('../lib/tmux');
       const realProbe = tmux.probeSession;
       const realKill = tmux.killSession;
-      // `answered: true, live: false` is the ordinary "no Admin-PM running"
-      // reading — ensureAdmin-PMSession's relaunch path then falls straight
+      // `answered: true, live: false` is the ordinary "no Master running"
+      // reading — ensureMasterSession's relaunch path then falls straight
       // into the plain launch branch (no kill), which the tmux guard at the
       // top of this file stops. The throwing killSession stub is a
       // tripwire: if that reasoning is ever wrong, the test fails loudly
@@ -3093,7 +3093,7 @@ describe('api-sessions', () => {
     });
 
     it('saves a photo, lists it, previews it, and deletes it — the full lifecycle', async () => {
-      // The route's un-stubbed notify path calls `master.injectAdmin-PMCommand`,
+      // The route's un-stubbed notify path calls `master.injectMasterCommand`,
       // which probes the REAL `tangleclaw-master` tmux session — on a machine
       // where that session genuinely happens to be live, an un-stubbed probe
       // here would risk a real `sendKeys` into the operator's actual Admin-PM
@@ -3116,11 +3116,11 @@ describe('api-sessions', () => {
       assert.equal(saved.status, 200);
       assert.equal(saved.body.ok, true);
       assert.equal(saved.body.relPath, 'secrets/w2c-test.png');
-      // Admin-PM's pane notification is best-effort (no real Admin-PM runs in
+      // Admin-PM's pane notification is best-effort (no real Master runs in
       // this suite), so only its SHAPE is asserted — never whether it
       // actually reached a pane.
       assert.equal(typeof saved.body.notified, 'boolean');
-      assert.equal(saved.body.notified, false, 'Admin-PM is not running in this test, so the notify attempt must report failure, not silently succeed');
+      assert.equal(saved.body.notified, false, 'the Master is not running in this test, so the notify attempt must report failure, not silently succeed');
 
       const listed = await operatorRequest(server, 'GET', '/api/master/attachments');
       assert.equal(listed.status, 200);

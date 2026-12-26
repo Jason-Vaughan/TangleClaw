@@ -124,7 +124,7 @@ function outbound(over = {}) {
 }
 
 /**
- * Admin-PM takes a waiting message as its own, with its route write. Every
+ * The Master takes a waiting message as its own, with its route write. Every
  * inbound waits for that decision before it can be answered.
  * @param {string} routeId - The route.
  * @returns {Promise<number>} The route's version afterwards.
@@ -139,8 +139,8 @@ async function masterTakesIt(routeId) {
 }
 
 /**
- * The operator writes, the helper hands it over, and Admin-PM routes it to itself and answers.
- * @param {string} text - Admin-PM's answer.
+ * The operator writes, the helper hands it over, and the Master routes it to itself and answers.
+ * @param {string} text - The Master's answer.
  * @returns {Promise<{routeId: string, messageId: string, outboundId: number}>}
  */
 async function answered(text) {
@@ -176,7 +176,7 @@ function discordBusy() {
 }
 
 /**
- * The Admin-PM decides about an item that was set aside, over its own route.
+ * The Project Master decides about an item that was set aside, over its own route.
  * @param {number} outboundId - The item.
  * @param {('requeue'|'withdraw')} what - The decision.
  * @returns {Promise<{status: number, body: object}>}
@@ -247,8 +247,8 @@ describe('bridge helper: the relay against the real server (#2031)', () => {
       now: () => new Date(clock).toISOString(),
       master: () => ({
         masterLiveness: () => ({ live: true, answered: true }),
-        ensureAdmin-PMSession: () => ({ created: false }),
-        getAdmin-PMMedusaStatus: () => ({ workspaceId: 'master-ws' }),
+        ensureMasterSession: () => ({ created: false }),
+        getMasterMedusaStatus: () => ({ workspaceId: 'master-ws' }),
         masterListenerEnabled: () => true
       })
     });
@@ -554,7 +554,7 @@ describe('bridge helper: the relay against the real server (#2031)', () => {
       assert.deepEqual(discord.posts.slice(1).map((p) => p.content), [`**TangleClaw**\n${gateway.BLOCKED_NOTICE}`], 'one notice, once');
       assert.equal(logged().filter((c) => c === 'outbound-uncertain').length, 1);
 
-      // The operator looks in the channel, sees it, and says so; Admin-PM puts the item back.
+      // The operator looks in the channel, sees it, and says so; the Master puts the item back.
       assert.throws(() => settleHeld(relay.state, outboundId, {}), (err) => err instanceof SettleError && err.code === 'bad-settlement');
       assert.throws(() => settleHeld(relay.state, outboundId, { posted: 'abc' }), { code: 'bad-id' });
       assert.throws(() => settleHeld(relay.state, outboundId + 1000, { repost: true }), { code: 'not-held' });
@@ -603,7 +603,7 @@ describe('bridge helper: the relay against the real server (#2031)', () => {
       clock += bridgeStore.LEASE_MS + 1000;
       assert.deepEqual(await relay.pass(), { ok: true, posted: 0, acked: 0, held: 0 });
 
-      // Admin-PM puts it back, and this time Discord takes it.
+      // The Master puts it back, and this time Discord takes it.
       assert.equal((await masterDecides(bad.outboundId, 'requeue')).status, 200);
       assert.deepEqual(await relay.pass(), { ok: true, posted: 1, acked: 1, held: 0 });
       assert.equal(atBridge(bad.outboundId)[0], 'delivered');
@@ -639,7 +639,7 @@ describe('bridge helper: the relay against the real server (#2031)', () => {
       assert.equal(store.getDb().prepare('SELECT COUNT(*) AS n FROM bridge_outbound_leases').get().n, leases, 'and no lease was issued');
       assert.equal(bridgeStore.circuit.open().episodeId, episode.episodeId, 'and it is still the one episode');
 
-      // The channel is put right and Admin-PM resets the circuit: both answers go out, once each.
+      // The channel is put right and the Master resets the circuit: both answers go out, once each.
       const res = await fetch(`${origin}/api/bridge/master/circuit/reset`, {
         method: 'POST', headers: { 'content-type': 'application/json', 'x-tangleclaw-bridge-credential': masterCredential },
         body: JSON.stringify({ requestId: `req-reset-${++seq}-0000`, decision: 'requeue' })
@@ -1126,7 +1126,7 @@ describe('bridge helper: the relay against the real server (#2031)', () => {
       assert.deepEqual([total(), discord.posts.length], [1, 2], 'two parts are in the channel; the bridge knows of one');
       assert.deepEqual([relay.state.get(outboundId).status, relay.state.get(outboundId).parts.length], ['posted', 2]);
 
-      // Admin-PM closes the route once the lease has lapsed: the item is withdrawn and will never be handed over again.
+      // The Master closes the route once the lease has lapsed: the item is withdrawn and will never be handed over again.
       clock += bridgeStore.LEASE_MS + 1000;
       const res = await fetch(`${origin}/api/bridge/master/routes/${routeId}/close`, {
         method: 'POST', headers: { 'content-type': 'application/json', 'x-tangleclaw-bridge-credential': masterCredential },
@@ -1200,8 +1200,8 @@ describe('bridge helper: the relay against the real server (#2031)', () => {
     }
 
     /**
-     * The operator writes a DM, the helper hands it over, and Admin-PM routes it to itself and answers.
-     * @param {string} text - Admin-PM's answer.
+     * The operator writes a DM, the helper hands it over, and the Master routes it to itself and answers.
+     * @param {string} text - The Master's answer.
      * @returns {Promise<{routeId: string, outboundId: number}>}
      */
     async function dmAnswered(text) {
@@ -1490,7 +1490,7 @@ describe('bridge helper: the relay against the real server (#2031)', () => {
       await until(() => discord.reactions.length === 1, 'the reaction');
       assert.equal(store.getDb().prepare('SELECT COUNT(*) AS n FROM bridge_routes WHERE author_id = ?').get('100000000000000099').n, 0);
 
-      // Admin-PM takes it and answers; the helper's next pass posts it and acknowledges it.
+      // The Master takes it and answers; the helper's next pass posts it and acknowledges it.
       await masterTakesIt(route.routeId);
       const res = await fetch(`${origin}/api/bridge/master/routes/${route.routeId}/answer`, {
         method: 'POST', headers: { 'content-type': 'application/json', 'x-tangleclaw-bridge-credential': masterCredential },
