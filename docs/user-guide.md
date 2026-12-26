@@ -1058,7 +1058,7 @@ folder are never read, because an audience needs no account.
 
 | Badge | Meaning |
 |---|---|
-| **verified** | One passage of the report holds every word and number of the question. |
+| **verified** | One passage of the report holds every word and number of the question. Only common words such as "the" and "were" are left out. If the question names a version, the passage stands in the report of that version. |
 | **inferred** | The report has related passages, but not one that holds the whole question. |
 | **unverified** | The report has no passage for the question. |
 
