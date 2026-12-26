@@ -90,7 +90,7 @@
   "models": {
     "flag": "--model",
     "offered": [
-      "gpt-5.6-sol",
+      "gpt-6.2-sol",
       "gpt-6-luna"
     ],
     "roster": {
@@ -103,8 +103,8 @@
         "source": "codex-cli 0.156.1 `--help` lists `-m, --model <MODEL>`. Measured on the product's own launch shape, a `--remote` client of a per-launch app-server started by this adapter: with the account's configured default at gpt-6-sol, `codex --remote unix://<socket> --model 'gpt-5.6-sol'` produced a thread whose `thread/read` model is gpt-5.6-sol, and the same with gpt-6-luna. The flag is not ignored on a remote client."
       },
       "offered": {
-        "verifiedOn": "2026-10-07",
-        "source": "One short turn on each id on this account, started over the protocol on the thread the pane opened: both completed (5 s and 8 s) and each rollout's `turn_context` names the requested model. This is evidence for this account on this date, which is why the roster is read again at every save and launch instead of trusting this list."
+        "verifiedOn": "2026-12-26",
+        "source": "`gpt-6.2-sol`: codex-cli 0.180.0 lists it for this account, and one short `codex exec` turn with it completed in 3 s, with `gpt-6.2-sol` in the rollout's `turn_context`. `gpt-6-luna`: one short turn on 2026-10-07, started over the protocol on the thread the pane opened, completed in 8 s, also named in `turn_context`. This is evidence for this account on these dates, which is why the roster is read again at every save and launch instead of trusting this list."
       },
       "roster": {
         "verifiedOn": "2026-10-07",
@@ -113,15 +113,20 @@
     }
   },
   "defaults": {
-    "standard": "gpt-5.6-sol",
-    "lightweight": "gpt-5.6-sol",
-    "minimum": "gpt-5.6-sol",
+    "standard": "gpt-6.2-sol",
+    "lightweight": "gpt-6.2-sol",
+    "minimum": "gpt-6.2-sol",
     "evidence": {
       "verifiedOn": null,
-      "source": "#3672: operator-selected cost/quota default. Standard, lightweight and minimum all use `gpt-5.6-sol`; `gpt-6-luna` remains offered for explicit opt-in. Both ids are already confirmed real and selectable (see `models.evidence.offered` above)."
+      "source": "#4265: chosen by the operator on 2026-12-26, after #3672 had chosen `gpt-5.6-sol`. Codex announced that one as retired on December 23, 2026 and names `gpt-6.2-sol` as its successor. Standard, lightweight and minimum all use it; `gpt-6-luna` remains offered for explicit opt-in. Both ids are confirmed real and selectable (see `models.evidence.offered` above)."
     }
   },
-  "migrations": {},
+  "migrations": {
+    "gpt-5.6-sol": {
+      "retiredOn": "2026-12-23",
+      "replaceWith": "gpt-6.2-sol"
+    }
+  },
   "persistent": null,
   "capabilities": {
     "launchSequence": {
