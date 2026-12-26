@@ -68,6 +68,7 @@ Engine profiles live in `~/.tangleclaw/engines/`. TangleClaw ships with six buil
 - **Launch modes**: Interactive (default), Bypass (`--always-approve`, isolated environments only — same "eyes open" posture as the other engines' bypass modes)
 - **Models**: `grok-4.7` (default) with `low`/`medium`/`high`/`xhigh` reasoning effort, read from the installed CLI's own model roster
 - **Capabilities**: Prime prompt, config file, wake signature (live-measured on the installed `grok` CLI's own tmux pane — see `wake` below)
+- **Start**: on a folder it has not seen, Grok asks whether to trust it. Once that is answered, by the project's **Trust this folder** switch or by hand, TangleClaw types the start text as soon as Grok's empty input line is on screen. It knows that line by the frame Grok draws around it, whose bottom border carries the model's name (measured on 1.0.116). An answer that comes later than 15 minutes after the question appeared is too late: the start text is then not typed.
 
 ### OpenClaw
 
