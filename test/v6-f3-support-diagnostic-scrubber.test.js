@@ -563,9 +563,10 @@ describe('credentials that no `name: value` holds on one line', () => {
   });
 
   it('a separator at the start of the next line', () => {
-    for (const text of ['token=password\n: V', 'secret=password\\\n: V', 'secret=password \\\n: V', 'DB_PASS=password\n: V', '_auth=password\r\n: V', '_auth=x password\n= V', '--password/_auth=--password\\\n: </token>V']) {
+    for (const text of ['token=password\n: V', 'secret=password\\\n: V', 'token=password\n: a secret\n: V', 'DB_PASS=password\n: V', '_auth=password\r\n: V', '_auth=x password\n= V', '--password/_auth=--password\\\n: </token>V']) {
       assertRedacted(text.replace('V', VALUE), VALUE);
     }
+    for (const text of ['password\n: "a": \'x --password \\\nV', 'token=password \n= "a": "--token \\\nV', 'password" \\\n: x curl \\\n-u me:V']) assertRedacted(text.replace('V', VALUE), VALUE);
     assert.equal(scrub('password\n  : a b\nnext'), 'password\n  : [REDACTED]\nnext');
   });
 
@@ -702,6 +703,7 @@ describe('a text of several lines, one log entry for each', () => {
     return bundle.logLines;
   };
   const GONE = '[REDACTED]';
+  const VALUE = made(12);
 
   it('the entry behind a key, a flag or a block mark goes', () => {
     for (const line of ['password:', 'a DB_PASS =', '{"token":', '--token', "'--token',", '"--token",', '--password ', '--token \\', '--set auth.password', 'password: |', 'token: !t >-2 # note', 'token: #', 'x\npassword:\n']) {
@@ -735,6 +737,35 @@ describe('a text of several lines, one log entry for each', () => {
     assert.deepEqual(kept(['- name: DB_PASSWORD', '  value: |', '    two', '    words', '- name: B']).slice(2), [GONE, GONE, '- name: B']);
     assert.deepEqual(kept(['- name: DB_PASSWORD', '  value:', '    two words', 'after']).slice(2), [GONE, 'after']);
     assert.deepEqual(kept(['{"name":"token","type":"a",', '"value":"two words"}']), ['{"name":"token","type":"a",', `"value":"${GONE}"}`]);
+  });
+
+  it('a value left open does not take the next key of its entry with it', () => {
+    for (const line of ["value: 'cut, password: 'two words'", 'value="cut password="two words"', `"value":'a", "password": "it's two words"}`]) {
+      const [, out] = kept(['"name":"token",', line]);
+      assert.ok(!/two|words|cut/.test(out), out);
+    }
+  });
+
+  it('such a value over several lines of one entry goes whole', () => {
+    const key = (kind) => `-----BEGIN ${kind}PRIVATE KEY-----\n${VALUE}\n-----END ${kind}PRIVATE KEY-----`;
+    for (const [name, value] of [['"name": "private_key",', `"value": "${key('RSA ')}"`], ['- name: private_key', `  value: ${key('')}`], ['name: token', `value: Bearer\n${VALUE}`],
+      ['name: token', `value: password:\n${VALUE}`], ['name: token', `value: x --password \\\n${VALUE}`], ['name: token', `value: curl \\\n -u me:${VALUE}`],
+      ['name: token', `value: |\n  a\n  ${VALUE}`], ['name: token', `value: a\n${VALUE}\nb`], ['name: token', `value: "a\n${VALUE}"`], ['name: token', `value:\n  ${VALUE}`],
+      ['name: token', `value: ${'gh' + 'p'}_${made(20)}\nx ${VALUE}`], ['name: token', `value: "password": "\n${VALUE}`]]) {
+      const [, out, after] = kept([name, value, 'after']);
+      assert.ok(!out.includes(VALUE) && /value"?:/.test(out), out);
+      assert.equal(after, 'after');
+    }
+  });
+
+  it('a setting does not take the name of the key behind it', () => {
+    for (const line of [`--set a.password password: b\n${VALUE}`, `--set a.password "x"password": "\n${VALUE}`]) assert.ok(!kept([line])[0].includes(VALUE), line);
+  });
+
+  it('what stands behind a value that closes stays', () => {
+    assert.equal(kept(['"name": "token",', '"value": "two words",\n"b": 1'])[1], `"value": "${GONE}",\n"b": 1`);
+    assert.equal(kept(['"name": "token",', '"value": 4711, "b": 1'])[1], `"value": ${GONE}, "b": 1`);
+    assert.equal(kept(['name: token', 'value: null\nb: 1'])[1], 'value: null\nb: 1');
   });
 
   it('the search for the value ends at a closing brace, at the next name and after three entries', () => {
