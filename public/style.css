@@ -7895,6 +7895,19 @@ p.v6-history-secret {
   font-size: 0.9em;
   color: var(--text-muted);
 }
+/* The stage counts sit in their own span, which the parent's gap never
+   reaches, so "Unassigned: 1" ran into "In Progress: 3" (#4330): the same
+   gap inside, and a dot before every count after the first. */
+.v6-sprint-cars-summary-stages {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.v6-sprint-cars-summary-stage + .v6-sprint-cars-summary-stage::before {
+  content: '\00B7';
+  margin-right: 8px;
+}
 /* A compact per-car row of gate pills — forward styling for whichever
    future markup embeds one (e.g. inside a .sprint-wave-card, Section 3's
    own "larger alternative" option). */

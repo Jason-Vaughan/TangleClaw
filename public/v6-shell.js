@@ -1704,6 +1704,36 @@
    * @param {('board'|'fallback')} renderer
    * @returns {string} HTML.
    */
+  /**
+   * What an empty Sprint & Cars board says, and why (#4330). The route's
+   * `feed.reason` is a closed list (`lib/routes/sprint-wave-routes.js`
+   * `FEED_REASONS`); a reason that means "no live feed reached this board"
+   * is spelled out for the fleet or project the board is for, so an empty
+   * board is never mistaken for a board with nothing to show. The host's
+   * own repository is never named here (A-6828-W1-4330-1 a): the roadmap's
+   * own repository may be, since it is that fleet's. An unknown or absent
+   * reason keeps the plain line.
+   * @param {object} data - `GET /api/sprint-waves`'s body.
+   * @returns {string} HTML.
+   */
+  function sprintEmptyMarkup(data) {
+    const feed = data && data.feed && typeof data.feed === 'object' ? data.feed : null;
+    const reason = feed && typeof feed.reason === 'string' ? feed.reason : '';
+    const repo = feed && typeof feed.repo === 'string' && feed.repo ? ` (${escapeHtml(feed.repo)})` : '';
+    const WHY = {
+      'no-repo-named': 'its roadmap names no repository, so nothing from another repository is shown.',
+      'repo-unreadable': 'its roadmap names something that is not a repository, so no live issues are shown.',
+      'other-repo': `this server reads live issues only for its own repository, not for the one its roadmap names${repo}.`,
+      'not-read': `the live feed of its repository${repo} has not been read yet.`,
+      'no-feed': 'this server reads no live feed.',
+      'scope-unresolved': 'this fleet or project was not found.'
+    };
+    if (!Object.prototype.hasOwnProperty.call(WHY, reason)) return '<p class="v6-workspace-empty">No cars are on the board yet.</p>';
+    const who = [data.groupName, data.projectName].find((v) => typeof v === 'string' && v.trim());
+    return `<p class="v6-workspace-empty" data-feed-reason="${escapeHtml(reason)}">No cars are on the board`
+      + (who ? ` for ${escapeHtml(who.trim())}` : '') + `: ${WHY[reason]}</p>`;
+  }
+
   function sprintCarsSummaryMarkup(data, dispatch, ids, renderer) {
     const stages = Object.keys(WORKSPACE_STAGE_LABELS);
     const counts = new Map(stages.map((s) => [s, 0]));
@@ -1918,7 +1948,7 @@
     if (mode === 'sprint') {
       const dispatch = data.dispatch && typeof data.dispatch === 'object' ? data.dispatch : {};
       const ids = Object.keys(dispatch);
-      if (!ids.length) return '<p class="v6-workspace-empty">No cars are on the board yet.</p>';
+      if (!ids.length) return sprintEmptyMarkup(data);
       if (ui && typeof ui.renderSprintWaveBoard === 'function') {
         try {
           const html = ui.renderSprintWaveBoard(null, data);

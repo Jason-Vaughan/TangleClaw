@@ -2501,6 +2501,9 @@ describe('the live server mounts the sprint wave routes (#3087, Ruling A774)', (
     assert.equal(roadmapSource, 'fallback');
     assert.deepEqual(emptyRest, {
       ok: true, waves: [], dispatch: {},
+      // #4330: which live feed reached this board, and why none did here: this
+      // server-constructed router has no `getRoadmapFeed` dep at all.
+      feed: { repo: null, reason: 'no-feed' },
       snapshot: {
         releases: { active: [], planned: [], shipped: [] },
         summary: { plannedVersions: 0, releasedVersions: 0, activeSprintProgress: { closed: 0, total: 0, pct: 0 }, scheduledItems: 0 },
