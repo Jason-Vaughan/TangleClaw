@@ -26,7 +26,7 @@
  * the whole walk's remaining budget and starve every entry listed after it.
  */
 
-const { describe, it, before, after, beforeEach } = require('node:test');
+const { describe, it, before, after, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -456,6 +456,179 @@ describe('projects facts-cache / dir-scanner serialization (#3404)', () => {
       } finally {
         dirScanner.request = realRequest;
       }
+    });
+  });
+
+  describe('(e) one list never costs another its facts, and the archived one waits for a second at most (#4239)', () => {
+    const { mock } = require('node:test');
+    const LIVE = 144;
+    const ARCHIVED = 18;
+    const FACTS = { exists: true, governanceState: 'ungoverned' };
+    let realRequest;
+    let answered;
+
+    before(() => {
+      for (let i = 0; i < LIVE + ARCHIVED; i++) {
+        const name = `list-4239-${i < LIVE ? 'live' : 'archived'}-${i}`;
+        const row = store.projects.create({ name, path: path.join(projectsDir, name), engine: 'claude' });
+        if (i >= LIVE) store.projects.archive(row.id);
+      }
+    });
+
+    beforeEach(() => {
+      realRequest = dirScanner.request;
+      answered = 0;
+    });
+
+    afterEach(() => {
+      dirScanner.request = realRequest;
+      mock.timers.reset();
+      mock.restoreAll();
+      projects._resetFactsCache();
+    });
+
+    /** A scanner that answers every folder read at once, and counts them. */
+    function answeringScanner() {
+      dirScanner.request = async () => { answered += 1; return FACTS; };
+    }
+
+    /**
+     * Load the archived list until every project's facts have been read.
+     * @returns {Promise<object[]>} The last list.
+     */
+    async function readEverything() {
+      let rows = await projects.listProjects({ archived: true });
+      for (let turn = 0; turn < 50 && rows.some((r) => r.governanceState !== 'ungoverned'); turn++) {
+        await new Promise((resolve) => setImmediate(resolve));
+        rows = await projects.listProjects({ archived: true });
+      }
+      return rows;
+    }
+
+    it('144 live and 18 archived projects: a normal list first does not slow the archived one', async () => {
+      answeringScanner();
+      const everything = await readEverything();
+      const archived = everything.filter((r) => r.name.startsWith('list-4239-archived-'));
+      assert.equal(archived.length, ARCHIVED);
+      const reads = answered;
+      assert.ok(reads >= LIVE + ARCHIVED, 'precondition: every folder was read');
+
+      // From here on the scanner answers nobody, and every live project is due
+      // for a refresh: the archived list would have to stand behind all of them.
+      dirScanner.request = () => new Promise(() => {});
+      const start = Date.now();
+      mock.method(Date, 'now', () => start + projects.FACTS_CACHE_TTL_MS + 1);
+      const live = await projects.listProjects();
+      assert.ok(live.length >= LIVE && live.length < everything.length, 'the normal list holds the live projects only');
+
+      mock.timers.enable({ apis: ['setTimeout'] });
+      const rows = await projects.listProjects({ archived: true });
+      assert.equal(rows.length, everything.length);
+      assert.deepEqual(rows.filter((r) => r.governanceState !== 'ungoverned').map((r) => r.name), [],
+        'every project still has its facts: the normal list dropped none of them');
+    });
+
+    it('a list for one tag keeps the facts of the projects it leaves out', async () => {
+      answeringScanner();
+      await readEverything();
+      const reads = answered;
+      assert.deepEqual(await projects.listProjects({ tag: 'no-project-has-this-tag' }), []);
+      const rows = await projects.listProjects({ archived: true });
+      assert.ok(rows.every((r) => r.governanceState === 'ungoverned'));
+      assert.equal(answered, reads, 'nothing was read again');
+    });
+
+    it('a project that no longer exists does not keep its facts', async () => {
+      answeringScanner();
+      const name = 'list-4239-removed';
+      const row = store.projects.create({ name, path: path.join(projectsDir, name), engine: 'claude' });
+      await readEverything();
+      assert.ok(projects._hasCachedFacts(row.id));
+      store.projects.delete(row.id);
+      await projects.listProjects();
+      assert.equal(projects._hasCachedFacts(row.id), false);
+    });
+
+    it('waits for folder reads that do not come for a second in all, then lists without them', async () => {
+      const waiting = [];
+      dirScanner.request = () => new Promise((resolve) => { waiting.push(resolve); });
+      mock.timers.enable({ apis: ['setTimeout'] });
+      let rows = null;
+      const list = projects.listProjects({ archived: true }).then((value) => { rows = value; });
+      const turns = async () => { for (let i = 0; i < 30; i++) await new Promise((resolve) => setImmediate(resolve)); };
+
+      mock.timers.tick(projects.ARCHIVED_COLD_WAIT_MS - 1);
+      await turns();
+      assert.equal(rows, null, 'it still waits just before the limit');
+      mock.timers.tick(1);
+      await list;
+      assert.ok(rows.length >= LIVE + ARCHIVED);
+      assert.ok(rows.every((r) => r.governanceState === 'not-applicable'), 'no facts arrived, so none are shown');
+      assert.equal(waiting.length, 1, 'the scanner still gets one folder at a time');
+
+      // The reads were not given up: the next list has them.
+      answeringScanner();
+      waiting[0](FACTS);
+      const next = await readEverything();
+      assert.ok(next.every((r) => r.governanceState === 'ungoverned'));
+    });
+
+    it('a folder read that fails costs its own project the facts, not the whole list', async () => {
+      answeringScanner();
+      const read = projects._internal.readProjectFacts;
+      let failed = null;
+      mock.method(projects._internal, 'readProjectFacts', (p) => {
+        if (failed === null) { failed = p.id; return Promise.reject(new Error('the read itself broke')); }
+        return read(p);
+      });
+      const rows = await projects.listProjects({ archived: true });
+      assert.ok(rows.length >= LIVE + ARCHIVED);
+      assert.equal(rows.find((r) => r.id === failed).governanceState, 'not-applicable');
+      assert.equal(rows.filter((r) => r.governanceState === 'ungoverned').length, projects.ARCHIVED_COLD_AWAITED - 1);
+    });
+  });
+
+  describe('(f) a list whose folder scan was cut off is kept like a complete one (#4239)', () => {
+    let realRequest;
+    let walk;
+
+    beforeEach(() => {
+      realRequest = dirScanner.request;
+      walk = { unregistered: [], truncated: true };
+      dirScanner.request = async (op) => {
+        if (op !== 'listUnregistered') return { exists: true, governanceState: 'ungoverned' };
+        if (walk instanceof Error) throw walk;
+        return walk;
+      };
+    });
+
+    afterEach(() => {
+      dirScanner.request = realRequest;
+      projects._resetFactsCache();
+    });
+
+    it('answers the next caller with the same list, which still says it is short', async () => {
+      const first = await projects.listAllProjects();
+      assert.deepEqual([first.scan.complete, first.scan.code], [false, 'SCAN_TRUNCATED']);
+      assert.equal(await projects.listAllProjects(), first, 'one build answers both');
+    });
+
+    it('a changed project, or a change through this module, still builds a new one', async () => {
+      const first = await projects.listAllProjects();
+      store.projects.create({ name: 'cut-off-4239', path: path.join(projectsDir, 'cut-off-4239'), engine: 'claude' });
+      const second = await projects.listAllProjects();
+      assert.notEqual(second, first);
+      assert.ok(second.projects.some((p) => p.name === 'cut-off-4239' && p.registered));
+      projects.invalidateProjectListSnapshots();
+      assert.notEqual(await projects.listAllProjects(), second);
+    });
+
+    it('a scan that failed is still never kept', async () => {
+      walk = Object.assign(new Error('timed out'), { tcTimedOut: true });
+      const first = await projects.listAllProjects();
+      assert.equal(first.scan.complete, false);
+      assert.notEqual(first.scan.code, 'SCAN_TRUNCATED');
+      assert.notEqual(await projects.listAllProjects(), first);
     });
   });
 });

@@ -13648,7 +13648,7 @@ route('GET', '/api/v6/settings/catalog', (req, res) => {
 route('GET', '/api/v6/settings/explain/:key', (req, res, params) => {
   if (!operatorProjectCaller(req, res, 'explain a setting')) return;
   try {
-    jsonResponse(res, 200, b3Settings.explainSetting(decodeURIComponent(params.key)));
+    jsonResponse(res, 200, b3Settings.explainSetting(params.key));
   } catch (err) {
     if (err && err.code === 'UNKNOWN_SETTING') return errorResponse(res, 404, `Unknown setting "${params.key}"`, 'UNKNOWN_SETTING');
     _v6RespondThrown(res, err);
@@ -13898,14 +13898,8 @@ route('POST', '/api/v6/walkthroughs/:walkthroughId/publication-gate', (req, res,
 
 route('GET', '/api/v6/glossary/:term', (req, res, params) => {
   if (!operatorProjectCaller(req, res, 'read a glossary term')) return;
-  let term;
-  try {
-    term = decodeURIComponent(params.term);
-  } catch {
-    return errorResponse(res, 400, 'term is not valid URI encoding', 'INVALID_REQUEST');
-  }
-  const entry = h2Walkthroughs.glossaryTerm(term);
-  if (!entry) return errorResponse(res, 404, `Glossary term "${term}" not found`, 'NOT_FOUND');
+  const entry = h2Walkthroughs.glossaryTerm(params.term);
+  if (!entry) return errorResponse(res, 404, `Glossary term "${params.term}" not found`, 'NOT_FOUND');
   jsonResponse(res, 200, entry);
 });
 
