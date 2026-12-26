@@ -35,6 +35,10 @@ const STATIC_ASSETS = [
   // landing.js that calls it. landing.js guards the call, so a worker that has
   // not yet learned this file degrades to "no panel", never a ReferenceError.
   '/health-panel.js',
+  // fleet-workload-panel.js (#3844) is dual-listed the same way: landing.js
+  // guards the call, so a worker that has not learned this file yet degrades to
+  // a dashboard without the panel, never a ReferenceError.
+  '/fleet-workload-panel.js',
   // operator-bridge-panel.js (#2031) is dual-listed the same way: ui.js guards
   // the mount, so a worker that has not learned this file yet degrades to a
   // settings page with no bridge section, never a ReferenceError.
@@ -272,6 +276,10 @@ const NETWORK_FIRST_PATHS = new Set([
   // needs a hand must not be served stale behind an active worker. Network-first
   // rather than a CACHE_NAME bump (#710).
   '/health-panel.js',
+  // fleet-workload-panel.js says which sessions are overdue (#3844). A stale
+  // copy behind an active worker could misread an answer the server has since
+  // changed. Network-first rather than a CACHE_NAME bump (#710).
+  '/fleet-workload-panel.js',
   // operator-bridge-panel.js holds the controls that switch the Discord bridge
   // off (#2031). A stale copy behind an active worker is the wrong thing to be
   // holding when the operator needs the kill switch.
