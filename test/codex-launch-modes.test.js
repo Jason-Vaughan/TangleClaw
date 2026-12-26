@@ -334,6 +334,10 @@ describe('fullAuto declares its loopback sandbox limitation (#1836)', () => {
     assert.ok(!('warning' in codex.launchModes.default));
     assert.equal(typeof codex.launchModes.default.sandboxNotice, 'string');
   });
+
+  it('does not tell someone who opened the network that it is shut: the remedy itself advises that setting', () => {
+    for (const key of ['default', 'fullAuto']) assert.match(codex.launchModes[key].sandboxNotice, /unless your Codex config opens it/, key);
+  });
 });
 
 describe('launch-sequence status names the sandbox cause (#1836)', () => {

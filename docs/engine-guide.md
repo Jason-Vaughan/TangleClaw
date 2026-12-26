@@ -897,7 +897,8 @@ mode in the status row is `never` for 0.178.0. For 0.180.0 it is `never`, `Ask f
 config (none, trusted, untrusted), and `approvals_reviewer = "auto_review"` draws `Approve for me`
 as well (#4317). A recognised row does not mean that the session can reach TangleClaw: in a trusted
 folder, with Codex's standard settings, Interactive runs in the `workspace-write` sandbox with
-`network_access` false, so `tc start next` ends with `API_UNREACHABLE_FROM_CONTEXT` and the launch does not become READY. The
+`network_access` false. `tc start next` then gets through only where a Codex rule allows it or somebody
+approves it; otherwise it ends with `API_UNREACHABLE_FROM_CONTEXT` and the launch does not become READY. The
 profile declares `sandboxBlocksLoopback` for Interactive and Full Auto (#4344); see *A sandbox that blocks TangleClaw* below. A status row with any other word is held as `pane_not_ready`, and the reason names
 that row, without the account's shares.
 

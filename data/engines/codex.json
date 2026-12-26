@@ -59,7 +59,7 @@
       "args": [],
       "description": "Asks for approval per action",
       "sandboxBlocksLoopback": true,
-      "sandboxNotice": "Codex's sandbox has no network in this mode. TangleClaw's commands may have to wait for your approval, and the start or a message then waits too.",
+      "sandboxNotice": "Codex's sandbox has no network in this mode, unless your Codex config opens it. TangleClaw's commands may have to wait for your approval, and the start or a message then waits too.",
       "sandboxNote": "Codex's Interactive mode runs commands in a sandbox without network: workspace-write in a folder Codex trusts, read-only in one its config has no entry for. That blocks connections to this machine as well, so it is not a TangleClaw outage. A `tc` command gets through only when Codex runs it outside the sandbox (#4344). This is a likely cause, not a certainty: Codex's own config can open the network.",
       "sandboxRemedy": "Launch in Bypass, which has no sandbox and asks no questions. Or set `network_access = true` under `[sandbox_workspace_write]` in `~/.codex/config.toml`, which opens the whole network to Codex's commands, not only TangleClaw; it does nothing for a session that starts read-only.",
       "sandboxEvidence": {
@@ -76,7 +76,7 @@
         "workspace-write"
       ],
       "description": "Never asks for approval, still sandboxed to the workspace",
-      "sandboxNotice": "Codex's sandbox has no network in this mode, and nobody is asked. TangleClaw's commands get through only where a Codex rule allows them. Without one, the start does not finish and messages stay unread.",
+      "sandboxNotice": "Codex's sandbox has no network in this mode, unless your Codex config opens it. Nobody is asked, so without network only commands that a Codex rule allows reach TangleClaw. Otherwise the start does not finish and messages stay unread.",
       "warning": "Sandboxed but unattended — review the generated diffs before merging.",
       "sandboxBlocksLoopback": true,
       "sandboxNote": "Codex's workspace-write sandbox denies outbound network, loopback included, by default — not a TangleClaw outage. Every `tc` verb (start, whoami, the switchboard) is loopback HTTP, so a default-policy turn cannot reach the TangleClaw API: `tc start next` reports the API unreachable, the launch sequence stays unread, and no awareness receipt lands (#1836). A Codex rule that allows a `tc` command lets that one through, so a start can finish while a message stays unread (#4344). This is a likely cause, not a certainty: if `network_access = true` is already set for this project, loopback is reachable and something else is stalling the launch instead.",
