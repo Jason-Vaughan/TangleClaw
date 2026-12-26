@@ -1485,7 +1485,7 @@ once: `startSandbox` (`none`, `read-only`, `workspace-write`, `unknown`) and `st
 `unknown`). With the network off, `tc start status` names that sandbox. With the network on, or no
 sandbox, it names none. The two words say how the session started; its mode can be changed in the pane later.
 
-Each remedy says what it costs. Bypass has no sandbox and asks no questions. `network_access = true` opens
+TangleClaw only warns and explains here; it does not open the sandbox. Each remedy says what it costs. Bypass has no sandbox and asks no questions. `network_access = true` opens
 the whole network, and it belongs to `workspace-write`: a session that starts `read-only`, as in a folder
 Codex's config has no entry for, is not changed by it.
 
