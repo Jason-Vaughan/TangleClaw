@@ -2498,6 +2498,18 @@
   }
 
   /**
+   * What a wrap that did not finish is called on its button. Blocked only where
+   * a step stopped it, as `outcomeOf` in `lib/wrap-run-registry.js` decides for
+   * the lists, so the button and the lane's sign say the same (#4312).
+   * @param {object} result - A settled run's result with `ok: false`
+   * @returns {string}
+   */
+  function stoppedWrapLabel(result) {
+    if (result.outcome === 'cancelled') return 'Wrap cancelled';
+    return result.pipelineResult && result.pipelineResult.blockedAt ? 'Wrap blocked' : 'Wrap failed';
+  }
+
+  /**
    * The Wrap button while the page follows a run — the run's surface when the
    * popover is closed. `mode: 'confirm'` opens the wrap modal (no run to show);
    * `mode: 'toggle'` opens or closes the popover. A slow step is marked with a
@@ -2536,7 +2548,8 @@
           }
           if (hb && hb.retryReady) return toggle('Ready: Retry', 'Wrap blocked; the session finished its fix — show the report');
           if (hb && hb.state === 'quiet') return toggle('Check terminal', 'Wrap blocked; the session went quiet without finishing — show the report');
-          return toggle('Wrap blocked', 'Wrap blocked — show the report');
+          const stopped = stoppedWrapLabel(result);
+          return toggle(stopped, `${stopped} — show the report`);
         }
         return toggle('Wrapped', 'Wrap finished — show the report');
       }
@@ -2545,7 +2558,7 @@
       case 'lost':
         return toggle('Wrap: lost track', 'Lost track of the wrap — show details');
       case 'refused':
-        if (run.result) return toggle('Wrap blocked', 'Retry was refused — show the report');
+        if (run.result) return toggle(stoppedWrapLabel(run.result), 'Retry was refused — show the report');
         break;
       default:
         break;

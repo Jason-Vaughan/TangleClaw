@@ -608,6 +608,7 @@
           memberKey,
           open: memberActionsOpt.openKey === memberKey,
           relaunchWait: typeof memberActionsOpt.relaunchWaitOf === 'function' ? memberActionsOpt.relaunchWaitOf(m.role) : null,
+          notRelaunched: typeof memberActionsOpt.notRelaunchedOf === 'function' ? memberActionsOpt.notRelaunchedOf(m.role) : null,
           status: (memberActionsOpt.status && memberActionsOpt.status.get(memberKey)) || null,
           engineId: typeof memberActionsOpt.engineIdOf === 'function' ? memberActionsOpt.engineIdOf(m.seatId) : null,
           groups: typeof memberActionsOpt.groupsOf === 'function' ? memberActionsOpt.groupsOf(m.seatId) : [],
@@ -626,7 +627,7 @@
           ${canStart ? `<button type="button" id="v6TreeMemberStart-${memberIdSuffix}" class="v6-tree-action-btn" data-start-member="${escapeHtml(m.role)}"
             title="Start" aria-label="Start ${escapeHtml(m.role)}"><span aria-hidden="true">▶</span></button>` : ''}
         </div>`;
-        return `<li class="v6-shell-member"><a class="v6-shell-member-link${stateClass}${memberActive ? ' is-active' : ''}"
+        return `<li class="v6-shell-member${info && info.state === 'attention' && info.wrapStop ? ' is-wrap-stopped' : ''}"><a class="v6-shell-member-link${stateClass}${memberActive ? ' is-active' : ''}"
           aria-current="${memberActive ? 'page' : 'false'}" id="v6TreeLink-m${pi}-${fi}-${mi}" data-rename-dblclick="${escapeHtml(memberKey)}"${title}
           href="${escapeHtml(memberHash)}" data-route="${escapeHtml(memberHash)}">${glyph}${label}</a>${info ? memberIndicatorsMarkup(info, actionsCtx) : ''}
           ${info ? statusPillMarkup(info) : ''}
@@ -3997,6 +3998,7 @@
     // ?project= form resolved to the name "session.html" and never loaded.
     const hoodHref = `/session/${encodeURIComponent(name)}`;
     const chat = v.chat || {};
+    const ownRow = (Array.isArray(chat.knownProjects) ? chat.knownProjects : []).find((r) => r && String(r.name) === name) || null;
     const status = CHAT_STATUS_LABELS[chat.status] ? chat.status : (v.sessionId == null ? 'offline' : 'active');
     const liveSession = status !== 'offline';
     const live = chat.live || null;
@@ -4193,7 +4195,7 @@
         // everything stream-shaped between them, not every empty-waiting-on
         // chat.
         const hideComposerTopResizer = upperPaneSwap || centralFullScreen;
-        return offlineBody ? `${offlineBody}${offlineUnderHoodMarkup(chat)}` : `${upperPaneSwap ? '' : stream}
+        return offlineBody ? `${offlineBody}${offlineUnderHoodMarkup(chat)}` : `${chatWrapStopMarkup(name, ownRow)}${upperPaneSwap ? '' : stream}
       <details id="v6ChatUnderHood" class="v6-chat-under-hood${chat.hideHoodTraffic !== false ? ' is-traffic-hidden' : ''}"${chat.hoodOpen ? ' open' : ' hidden'}${
         legacyFullScreenOverlay ? ' style="position:fixed;inset:0;z-index:9000;width:100%;height:100%;max-width:none;max-height:none;'
           + 'margin:0;background:#0b0f0c;color:#e8f0e2;overflow:auto;padding:16px;box-sizing:border-box;"' : ''
@@ -8618,6 +8620,69 @@
   }
 
   /**
+   * The stopped wrap a project row says is waiting for an answer (#4312), or
+   * null. A wrap that runs now outranks it: the list may be a moment older than
+   * the wrap that replaced it.
+   * @param {object|null} row - A `GET /api/projects` row.
+   * @returns {{runId: string, step: string|null, failed: boolean}|null}
+   */
+  function rowWrapStop(row) {
+    const s = row && rowSessionLive(row) ? row.session : null;
+    const stop = s && !s.wrapping ? s.wrapBlocked : null;
+    return stop && typeof stop.runId === 'string' ? stop : null;
+  }
+
+  /**
+   * What happened to a stopped wrap, in the words every place uses (#4312).
+   * @param {{step: string|null, failed: boolean}} stop
+   * @returns {string} Without a subject: "stopped at tests", "failed".
+   */
+  function wrapStopText(stop) {
+    if (stop.failed) return 'failed';
+    return stop.step ? `stopped at ${stop.step}` : 'stopped';
+  }
+
+  /**
+   * The link that opens a stopped wrap's own report on the session page
+   * (#4312), where its choices are. It names the run and starts nothing.
+   * @param {string} id - The element id.
+   * @param {string} name - The project name.
+   * @param {{runId: string}} stop
+   * @returns {string} HTML.
+   */
+  function resolveWrapLinkMarkup(id, name, stop) {
+    const href = `/session/${encodeURIComponent(name)}?wrap=${encodeURIComponent(stop.runId)}`;
+    return `<a id="${escapeHtml(id)}" class="btn btn-primary btn-small v6-resolve-wrap" href="${escapeHtml(href)}"
+      aria-label="${escapeHtml(`Resolve the wrap of ${name}`)}">Resolve wrap</a>`;
+  }
+
+  /**
+   * The one-line notice that a lane's wrap stopped (#4312).
+   * @param {string} name - The project name.
+   * @param {{step: string|null, failed: boolean}} stop
+   * @returns {string}
+   */
+  function wrapStoppedNotice(name, stop) {
+    return `${name}'s wrap ${wrapStopText(stop)} and needs an answer: choose Resolve wrap.`;
+  }
+
+  /**
+   * The line above a lane's messages while its wrap waits for an answer
+   * (#4312); '' otherwise.
+   * @param {string} name - The project name.
+   * @param {object|null} row - Its `GET /api/projects` row.
+   * @returns {string} HTML.
+   */
+  function chatWrapStopMarkup(name, row) {
+    const stop = rowWrapStop(row);
+    if (!stop) return '';
+    return `<div id="v6ChatWrapStop" class="v6-chat-wrap-stop" role="group" aria-label="Wrap needs an answer">
+      <p class="v6-chat-wrap-stop-text"><span aria-hidden="true">⚠</span> ${escapeHtml(`The wrap ${wrapStopText(stop)} and needs an answer. The session is still running.`)}</p>
+      ${resolveWrapLinkMarkup('v6ChatResolveWrap', name, stop)}
+    </div>`;
+  }
+
+  /**
    * A sidebar member's status (#3053 item 4, Option A), from its project row
    * (`GET /api/projects`, as the operator sees it) and the engines' health
    * (`GET /api/models/status`): its session state, Medusa link and engine.
@@ -8626,7 +8691,9 @@
    * @param {object|null} row
    * @param {Object<string, {status?: string}>} health - Engine id -> status.
    * @returns {{state: string, glyph: string, title: string, medusa: string,
-   *   engine: {code: string, name: string, health: string, model?: string}|null}}
+   *   engine: {code: string, name: string, health: string, model?: string}|null,
+   *   wrapStop?: {runId: string, step: string|null, failed: boolean}}} `wrapStop` only while a
+   *   stopped wrap waits for an answer (#4312).
    */
   function memberIndicators(row, health) {
     const r = row || {};
@@ -8645,7 +8712,9 @@
     // project's wrap state).
     const readiness = live && s.startupReadiness ? s.startupReadiness : null;
     const wrap = live && s.wrapping && typeof s.wrapping === 'object' ? s.wrapping : null;
-    const reason = (live && (reasonText(s.launchBlocker) || reasonText(s.heldWakeReason) || reasonText(s.lastEngineError)))
+    const stop = rowWrapStop(r);
+    const reason = (stop ? `the wrap ${wrapStopText(stop)}` : '')
+      || (live && (reasonText(s.launchBlocker) || reasonText(s.heldWakeReason) || reasonText(s.lastEngineError)))
       || (live && s.active === null ? 'tmux status check timed out' : '')
       || (readiness && readiness.state === 'needs-attention'
         ? `startup needs attention${readiness.blocker ? ` (${readiness.blocker})` : ''}` : '')
@@ -8731,7 +8800,9 @@
     // left-work LAST session even when there is no current one at all
     // (`live` false), so excluding every 'attention' row from Start was
     // over-broad: it also blocked the exact case Start/Retry exists for.
-    return { state, glyph: MEMBER_STATES[state].glyph, title, medusa, engine, sessionActive: live };
+    const info = { state, glyph: MEMBER_STATES[state].glyph, title, medusa, engine, sessionActive: live };
+    if (stop) info.wrapStop = stop;
+    return info;
   }
 
   /** The Medusa link symbol's title, by state. */
@@ -8849,8 +8920,9 @@
    * `idSuffix` the same way every other sidebar row action already does
    * (`v6TreeMemberStart-${idSuffix}` etc.), rather than a `data-*` payload.
    * @param {ReturnType<typeof memberIndicators>} info
-   * @param {{idSuffix: string, role: string, relaunchWait?: {stopped: boolean}|null,
-   *   status: {kind: string, message: string}|null, engineId: string|null}} ctx
+   * @param {{idSuffix: string, role: string, relaunchWait?: {stopped: boolean}|null, notRelaunched?: string|null,
+   *   status: {kind: string, message: string}|null, engineId: string|null}} ctx - `notRelaunched`: the
+   *   run after which this page did not start the lane again (#4312).
    * @param {string} popoverId
    * @returns {string} HTML.
    */
@@ -8873,6 +8945,12 @@
         + btn(`v6MemberActionKillRelaunch-${idSuffix}`, 'Kill & Relaunch')
         + btn(`v6MemberActionKill-${idSuffix}`, 'Kill', true)
       : btn(`v6MemberActionStart-${idSuffix}`, 'Start');
+    const stop = info.wrapStop || null;
+    const stopMarkup = stop
+      ? `<p id="v6MemberActionsWrapStop-${idSuffix}" class="v6-member-actions-status is-error">${escapeHtml(
+        `The wrap ${wrapStopText(stop)} and needs an answer. The session is still running.${ctx.notRelaunched === stop.runId ? ' It was not started again.' : ''}`)}</p>
+      ${resolveWrapLinkMarkup(`v6MemberActionResolve-${idSuffix}`, role, stop)}`
+      : '';
     const status = ctx.status;
     const statusMarkup = status
       ? `<p id="v6MemberActionsStatus-${idSuffix}" class="v6-member-actions-status is-${escapeHtml(status.kind)}" role="status">${
@@ -8904,7 +8982,7 @@
       + 'background:var(--card-bg,#0d0d0d);border:1px solid var(--border,#333);border-radius:6px;'
       + 'box-shadow:0 6px 18px rgba(0,0,0,0.35);';
     return `<div id="${popoverId}" class="v6-member-actions-popover" style="${popoverStyle}" role="menu" aria-label="${escapeHtml(`Quick actions for ${role}`)}">
-      <div class="v6-member-actions-list" style="display:flex;flex-wrap:wrap;gap:4px;">${actions}</div>
+      ${stopMarkup}<div class="v6-member-actions-list" style="display:flex;flex-wrap:wrap;gap:4px;">${actions}</div>
       ${engineSelectMarkup(`v6MemberActionsEngine-${idSuffix}`, { engine: ctx.engineId ? { id: ctx.engineId } : null, name: role, groups: ctx.groups }, `Switch engine for ${role}`)}
       ${waitMarkup}${statusMarkup}
     </div>`;
@@ -8955,6 +9033,10 @@
    * @returns {string} HTML, or '' for a state this pill does not cover.
    */
   function statusPillMarkup(info) {
+    // #4312: the one attention that has an answer waiting for it says so in words.
+    if (info && info.state === 'attention' && info.wrapStop) {
+      return `<span class="v6-status-pill--wrap-stopped" title="${escapeHtml(info.title)}">wrap ${info.wrapStop.failed ? 'failed' : 'blocked'}</span>`;
+    }
     if (!info || !['starting', 'failed', 'offline'].includes(info.state)) return '';
     return `<span class="v6-status-pill--${info.state}" title="${escapeHtml(info.title)}">${escapeHtml(info.state)}</span>`;
   }
@@ -9369,11 +9451,14 @@
     const status = laneStatus && !(live && laneStatus.offlineOnly) ? laneStatus : null;
     const busy = Boolean(status && status.kind === 'pending');
     const step = wrapping && wrapping.step ? ` (${wrapping.step})` : '';
+    const stop = rowWrapStop(row);
+    const stopLabel = stop && (stop.failed ? 'Wrap failed' : `Wrap blocked${stop.step ? ` (${stop.step})` : ''}`);
     const hash = routeHash({ view: 'conversation', resourceId: member.seatId });
     const idSuffix = escapeHtml(String(member.seatId));
-    return `<li class="v6-overview-member${live ? ' is-live' : ' is-offline'}">
+    return `<li class="v6-overview-member${live ? ' is-live' : ' is-offline'}${stop ? ' is-wrap-stopped' : ''}">
       <a id="v6OverviewMemberLink-${idSuffix}" class="v6-overview-member-link" href="${escapeHtml(hash)}" data-route="${escapeHtml(hash)}">${escapeHtml(name)}</a>
-      <span class="v6-overview-member-status">${wrapping ? escapeHtml(`Wrapping${step}`) : live ? 'Online' : 'Offline'}</span>
+      <span class="v6-overview-member-status">${wrapping ? escapeHtml(`Wrapping${step}`) : stop ? `<span aria-hidden="true">⚠ </span>${escapeHtml(stopLabel)}` : live ? 'Online' : 'Offline'}</span>
+      ${stop ? resolveWrapLinkMarkup(`v6OverviewResolve-${member.seatId}`, name, stop) : ''}
       ${live ? overviewStopControlsMarkup(idSuffix, name, row, Boolean(wrapping) || busy)
         : `<button type="button" id="v6OverviewStart-${idSuffix}" class="btn btn-secondary btn-small" data-action="overview-start" data-project="${escapeHtml(name)}"${busy ? ' disabled' : ''}>${status && status.relaunch ? '▶ Relaunch' : '▶ Start'}</button>`}
       ${engineSelectMarkup(`v6OverviewEngine-${idSuffix}`, row, `Switch engine for ${name}`)}
@@ -10123,6 +10208,8 @@
     const sleep = typeof deps.sleep === 'function' ? deps.sleep : (ms) => new Promise((r) => setTimeout(r, ms));
     const fleetStartDelayMs = typeof deps.fleetStartDelayMs === 'number' ? deps.fleetStartDelayMs : 0;
     let projects = null;
+    // #4312: the stopped wraps this page has already spoken of, by run id.
+    const announcedWrapStops = new Set();
     /** @type {Map<string, {active: boolean, startedAt: string|null, wrap: object|null, at: number}>} What a kill, launch or status read last said, by project name (#3847). */
     const knownSessions = new Map();
     let templatesLoaded = false;
@@ -10809,7 +10896,8 @@
      * @param {string|null} [startedAt] - When that session started, which is
      *   what tells it from a later one: a listed row carries no session id.
      *   By default, the session last listed for this project.
-     * @param {{running: boolean, since: *, step: string|null}|null} [wrap] - Its latest wrap run, where that was read.
+     * @param {{running: boolean, since: *, step: string|null, stop: object|null}|null} [wrap] - Its latest wrap
+     *   run, where that was read; `stop` while that run waits for an answer (#4312).
      */
     function noteSession(name, active, startedAt, wrap) {
       const row = (Array.isArray(projects) ? projects : []).find((p) => p && String(p.name) === name);
@@ -10842,7 +10930,7 @@
         }
         // Only the run known to be over: a later one has another start.
         if (!known.wrap.running && listedWrap && listedWrap.since === known.wrap.since) {
-          return Object.assign({}, row, { session: Object.assign({}, session, { wrapping: false }) });
+          return Object.assign({}, row, { session: Object.assign({}, session, { wrapping: false, wrapBlocked: known.wrap.stop }) });
         }
       }
       if (expired || another || (listedLive === known.active && !outdated)) {
@@ -10850,7 +10938,7 @@
         return row;
       }
       const wrapping = known.wrap && known.wrap.running ? { step: known.wrap.step, since: known.wrap.since, stale: false } : false;
-      return Object.assign({}, row, { session: known.active ? { active: true, status: 'active', startedAt: known.startedAt, wrapping } : null });
+      return Object.assign({}, row, { session: known.active ? { active: true, status: 'active', startedAt: known.startedAt, wrapping, wrapBlocked: (known.wrap && known.wrap.stop) || null } : null });
     }
 
     async function loadProjects() {
@@ -10875,8 +10963,25 @@
           }
           return p;
         }).map(withKnownSession);
+        announceWrapStops(prevById.size > 0);
       }
       return projects;
+    }
+
+    /**
+     * Say once that a lane's wrap has stopped and needs an answer (#4312),
+     * whichever page is open. One that had already stopped when this page was
+     * loaded is marked on its row only.
+     * @param {boolean} say - False for the page's first list.
+     * @returns {void}
+     */
+    function announceWrapStops(say) {
+      for (const p of projects) {
+        const stop = rowWrapStop(p);
+        if (!stop || announcedWrapStops.has(stop.runId)) continue;
+        announcedWrapStops.add(stop.runId);
+        if (say) notify(wrapStoppedNotice(p.name, stop), 'warn');
+      }
     }
 
     /**
@@ -13604,6 +13709,9 @@
         const result = status.result;
         if (!result) return { ok: false, message: 'its wrap did not survive a server restart' };
         if (result.outcome === 'cancelled') return { ok: false, message: 'its wrap was cancelled' };
+        if (status.wrapBlocked) {
+          return { ok: false, message: `its wrap ${wrapStopText(status.wrapBlocked)}${result.error ? ` (${result.error})` : ''} and needs an answer` };
+        }
         if (result.ok !== true) return { ok: false, message: result.error || 'its wrap was blocked; its session page has the report' };
         if (result.sessionOutcome !== 'ended') return { ok: false, message: 'its session was not ended by the wrap' };
         return { ok: true };
@@ -13656,7 +13764,7 @@
       const [status, run] = await Promise.all([api(`${base}/status`), api(`${base}/wrap/status`)]);
       if (status && typeof status.active === 'boolean') {
         const wrap = run && typeof run.running === 'boolean' && !run.stale
-          ? { running: run.running, since: run.startedAt || null, step: run.currentStepId || null } : null;
+          ? { running: run.running, since: run.startedAt || null, step: run.currentStepId || null, stop: run.wrapBlocked || null } : null;
         noteSession(name, status.active, status.active ? status.startedAt : null, wrap);
       }
       await refresh();
@@ -14785,6 +14893,8 @@
     const memberActionsStatusByKey = new Map();
     // #4182: lanes to be started again once their wrap is over, by role.
     const memberRelaunchWaits = new Map();
+    // #4312: the run after which a lane was not started again, by role.
+    const memberNotRelaunched = new Map();
     let memberLifecycleActions = null;
     // #3606 round 2 (PRR-A + PRR-B BLOCKING): the open popover's own
     // document-level Escape/outside-click dismissal listeners, attached
@@ -15670,15 +15780,15 @@
     }
 
     /**
-     * The first button of an open popover: Start while offline, Wrap while
-     * live. By known id, not `querySelector`: `test/_mini-dom.js`'s id scanner
+     * The first control of an open popover: Resolve wrap while a stopped wrap
+     * waits for an answer, else Start while offline, Wrap while live. By known id, not `querySelector`: `test/_mini-dom.js`'s id scanner
      * collapses every real tag to a generic placeholder, so a tag or attribute
      * selector could never match there.
      * @param {string} idSuffix
      * @returns {HTMLElement|null}
      */
     function firstMemberAction(idSuffix) {
-      return doc.getElementById(`v6MemberActionStart-${idSuffix}`) || doc.getElementById(`v6MemberActionWrap-${idSuffix}`);
+      return doc.getElementById(`v6MemberActionResolve-${idSuffix}`) || doc.getElementById(`v6MemberActionStart-${idSuffix}`) || doc.getElementById(`v6MemberActionWrap-${idSuffix}`);
     }
 
     /**
@@ -15777,8 +15887,9 @@
         onUnanswered: () => { runLaneAction('check', role); }
       };
       if (!relaunch) {
-        hooks.onSettled = (failure) => {
-          setMemberStatus(memberKey, failure ? 'error' : 'ok', failure ? `${role}'s wrap failed: ${failure}`
+        hooks.onSettled = (failure, stop) => {
+          setMemberStatus(memberKey, failure || stop ? 'error' : 'ok', failure ? `${role}'s wrap failed: ${failure}`
+            : stop ? wrapStoppedNotice(role, stop)
             : `${role}'s wrap has finished running. Its session page has the report.`);
           runLaneAction('check', role);
         };
@@ -15800,6 +15911,7 @@
       render();
       const out = await runLaneAction('relaunchAfterWrap', role, { runId, stopped: () => wait.stopped });
       if (memberRelaunchWaits.get(role) === wait) memberRelaunchWaits.delete(role);
+      if (!out.ok) memberNotRelaunched.set(role, runId);
       setMemberStatus(memberKey, out.ok ? 'ok' : 'error', out.message || 'It failed.');
     }
 
@@ -16627,9 +16739,9 @@
               setOverviewStatus(seatId, { kind: 'pending', message: `Wrapping ${name}…` });
               recheckLane(name);
             },
-            onSettled: (failure) => {
-              setOverviewStatus(seatId, failure
-                ? { kind: 'error', message: `${name}'s wrap failed: ${failure}` }
+            onSettled: (failure, stop) => {
+              setOverviewStatus(seatId, failure || stop
+                ? { kind: 'error', message: failure ? `${name}'s wrap failed: ${failure}` : wrapStoppedNotice(name, stop) }
                 : { kind: 'ok', relaunch: true, message: `${name}'s wrap has finished running. Its session page has the report.` });
               recheckLane(name);
             },
@@ -18756,6 +18868,7 @@
             memberActions: {
               openKey: memberActionsOpenKey,
               relaunchWaitOf: (role) => memberRelaunchWaits.get(role) || null,
+              notRelaunchedOf: (role) => memberNotRelaunched.get(role) || null,
               status: memberActionsStatusByKey,
               engineIdOf: (seatId) => {
                 const row = projectRows.get(String(seatId));

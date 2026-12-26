@@ -160,6 +160,10 @@
    *     the stream is gone.
    *   - `hide` — the operator toggled the popover closed (×, Escape, the Wrap
    *     button). Nothing is let go: the popover re-opens on the same run.
+   *   - `reopen` `{runId, result, visible}` — a page load found a stopped run that
+   *     still waits for an answer (#4312). Its result is held at once, shown when
+   *     the operator came for it (`visible`) and otherwise only named on the Wrap
+   *     button. `unshown` marks a report no one has seen on this page yet.
    *   - `show` — the operator toggled it open again.
    *   - `dismiss` — the operator finished with the run (Close, Cancel, Done).
    *   - `handback` `{runId, handback}` — the state of the fix sent to the
@@ -216,6 +220,13 @@
         if (s.phase === 'following' && s.runId === signal.runId) return s;
         return follow({ ...s, result: null }, signal.runId, { retry: false, live: null });
 
+      case 'reopen':
+        if (s.phase !== 'idle' || typeof signal.runId !== 'string' || !signal.result) return s;
+        return {
+          ...s, phase: 'settled', runId: signal.runId, result: signal.result, visible: signal.visible === true,
+          ...(signal.visible === true ? {} : { unshown: true })
+        };
+
       case 'event': {
         if (!followingThis || !signal.event || typeof signal.event.type !== 'string') return s;
         const live = drawerHelpers().applyWrapStreamEvent(s.live, signal.event);
@@ -255,7 +266,7 @@
         if (s.visible || s.phase === 'idle') return s;
         // A refused first wrap has no report to show; its error was the modal's.
         if (s.phase === 'refused' && s.result === null) return s;
-        return { ...s, visible: true };
+        return { ...s, visible: true, ...(s.unshown ? { unshown: false } : {}) };
 
       case 'dismiss':
         if (s.phase === 'idle') return s;

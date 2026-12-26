@@ -698,6 +698,15 @@
       <div class="wrap-drawer-skiproll hidden" id="wrapDrawerSkipRoll"></div>
       <ul class="wrap-step-list" id="wrapStepList" aria-label="Pipeline steps"></ul>
       <div class="wrap-drawer-decision hidden" id="wrapDrawerDecision"></div>
+      <!-- #4312: the way out of a stopped wrap without wrapping. session.js shows
+           it for a blocked or failed run only, and puts the password field in
+           while one is needed. -->
+      <section class="wrap-drawer-setaside hidden" id="wrapDrawerSetAside" aria-label="This wrap stopped">
+        <p class="wrap-drawer-setaside-text">The session is still running. If this was a Wrap &amp; Relaunch, the session is not started again by itself, also not after Retry.</p>
+        <div id="wrapDrawerPasswordSlot"></div>
+        <p class="wrap-drawer-setaside-text" id="wrapDrawerSetAsideNote">Or go on without wrapping: the &ldquo;wrap blocked&rdquo; mark goes away on every device. Nothing is committed, deleted or undone, so changes this wrap already made stay in the folder.</p>
+        <button type="button" class="btn" id="wrapDrawerSetAsideBtn" aria-describedby="wrapDrawerSetAsideNote">Keep working without a wrap</button>
+      </section>
     </div>
     <div class="wrap-drawer-actions">
       <button class="btn" id="wrapDrawerCopyBtn">Copy report</button>

@@ -288,15 +288,16 @@ describe('a finished wrap ends the session (#1558)', () => {
     const wrapUrl = () => `/api/sessions/${encodeURIComponent(project.name)}/wrap`;
 
     /**
-     * Start a wrap over HTTP and read its settled status.
+     * Start a wrap over HTTP and read its settled status. The wait is in real
+     * time, up to ten seconds: a wrap asks git, in a process of its own, first.
      * @param {object} body
      * @returns {Promise<object>} The status body
      */
     async function wrapAndSettle(body) {
       const res = await send('POST', wrapUrl(), body);
       assert.equal(res.statusCode, 202, res.body);
-      for (let i = 0; i < 200 && wrapRunRegistry.get(project.name).running; i++) {
-        await new Promise((r) => setImmediate(r));
+      for (let i = 0; i < 2000 && wrapRunRegistry.get(project.name).running; i++) {
+        await new Promise((r) => setTimeout(r, 5));
       }
       const status = await send('GET', `${wrapUrl()}/status`);
       return JSON.parse(status.body);

@@ -577,6 +577,23 @@ describe('a wrap of this session started after the receipt supersedes it (ADR 00
       assert.equal(started.workload.staleReason, 'wrap-started');
       assert.equal(workloadFleet.laneFor(session, { observer, projectName: 'p', nowMs: receiptAt + 60000, wrap: run(10, receiptAt + 1000) }).composed.availability, 'AVAILABLE', 'another session\'s wrap does not');
       assert.equal(workloadFleet.laneFor(session, { observer, projectName: 'p', nowMs: receiptAt + 60000, wrap: run(9, receiptAt - 1000) }).composed.availability, 'AVAILABLE', 'an earlier wrap does not');
+      assert.equal(started.workload.wrapBlocked, null, 'a running wrap waits for nobody');
+
+      // #4312: a wrap that stopped after the report makes it stale; one that
+      // stopped before it does not, and is still named beside it while it waits.
+      const stopped = (finishedAt, over) => ({ wrapRun: () => ({
+        runId: 'r1', sessionId: 9, startedAt: receiptAt - 5000, finishedAt, outcome: 'blocked', setAside: false,
+        result: { ok: false, pipelineResult: { blockedAt: 'changelog-update' } }, ...over
+      }) });
+      const laneWith = (wrap) => workloadFleet.laneFor(session, { observer, projectName: 'p', nowMs: receiptAt + 60000, wrap });
+      const late = laneWith(stopped(receiptAt + 1000));
+      assert.equal(late.workload.staleReason, 'wrap-blocked');
+      assert.notEqual(late.composed.availability, 'AVAILABLE');
+      const reported = laneWith(stopped(receiptAt - 1000));
+      assert.equal(reported.workload.provenance === 'stale', false);
+      assert.deepEqual(reported.workload.wrapBlocked, { runId: 'r1', step: 'changelog-update', since: receiptAt - 1000, failed: false });
+      assert.equal(laneWith(stopped(receiptAt - 1000, { setAside: true })).workload.wrapBlocked, null);
+      assert.equal(laneWith(stopped(receiptAt - 1000, { sessionId: 10 })).workload.wrapBlocked, null);
     } finally {
       store.launchSequences.getBySession = realGetBySession;
       store.workloadReceipts.latestForLaunch = realLatest;

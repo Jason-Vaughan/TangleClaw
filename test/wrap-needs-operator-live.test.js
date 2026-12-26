@@ -96,7 +96,7 @@ function SAME_ORIGIN_HEADERS(baseUrl) {
 const BROWSER_WIRING = [
   'function wrapRunState(', 'function wrapStatusUrl(', 'function dispatchWrapRun(', 'function syncWrapRunEffects(', 'function paintWrapRun(',
   'async function postWrap(', 'async function retryWrap(', 'async function _probeWrapStatus(', 'function renderStepRow(', 'function buildKeepLocalControls(',
-  'function renderManifest('
+  'function renderManifest(', 'function wrapRunStopped(', 'function paintWrapSetAside('
 ];
 
 /**
