@@ -254,6 +254,7 @@ describe('Admin-PM fleet-provisioning grant, Part 2 — Groups/Shared Docs + con
       const res = await request(server, 'POST', '/api/control/assignments', { projectId: project.id }, staleHeaders);
       assert.equal(res.status, 409);
       assert.equal(res.body.code, 'AUTHORITY_GENERATION_STALE');
+      assert.match(res.body.error, /; Admin-PM's fleet-provisioning call was refused \(AUTHORITY_GENERATION_STALE\)$/);
       assert.equal(store.control.getOpenForProject(project.id), null, 'the stale-generation call must write nothing');
     });
 
@@ -264,6 +265,7 @@ describe('Admin-PM fleet-provisioning grant, Part 2 — Groups/Shared Docs + con
       const res = await request(server, 'POST', '/api/control/assignments', { projectId: project.id }, headers);
       assert.equal(res.status, 409);
       assert.equal(res.body.code, 'ASSIGNMENT_HISTORY_EXISTS');
+      assert.match(res.body.error, /; Admin-PM's fleet-provisioning bind only applies/);
       const row = store.control.getOpenForProject(project.id);
       assert.ok(row, 'the existing operator-created assignment is untouched');
       assert.equal(row.created_by_kind, 'operator');
@@ -319,6 +321,7 @@ describe('Admin-PM fleet-provisioning grant, Part 2 — Groups/Shared Docs + con
         { content: 'Admin-PM should never be able to propose this.', kind: 'master' }, headers);
       assert.equal(res.status, 403);
       assert.equal(res.body.code, 'OPERATOR_ONLY');
+      assert.match(res.body.error, /\. Admin-PM's fleet-provisioning grant never covers Master's own rules\.$/);
     });
 
     it('session-rule-propose: a live Master is refused when the grant is not enabled', async () => {

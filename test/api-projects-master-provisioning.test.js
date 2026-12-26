@@ -180,6 +180,7 @@ describe('Admin-PM fleet-provisioning grant (#3697)', () => {
       const res = await request(server, 'POST', '/api/projects', { name: 'gen-stale' }, staleGen);
       assert.equal(res.status, 409);
       assert.equal(res.body.code, 'AUTHORITY_GENERATION_STALE');
+      assert.match(res.body.error, /; Admin-PM's fleet-provisioning call was refused \(AUTHORITY_GENERATION_STALE\)\.$/);
     });
 
     it('fails closed when the generation header names a FUTURE generation that does not exist yet', async () => {
@@ -236,6 +237,7 @@ describe('Admin-PM fleet-provisioning grant (#3697)', () => {
         { ...headers, [sharedDocsAccess.AUTHORITY_GENERATION_HEADER]: String(newGeneration) });
       assert.equal(res.status, 403);
       assert.equal(res.body.code, 'FLEET_PROVISIONING_DISABLED');
+      assert.match(res.body.error, /^Only the operator can .+; Admin-PM's fleet-provisioning grant is not enabled for this install\./);
       assert.equal(store.projects.getByName('should-not-exist-downgrade'), null);
     });
 
