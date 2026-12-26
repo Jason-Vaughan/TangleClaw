@@ -31,6 +31,10 @@ const path = require('node:path');
 
 const applier = require('../lib/update-applier');
 const engines = require('../lib/engines');
+const { guardLiveBackups } = require('./helpers/live-backups-guard');
+
+// #4245: from here on, a write into the real backups folder fails this file.
+const live = guardLiveBackups(applier);
 
 const M = engines._managedBlockMarkers('markdown');
 
@@ -487,5 +491,11 @@ describe('applyUpdate wires the containment test in (#1241)', () => {
     const backups = path.join(scratchDir, 'backups');
     const files = fs.existsSync(backups) ? fs.readdirSync(backups) : [];
     assert.deepEqual(files, [], 'no real backup file written -- the DB seams are complete no-ops');
+  });
+
+  it('#4245: a confirmed discard makes its backup folder in the scratch directory, never the real one', () => {
+    assert.equal(run(CONTAINED_WORK, { discardDirty: true }).result.ok, true);
+    assert.ok(fs.existsSync(path.join(scratchDir, 'backups')));
+    assert.deepEqual(live.refused, []);
   });
 });

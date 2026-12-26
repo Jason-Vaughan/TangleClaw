@@ -10,6 +10,10 @@ const { setLevel } = require('../lib/logger');
 setLevel('error');
 
 const applier = require('../lib/update-applier');
+const { guardLiveBackups, refuseWritesInto } = require('./helpers/live-backups-guard');
+
+// #4245: from here on, a write into the real backups folder fails this file.
+const live = guardLiveBackups(applier);
 
 /**
  * Build a git stub keyed by `args.join(' ')`. A value that is an Error is
@@ -57,6 +61,7 @@ const SETTINGS_HAND_EDITED = JSON.stringify({
 describe('update-applier (UB #228/#229)', () => {
   let origGit, origCheck, origRead, origGetDbPath, origVacuumDb, origIntegrityCheck, origReadBackupFile, origChmodBackupFile, origFinishBackup;
   let origReadRepoFileBytes, origSecureBackup, origRemoveRepoFile, origListRepoDirFiles, origRemoveRepoDir;
+  let origBackupDir, scratch;
 
   beforeEach(() => {
     origGit = applier._internal.git;
@@ -74,6 +79,10 @@ describe('update-applier (UB #228/#229)', () => {
     origListRepoDirFiles = applier._internal.listRepoDirFiles;
     origRemoveRepoDir = applier._internal.removeRepoDir;
     applier._internal.checkForUpdate = () => ({ updateAvailable: true, latestVersion: '9.9.9' });
+    // The backup step creates its folder for real, whatever the stubs below do.
+    origBackupDir = applier._internal.backupDir;
+    scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-applier-'));
+    applier._internal.backupDir = () => path.join(scratch, 'backups');
     // Happy-path SQLite backup stubs: vacuumDb is a noop (no file created), so
     // readBackupFile returns a fake buffer for SHA-256 computation and chmod is
     // silenced since the file doesn't exist.
@@ -100,6 +109,8 @@ describe('update-applier (UB #228/#229)', () => {
     applier._internal.removeRepoFile = origRemoveRepoFile;
     applier._internal.listRepoDirFiles = origListRepoDirFiles;
     applier._internal.removeRepoDir = origRemoveRepoDir;
+    applier._internal.backupDir = origBackupDir;
+    fs.rmSync(scratch, { recursive: true, force: true });
   });
 
   describe('applyUpdate guards', () => {
@@ -671,6 +682,39 @@ describe('update-applier (UB #228/#229)', () => {
       assert.equal(`${r.dbBackup.path}.partial`, capturedDest, 'copied under a name that no backup has, then renamed');
       assert.match(r.dbBackup.path, /tangleclaw-pre-update-9\.9\.9-/, 'path should contain version');
       assert.match(r.dbBackup.path, /\.db$/, 'path should end in .db');
+    });
+
+    it('#4245: an update here writes its backup into the test\'s own folder, never the real one', () => {
+      applier._internal.git = gitStub({ ...HAPPY });
+      const r = applier.applyUpdate();
+      assert.equal(r.ok, true);
+      assert.equal(path.dirname(r.dbBackup.path), path.join(scratch, 'backups'));
+      assert.ok(fs.existsSync(path.join(scratch, 'backups')), 'the step really made its folder, so the guard had something to judge');
+      assert.deepEqual(live.refused, []);
+    });
+
+    it('#4245: the guard refuses both of the updater\'s backup steps before anything is written, and leaves other folders alone', () => {
+      // A stand-in plays the real folder: the real one is never touched, not even to prove this.
+      const standIn = path.join(scratch, 'stand-in', 'backups');
+      const guard = refuseWritesInto([standIn]);
+      try {
+        applier._internal.backupDir = () => standIn;
+        applier._internal.git = gitStub({ ...HAPPY });
+        const vacuumed = [];
+        applier._internal.vacuumDb = (_src, dest) => vacuumed.push(dest);
+        // The updater reports a refused write as a failed backup, so a test could pass over it: hence the record.
+        assert.equal(applier.applyUpdate().reconcile[0].reason, 'backup-failed');
+        assert.deepEqual(vacuumed, [], 'SQLite is never reached');
+        assert.throws(() => origSecureBackup('a.txt', Buffer.from('x'), 'aaaaaaa', 'v9.9.9'), /live backups guard/);
+        assert.equal(guard.refused.length, 2);
+        for (const line of guard.refused) assert.match(line, /^fs\.mkdirSync, asked for .*update-applier\.test\.js:\d+/);
+        fs.writeFileSync(path.join(scratch, 'beside.txt'), standIn);
+        assert.throws(() => fs.renameSync(path.join(scratch, 'beside.txt'), path.join(standIn, 'x')), /live backups guard/);
+      } finally {
+        guard.release();
+      }
+      assert.equal(fs.existsSync(path.join(scratch, 'stand-in')), false, 'nothing was created');
+      assert.deepEqual(live.refused, []);
     });
 
     it('vacuumDb is called with getDbPath result and a backup-dir path', () => {

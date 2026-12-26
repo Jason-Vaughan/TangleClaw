@@ -524,6 +524,38 @@ describe('launchSession stamps the baseline taken before the launch writes anyth
     }
   });
 
+  it('says which step it is at, for the log line of a server pause, and ends the last one (#4150)', () => {
+    const serverPauses = require('../lib/server-pauses');
+    const dir = makeRepo();
+    const steps = [];
+    const at = {};
+    const real = { step: serverPauses.step, capture: launchBaseline.capture, createSession: tmux.createSession };
+    serverPauses.step = (name) => { steps.push(name); };
+    launchBaseline.capture = (...args) => { at.capture = steps.at(-1); return real.capture(...args); };
+    tmux.createSession = () => { at.createSession = steps.at(-1); return true; };
+    try {
+      store.projects.create({ name: 'lbl-steps', path: dir, engine: 'claude' });
+      const result = sessions.launchSession('lbl-steps');
+      assert.ok(result.session, `launch must succeed: ${result.error}`);
+      store.sessions.kill(result.session.id, 'test cleanup');
+      assert.deepEqual(steps, ['checks', 'preflight', 'baseline and heal', 'settings and model', 'prime and rules',
+        'engine config and hooks', 'snapshot', 'engine admission', 'channel version', 'isolation check', 'tmux check',
+        'engine session files and folder trust', 'tmux create', 'session row', 'after create', null]);
+      assert.deepEqual(at, { capture: 'baseline and heal', createSession: 'tmux create' });
+
+      steps.length = 0;
+      assert.ok(sessions.launchSession('lbl-no-such-project').error);
+      launchBaseline.capture = () => { throw new Error('unreadable'); };
+      assert.throws(() => sessions.launchSession('lbl-steps'), /unreadable/);
+      assert.deepEqual(steps, ['checks', null, 'checks', 'preflight', 'baseline and heal', null], 'a launch that is refused or fails too');
+    } finally {
+      serverPauses.step = real.step;
+      launchBaseline.capture = real.capture;
+      tmux.createSession = real.createSession;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it('heals after the baseline: the migrated project.json is the session\'s change, and the prime says so (#1511)', () => {
     const dir = makeRepo();
     try {

@@ -50,6 +50,10 @@
       "gemini-4-hydrogen-xhigh",
       "gemini-4-hydrogen-medium",
       "gemini-4-hydrogen-low",
+      "gemini-helium-high",
+      "gemini-helium-xhigh",
+      "gemini-helium-medium",
+      "gemini-helium-low",
       "gemini-pro-orchestrator-neon",
       "gemini-pro-orchestrator",
       "claude-opus-5-5-low",
@@ -60,11 +64,12 @@
       "claude-sonnet-5-5-high"
     ],
     "roster": {
-      "source": "agy-models-cli"
+      "source": "agy-models-cli",
+      "maxAgeHours": 168
     },
     "evidence": {
-      "verifiedOn": "2026-12-01",
-      "source": "#3440: `agy models` (agy CLI, this machine, 2026-12-01) printed exactly these ids and labels (tab-separated `<id>\\t<label>`), live — see `lib/engine-models.js#_parseAgyModelsOutput`'s own evidence for the exact command and parsing. `gemini-pro-orchestrator-argon` ('Orchestrator (Argon)') is the one live roster entry EXCLUDED here as retired, per `migrations` below; every other live entry is offered verbatim. Reasoning effort is baked into each Gemini-4/Orchestrator id as a `-low/-medium/-high/-xhigh` suffix (confirmed live) rather than exposed as a clean axis — this is the exact situation `lib/engines.js`'s `ENGINE_EFFORT` comment already warned about for this engine before this car. Architect/Arc ruling (#3440): preserve these live suffixed ids verbatim (never strip or re-derive the suffix), and declare the `effort` block below anyway — the explicit `--effort` flag is confirmed live (`agy --help`) and is AUTHORITATIVE over whatever effort a selected id's own suffix implies, should the two ever disagree. `lib/engines.js` is out of this car's scope (owned by a sibling lane for this engine); the effort block therefore lives directly on this profile rather than in `lib/engines.js`'s `ENGINE_EFFORT` map the way claude/codex/grok's do."
+      "verifiedOn": "2026-12-26",
+      "source": "#4265: `agy models` (agy 1.6.4, 2026-12-26) printed exactly these ids, the four `gemini-helium` ones new; pickers show its own answer, and this list only while there is none. #3440: `agy models` (agy CLI, this machine, 2026-12-01) printed the other ids and labels (tab-separated `<id>\\t<label>`), live — see `lib/engine-models.js#_parseAgyModelsOutput`'s own evidence for the exact command and parsing. `gemini-pro-orchestrator-argon` ('Orchestrator (Argon)') is the one live roster entry EXCLUDED here as retired, per `migrations` below; every other live entry is offered verbatim. Reasoning effort is baked into each Gemini-4/Orchestrator id as a `-low/-medium/-high/-xhigh` suffix (confirmed live) rather than exposed as a clean axis — this is the exact situation `lib/engines.js`'s `ENGINE_EFFORT` comment already warned about for this engine before this car. Architect/Arc ruling (#3440): preserve these live suffixed ids verbatim (never strip or re-derive the suffix), and declare the `effort` block below anyway — the explicit `--effort` flag is confirmed live (`agy --help`) and is AUTHORITATIVE over whatever effort a selected id's own suffix implies, should the two ever disagree. `lib/engines.js` is out of this car's scope (owned by a sibling lane for this engine); the effort block therefore lives directly on this profile rather than in `lib/engines.js`'s `ENGINE_EFFORT` map the way claude/codex/grok's do."
     }
   },
   "effort": {

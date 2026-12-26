@@ -413,6 +413,15 @@ describe('launch bootstrap (#1825 B3)', () => {
       produced.add(launchBootstrap.retryKickoff(42)); // 'control-refused', refused before anything is armed
       launchBootstrap._internal.controlCheck = () => null;
 
+      // (#4317) The monitor's recovery: a look, the same look still under way, and the next one not due yet.
+      launchBootstrap.reset();
+      launchBootstrap._internal.getSequence = () => ({ id: 100, sessionId: 42, projectId: 7, cursor: 0 });
+      launchBootstrap._internal.getSession = () => ({ id: 42, engineId: 'codex' });
+      launchBootstrap._internal.launchGate = async () => ({ answer: 'not-ready', unavailable: false, observation: 'x', remedy: null, whole: null });
+      produced.add(launchBootstrap.recoverUnready(42)).add(launchBootstrap.recoverUnready(42));
+      await launchBootstrap._looks.get(100).done;
+      produced.add(launchBootstrap.recoverUnready(42));
+
       assert.deepEqual([...produced].sort(), Object.keys(launchBootstrap.OUTCOME_MEANINGS).sort());
     });
   });

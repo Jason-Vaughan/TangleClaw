@@ -32,6 +32,10 @@ const { setLevel } = require('../lib/logger');
 setLevel('error');
 
 const applier = require('../lib/update-applier');
+const { guardLiveBackups } = require('./helpers/live-backups-guard');
+
+// #4245: from here on, a write into the real backups folder fails this file.
+const live = guardLiveBackups(applier);
 const { initRepo, cloneRepo } = require('./_temp-repo');
 
 const GIT_ENV = {
@@ -148,6 +152,8 @@ describe('the self-updater preserves authored content in a real repository (#153
     assert.ok(backed, JSON.stringify(r.backedUpRealWork));
     assert.equal(fs.readFileSync(backed.backup, 'utf8'), content, 'the exact original bytes are recoverable from the backup');
     assert.equal(fs.existsSync(plan), false, 'removed from the working tree — untracked, so git has nothing to restore it from');
+    assert.equal(path.dirname(backed.backup), path.join(root, 'backups'), 'and the backup is in the test\'s own folder (#4245)');
+    assert.deepEqual(live.refused, []);
   });
 
   it('a hand edit to a tracked plan survives UNCONFIRMED, then is backed up and restored to the committed copy once confirmed', () => {

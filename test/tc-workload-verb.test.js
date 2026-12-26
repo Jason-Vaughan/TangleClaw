@@ -150,6 +150,10 @@ describe('the composed lane line (#1912, ADR 0020 §6)', () => {
   });
 
   it('renders nothing for a response without the blocks', () => {
+    const open = (wrapBlocked) => renderLaneLine(lane({ workload: { ...lane().workload, wrapBlocked } }));
+    assert.match(open({ runId: 'r1', step: 'changelog-update', failed: false }), /; WRAP BLOCKED at changelog-update, waiting for an answer in its wrap report/);
+    assert.match(open({ runId: 'r1', step: null, failed: true }), /; WRAP FAILED, waiting/);
+    assert.doesNotMatch(open(null), /WRAP/);
     assert.equal(renderLaneLine({}), '');
     assert.equal(renderLaneLine(null), '');
   });
