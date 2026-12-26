@@ -130,6 +130,14 @@ describe('the record of an app-server that is still starting (#4150)', () => {
       assert.deepEqual(records(), []);
     });
 
+    it('starts nothing when only the record cannot be written', (t) => {
+      t.mock.method(fs, 'renameSync', () => { throw new Error('disk full'); });
+      let started = false;
+      const answer = prepare({ spawn: () => { started = true; return { pid: 700, unref() {} }; } });
+      assert.match(answer.reason, /could not be written down, so nothing was started: disk full/);
+      assert.equal(started, false);
+    });
+
     it('starts nothing when it cannot be written', () => {
       fs.rmSync(runDir, { recursive: true });
       fs.writeFileSync(runDir, 'a file where the directory should be');
@@ -178,7 +186,9 @@ describe('the record of an app-server that is still starting (#4150)', () => {
       leave();
       const answer = codex.sweepStarting(machine({
         699: { birth: 'x', command: `${BIN} app-server --listen unix://${socketPath}0` },
-        701: { birth: 'x', command: serverCommand(), pgid: 700 },
+        // Processes come in the order of their pids, so the child and a client are met before the server.
+        697: { birth: 'x', command: `${BIN} --remote unix://${socketPath}` },
+        698: { birth: 'x', command: serverCommand(), pgid: 700 },
         700: { birth: 'x', command: `node ${serverCommand()}` },
         702: { birth: 'x', command: `tail -f ${socketPath}` }
       }));
@@ -207,8 +217,25 @@ describe('the record of an app-server that is still starting (#4150)', () => {
       assert.deepEqual(codex.sweepStarting(machine(table)), { found: 1, ended: 0, left: 1 });
       table[501].birth = '';
       assert.deepEqual(codex.sweepStarting(machine(table)), { found: 1, ended: 0, left: 1 }, 'its birth cannot be read, but there is such a process');
+      const forbidden = { ...machine(table), kill: () => { throw Object.assign(new Error('not allowed'), { code: 'EPERM' }); } };
+      assert.deepEqual(codex.sweepStarting(forbidden), { found: 1, ended: 0, left: 1 }, 'nor may it be asked, so there is one');
       table[501].birth = 'a new process with the old pid';
+      leave({ pid: 700, birth: 'then', server: { ...DEAD, birth: '' } });
+      assert.deepEqual(codex.sweepStarting(machine(table)), { found: 1, ended: 0, left: 1 }, 'the record does not say which process it was');
+      leave({ pid: 700, birth: 'then' });
       assert.deepEqual(codex.sweepStarting(machine(table)), { found: 1, ended: 1, left: 0 });
+    });
+
+    it('is part of the start of the adapter', async (t) => {
+      const real = { ...codex._seams };
+      t.after(() => { codex.stop(); Object.assign(codex._seams, real); });
+      Object.assign(codex._seams, machine({ [process.pid]: { birth: 'now' }, 700: { birth: 'then', command: serverCommand() } }), {
+        execFile: (bin, args, opts, answer) => answer(null, 'codex-cli 0.180.0\n')
+      });
+      leave({ pid: 700, birth: 'then' });
+      await codex.start();
+      assert.deepEqual(signals, [[-700, 'SIGTERM']]);
+      assert.deepEqual(records(), []);
     });
 
     it('leaves a record it cannot read, and one without a pid while the processes cannot be listed', () => {

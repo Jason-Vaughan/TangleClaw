@@ -391,14 +391,43 @@ describe('a launch that waits for its engine (#4150)', () => {
       });
     }
 
-    it('and starts when only settings changed that it does not use', async () => {
+    it('and starts when only settings changed that it does not use', async (t) => {
       const config = store.config.load();
-      store.config.save({ ...config, defaultEngine: 'codex' });
-      const launch = await underway(newProject(), { effort: null });
-      store.config.save({ ...config, defaultEngine: 'codex', defaultEffort: 'high', pollIntervalMs: 1234 });
-      const result = await launch.finish();
-      store.config.save(config);
-      assert.equal(result.error, null);
+      const home = process.env.CODEX_HOME;
+      process.env.CODEX_HOME = tempDir;
+      t.after(() => { if (home === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = home; });
+      const models = ['gpt-6-luna', 'gpt-6.2-sol'].map((slug) => ({ slug, display_name: slug, visibility: 'list', supported_reasoning_levels: [] }));
+      fs.writeFileSync(path.join(tempDir, 'models_cache.json'), JSON.stringify({ fetched_at: new Date().toISOString(), client_version: '0.156.1', models }));
+      const own = newProject();
+      store.projectConfig.save(own.path, { engine: 'codex', model: 'gpt-6-luna' });
+      const unused = [
+        [newProject(), { effort: null }, { defaultEffort: 'high', pollIntervalMs: 1234 }],
+        [own, {}, { defaultModel: 'gpt-6.2-sol' }] // it has a model of its own
+      ];
+      try {
+        for (const [project, options, change] of unused) {
+          store.config.save({ ...config, defaultEngine: 'codex' });
+          const launch = await underway(project, options);
+          store.config.save({ ...config, defaultEngine: 'codex', ...change });
+          assert.equal((await launch.finish()).error, null);
+        }
+      } finally {
+        store.config.save(config);
+      }
+    });
+
+    it('and starts nothing when something changed during the first of its waits', async () => {
+      const project = newProject();
+      machine.holdVersions = true;
+      const done = sessions.launchSession(project.name, {}, {});
+      await until(() => machine.held.length === 1);
+      store.projectConfig.save(project.path, { ...store.projectConfig.load(project.path), effort: 'low' });
+      machine.held[0].reply();
+      const started = await until(() => machine.spawned[0]);
+      machine.open.add(started.socketPath);
+      const result = await done;
+      assert.deepEqual([result.code, result.changed], ['LAUNCH_INPUTS_CHANGED', ['the project settings']]);
+      nothingLeft(project, started);
     });
 
     it('and names no value of the profile that holds a key', async () => {
@@ -542,6 +571,13 @@ describe('a launch that waits for its engine (#4150)', () => {
       assert.deepEqual(machine.panes, []);
       assert.deepEqual(records(), []);
     });
+
+    it('but the shutdown leaves the server of a session that has started', async () => {
+      const { session } = await (await underway(newProject())).finish();
+      codex.stop();
+      assert.deepEqual(machine.signals, []);
+      assert.ok(store.startupControlChannels.getOpenBySession(session.id));
+    });
   });
 
   it('keeps two launches apart that wait at the same time, on two versions of the engine', async () => {
@@ -593,11 +629,30 @@ describe('a launch that waits for its engine (#4150)', () => {
     /**
      * Prepare a launch that does not hold the thread.
      * @param {object} deps - Seams that differ.
+     * @param {() => boolean} [stopped]
      * @returns {Promise<object>}
      */
-    const prepare = async (deps) => codex.prepareLaunchAwaiting({
-      project: { name: 'p', path: tempDir }, engineProfile: { launch: { shellCommand: 'codex' } }, launchCmd: 'codex', enginePath: BIN
+    const prepare = async (deps, stopped) => codex.prepareLaunchAwaiting({
+      project: { name: 'p', path: tempDir }, engineProfile: { launch: { shellCommand: 'codex' } }, launchCmd: 'codex', enginePath: BIN, stopped
     }, deps);
+
+    it('hands over no server that was ready only after the launch was stopped', async () => {
+      let stopped = false;
+      const answer = await prepare({ sleepLater: async () => { stopped = true; machine.open.add(machine.spawned[0].socketPath); } }, () => stopped);
+      assert.deepEqual([answer.ok, answer.reason], [false, 'the launch was stopped']);
+      assert.deepEqual(machine.signals, [[-machine.spawned[0].pid, 'SIGTERM']]);
+      assert.deepEqual(records(), []);
+    });
+
+    it('writes no record again for a server that the shutdown ended while its birth was asked', async () => {
+      let left;
+      const answer = await prepare({
+        psBirthLater: async (pid) => { codex.stop(); return `birth of ${pid}`; },
+        sleepLater: async () => { left = records(); machine.open.add(machine.spawned[0].socketPath); }
+      });
+      assert.deepEqual(left, []);
+      codex.abandonLaunch(answer.handle, 'test');
+    });
 
     it('looks once more when its last wait ended after the limit', async () => {
       let at = 0;
