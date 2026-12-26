@@ -69,6 +69,7 @@ function deps(over = {}) {
     logActivity: () => {},
     acceptWaitMs: 50,
     getEngine: (id) => ({ id, capabilities: {} }),
+    openChannel: () => null,
     groupsForProject: (pid) => ({ 1: [{ id: 'g1' }], 2: [{ id: 'g1' }], 3: [{ id: 'g9' }], 4: [{ id: 'g1' }] })[pid] || [],
     adapters: {},
     _fires: fires,
@@ -338,6 +339,33 @@ describe('startup prompt service: fire', () => {
     assert.equal(d.prompts.activeFire(100), null);
   });
 
+  it('a session that runs an admitted version is fired at after another was installed, and the other way round is refused (#4274)', async () => {
+    let fired = 0;
+    const evidence = { verifiedOn: null, source: 's' };
+    const block = { adapter: 'fake', channel: 'c', readiness: 'r', receipt: 'x', blockers: 'b', verifiedVersions: ['1.0.0'] };
+    block.evidence = Object.fromEntries(Object.keys(block).map((k) => [k, evidence]));
+    /** A service whose session runs one version on a host that has another. */
+    const world = (running, installed) => deps({
+      getEngine: (id) => ({ id, capabilities: { startupControl: block } }),
+      openChannel: (id) => (id === 10 ? { engineId: 'codex', adapter: 'fake', running } : null),
+      adapters: { fake: {
+        installedVersion: () => installed,
+        recordedVersion: (channel) => channel.running,
+        fire: (input) => {
+          fired += 1;
+          const row = input.onUpdate({ outcome: 'blocked', reasonCode: 'pane_not_ready', reason: 'reached the adapter' });
+          return { accepted: Promise.resolve(row), settled: Promise.resolve(row) };
+        }
+      } }
+    });
+    const allowed = world('1.0.0', '2.0.0');
+    await svc.fire(req(OPERATOR), allowed);
+    assert.deepEqual([fired, allowed._fires[0].reason], [1, 'reached the adapter']);
+    const refused = world('2.0.0', '1.0.0');
+    await svc.fire(req(OPERATOR), refused);
+    assert.deepEqual([fired, refused._fires[0].outcome, refused._fires[0].reasonCode], [1, 'unsupported', 'version_unverified']);
+  });
+
   it('a positive pane gate reaches the adapter, and a gate result from anyone but the launch caller is ignored', async () => {
     let adapterCalls = 0;
     const adapter = {
@@ -587,6 +615,19 @@ describe('startup prompt service: fire', () => {
     assert.equal(r.status, 200);
     assert.equal(r.body.fire.outcome, 'failed');
     assert.equal(r.body.fire.reasonCode, 'channel_lost');
+  });
+
+  it('an indeterminate fire is reconciled on the version its session runs, whatever is installed now (#4274)', async () => {
+    let reconciled = 0;
+    const d = supportedDeps(() => { throw new Error('should not fire'); });
+    Object.assign(d.adapters.fake, {
+      installedVersion: () => '9.9.9', recordedVersion: () => '1',
+      reconcile: () => { reconciled += 1; return Promise.resolve(); }
+    });
+    d.openChannel = () => ({ engineId: 'codex', adapter: 'fake' });
+    d._fires.push({ id: 1, idempotencyKey: 'old-key-00000001', projectId: 1, sessionId: 10, sequenceId: 100, promptRevision: 1, outcome: 'indeterminate', reasonCode: 'send_unconfirmed', engineThreadId: 'T', payloadDigest: 'x'.repeat(64) });
+    await svc.fire(req(OPERATOR), d);
+    assert.equal(reconciled, 1);
   });
 
   it('an indeterminate fire is reconciled before a new fire is decided, and stays in the way until it settles', async () => {

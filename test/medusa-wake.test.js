@@ -3948,8 +3948,9 @@ describe('medusa-wake — a Codex pane left Ready by /clear is woken again (#383
       return { channel: 'present', state: t.status === 'active' ? 'busy' : 'idle', reasonCode: 'thread' };
     };
     s.channelAdapter = () => ({
-      rotationThreads: async () => {
+      rotationThreads: async (row, proj, seams, how) => {
         w.reads += 1;
+        w.askedHow = how;
         if (w.onRead) w.onRead(w.reads);
         return w.blocker ? { blocker: w.blocker } : { threads: w.threads };
       },
@@ -4114,6 +4115,12 @@ describe('medusa-wake — a Codex pane left Ready by /clear is woken again (#383
     assert.ok(asked > 0, 'the process was really asked about');
     assert.equal(w.bound(), OLD);
     assert.equal(w.injected.length, 0);
+  });
+
+  it('the threads are read as a reader: this read sends no turn, so it needs no version admitted for sending (#4274)', async () => {
+    const w = codexWorld();
+    await w.run(8);
+    assert.deepEqual([w.bound(), w.askedHow], [NEW, { forReading: true }]);
   });
 
   it('a recorded thread that is still loaded is never replaced', async () => {

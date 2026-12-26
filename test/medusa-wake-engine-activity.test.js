@@ -255,6 +255,18 @@ describe('medusa-wake — engine activity from the native channel (#1628)', () =
       await holdsUnknown(installWorld({ pane: PASSING, activity: { channel: 'present', state: 'unknown', reasonCode: 'thread-ambiguous' } }));
     });
 
+    it('a running server on another version than its launch: held under its own code, whose sender is told to relaunch (#4274)', async () => {
+      const world = installWorld({ pane: PASSING, activity: { channel: 'present', state: 'unknown', reasonCode: 'version-mismatch' } });
+      await ticks(5);
+      assert.equal(world.injected.length, 0);
+      assert.equal(lastSkip(world), 'engine-version-mismatch');
+      assert.match(wake.peerReasonMeaning('engine-version-mismatch'), /does not clear by itself, and relaunching/);
+    });
+
+    it('a version that could not be read is not a mismatch: it may clear by itself', async () => {
+      await holdsUnknown(installWorld({ pane: PASSING, activity: { channel: 'present', state: 'unknown', reasonCode: 'version-unread' } }));
+    });
+
     it('a read that fails', async () => {
       await holdsUnknown(installWorld({ pane: PASSING, activity: () => Promise.reject(new Error('socket gone')) }));
     });
