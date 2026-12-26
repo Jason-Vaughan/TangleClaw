@@ -1,5 +1,12 @@
 # Feature Index
 
+## v6.8.27 — Codex 0.180.0 Starts by Itself in Trusted Folders, a Faster First Project List, and Clear Answers About Launch Modes
+
+- **Codex starts by itself in a folder it trusts, and a launch that waits says why (#4317)** — `lib/startup-control-codex.js`, `lib/launch-bootstrap.js`, `lib/launch-unready.js`, and `lib/pane-witness.js`: "Approve for me" and "untrusted" in Codex's status line are recognised, a launch that is not ready is looked at once a minute instead of being tried again and again, and Launch readiness says once why it waits and what to do. Tests: `test/codex-rest-rows.test.js`, `test/launch-bootstrap-pane-retry.test.js`, `test/startup-control-codex.test.js`.
+- **A launch mode only the Operator can allow is refused in one answer (#4316)** — `lib/projects.js` and `server.js`: a Fleet Coordinator, a session with delegated authority or the Project Master is told who can allow it, not to resend with a flag it may not send. Tests: `test/fleet-coordinator-sibling-reconfigure.test.js`.
+- **The first project list after a restart is bounded (#4319, #4306)** — `lib/projects.js`, `public/ui.js`, and `public/v6-shell.js`: rows not read in time are marked and fill in by themselves, projects with a running session are read first, and the Medusa symbol and the Fleet Settings pickers show no default values for such a row. Tests: `test/projects-facts-cache.test.js`, `test/degraded-reads-frontend.test.js`, `test/settings-tabs-and-fleet-panel-ui.test.js`.
+- **A Codex launch holds the server about 70 ms less (#4150)** — `lib/startup-control-codex.js`: waiting for Codex's app-server starts no process for each look. Tests: `test/startup-control-launch.test.js`.
+
 ## v6.8.26 — Codex 0.180.0 and Grok 1.0.116 Start by Themselves, Model Lists From the Installed Engines, and Named Pauses
 
 - **Codex 0.180.0 and Grok start by themselves again (#4269, #4274, #4271)** — `lib/startup-control-codex.js`, `lib/pane-witness.js`, `lib/launch-bootstrap.js`, `lib/medusa-wake.js`, and `lib/startup-dialog.js`: the screen Codex 0.180.0 draws at rest is recognised by measured rows, a running Codex session is judged by the version its own server runs, and Grok's framed input line is recognised once its folder question is answered. A Codex version that was never measured is answered once, with the step that starts it. Not covered yet: a Codex 0.180.0 session whose status line shows "Approve for me" (#4317). Tests: `test/codex-rest-rows.test.js`, `test/startup-control-codex.test.js`, `test/startup-dialog-grok.test.js`.
