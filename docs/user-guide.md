@@ -1046,7 +1046,10 @@ folder are never read, because an audience needs no account.
 - **Without a network.** A copy is kept in `~/.tangleclaw/tanglelens/reports/`. If the site does not
   answer, that copy stays in use, and the line says so and gives its date.
 - **A report that is no longer public.** It leaves the answers and the folder at the next loading: when its
-  own page is gone, or when the site's list of reports no longer names it among the newest 12.
+  own page is gone, or when the site's list of reports no longer names it among the newest 12. This
+  happens only while at least one other report can be read.
+- **If the list names reports, but none can be read.** The site is probably publishing just then. The copy
+  stays as it is, and the line says so and gives its date. Press **Load reports** again a little later.
 - **If the list itself is missing or empty.** No report leaves for that reason. Each kept report is asked
   for at its own address, and the line says that the list could not be read. If the whole site is away, the
   copy stays in use, with its date in the line. If the site was taken down for good, delete the folder and

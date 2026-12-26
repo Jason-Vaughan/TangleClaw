@@ -229,11 +229,49 @@ describe('the reports TangleLens reads (#4340)', () => {
     assert.deepEqual(versions(reports), ['v6.8.10'], 'the hub no longer links the other');
     assert.deepEqual(files(), ['list.json', 'v6.8.10']);
 
+    site.answers[SITE] = hub(['./v6.8.10/', './v6.8.9/']);
+    await reports.load();
+    assert.deepEqual(versions(reports), ['v6.8.10', 'v6.8.9']);
     site.answers[`${SITE}v6.8.10/`] = 410;
+    await reports.load();
+    assert.deepEqual(versions(reports), ['v6.8.9'], 'gone for good, while another page is there');
+    assert.deepEqual(files(), ['list.json', 'v6.8.9']);
+  });
+
+  it('keeps the copy as it is when the site lists reports and not one of them can be read', async () => {
+    const site = twoReports();
+    const pages = { ...site.answers };
+    const reports = server(site);
+    await reports.load();
+    const folder = () => Object.fromEntries(fs.readdirSync(dir).sort().map((name) => [name, fs.readFileSync(path.join(dir, name), 'utf8')]));
+    const before = { folder: folder(), loadedAt: reports.status().loadedAt, evidence: reports.index().evidence.length };
+    const copy = `In use: 2 published reports (v6.8.9 to v6.8.10), read 2026-12-26 ${before.loadedAt.slice(11, 16)} UTC.`;
+    for (const answer of [404, 410, 503]) {
+      clock += 60 * 60 * 1000;
+      site.answers[`${SITE}v6.8.10/`] = answer;
+      site.answers[`${SITE}v6.8.9/`] = answer;
+      const status = await reports.load();
+      assert.equal(status.message, `The public site lists 2 reports, but none could be read. ${copy}`, String(answer));
+      assert.deepEqual({ folder: folder(), loadedAt: status.loadedAt, evidence: reports.index().evidence.length }, before, String(answer));
+    }
+    site.answers[SITE] = hub(['./v6.8.11/']);
+    assert.match((await reports.load()).message, /^The public site lists 1 report, but none could be read\. In use: 2 /);
+
+    const restarted = server(site);
+    await restarted.restore();
+    assert.deepEqual(versions(restarted), ['v6.8.10', 'v6.8.9'], 'after a restart');
+    site.answers = pages;
+    clock += 60 * 60 * 1000;
+    const back = await restarted.load();
+    assert.deepEqual(versions(restarted), ['v6.8.10', 'v6.8.9']);
+    assert.equal(back.message, `2 published reports (v6.8.9 to v6.8.10), read 2026-12-26 ${new Date(clock).toISOString().slice(11, 16)} UTC.`, 'the site is back');
+  });
+
+  it('says that nothing is loaded when the site lists reports, none can be read and there is no copy', async () => {
+    const reports = server(publicSite({ [SITE]: hub(['./v6.8.10/', './v6.8.9/']) }));
     const status = await reports.load();
-    assert.equal(status.message, 'The public site has no published reports.');
-    assert.deepEqual(versions(reports), []);
-    assert.deepEqual(files(), ['list.json']);
+    assert.equal(status.message, 'The public site lists 2 reports, but none could be read. No reports are loaded.');
+    assert.deepEqual([versions(reports), status.loadedAt], [[], null]);
   });
 
   it('is not emptied by a hub page that is missing or lists nothing', async () => {
@@ -300,7 +338,7 @@ describe('the reports TangleLens reads (#4340)', () => {
     assert.equal(first.message, '1 published report (v6.8.9), read 2026-12-26 13:00 UTC. 1 of 2 could not be read this time.');
     fs.rmSync(dir, { recursive: true });
     const none = await server(publicSite({ [SITE]: hub(['./v6.8.9/']), [`${SITE}v6.8.9/`]: 503 })).load();
-    assert.equal(none.message, 'No reports are loaded. 1 of 1 could not be read this time.');
+    assert.equal(none.message, 'The public site lists 1 report, but none could be read. No reports are loaded.');
     fs.rmSync(dir, { recursive: true, force: true });
     const silent = server(publicSite({ [SITE]: 503 }));
     assert.equal((await silent.load()).message, 'The public site did not answer, so no reports are loaded.');
