@@ -932,6 +932,7 @@ files = [
   "test/landing-projects-load.test.js",
   "test/launch-baseline.test.js",
   "test/launch-binding-dispatch.test.js",
+  "test/launch-check-waiting.test.js",
   "test/launch-identity-banner.test.js",
   "test/launch-identity.test.js",
   "test/launch-isolation-override-launch.test.js",
