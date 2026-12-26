@@ -1,8 +1,8 @@
 # Release notes
 
-## Current release
-
 Known issue: with Codex's standard settings, a Codex 0.180.0 session in the launch mode Interactive cannot reach TangleClaw from a folder that Codex trusts. It gets its start text by itself, but Codex's sandbox gives it no network access, so its launch does not become ready. Sessions in the launch mode Bypass are not affected ([#4344](https://github.com/Jason-Vaughan/TangleClaw/issues/4344)).
+
+## Current release
 
 - [v6.8.27 — Codex 0.180.0 Starts by Itself in Trusted Folders, a Faster First Project List, and Clear Answers About Launch Modes](v6.8.27.md)
 

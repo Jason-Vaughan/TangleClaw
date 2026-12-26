@@ -45,7 +45,7 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 <!-- prawduct: type=docs | scope=release-v6827 -->
 
-- Published at 12:48Z and live since 12:48:34Z on `c4a53ecb68c6a7dcf9115d136547c432384660e1`, the merge of #4333.
+- Published at 12:48Z and live since 12:48:36Z on `c4a53ecb68c6a7dcf9115d136547c432384660e1`, the merge of #4333.
 - The measured hour, 13:00Z to 14:00Z, had no pause and no server error (16,235 answers of the server, 13,211 of the
   proxy), with two or more Builders at work in 80 % of the readings and ten local test runs. The first project list after the restart
   came after 3.5 s; it took 14.9 s on v6.8.26.
