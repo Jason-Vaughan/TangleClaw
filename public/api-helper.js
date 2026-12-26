@@ -4499,13 +4499,9 @@
    * live roster actually names without this file knowing the fleet's roster. */
   const MEDUSA_WORKSPACE_ALIAS_RE = /^tc-lane-(.+)-[0-9a-f]{8}$/i;
 
-  /** @type {Set<string>} #2127 — the canonical `@orchestrator` tag and its
-   * deprecated compatibility spellings, lowercased. A browser-side mirror
-   * of `lib/master.js`'s `ORCHESTRATOR_CANONICAL_KEY`/`ORCHESTRATOR_LEGACY_KEY`
-   * (this file has no `require()` of server modules), kept narrow — only
-   * these three tokens ever reach the Master/Orchestrator fallback below;
-   * every other token keeps its existing name/alias-only resolution. */
-  const ORCHESTRATOR_NICKNAME_TOKENS = new Set(['orchestrator', 'master', 'project-master']);
+  /** @type {Set<string>} Role-directed names, including the Admin-PM display
+   * name and the older aliases (#2127, #4016). All require a verified role. */
+  const ORCHESTRATOR_NICKNAME_TOKENS = new Set(['orchestrator', 'admin-pm', 'master', 'project-master']);
 
   /**
    * Whether a roster entry IS the Master/Orchestrator session (#2127,
@@ -4556,13 +4552,13 @@
    * C2: an offline stale workspace and its live replacement can easily
    * share both).
    *
-   * `@orchestrator` (canonical) and `@master`/`@project-master` (deprecated
+   * `@admin-pm`, `@orchestrator` (canonical) and `@master`/`@project-master` (deprecated
    * compatibility aliases, #2127 Ruling A505-R3.6/R3.7) resolve ONLY through
    * the authoritative role check (`_isMasterOrOrchestratorEntry`) once the
    * real Master/Orchestrator is confirmed present — plain name/alias matches
    * are unioned in alongside it so a same-named ordinary project still forces
    * ambiguity rather than being silently preferred or silently ignored. When
-   * NO roster entry carries the authoritative role, these three tokens
+   * NO roster entry carries the authoritative role, these tokens
    * resolve to nothing at all — including a lone ordinary project whose
    * display name or id happens to look like the real thing (`'Project
    * Master'`/`'project-master-…'`, or literally `'orchestrator'`/`'master'`)

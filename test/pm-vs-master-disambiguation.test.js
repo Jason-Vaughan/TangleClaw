@@ -171,10 +171,11 @@ describe('the switchboard roster and inbox (#3584)', () => {
     assert.equal(seen.get(builder).roleLabel, null);
     assert.equal(seen.get(host).roleLabel, HOST_MASTER);
 
-    // Only added to: ids and every key a client already reads are as they were.
+    // The display name changes only for the live lead. Its address stays put.
+    assert.match(host, /^project-master-/);
     for (const entry of entries) {
       const { roleLabel, isMaster, role, ...rest } = seen.get(entry.id);
-      assert.deepEqual(rest, entry);
+      assert.deepEqual(rest, entry.id === host ? { ...entry, name: 'Admin-PM' } : entry);
       assert.deepEqual([isMaster, role], entry.id === host ? [true, 'orchestrator'] : [undefined, undefined]);
     }
   });
@@ -183,12 +184,19 @@ describe('the switchboard roster and inbox (#3584)', () => {
     project(1, 'TC-Lane-PM');
     listen('master', 'Project Master');
     const impostor = project(2, 'Project Master');
+    const namesake = project(3, 'Admin-PM');
     const seen = await roster([
       { id: 'other-host-pm-0a1b2c3d', name: 'other-host-pm' },
       { id: 'project-master-deadbeef', name: 'project-master', roleLabel: HOST_MASTER },
-      { id: impostor, name: 'project-master' }
+      { id: impostor, name: 'project-master' },
+      { id: namesake, name: 'Admin-PM' }
     ]);
-    assert.deepEqual([...seen.values()].map((entry) => entry.roleLabel), [null, null, null]);
+    assert.ok(seen.has(namesake));
+    for (const entry of seen.values()) {
+      assert.equal(entry.roleLabel, null);
+      assert.equal(entry.isMaster, undefined);
+      assert.equal(entry.role, undefined);
+    }
   });
 
   it('gives no label to a workspace that a project of another kind registered too, as in a copied folder', async () => {
@@ -329,6 +337,13 @@ describe('Admin-PM\'s own texts and older names (#3584)', () => {
     assert.equal(master.ADMIN_FLEET_LEAD_ROLE, 'Admin-PM');
     assert.deepEqual([master.MASTER_MEDUSA_KEY, master.MASTER_MEDUSA_NAME], ['master', 'Project Master']);
     assert.equal(registry.mintId(master.MASTER_MEDUSA_NAME).replace(/[0-9a-f]{8}$/, ''), 'project-master-');
+  });
+
+  it('links the token setting to the renamed Admin-PM section', () => {
+    const reference = fs.readFileSync(path.join(__dirname, '../docs/configuration-reference.md'), 'utf8');
+    const row = reference.split('\n').find((line) => line.startsWith('| `master.apiTokenEnabled` |'));
+    assert.match(row, /\]\(#the-admin-pms-api-token\)/);
+    assert.match(reference, /^#### The Admin-PM's API token$/m);
   });
 
   it('a settings warning names Admin-PM, as the page does', () => {

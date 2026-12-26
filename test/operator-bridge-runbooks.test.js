@@ -48,6 +48,8 @@ describe('the operator bridge runbooks (#2031)', () => {
 
     it('the Discord rule is the approved template, word for word, with no channel or user id in it', () => {
       assert.ok(flat(ACTIVATE).includes(DISCORD_RULE), 'the approved template, exactly');
+      // Only the verbatim approved rule keeps the old seat name (#4016).
+      assert.doesNotMatch(flat(ACTIVATE).replace(DISCORD_RULE, ''), /\bProject Master\b/i);
       for (const [name, text] of [['activation', ACTIVATE], ['rollback', ROLLBACK]]) {
         assert.ok(!/\b\d{17,20}\b/.test(text), `${name}: no Discord id in a tracked runbook`);
       }

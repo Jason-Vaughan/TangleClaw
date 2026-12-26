@@ -292,7 +292,7 @@ Admin-PM's control bar.
 | `master.launchModeEngine` | string\|null | `null` | The engine id `master.launchMode` was chosen for. Written by TangleClaw with the mode, and `null` beside `"default"`. **Not settable**: `PATCH /api/config` answers `400` for it. A non-default mode stored before this field existed has none recorded and is read as chosen for the engine configured at that moment; the next save of Admin Fleet Settings or of `defaultEngine` records it. `GET /api/master/status` reports it as `settings.launchModeEngine`, beside `configuredEngine` (the engine set for Admin-PM: `master.engine`, else `defaultEngine`, `null` when neither is set), `resolvedEngine` (the engine that will start, which is another one when the engine set is not installed) and `resolvedLaunchMode`. |
 | `master.scope` | `"all"`\|object | `"all"` | A focus setting rendered into Admin-PM's identity (`{type:'group', groupId}` narrows it). **Not a security boundary.** |
 | `master.autoStart` | boolean | `false` | Launch Admin-PM at TangleClaw boot instead of on first open. |
-| `master.apiTokenEnabled` | boolean | absent (off) | Whether Admin-PM's API token is in force ([below](#the-project-masters-api-token)). Giving Admin-PM `write` access turns it on, unless the same request sends `false`. |
+| `master.apiTokenEnabled` | boolean | absent (off) | Whether Admin-PM's API token is in force ([below](#the-admin-pms-api-token)). Giving Admin-PM `write` access turns it on, unless the same request sends `false`. |
 
 **Enforcement is engine-dependent, and the difference is real.** On the Claude engine the level is
 STRUCTURAL: a generated `PreToolUse` hook reads it from `<master home>/.access-level` on every tool

@@ -1391,7 +1391,7 @@ describe('Orchestrator role terminology — vocabulary contract and inventory (#
   });
 
   describe('Team Chat @orchestrator / @master routing (public/api-helper.js, Ruling A505-R3.6/R3.7)', () => {
-    const MASTER_ENTRY = { id: 'project-master-abc12345', name: 'Project Master', isMaster: true, role: 'orchestrator' };
+    const MASTER_ENTRY = { id: 'project-master-abc12345', name: 'Admin-PM', isMaster: true, role: 'orchestrator' };
     const PROJECT_ENTRY = { id: 'tc-lane-pm-9d85f3aa', name: 'TC-Lane-PM' };
 
     function helper() {
@@ -1413,6 +1413,21 @@ describe('Orchestrator role terminology — vocabulary contract and inventory (#
     function norm(result) {
       return JSON.parse(JSON.stringify(result));
     }
+
+    it('routes @admin-pm by role and treats an ordinary Admin-PM as a collision, never a substitute', () => {
+      const { tcParseMedusaNicknameTags: parse } = helper();
+      const namesake = { id: 'admin-pm-12345678', name: 'Admin-PM' };
+      const single = norm(parse('@admin-pm hello', [MASTER_ENTRY, PROJECT_ENTRY]));
+      assert.deepEqual(single.recipients, [{ tag: 'admin-pm', workspaceId: MASTER_ENTRY.id, name: 'Admin-PM' }]);
+      const collision = norm(parse('@admin-pm private', [namesake, MASTER_ENTRY]));
+      assert.deepEqual(collision.recipients, []);
+      assert.equal(collision.ambiguous.length, 1);
+      assert.equal(collision.ambiguous[0].tag, 'admin-pm');
+      assert.deepEqual(collision.ambiguous[0].candidates.sort(), [namesake.id, MASTER_ENTRY.id].sort());
+      const absent = norm(parse('@admin-pm private', [namesake]));
+      assert.deepEqual(absent.recipients, []);
+      assert.deepEqual(absent.unresolved, ['admin-pm']);
+    });
 
     it('resolves @orchestrator (canonical) to the Master/Orchestrator roster entry', () => {
       const result = norm(helper().tcParseMedusaNicknameTags('@orchestrator please look', [MASTER_ENTRY, PROJECT_ENTRY]));
@@ -1478,7 +1493,7 @@ describe('Orchestrator role terminology — vocabulary contract and inventory (#
     });
 
     it('fails closed when the real Orchestrator is ABSENT and the only entry present is a lone ordinary '
-      + 'lookalike named/prefixed like it, for all three reserved tags (#2127, I-Gate Round 3 #5799693931 C1, '
+      + 'lookalike named/prefixed like it, for the three original reserved tags (#2127, I-Gate Round 3 #5799693931 C1, '
       + 'Ruling A505-R3.10)', () => {
       const projectMasterLookalike = { id: 'project-master-11111111', name: 'Project Master' };
       const orchestratorLookalike = { id: 'orchestrator-11111111', name: 'orchestrator' };
