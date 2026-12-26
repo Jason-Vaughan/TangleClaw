@@ -65,6 +65,11 @@
           "heading": "Project Groups and Shared Documents"
         },
         {
+          "anchor": "tanglelens-questions-about-sprint-reports",
+          "heading": "TangleLens: Questions About Sprint Reports",
+          "summary": "Which reports TangleLens reads, and what its badges mean."
+        },
+        {
           "anchor": "discord-operator-bridge",
           "heading": "Discord operator bridge"
         },

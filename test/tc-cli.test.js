@@ -367,6 +367,28 @@ describe('tc CLI vertical slice (ambient-awareness Chunk 02)', () => {
       assert.match(res.stderr, /host-context check/);
     });
 
+    it('says that a connection was blocked on this side, not that the server is unreachable (#4344)', () => {
+      // A sandbox answers EPERM, a server that is down ECONNREFUSED. No sandbox here, so the fetch is a stand-in.
+      const stub = path.join(tmpDir, 'blocked-fetch.js');
+      fs.writeFileSync(stub, `globalThis.fetch = async () => {
+        const one = Object.assign(new Error('connect EPERM'), { code: 'EPERM' });
+        const cause = process.env.BLOCKED_AS === 'several' ? new AggregateError([one, one]) : one;
+        throw Object.assign(new TypeError('fetch failed'), { cause });
+      };`);
+      for (const as of ['one', 'several']) {
+        const res = spawnSync(TC_BIN, ['whoami'], {
+          env: { PATH: process.env.PATH, TANGLECLAW_HOME: baseDir(), TANGLECLAW_API: 'http://localhost:1', TANGLECLAW_PROJECT_ID: '1', NODE_OPTIONS: `--require ${JSON.stringify(stub)}`, BLOCKED_AS: as },
+          encoding: 'utf8'
+        });
+        assert.equal(res.status, 2, res.stderr);
+        assert.match(res.stderr, /\[API_UNREACHABLE_FROM_CONTEXT\]/, 'the code callers know stays');
+        assert.match(res.stderr, /blocked before it reached the server \(EPERM\), most likely by the engine's sandbox/);
+        assert.match(res.stderr, /Run the `tc` command alone, not joined with other commands/);
+        assert.match(res.stderr, /the engine's own approval question/);
+        assert.doesNotMatch(res.stderr, /launchd|Bypass|network_access|config|rules|settings/i, 'a session is never told to change its own mode, settings or rules');
+      }
+    });
+
     it('an unknown verb exits 1 with usage', () => {
       const res = spawnSync(TC_BIN, ['frobnicate'], {
         env: { PATH: process.env.PATH, TANGLECLAW_HOME: baseDir(), TANGLECLAW_API: apiOrigin }, encoding: 'utf8'
