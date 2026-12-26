@@ -1224,6 +1224,7 @@
    * @param {{value: string}} deps.question
    * @param {Array<object>} deps.reports
    * @param {string} [deps.selected]
+   * @param {function(number): Promise<void>} [deps.sleep] - Between two looks at a loading.
    * @returns {{openDrawer: function(string): Promise<void>, closeDrawer: function(): void,
    *   loadEvidence: function(string, object=): Promise<void>, runQuestion: function(): Promise<void>}}
    */
@@ -1240,6 +1241,7 @@
     const reportSelect = deps.reportSelect;
     const question = deps.question;
     const selected = deps.selected;
+    const sleep = typeof deps.sleep === 'function' ? deps.sleep : (ms) => new Promise((done) => setTimeout(done, ms));
     let catalog = Array.isArray(deps.reports) ? deps.reports.slice() : [];
     let evidenceGeneration = 0;
     let answerGeneration = 0;
@@ -1290,6 +1292,26 @@
       evidence.innerHTML = tangleLensEvidenceMarkup(context);
     }
     /**
+     * The indexed reports. Opening the drawer has the server look for newly
+     * published ones (#4340). With none loaded yet, this waits for them and
+     * the status line says so; else it goes on with those that are there.
+     * @param {number} answerToken - A newer drawer action ends the wait.
+     * @returns {Promise<object|null>}
+     */
+    async function reportIndex(answerToken) {
+      let index = await api('/api/v6/tanglelens/reports');
+      if (!index || !index.source || answerToken !== answerGeneration) return index;
+      await apiMutate('/api/v6/tanglelens/reports/load', 'POST', { auto: true });
+      if (Array.isArray(index.reports) && index.reports.length > 0) return index;
+      index = await api('/api/v6/tanglelens/reports');
+      while (index && index.source && index.source.loading && answerToken === answerGeneration) {
+        setStatus(index.source.message);
+        await sleep(1000);
+        index = await api('/api/v6/tanglelens/reports');
+      }
+      return index;
+    }
+    /**
      * @param {string} mode - `explore` or `present`.
      * @returns {Promise<void>}
      */
@@ -1302,7 +1324,7 @@
       section.setAttribute('data-tanglelens-mode', mode);
       if (mode === 'present' && question && !question.value) question.value = 'Prepare a concise presentation of the report’s key findings and evidence.';
       setStatus('Loading indexed reports…');
-      const index = await api('/api/v6/tanglelens/reports');
+      const index = await reportIndex(answerToken);
       if (answerToken !== answerGeneration) return;
       if (!index || !Array.isArray(index.reports)) {
         setStatus(`TangleLens is unavailable: ${api.lastError || 'the server did not return indexed reports'}.`);
@@ -1317,7 +1339,8 @@
         await loadEvidence(reportSelect.value, { keepAnswerToken: true });
       }
       if (answerToken !== answerGeneration) return;
-      setStatus(index.reports.length ? 'Choose a report and ask a question.' : 'No indexed reports are available.');
+      const loaded = index.source && index.source.message ? index.source.message : '';
+      setStatus(index.reports.length ? `Choose a report and ask a question. ${loaded}`.trim() : loaded || 'No indexed reports are available.');
     }
     /**
      * Drop an in-flight answer, report context, or stage publish when the

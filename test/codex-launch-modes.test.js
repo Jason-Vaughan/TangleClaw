@@ -306,11 +306,37 @@ describe('fullAuto declares its loopback sandbox limitation (#1836)', () => {
     assert.match(note, /likely cause, not a certainty/i);
   });
 
-  it('is not declared for the modes that do reach loopback', () => {
-    for (const key of ['default', 'bypassPermissions']) {
-      const mode = codex.launchModes[key];
-      assert.ok(!('sandboxBlocksLoopback' in mode), `${key} should not declare the fullAuto-only limitation`);
+  it('is declared for Interactive too, whose sandbox has no network either (#4344)', () => {
+    const mode = codex.launchModes.default;
+    assert.equal(mode.sandboxBlocksLoopback, true);
+    assert.match(mode.sandboxNote, /workspace-write/);
+    assert.match(mode.sandboxNote, /read-only/, 'a folder with no entry in Codex\'s config starts read-only');
+    assert.match(mode.sandboxNote, /likely cause, not a certainty/i);
+    assert.match(mode.sandboxRemedy, /does nothing for a session that starts read-only/);
+    assert.ok(mode.sandboxEvidence.verifiedOn);
+  });
+
+  it('never sends anyone to a mode with the same limitation, and says what each way costs (#4344)', () => {
+    for (const key of ['default', 'fullAuto']) {
+      const { sandboxRemedy } = codex.launchModes[key];
+      assert.doesNotMatch(sandboxRemedy, /Interactive/);
+      assert.match(sandboxRemedy, /Bypass, which has no sandbox and asks no questions/);
+      assert.match(sandboxRemedy, /opens the whole network to Codex's commands, not only TangleClaw/);
+      assert.doesNotMatch(sandboxRemedy, /recommend/i);
     }
+  });
+
+  it('is not declared for the mode without a sandbox', () => {
+    assert.ok(!('sandboxBlocksLoopback' in codex.launchModes.bypassPermissions));
+  });
+
+  it('adds no `warning` to Interactive: that would ask for a confirmation wherever the picker is hidden', () => {
+    assert.ok(!('warning' in codex.launchModes.default));
+    assert.equal(typeof codex.launchModes.default.sandboxNotice, 'string');
+  });
+
+  it('does not tell someone who opened the network that it is shut: the remedy itself advises that setting', () => {
+    for (const key of ['default', 'fullAuto']) assert.match(codex.launchModes[key].sandboxNotice, /unless your Codex config opens it/, key);
   });
 });
 
@@ -429,6 +455,30 @@ describe('launch-sequence status names the sandbox cause (#1836)', () => {
       reason: 'test fixture: this mode denies loopback',
       remedy: 'test fixture: change the launch mode'
     });
+  });
+
+  it('goes by what Codex said about this session before what the mode declares (#4344)', () => {
+    const name = 'codex-loopback-measured';
+    const dir = path.join(projectsDir, name);
+    fs.mkdirSync(dir, { recursive: true });
+    const project = store.projects.create({ name, path: dir, engine: ENGINE_ID });
+    const result = launch(name, { launchMode: 'fullAuto' });
+    assert.equal(result.error, null, result.error);
+    const sequence = store.launchSequences.getBySession(result.session.id);
+    store.launchSequences.markUnready(sequence.id);
+    const channel = store.startupControlChannels.open({
+      sessionId: result.session.id, sequenceId: sequence.id, engineId: ENGINE_ID, adapter: 'codex', adapterState: {}
+    });
+    const note = (state) => {
+      store.startupControlChannels.setAdapterState(channel.id, state);
+      return launchSequence.status({ launchId: sequence.launchId, projectId: project.id }).body.status.sandboxNote;
+    };
+
+    assert.match(note({}).reason, /test fixture/, 'nothing measured: the declaration');
+    assert.match(note({ startSandbox: 'read-only', startNetwork: 'off' }).reason, /ran this session in its read-only sandbox without network/);
+    assert.equal(note({ startSandbox: 'workspace-write', startNetwork: 'on' }), undefined, 'the network is open, so the sandbox is not the cause');
+    store.getDb().prepare('UPDATE startup_control_channels SET sequence_id = ? WHERE id = ?').run(sequence.id + 1000, channel.id);
+    assert.match(note({}).reason, /test fixture/, 'what another launch\'s channel recorded says nothing here');
   });
 
   it('is absent for the same engine in a mode that does not declare the limitation, even once flagged unready', () => {

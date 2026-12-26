@@ -1294,6 +1294,44 @@ describe('presenter Q&A console (#3432)', () => {
     assert.equal(body.querySelector('[data-qa-id="new"]') != null, true);
     assert.equal(body.querySelector('[data-qa-question]').textContent, 'newer question');
   });
+
+  it('has the server load the published reports once, follows it, and shows its words (#4340)', async () => {
+    const LIST = '/api/v6/tanglelens/reports';
+    const answers = [{ message: 'Loading…', loading: true }, { message: 'Loading…', loading: true }, { message: '2 published reports.', loading: false }];
+    let last = answers[0];
+    const { deck, calls, body } = await mount(async (method, url) => {
+      if (!String(url).startsWith(LIST)) return { status: 200, body: { questions: [] } };
+      last = answers.shift() || last;
+      return { status: method === 'POST' ? 202 : 200, body: { source: last } };
+    });
+    const line = body.querySelector('[data-qa-reports]');
+    const asked = () => calls.filter((call) => String(call.url).startsWith(LIST)).map((call) => `${call.method} ${call.url} ${JSON.stringify(call.payload) || ''}`.trim());
+    await deck.followReports();
+    assert.equal(line.textContent, 'Loading…');
+    for (let look = 0; look < 4; look += 1) await deck.followReports();
+    assert.equal(line.textContent, '2 published reports.');
+    assert.deepEqual(asked(), [`POST ${LIST}/load {"auto":true}`, `GET ${LIST}`, `GET ${LIST}`], 'and no look after the end');
+    answers.push({ message: 'The public site did not answer.', loading: false });
+    await deck.loadReports();
+    assert.equal(asked()[3], `POST ${LIST}/load {}`, 'the button is not an automatic loading');
+    assert.equal(line.textContent, 'The public site did not answer.');
+  });
+
+  it('says why a loading was refused, and why a session has no report (#4340)', async () => {
+    const refusals = {
+      '/api/v6/tanglelens/reports/load': { status: 401, body: { code: 'TANGLELENS_OPERATOR_ONLY', error: 'Only a signed-in operator can load the published reports.' } },
+      '/api/v6/tanglelens/qa/session': { status: 503, body: { code: 'REPORTS_NOT_LOADED', error: 'The public site did not answer, so no reports are loaded.' } }
+    };
+    const { deck, body } = await mount(async (method, url) => refusals[url] || { status: 0, body: null });
+    await deck.loadReports();
+    assert.equal(body.querySelector('[data-qa-reports]').textContent, 'Only a signed-in operator can load the published reports.');
+    await deck.toggleSession();
+    assert.equal(body.querySelector('[data-qa-status]').textContent,
+      'The audience session did not open. The public site did not answer, so no reports are loaded.');
+    delete refusals['/api/v6/tanglelens/reports/load'];
+    await deck.loadReports();
+    assert.equal(body.querySelector('[data-qa-reports]').textContent, 'The server did not say which reports are loaded.');
+  });
 });
 
 describe('presenter mount hook (#3432)', () => {
