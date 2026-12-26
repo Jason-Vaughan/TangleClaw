@@ -462,7 +462,7 @@ describe('projects — launchSession folder-trust & model-selection dialogs', ()
       const name = 'launch-model-refused';
       engineModels.checkSelection = () => ({ ok: true });
       projects.createProject({ name, engine: 'codex' });
-      await projects.updateProject(name, { model: 'gpt-5.6-sol' });
+      await projects.updateProject(name, { model: 'gpt-6.2-sol' });
       // Now the model can no longer be confirmed — the roster moved, or the
       // installed CLI dropped it, between save time and this launch.
       engineModels.checkSelection = () => ({ ok: false, code: 'MODEL_UNAVAILABLE', reason: 'the installed codex CLI does not list this model for this account' });
@@ -480,7 +480,7 @@ describe('projects — launchSession folder-trust & model-selection dialogs', ()
       const realResolveRetirement = engineModels.resolveModelRetirementForLaunch;
       engineModels.checkSelection = () => ({ ok: true });
       projects.createProject({ name, engine: 'codex' });
-      await projects.updateProject(name, { model: 'gpt-5.6-sol' });
+      await projects.updateProject(name, { model: 'gpt-6.2-sol' });
       engineModels.resolveModelRetirementForLaunch = () => ({ retired: true, action: 'prompt', replaceWith: 'gpt-6-luna', retiredOn: '2026-12-01' });
       try {
         const result = sessions.launchSession(name, {});
@@ -502,7 +502,7 @@ describe('projects — launchSession folder-trust & model-selection dialogs', ()
       let checkedModel = null;
       engineModels.checkSelection = (profile, modelId) => { checkedModel = modelId; return { ok: true }; };
       projects.createProject({ name, engine: 'codex' });
-      await projects.updateProject(name, { model: 'gpt-5.6-sol' });
+      await projects.updateProject(name, { model: 'gpt-6.2-sol' });
       let seenOpts = null;
       engineModels.resolveModelRetirementForLaunch = (profile, modelId, opts) => {
         seenOpts = opts;
@@ -542,7 +542,7 @@ describe('projects — launchSession folder-trust & model-selection dialogs', ()
       const name = 'launch-model-scheduled';
       engineModels.checkSelection = () => ({ ok: true });
       projects.createProject({ name, engine: 'codex' });
-      await projects.updateProject(name, { model: 'gpt-5.6-sol' });
+      await projects.updateProject(name, { model: 'gpt-6.2-sol' });
       let result;
       try {
         result = sessions.launchSession(name, {});
@@ -553,7 +553,7 @@ describe('projects — launchSession folder-trust & model-selection dialogs', ()
         assert.equal(sessionId, result.session.id);
         assert.equal(projectId, store.projects.getByName(name).id);
         assert.equal(engineId, 'codex');
-        assert.equal(model, 'gpt-5.6-sol');
+        assert.equal(model, 'gpt-6.2-sol');
       } finally {
         if (result && result.session) sessions.killSession(name, 'test cleanup');
       }
@@ -563,7 +563,7 @@ describe('projects — launchSession folder-trust & model-selection dialogs', ()
       const name = 'launch-model-override';
       engineModels.checkSelection = () => ({ ok: true });
       projects.createProject({ name, engine: 'codex' });
-      await projects.updateProject(name, { model: 'gpt-5.6-sol' });
+      await projects.updateProject(name, { model: 'gpt-6.2-sol' });
       let result;
       try {
         result = sessions.launchSession(name, { engineOverride: 'claude' });
