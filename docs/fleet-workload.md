@@ -72,6 +72,8 @@ Each live lane carries three separate blocks, and a fourth when it was nudged or
 - A wrap that was running when it was written is blocked or fails. Report again after that: `tc sessions` then shows the new report, and still says that the wrap waits for an answer.
 - The launch ends.
 
+The server keeps a wrap in memory only. After a restart of TangleClaw, an update included, it no longer knows of a wrap that ran before, so a report that stopped counting because of that wrap counts again until it expires or is replaced.
+
 Ordinary messages supersede nothing. A typed assignment-dispatch will, once it exists (ADR 0020 §4).
 
 ## Nudging a lane whose report expired
