@@ -14,7 +14,7 @@ Project settings live in the project's own `.tangleclaw/project.json` and apply 
 
 ## Secrets and internal values
 
-Four values are secrets: the delete password, the admin password hash, the service token and the Project Master's own access token (`apiToken` inside `master`). The registry and the help never carry them, and `GET /api/config` leaves them out. Only the service token can be read back: Settings shows it to a signed-in operator on request. Internal settings such as `setupComplete` and `loginOptOutAt` are records TangleClaw writes about itself. If a value looks wrong, correct it through the flow that writes it rather than by hand.
+Four values are secrets. They are the delete password, the admin password hash, the service token and the Project Master's own access token (`apiToken` inside `master`). The registry and the help never carry them, and `GET /api/config` leaves them out. Only the service token can be read back: Settings shows it to a signed-in operator on request. Internal settings such as `setupComplete` and `loginOptOutAt` are records TangleClaw writes about itself. If a value looks wrong, correct it through the flow that writes it rather than by hand.
 
 ## HTTPS and remote access
 
