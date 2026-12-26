@@ -98,7 +98,7 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
   "inferred", with their sources. So "verified" is much rarer than before; it says where the words stand, not that the
   answer is true. A passage is no longer cut in the middle of a number (#4341).
 
-## 2026-12-26 — Warn at the start when Prawduct did not load in this repository, v6.8.29 W1 PR #4369
+## 2026-12-26 — Warn at the start when Prawduct did not load in this repository, v6.8.29 W2 PR #4369
 
 <!-- prawduct: type=chore | scope=prawduct-start-warning-4366 -->
 
@@ -112,10 +112,10 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 - `node scripts/release-trends.js --reports <folder>` prints a table with the numbers of all releases: issues planned
   and closed, pull requests merged, files changed, hours to the release, branches open at once, and changes accepted
-  without being sent back. Each number has one definition for all releases and names its source. A number that nobody
-  recorded is shown as "missing", never as 0 and never as an estimate. The report contract defines three more numbers
-  that a report may record from v6.8.28 on: decisions of the Operator, changes that no reviewer sent back, and
-  findings that came back (#3398).
+  without being sent back. Each number has one definition for all releases and names its source. A number that a
+  release's own report does not hold is shown as "missing", never as 0 and never as an estimate. The report contract
+  defines three more numbers that a report may record from v6.8.28 on: decisions of the Operator, changes that no
+  reviewer sent back, and findings that came back (#3398).
 
 ## 2026-12-26 — v6.8.28 is live, exit records
 
