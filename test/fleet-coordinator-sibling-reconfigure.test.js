@@ -504,6 +504,173 @@ describe('PATCH /api/projects/:name — governed sibling reconfigure (#3455, Arc
     });
   });
 
+  describe('a launch mode whose warning nobody would see is the operator\'s to allow (#4316)', () => {
+    const realLiveMasterLaunchId = master.liveMasterLaunchId;
+    let seq = 0;
+    after(() => { master.liveMasterLaunchId = realLiveMasterLaunchId; });
+
+    /** The sentence each caller gets; the mode and engine are the profile's own labels. */
+    const refusal = (name, mode, engine) => `"${name}" would start without the launch mode picker, so nobody would see the `
+      + `warning that ${mode} carries on ${engine}. Only the Operator can allow that: in Fleet Settings for a seat of a governed `
+      + 'fleet, otherwise in the project\'s settings. Nothing in this request was applied.';
+
+    /** A seat with its picker off unless `config` says otherwise. */
+    function makeSeat(prefix, engine, config) {
+      const target = makeProject(`${prefix}-Lane`, engine);
+      store.projectConfig.save(target.path, { ...store.projectConfig.load(target.path), engine, showLaunchModePicker: false, ...config });
+      return target;
+    }
+
+    /** Grant the Master its fleet-provisioning calls and answer its headers. */
+    function masterHeaders() {
+      master.liveMasterLaunchId = () => ({ launchId: 'm-4316', answered: true, cause: null });
+      const config = store.config.load();
+      config.master = config.master || {};
+      const { generation } = masterAuthority.applyOperatorFleetProvisioningChange(config, { enabled: true, actor: 'test-operator' });
+      config.master.apiTokenEnabled = true;
+      masterAuthority.ensureApiTokenWhenEnabled(config);
+      store.config.save(config);
+      return {
+        'x-tangleclaw-role': 'master', 'x-tangleclaw-launch-id': 'm-4316', Authorization: `Bearer ${config.master.apiToken}`,
+        [sharedDocsAccess.AUTHORITY_GENERATION_HEADER]: String(generation)
+      };
+    }
+
+    const callers = {
+      'a Fleet Coordinator': async (prefix) => {
+        const pm = makeProject(`${prefix}-PM`);
+        makeCoordinator(pm);
+        return bindProject(pm).headers;
+      },
+      'a session with delegated lifecycle authority': async (prefix, target) => {
+        const delegate = makeProject(`Delegate-${prefix}`);
+        await grantLifecycleAuthority(target, delegate);
+        return bindProject(delegate).headers;
+      },
+      'the Master under its provisioning grant': async () => masterHeaders()
+    };
+
+    /** Send `body` and assert that the answer is a refusal that left the seat as it was. */
+    async function refused(target, body, headers) {
+      const before = JSON.stringify(store.projectConfig.load(target.path));
+      const res = await sendAs(server, 'PATCH', `/api/projects/${encodeURIComponent(target.name)}`, body, headers);
+      assert.equal(res.status, 403, JSON.stringify(res.data));
+      assert.equal(JSON.stringify(store.projectConfig.load(target.path)), before, 'nothing may be written');
+      assert.equal(store.projects.getByName(target.name).engineId, target.engineId, 'the engine may not change either');
+      return res.data;
+    }
+
+    for (const [who, headersFor] of Object.entries(callers)) {
+      it(`gives ${who} one answer, with the flag and without it`, async () => {
+        const prefix = `TC-Hidden${++seq}`;
+        const target = makeSeat(prefix, 'claude');
+        const headers = await headersFor(prefix, target);
+        for (const flag of [{}, { confirmBypassHidden: true }, { confirmBypassHidden: false }]) {
+          const data = await refused(target, { engine: 'codex', defaultLaunchMode: 'bypassPermissions', ...flag }, headers);
+          assert.equal(data.code, 'OPERATOR_ONLY');
+          assert.equal(data.error, refusal(target.name, 'Bypass', 'Codex'));
+          assert.doesNotMatch(data.error, /confirmBypassHidden/);
+        }
+      });
+
+      it(`answers ${who} from the field list where that sentence would not be true`, async () => {
+        const prefix = `TC-Hidden${++seq}`;
+        const target = makeSeat(prefix, 'claude');
+        const shown = makeSeat(`${prefix}-Shown`, 'claude', { showLaunchModePicker: true });
+        const stored = makeSeat(`${prefix}-Stored`, 'claude', { defaultLaunchMode: 'bypassPermissions' });
+        const byMaster = who.startsWith('the Master');
+        const cases = [
+          // The stored mode does carry a warning here, so only the missing mode decides.
+          ['no launch mode', stored, byMaster ? { showLaunchModePicker: false } : { model: 'any-model' }],
+          ['a mode without a warning', target, { defaultLaunchMode: 'acceptEdits' }],
+          ['an unknown mode', target, { defaultLaunchMode: 'no-such-mode' }],
+          ['a picker that is shown', shown, { defaultLaunchMode: 'bypassPermissions' }]
+        ];
+        const headers = new Map();
+        for (const [what, seat, body] of cases) {
+          if (!headers.has(seat)) headers.set(seat, await headersFor(seat.name.replace(/-Lane$/, ''), seat));
+          const data = await refused(seat, { ...body, confirmBypassHidden: true }, headers.get(seat));
+          assert.equal(data.code, byMaster ? 'PROJECT_READ_ONLY' : 'FORBIDDEN', what);
+          assert.doesNotMatch(data.error, /launch mode picker|no-such-mode|confirmBypassHidden/, what);
+        }
+      });
+    }
+
+    it('gives the same answer to a change of the model alone on a seat already in such a mode', async () => {
+      const target = makeSeat('TC-HiddenModel', 'claude', { defaultLaunchMode: 'bypassPermissions' });
+      const headers = await callers['a Fleet Coordinator']('TC-HiddenModel');
+      const data = await refused(target, { model: 'any-model' }, headers);
+      assert.equal(data.code, 'OPERATOR_ONLY');
+      assert.equal(data.error, refusal(target.name, 'Bypass', 'Claude Code'));
+    });
+
+    it('answers the Master the same when it is the one that turns the picker off', async () => {
+      const target = makeSeat('TC-HiddenPicker', 'claude', { defaultLaunchMode: 'bypassPermissions', showLaunchModePicker: true });
+      const data = await refused(target, { showLaunchModePicker: false }, masterHeaders());
+      assert.equal(data.error, refusal(target.name, 'Bypass', 'Claude Code'));
+    });
+
+    it('asks for the Master\'s grant before anything else', async () => {
+      const target = makeSeat('TC-HiddenNoGrant', 'claude');
+      const headers = masterHeaders();
+      const config = store.config.load();
+      const { generation } = masterAuthority.applyOperatorFleetProvisioningChange(config, { enabled: false, actor: 'test-operator' });
+      store.config.save(config);
+      const data = await refused(target, { defaultLaunchMode: 'bypassPermissions' },
+        { ...headers, [sharedDocsAccess.AUTHORITY_GENERATION_HEADER]: String(generation) });
+      assert.equal(data.code, 'FLEET_PROVISIONING_DISABLED');
+    });
+
+    it('keeps the plain field refusal when another forbidden field is in the request', async () => {
+      const target = makeSeat('TC-HiddenMixed', 'claude');
+      const headers = await callers['a Fleet Coordinator']('TC-HiddenMixed');
+      const data = await refused(target, { defaultLaunchMode: 'bypassPermissions', confirmBypassHidden: true, tags: ['x'] }, headers);
+      assert.equal(data.code, 'FORBIDDEN');
+    });
+
+    it('leaves a request that is not well formed, and a config that cannot be read, to the answers they had', async () => {
+      const target = makeSeat('TC-HiddenOdd', 'claude');
+      const headers = await callers['a Fleet Coordinator']('TC-HiddenOdd');
+      const url = `/api/projects/${encodeURIComponent(target.name)}`;
+      const odd = await sendAs(server, 'PATCH', url,
+        { model: { toString: 1, valueOf: 1 }, defaultLaunchMode: 'bypassPermissions' }, headers);
+      assert.equal(odd.status, 400, JSON.stringify(odd.data));
+      assert.equal(odd.data.error, 'model must be a non-empty string or null');
+
+      fs.writeFileSync(path.join(target.path, '.tangleclaw', 'project.json'), '{ not json');
+      const unread = await sendAs(server, 'PATCH', url, { defaultLaunchMode: 'bypassPermissions' }, headers);
+      assert.equal(unread.status, 409, JSON.stringify(unread.data));
+      assert.equal(unread.data.code, 'PROJECT_CONFIG_UNREADABLE');
+    });
+
+    it('still lets a coordinator set what needs no confirmation', async () => {
+      const target = makeSeat('TC-HiddenFine', 'claude');
+      const shown = makeSeat('TC-HiddenFine-Shown', 'claude', { showLaunchModePicker: true });
+      const headers = await callers['a Fleet Coordinator']('TC-HiddenFine');
+      for (const [seat, mode] of [[target, 'acceptEdits'], [shown, 'bypassPermissions']]) {
+        const res = await sendAs(server, 'PATCH', `/api/projects/${encodeURIComponent(seat.name)}`, { defaultLaunchMode: mode }, headers);
+        assert.equal(res.status, 200, JSON.stringify(res.data));
+        assert.equal(res.data.defaultLaunchMode, mode);
+      }
+    });
+
+    it('leaves the operator and the project\'s own session as they were: told of the flag, and free to send it', async () => {
+      const advice = 'hiding the launch-mode picker with default mode "bypassPermissions" removes its warning from the launch flow '
+        + '— resend with confirmBypassHidden: true to confirm';
+      for (const [name, headersOf] of [['HiddenOperator', () => operatorHeaders(server)], ['HiddenOwn', (t) => bindProject(t).headers]]) {
+        const target = makeSeat(name, 'claude');
+        const url = `/api/projects/${encodeURIComponent(target.name)}`;
+        const headers = headersOf(target);
+        const first = await sendAs(server, 'PATCH', url, { defaultLaunchMode: 'bypassPermissions' }, headers);
+        assert.equal(first.status, 400, JSON.stringify(first.data));
+        assert.equal(first.data.error, advice);
+        const second = await sendAs(server, 'PATCH', url, { defaultLaunchMode: 'bypassPermissions', confirmBypassHidden: true }, headers);
+        assert.equal(second.status, 200, JSON.stringify(second.data));
+        assert.equal(second.data.defaultLaunchMode, 'bypassPermissions');
+      }
+    });
+  });
+
   describe('unaffected: own-project and operator behavior', () => {
     it('self-service is unaffected: a project patching its own engine still succeeds, any field', async () => {
       const target = makeProject('Self-Reconf14', 'claude');
