@@ -402,10 +402,11 @@ describe('relayRewrittenHtml (#1534)', () => {
   });
 
   it('never sends Content-Length beside Transfer-Encoding', async () => {
-    const r = await relay([Buffer.from(NEW)], { ...base, 'transfer-encoding': 'chunked', connection: 'keep-alive', 'keep-alive': 'timeout=5' });
+    const r = await relay([Buffer.from(NEW)], { ...base, 'transfer-encoding': 'chunked', connection: 'keep-alive', 'keep-alive': 'timeout=5', trailer: 'x-sum' });
     assert.equal(r.headers['transfer-encoding'], undefined);
     assert.equal(r.headers.connection, undefined);
     assert.equal(r.headers['keep-alive'], undefined);
+    assert.equal(r.headers.trailer, undefined, 'Node refuses to send it beside a length');
     assert.equal(r.headers['content-length'], String(r.body.length));
   });
 

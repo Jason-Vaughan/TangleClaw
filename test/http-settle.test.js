@@ -17,9 +17,10 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
+const net = require('node:net');
 const { spawn } = require('node:child_process');
 
-const { requestOnce, ABORT_REASONS } = require('../lib/http-settle');
+const { requestOnce, watchUpstream, relayResponse, ABORT_REASONS } = require('../lib/http-settle');
 
 /**
  * Start a stub server on a loopback ephemeral port.
@@ -268,5 +269,219 @@ describe('http-settle.requestOnce — other terminal paths', () => {
       process.off('unhandledRejection', onUnhandled);
       await s.close();
     }
+  });
+});
+
+/** How long a client may wait before a test calls its answer hung. */
+const HUNG_MS = 3000;
+
+/**
+ * An upstream that answers with exact bytes, behind a proxy built from
+ * `watchUpstream` and `relayResponse`, and one raw client.
+ * @param {(socket: net.Socket) => void} answer - Called once a request reached the upstream.
+ * @param {(ctx: {ask: Function, upstream: Function, told: string[]}) => Promise<void>} run
+ * @returns {Promise<void>}
+ */
+async function throughProxy(answer, run) {
+  const told = [];
+  const sockets = [];
+  let arrived;
+  const reached = new Promise((r) => { arrived = r; });
+  const upstream = net.createServer((socket) => {
+    sockets.push(socket);
+    socket.on('error', () => {});
+    socket.once('data', () => { arrived(socket); answer(socket); });
+  });
+  await new Promise((r) => upstream.listen(0, '127.0.0.1', r));
+  const proxy = http.createServer((req, res) => {
+    res.setHeader('X-Own', 'yes');
+    const proxyReq = http.request({
+      host: '127.0.0.1', port: upstream.address().port, method: req.method, agent: false
+    }, (up) => relayResponse(up, res, {
+      status: up.statusCode, headers: up.headers, message: 'broke off', onCut: (reason) => told.push(`cut: ${reason}`)
+    }));
+    watchUpstream(proxyReq, res, (err) => {
+      told.push(`failed: ${err.message}`);
+      res.writeHead(502);
+      res.end('no answer');
+    });
+    req.pipe(proxyReq);
+  });
+  proxy.on('connection', (socket) => sockets.push(socket));
+  await new Promise((r) => proxy.listen(0, '127.0.0.1', r));
+
+  /**
+   * Send one request and collect everything until the connection closes.
+   * @param {string} [method]
+   * @param {(socket: net.Socket) => void} [onConnect] - Given the client's socket, e.g. to leave early.
+   * @returns {Promise<{head: string, body: string}|'HUNG'>}
+   */
+  const ask = async (method = 'GET', onConnect = () => {}) => {
+    const client = net.connect(proxy.address().port, '127.0.0.1');
+    sockets.push(client);
+    client.on('error', () => {});
+    let text = '';
+    client.on('data', (d) => { text += d.toString('latin1'); });
+    client.write(`${method} / HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n`);
+    onConnect(client);
+    const closed = new Promise((r) => client.once('close', r));
+    if (await settlesWithin(closed, HUNG_MS) === 'HUNG') return 'HUNG';
+    const at = text.indexOf('\r\n\r\n');
+    return { head: text.slice(0, at), body: text.slice(at + 4) };
+  };
+  try {
+    await run({ ask, told, upstream: () => reached });
+  } finally {
+    for (const socket of sockets) socket.destroy();
+    await Promise.all([upstream, proxy].map((s) => new Promise((r) => s.close(r))));
+  }
+}
+
+const HALVES = {
+  'a length': 'HTTP/1.1 200 OK\r\nContent-Length: 99\r\n\r\nhalf',
+  chunks: 'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nhalf\r\n'
+};
+
+describe('a proxied answer always ends (#4248)', () => {
+  for (const [framing, bytes] of Object.entries(HALVES)) {
+    for (const end of ['end', 'resetAndDestroy']) {
+      it(`closes the client when an answer with ${framing} breaks off (${end})`, async () => {
+        await throughProxy((s) => s.write(bytes), async ({ ask, told, upstream }) => {
+          // Broken off once the client has the half, so that both can be seen.
+          const got = await ask('GET', (client) => client.once('data', async () => (await upstream())[end]()));
+          assert.notEqual(got, 'HUNG');
+          assert.match(got.head, /^HTTP\/1\.1 200 /);
+          assert.match(got.body, /half/);
+          assert.doesNotMatch(got.body, /\r\n0\r\n/, 'a cut answer must not look complete');
+          assert.equal(told.length, 1, `one line, and only one: ${told}`);
+          assert.match(told[0], /^cut: /);
+        });
+      });
+    }
+  }
+
+  it('closes the client when the body turns to nonsense', async () => {
+    await throughProxy((s) => s.write(`${HALVES.chunks}zz\r\n`), async ({ ask, told }) => {
+      assert.notEqual(await ask(), 'HUNG');
+      assert.equal(told.length, 1);
+    });
+  });
+
+  it('answers 502 when the upstream sends headers Node will not pass on', async () => {
+    for (const [refused, why] of [
+      ['HTTP/1.1 099 Odd\r\nContent-Length: 2\r\nContent-Encoding: br\r\n\r\nok', /status code/i],
+      ['HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Encoding: br\r\nTrailer: X-Sum\r\n\r\nok', /trailer/i]
+    ]) {
+      await throughProxy((s) => s.write(refused), async ({ ask, told, upstream }) => {
+        const got = await ask();
+        assert.notEqual(got, 'HUNG');
+        assert.match(got.head, /^HTTP\/1\.1 502 /);
+        assert.doesNotMatch(got.head, /content-encoding|trailer/i, 'nothing of the refused answer is left on it');
+        assert.deepEqual(JSON.parse(got.body), { error: 'broke off', code: 'BAD_GATEWAY' });
+        assert.equal(told.length, 1);
+        assert.match(told[0], why);
+        const far = await upstream();
+        const released = far.destroyed || new Promise((r) => far.once('close', r));
+        assert.notEqual(await settlesWithin(Promise.resolve(released), HUNG_MS), 'HUNG', 'the upstream connection must not stay open');
+      });
+    }
+  });
+
+  it('answers when the upstream ends the request without any answer', async () => {
+    for (const [name, answer] of [
+      ['closed', (s) => s.end()],
+      ['reset', (s) => s.resetAndDestroy()],
+      ['not HTTP', (s) => s.write('nonsense\r\n\r\n')],
+      ['a protocol switch nobody asked for', (s) => s.write('HTTP/1.1 101 S\r\nUpgrade: x\r\nConnection: Upgrade\r\n\r\n')]
+    ]) {
+      await throughProxy(answer, async ({ ask, told }) => {
+        const got = await ask();
+        assert.notEqual(got, 'HUNG', name);
+        assert.match(got.head, /^HTTP\/1\.1 502 /, name);
+        assert.equal(told.length, 1, `${name}: ${told}`);
+        assert.match(told[0], /^failed: /, name);
+      });
+    }
+  });
+
+  it('leaves whole answers as they are, with a body or without one', async () => {
+    const big = 'b'.repeat(3 * 1024 * 1024);
+    for (const [name, method, bytes, body] of [
+      ['length', 'GET', 'HTTP/1.1 200 OK\r\nContent-Length: 5\r\nX-Up: 1\r\n\r\nwhole', 'whole'],
+      ['chunks', 'GET', `${HALVES.chunks}0\r\n\r\n`, '4\r\nhalf\r\n0\r\n\r\n'],
+      ['large', 'GET', `HTTP/1.1 200 OK\r\nContent-Length: ${big.length}\r\n\r\n${big}`, big],
+      ['HEAD', 'HEAD', 'HTTP/1.1 200 OK\r\nContent-Length: 50\r\n\r\n', ''],
+      ['204', 'GET', 'HTTP/1.1 204 No Content\r\n\r\n', ''],
+      ['304', 'GET', 'HTTP/1.1 304 Not Modified\r\nContent-Length: 50\r\n\r\n', '']
+    ]) {
+      // The connection closes right behind the last byte: a break after the end is none.
+      await throughProxy((s) => s.end(bytes), async ({ ask, told }) => {
+        const got = await ask(method);
+        assert.notEqual(got, 'HUNG', name);
+        assert.ok(got.body === body, `${name}: the body arrives byte for byte`);
+        assert.match(got.head, new RegExp(`^${bytes.slice(0, 12)}`), name);
+        assert.match(got.head, /X-Own: yes/, name);
+        assert.deepEqual(told, [], name);
+      });
+    }
+  });
+});
+
+describe('when a relayed answer counts as cut off (#4248)', () => {
+  const { PassThrough, Writable } = require('node:stream');
+
+  it('waits for a client that is still receiving the last of a whole answer', async () => {
+    const told = [];
+    const got = [];
+    let release;
+    const res = new Writable({ write(chunk, _enc, cb) { got.push(String(chunk)); release = cb; } });
+    res.writeHead = () => {};
+    const upstream = new PassThrough();
+    const gone = new Promise((r) => upstream.once('close', r));
+    relayResponse(upstream, res, { status: 200, headers: {}, message: 'x', onCut: (reason) => told.push(reason) });
+    upstream.end('whole');
+    await gone;
+    assert.equal(res.destroyed, false, 'the upstream is done, the client is not');
+    const finished = new Promise((r) => res.once('finish', r));
+    release();
+    await finished;
+    assert.deepEqual([got, told], [['whole'], []]);
+  });
+
+  it('counts an upstream that closes without an end and without an error', async () => {
+    const told = [];
+    const res = Object.assign(new PassThrough(), { headersSent: true, writeHead() {} });
+    const upstream = new PassThrough();
+    const closed = new Promise((r) => res.once('close', r));
+    relayResponse(upstream, res, { status: 200, headers: {}, message: 'x', onCut: (reason) => told.push(reason) });
+    upstream.destroy();
+    assert.notEqual(await settlesWithin(closed, HUNG_MS), 'HUNG');
+    assert.deepEqual(told, ['connection closed before the answer was complete']);
+  });
+});
+
+describe('a client that leaves takes the upstream request with it (#4248)', () => {
+  for (const [when, bytes] of [['before the answer', ''], ['in the middle of it', HALVES['a length']]]) {
+    it(`closes the upstream, and blames nobody, ${when}`, async () => {
+      await throughProxy((s) => { if (bytes) s.write(bytes); }, async ({ ask, told, upstream }) => {
+        let client;
+        const asked = ask('GET', (socket) => { client = socket; });
+        const far = await upstream();
+        const closed = new Promise((r) => far.once('close', r));
+        if (bytes) await new Promise((r) => client.once('data', r));
+        client.destroy();
+        assert.notEqual(await settlesWithin(closed, HUNG_MS), 'HUNG', 'the upstream connection must not stay open');
+        await asked;
+        assert.deepEqual(told, []);
+      });
+    });
+  }
+
+  it('asks nothing of the upstream for a client that has already gone', () => {
+    const { EventEmitter } = require('node:events');
+    const proxyReq = Object.assign(new EventEmitter(), { destroy() { this.gone = true; } });
+    watchUpstream(proxyReq, Object.assign(new EventEmitter(), { destroyed: true }), () => assert.fail('nobody is there to be told'));
+    assert.equal(proxyReq.gone, true);
+    proxyReq.emit('error', new Error('socket hang up'));
   });
 });

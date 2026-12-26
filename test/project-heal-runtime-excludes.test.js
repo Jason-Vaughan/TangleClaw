@@ -93,7 +93,8 @@ describe('the three new TC runtime paths (#3579)', () => {
     assert.deepEqual(heal.RUNTIME_EXCLUDE_PATTERNS, [
       '.tangleclaw/outage-handoff.json',
       '.tangleclaw/rule-receipt-redelivery-state.json',
-      '.tangleclaw/outage-takeover-completed.json'
+      '.tangleclaw/outage-takeover-completed.json',
+      '.tangleclaw/secrets/'
     ]);
   });
 
@@ -105,6 +106,76 @@ describe('the three new TC runtime paths (#3579)', () => {
     assert.match(text, /\.tangleclaw\/outage-handoff\.json/);
     assert.match(text, /\.tangleclaw\/rule-receipt-redelivery-state\.json/);
     assert.match(text, /\.tangleclaw\/outage-takeover-completed\.json/);
+  });
+});
+
+describe('files attached in the chat (.tangleclaw/secrets/, #4312)', () => {
+  const SECRET = '.tangleclaw/secrets/img-1.png';
+
+  it('an untracked one is ignored by git and stays byte for byte where it is, at launch and at a wrap', async () => {
+    for (const run of [(repo) => heal.healOnLaunch(repo), (repo) => heal.refreshExclude(repo)]) {
+      const repo = makeRepo();
+      write(repo, SECRET, '\u0000pic\n');
+      assert.match(git(repo, 'status', '--porcelain', '-uall'), /secrets\/img-1\.png/, 'a wrap would ask about it');
+      await run(repo);
+      assert.doesNotMatch(git(repo, 'status', '--porcelain', '-uall'), /secrets/);
+      assert.equal(fs.readFileSync(path.join(repo, SECRET), 'utf8'), '\u0000pic\n');
+    }
+  });
+
+  it('one that is tracked stays tracked, is not offered for untracking, and its changes still show', () => {
+    const repo = makeRepo({ [SECRET]: 'v1\n' });
+    const head = git(repo, 'rev-parse', 'HEAD');
+    const r = heal.healOnLaunch(repo);
+    assert.equal(git(repo, 'ls-files', SECRET), SECRET);
+    assert.equal(git(repo, 'rev-parse', 'HEAD'), head);
+    assert.equal(JSON.stringify(r).includes('secrets'), false, 'no offer names it');
+    write(repo, SECRET, 'v2\n');
+    assert.match(git(repo, 'status', '--porcelain'), /secrets\/img-1\.png/);
+    assert.equal(fs.readFileSync(path.join(repo, SECRET), 'utf8'), 'v2\n');
+  });
+});
+
+describe('refreshExclude at the start of a wrap (#4312)', () => {
+  it('writes the exclude block and nothing else: no migration, no commit, no other file', async () => {
+    const repo = makeRepo({ 'README.md': 'x\n', '.tangleclaw/session-memory.md': 'kept\n' });
+    const before = git(repo, 'ls-files', '-s');
+    assert.deepEqual(await heal.refreshExclude(repo), { exclude: 'added', reason: null });
+    assert.deepEqual(await heal.refreshExclude(repo), { exclude: 'current', reason: null });
+    assert.equal(git(repo, 'ls-files', '-s'), before);
+    assert.equal(git(repo, 'status', '--porcelain', '-uall'), '');
+  });
+
+  it('asks git without holding the server, and treats CLAUDE.md as a launch does', async () => {
+    const real = heal._internal.git;
+    heal._internal.git = () => { throw new Error('a blocking git call'); };
+    try {
+      for (const [files, excluded] of [[{ 'README.md': 'x\n' }, true], [{ 'CLAUDE.md': `${GENERATED}# Rules\n` }, false]]) {
+        const repo = makeRepo(files);
+        write(repo, 'CLAUDE.md', `${GENERATED}# Rules\n`);
+        assert.equal((await heal.refreshExclude(repo)).exclude, 'added');
+        assert.equal(ignored(repo, 'CLAUDE.md'), excluded);
+      }
+    } finally {
+      heal._internal.git = real;
+    }
+  });
+
+  it('never throws: a file that cannot be written, or a folder that is no repository, is an answer', async () => {
+    const repo = makeRepo();
+    const real = heal._internal.writeFile;
+    heal._internal.writeFile = () => { throw new Error('EACCES: read-only'); };
+    try {
+      const r = await heal.refreshExclude(repo);
+      assert.equal(r.exclude, 'skipped');
+      assert.match(r.reason, /could not be written: EACCES/);
+    } finally {
+      heal._internal.writeFile = real;
+    }
+    const plain = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tc-heal-plain-')));
+    dirs.push(plain);
+    assert.equal((await heal.refreshExclude(plain)).exclude, 'skipped');
+    assert.equal((await heal.refreshExclude(path.join(plain, 'gone'))).exclude, 'skipped');
   });
 });
 

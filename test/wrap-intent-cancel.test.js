@@ -83,15 +83,16 @@ async function send(method, url, body) {
 }
 
 /**
- * Yield to the event loop until `cond` holds, or fail.
+ * Wait until `cond` holds, or fail after ten seconds. Real time, not turns of
+ * the event loop: a wrap asks git, in a process of its own, before its steps run.
  * @param {() => boolean} cond
  * @param {string} what - For the failure message
  * @returns {Promise<void>}
  */
 async function until(cond, what) {
-  for (let i = 0; i < 500; i++) {
+  for (let i = 0; i < 2000; i++) {
     if (cond()) return;
-    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setTimeout(r, 5));
   }
   assert.fail(`timed out waiting for ${what}`);
 }
@@ -790,6 +791,131 @@ describe('wrap intent and cancel through sessions and HTTP (#1708, #1707)', () =
   });
 });
 
+describe('a stopped wrap and the way out without one, through HTTP (#4312)', () => {
+  let tempDir;
+  let prevBase;
+  let project;
+  let seq = 0;
+  let realRun;
+  let realHas;
+
+  before(() => {
+    prevBase = store._getBasePath();
+    tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-wrap-stopped-'));
+    store.close();
+    store._setBasePath(tempDir);
+    store.init();
+    const cfg = store.config.load();
+    Object.assign(cfg, { setupComplete: true, ingressMode: 'direct', authEnabled: false });
+    store.config.save(cfg);
+    realRun = wrapPipeline.runWrapPipeline;
+    realHas = tmux.hasSession;
+    tmux.hasSession = () => true;
+  });
+
+  after(() => {
+    wrapPipeline.runWrapPipeline = realRun;
+    tmux.hasSession = realHas;
+    wrapRunRegistry._resetForTests();
+    store.close();
+    store._setBasePath(prevBase);
+    fs.rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  beforeEach(() => {
+    wrapRunRegistry._resetForTests();
+    seq += 1;
+    const dir = fs.mkdtempSync(path.join(tempDir, 'proj-'));
+    project = store.projects.create({ name: `wrap-stopped-${seq}`, path: dir, engine: 'claude' });
+    store.sessions.start({ projectId: project.id, engineId: 'claude', tmuxSession: `${project.name}-tmux` });
+    wrapPipeline.runWrapPipeline = async () => ({ ...FINISHED, ok: false, blockedAt: 'changelog-update', results: [{ stepId: 'changelog-update', kind: 'ai-content', status: 'blocked', blockers: ['x'] }] });
+  });
+
+  const base = () => `/api/sessions/${encodeURIComponent(project.name)}/wrap`;
+
+  /**
+   * Start a wrap and wait for its end.
+   * @param {object} [body]
+   * @returns {Promise<string>} The run id.
+   */
+  async function wrapToEnd(body) {
+    const started = await send('POST', base(), body || {});
+    assert.equal(started.statusCode, 202);
+    await until(() => !wrapRunRegistry.get(project.name).running, 'the run to settle');
+    return started.json.runId;
+  }
+
+  it('the status names the stop while it waits, and not once its session is over', async () => {
+    const runId = await wrapToEnd();
+    const s = (await send('GET', `${base()}/status`)).json;
+    assert.equal(s.outcome, 'blocked');
+    assert.equal(s.setAside, false);
+    assert.deepEqual([s.wrapBlocked.runId, s.wrapBlocked.step, s.wrapBlocked.failed], [runId, 'changelog-update', false]);
+    store.sessions.kill(store.sessions.getActive(project.id).id, 'test');
+    assert.equal((await send('GET', `${base()}/status`)).json.wrapBlocked, null);
+  });
+
+  it('set-aside ends the mark, leaves the session running, and the next wrap starts afresh', async () => {
+    const seen = [];
+    const blocked = wrapPipeline.runWrapPipeline;
+    wrapPipeline.runWrapPipeline = async (name, options) => {
+      seen.push(options);
+      const result = await blocked(name, options);
+      // A captured step, which a Retry of this run would reuse.
+      const written = { stepId: 'memory-update', kind: 'ai-content', status: 'done', blockers: [], output: { capturedText: 'old', capturedAt: Date.now() } };
+      return { ...result, results: [written, ...result.results] };
+    };
+    const runId = await wrapToEnd({ options: { skipTests: true, pathDecisions: { 'a.txt': 'leave' } } });
+    const out = await send('POST', `${base()}/set-aside`, { runId });
+    assert.equal(out.statusCode, 200);
+    assert.match(out.json.note, /changes the wrap already made stay in the folder/);
+    const s = (await send('GET', `${base()}/status`)).json;
+    assert.deepEqual([s.wrapBlocked, s.setAside, s.options], [null, true, null]);
+    assert.ok(store.sessions.getActive(project.id), 'the session is still running');
+    assert.equal((await send('POST', `${base()}/set-aside`, { runId })).statusCode, 200, 'a second click answers the same');
+
+    const second = await wrapToEnd();
+    assert.equal(seen[1].skipTests, undefined, 'no choice of the old wrap is carried over');
+    assert.equal(seen[1].pathDecisions, undefined);
+    assert.equal(seen[1].resumeFrom, null, 'and none of its content');
+    assert.equal((await send('POST', `${base()}/set-aside`, { runId })).json.code, 'WRAP_RUN_NOT_FOUND', 'the old run id does not touch the new one');
+    assert.equal((await send('GET', `${base()}/status`)).json.wrapBlocked.runId, second);
+  });
+
+  it('refuses what is not a stopped run, a missing id, an unknown project and a wrong password', async () => {
+    assert.equal((await send('POST', `${base()}/set-aside`, {})).statusCode, 400);
+    assert.equal((await send('POST', '/api/sessions/no-such-project/wrap/set-aside', { runId: 'x' })).json.code, 'NOT_FOUND');
+    wrapPipeline.runWrapPipeline = async () => FINISHED;
+    const runId = await wrapToEnd({ options: { keepSessionRunning: true } });
+    const done = await send('POST', `${base()}/set-aside`, { runId });
+    assert.deepEqual([done.statusCode, done.json.code], [409, 'WRAP_NOT_STOPPED']);
+    const cfg = store.config.load();
+    cfg.deletePassword = 'pw';
+    store.config.save(cfg);
+    try {
+      assert.equal((await send('POST', `${base()}/set-aside`, { runId })).statusCode, 403);
+    } finally {
+      const restore = store.config.load();
+      restore.deletePassword = null;
+      store.config.save(restore);
+    }
+  });
+
+  it('a wrap refreshes the local git exclude before its steps, and goes on when that fails', async () => {
+    const heal = require('../lib/project-heal');
+    const real = heal.refreshExclude;
+    const order = [];
+    wrapPipeline.runWrapPipeline = async () => { order.push('steps'); return FINISHED; };
+    try {
+      heal.refreshExclude = async (p) => { order.push(p); return { exclude: 'skipped', reason: 'read-only' }; };
+      await wrapToEnd({ options: { keepSessionRunning: true } });
+    } finally {
+      heal.refreshExclude = real;
+    }
+    assert.deepEqual(order, [project.path, 'steps']);
+  });
+});
+
 describe('drawer: planned outcome, Hide and Cancel (#1708, #1707)', () => {
   const drawer = require('../public/wrap-drawer');
   const vm = require('node:vm');
@@ -945,6 +1071,8 @@ describe('settings modal save: the keep toggle (#1708)', () => {
       document: { getElementById: (id) => els[id] || null },
       state: { projects: [project] },
       settingsTarget: project.name,
+      settingsRow: project,
+      WRAP_SECTION_NAMES: [],
       async _submitSettings(body) { sent.push(body); },
       tcSettingDisposition: () => ({ applies: true }),
       // The real helper, not a stub: the save asks it which launch mode to
@@ -960,7 +1088,7 @@ describe('settings modal save: the keep toggle (#1708)', () => {
     // read nothing and send nothing, as the browser does on this engine.
     const aider = ['function readAiderSettingsForm(', 'function aiderSettingsPatch(']
       .map((decl) => liftDeclaration(UI_SRC, decl)).join('\n');
-    vm.runInContext(`${fn}\n${aider}; this.run = doSaveSettings;`, sandbox);
+    vm.runInContext(`${fn}\n${liftDeclaration(UI_SRC, 'function dropUnchangedSettings(')}\n${aider}; this.run = doSaveSettings;`, sandbox);
     await sandbox.run();
     return JSON.parse(JSON.stringify(sent[0]));
   }

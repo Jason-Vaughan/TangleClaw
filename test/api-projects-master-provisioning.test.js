@@ -13,7 +13,7 @@
  * @module test/api-projects-master-provisioning
  */
 
-const { describe, it, before, after, beforeEach } = require('node:test');
+const { describe, it, before, after, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -25,6 +25,8 @@ setLevel('error');
 
 const store = require('../lib/store');
 const master = require('../lib/master');
+const projects = require('../lib/projects');
+const engines = require('../lib/engines');
 const masterAuthority = require('../lib/master-authority');
 const sharedDocsAccess = require('../lib/shared-docs-access');
 const { createServer } = require('../server');
@@ -178,6 +180,7 @@ describe('Admin-PM fleet-provisioning grant (#3697)', () => {
       const res = await request(server, 'POST', '/api/projects', { name: 'gen-stale' }, staleGen);
       assert.equal(res.status, 409);
       assert.equal(res.body.code, 'AUTHORITY_GENERATION_STALE');
+      assert.match(res.body.error, /; Admin-Master's fleet-provisioning call was refused \(AUTHORITY_GENERATION_STALE\)\.$/);
     });
 
     it('fails closed when the generation header names a FUTURE generation that does not exist yet', async () => {
@@ -234,6 +237,7 @@ describe('Admin-PM fleet-provisioning grant (#3697)', () => {
         { ...headers, [sharedDocsAccess.AUTHORITY_GENERATION_HEADER]: String(newGeneration) });
       assert.equal(res.status, 403);
       assert.equal(res.body.code, 'FLEET_PROVISIONING_DISABLED');
+      assert.match(res.body.error, /^Only the operator can .+; Admin-Master's fleet-provisioning grant is not enabled for this install\./);
       assert.equal(store.projects.getByName('should-not-exist-downgrade'), null);
     });
 
@@ -335,6 +339,153 @@ describe('Admin-PM fleet-provisioning grant (#3697)', () => {
     });
   });
 
+  describe('POST /api/projects: what a Master may send', () => {
+    const CREATE_FIELDS = 'name, gitInit, model, engine, medusaEnabled, medusaWake, tags, defaultLaunchMode, showLaunchModePicker';
+    let headers;
+    let realCreate;
+    let creations;
+
+    beforeEach(() => {
+      ({ headers } = provisioningMaster('m-create-fields'));
+      creations = [];
+      realCreate = projects.createProject;
+      projects.createProject = (...args) => { creations.push(args); return realCreate(...args); };
+    });
+    afterEach(() => { projects.createProject = realCreate; });
+
+    const audited = () => store.activity.query({ eventType: 'master.fleet-provisioning-mutation' }).length;
+
+    /** Send one create request as the Master and hold that a refusal left nothing behind. */
+    async function refused(name, body, code) {
+      const before = audited();
+      const res = await request(server, 'POST', '/api/projects', body, headers);
+      assert.equal(res.status, 403, JSON.stringify(res.body));
+      assert.equal(res.body.code, code);
+      assert.equal(fs.existsSync(path.join(projectsDir, name)), false, 'no directory');
+      assert.equal(store.projects.getByName(name), null, 'no row');
+      assert.equal(creations.length, 0, 'creation was never reached');
+      assert.equal(audited(), before, 'nothing in the audit');
+      return res.body.error;
+    }
+
+    it('every field of the list works, all in one request', async () => {
+      const res = await request(server, 'POST', '/api/projects', {
+        name: 'master-all-fields', gitInit: false, model: null, engine: 'claude', medusaEnabled: false, medusaWake: false,
+        tags: ['x'], defaultLaunchMode: 'bypassPermissions', showLaunchModePicker: true
+      }, headers);
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      const dir = path.join(projectsDir, 'master-all-fields');
+      const config = store.projectConfig.load(dir);
+      assert.deepEqual([config.engine, config.medusaEnabled, config.medusaWake, config.tags, config.defaultLaunchMode, config.showLaunchModePicker],
+        ['claude', false, false, ['x'], 'bypassPermissions', true]);
+      assert.equal(config.acceptFolderTrust, true, 'the default for a new project');
+      assert.equal(fs.existsSync(path.join(dir, '.git')), false);
+    });
+
+    it('any other field is refused by name, alone and beside allowed ones, and nothing is created', async () => {
+      const others = {
+        acceptFolderTrust: true, silentPrime: false, featureIndexEnabled: true, projectMapEnabled: true, evalAuditMode: {},
+        subagentParallelizationEnabled: true, wrapKeepSessionRunning: true, launchSequence: {}, path: '/tmp/x', confirmBypassHidden: true
+      };
+      for (const [field, value] of Object.entries(others)) {
+        for (const extra of [{}, { engine: 'claude', medusaEnabled: true }]) {
+          // The list in this text is pinned: a field added to what the Master
+          // may change on a project has to be decided for creation as well.
+          assert.equal(await refused('master-refused', { name: 'master-refused', ...extra, [field]: value }, 'FORBIDDEN'),
+            `The Project Master may send only ${CREATE_FIELDS} when it creates a project, not "${field}". No project was created.`);
+        }
+      }
+      const proto = JSON.parse('{"name":"master-refused","__proto__":{"engine":"claude"}}');
+      assert.match(await refused('master-refused', proto, 'FORBIDDEN'), /, not "__proto__"\. /);
+    });
+
+    it('a refusal repeats at most five names, short and printable', async () => {
+      const body = { name: 'master-refused', ['a\u0000\n\u001b[31m\u202eb']: 1, ['y'.repeat(400)]: 1 };
+      for (let i = 0; i < 9; i++) body[`f${i}`] = 1;
+      const error = await refused('master-refused', body, 'FORBIDDEN');
+      assert.equal(/\p{C}/u.test(error), false, 'control characters in the refusal');
+      assert.ok(error.endsWith(`, not "a[31mb", "${'y'.repeat(40)}", "f0", "f1", "f2" and 6 more. No project was created.`), error);
+    });
+
+    it('a warning nobody would see is the Operator\'s to allow, with the flag and without it', async () => {
+      const cases = [
+        [{ engine: 'claude', defaultLaunchMode: 'bypassPermissions', showLaunchModePicker: false }, 'Bypass carries on Claude Code'],
+        [{ engine: 'codex', defaultLaunchMode: 'fullAuto', showLaunchModePicker: false }, 'Full Auto carries on Codex'],
+        [{ engine: 'claude', defaultLaunchMode: 'bypassPermissions', showLaunchModePicker: false, model: 'opus' }, 'Bypass carries on Claude Code']
+      ];
+      for (const [fields, says] of cases) {
+        for (const flag of [{}, { confirmBypassHidden: true }, { confirmBypassHidden: false }]) {
+          assert.equal(await refused('master-refused', { name: 'master-refused', ...fields, ...flag }, 'OPERATOR_ONLY'),
+            '"master-refused" would start without the launch mode picker, so nobody would see the warning that '
+            + `${says}. Only the Operator can allow that, by creating the project or in its settings afterwards. No project was created.`);
+        }
+      }
+    });
+
+    it('the flag is not read where the warning is judged, whoever asks', () => {
+      const asked = { name: 'master-refused', engine: 'claude', defaultLaunchMode: 'bypassPermissions', showLaunchModePicker: false };
+      const { refusal } = projects.hiddenLaunchModeCreationRefusal(asked);
+      assert.match(refusal, /Only the Operator can allow that/);
+      assert.equal(projects.hiddenLaunchModeCreationRefusal({ ...asked, confirmBypassHidden: true }).refusal, refusal);
+    });
+
+    it('the flag where no confirmation is missing is one more field that is not on the list', async () => {
+      for (const fields of [
+        { engine: 'claude', defaultLaunchMode: 'bypassPermissions' },
+        { engine: 'claude', defaultLaunchMode: 'default', showLaunchModePicker: false },
+        { showLaunchModePicker: false }
+      ]) {
+        assert.match(await refused('master-refused', { name: 'master-refused', ...fields, confirmBypassHidden: true }, 'FORBIDDEN'),
+          /, not "confirmBypassHidden"\. /);
+      }
+    });
+
+    it('the default engine is asked for once, and only the warning needs it before creation', async () => {
+      const real = engines.resolveDefaultEngine;
+      let asked = 0;
+      engines.resolveDefaultEngine = () => { asked += 1; return 'claude'; };
+      const post = (body) => request(server, 'POST', '/api/projects', body, headers);
+      try {
+        assert.equal((await post({ name: 'master-default-engine', gitInit: false, showLaunchModePicker: false })).status, 201);
+        assert.equal(asked, 1);
+        assert.equal(store.projects.getByName('master-default-engine').engineId, 'claude');
+        creations.length = 0;
+        await refused('master-refused', { name: 'master-refused', acceptFolderTrust: true, showLaunchModePicker: false }, 'FORBIDDEN');
+        assert.equal(asked, 1, 'a refused field is refused before');
+      } finally {
+        engines.resolveDefaultEngine = real;
+      }
+    });
+
+    it('what is malformed or taken gets the ordinary answer', async () => {
+      const hidden = { defaultLaunchMode: 'bypassPermissions', showLaunchModePicker: false };
+      const post = async (body) => { const r = await request(server, 'POST', '/api/projects', body, headers); return [r.status, r.body.code]; };
+      for (const body of [['name'], 'name', {}, { name: 7, engine: 'claude', ...hidden }, { name: 'bad/name', engine: 'claude', ...hidden },
+        { name: 'master-refused', engine: 'no-such-engine', ...hidden }, { name: 'master-refused', engine: 'claude', model: 7, ...hidden }]) {
+        assert.deepEqual(await post(body), [400, 'BAD_REQUEST'], JSON.stringify(body));
+      }
+      await operatorRequest(server, 'POST', '/api/projects', { name: 'master-taken', gitInit: false });
+      assert.deepEqual(await post({ name: 'master-taken' }), [409, 'CONFLICT']);
+    });
+
+    it('the grant is asked first', async () => {
+      const stale = { ...headers, [sharedDocsAccess.AUTHORITY_GENERATION_HEADER]: '999' };
+      const res = await request(server, 'POST', '/api/projects', { name: 'master-refused', acceptFolderTrust: true }, stale);
+      assert.equal(/may send only/.test(res.body.error), false, res.body.error);
+      assert.notEqual(res.status, 201);
+    });
+
+    it('the Operator sends what it likes, and confirms such a warning itself', async () => {
+      const body = { name: 'op-hidden', gitInit: false, engine: 'claude', defaultLaunchMode: 'bypassPermissions', showLaunchModePicker: false };
+      const asked = await operatorRequest(server, 'POST', '/api/projects', body);
+      assert.equal(asked.status, 400);
+      assert.match(asked.body.error, /resend with confirmBypassHidden: true/);
+      const res = await operatorRequest(server, 'POST', '/api/projects', { ...body, acceptFolderTrust: false, confirmBypassHidden: true });
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      assert.equal(store.projectConfig.load(path.join(projectsDir, 'op-hidden')).acceptFolderTrust, false);
+    });
+  });
+
   describe('POST /api/projects/:name/archive and DELETE (non-destructive only)', () => {
     it('a Master with the grant may archive and unregister, but never a destructive delete', async () => {
       await operatorRequest(server, 'POST', '/api/projects', { name: 'for-master-archive' });
@@ -376,6 +527,18 @@ describe('Admin-PM fleet-provisioning grant (#3697)', () => {
       const res = await request(server, 'PATCH', '/api/projects/for-master-patch-3',
         { engine: 'claude', launchSequence: { recoveryMode: 'advisory' } }, headers);
       assert.notEqual(res.status, 200);
+    });
+
+    it('a Master is refused for acceptFolderTrust even alongside a safe field: the Operator decides it (#4267)', async () => {
+      await operatorRequest(server, 'POST', '/api/projects', { name: 'for-master-patch-4' });
+      const { headers } = provisioningMaster('m-patch-4');
+      for (const body of [{ acceptFolderTrust: false }, { medusaEnabled: false, acceptFolderTrust: false }]) {
+        const res = await request(server, 'PATCH', '/api/projects/for-master-patch-4', body, headers);
+        assert.equal(res.status, 403, JSON.stringify(res.body));
+        assert.equal(res.body.code, 'OPERATOR_ONLY');
+      }
+      const config = store.projectConfig.load(path.join(projectsDir, 'for-master-patch-4'));
+      assert.deepEqual([config.acceptFolderTrust, config.medusaEnabled], [true, true], 'as created');
     });
   });
 

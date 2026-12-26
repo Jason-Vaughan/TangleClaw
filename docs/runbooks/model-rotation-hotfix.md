@@ -9,8 +9,16 @@ you what changed.
 
 `node scripts/audit-engine-models.js` (or its CI gate, `test/model-catalog-integrity.test.js`)
 reports a `NEW` or `RETIRED` finding for an engine — a vendor shipped a model this repo's
-`data/engines/<id>.json` doesn't offer yet, or dropped one this repo still offers. This is the
+`data/engines/<id>.json` doesn't name yet, or dropped one this repo still names. This is the
 repeatable procedure #3442 exists to make unnecessary to reinvent each time a vendor rotates.
+
+**A `NEW` finding is not urgent for Codex, Grok or Antigravity.** Since #4265 their pickers show the
+list the installed CLI keeps, so a new model can be chosen without a change here. `offered` is what
+a picker shows, unconfirmed, while that list cannot be read. Claude and Aider have no such list: for
+them `offered` is still what decides. A `RETIRED` finding matters for every engine, because
+`migrations` is what names the replacement.
+
+To keep a model that a CLI lists out of the pickers, add it to `models.deny` with a reason.
 
 ## When NOT to use this
 
@@ -54,8 +62,8 @@ repeatable procedure #3442 exists to make unnecessary to reinvent each time a ve
 
    Open `data/engines/<engine>.json` and add the id to `models.offered`. If the live roster gave
    you a label (the audit's report shows one), carry it into `models.roster.models` only when that
-   profile's `roster.source` is `static-list` — a `codex-models-cache`-sourced profile reads its
-   roster from the CLI at runtime and never lists it in the file.
+   profile's `roster.source` is `static-list` — every other source is read from the CLI at runtime
+   and never listed in the file.
 
    Update the profile's `models.evidence.offered` (or add one) with what you just observed: the
    command you ran, the date, and the id(s) it returned. This repo's existing profiles are the
@@ -66,9 +74,8 @@ repeatable procedure #3442 exists to make unnecessary to reinvent each time a ve
 
    Remove the id from `models.offered` in `data/engines/<engine>.json`. If the profile declares a
    `migrations` block (added for model-sunset handling under #3440/#3456), add an entry naming
-   what replaces it and when you confirmed the retirement — but only once that block actually
-   exists in `data/engines/<engine>.json` on `main`; as of #3442 none of the five profiles carry a
-   populated one yet, so check first rather than assuming the field is there.
+   what replaces it and when it was retired. `data/engines/codex.json` and
+   `data/engines/antigravity.json` have entries to copy the form from.
 
    Once a profile's `migrations` DOES carry the entry you just confirmed, the deterministic
    `RETIRED` gate in `test/model-catalog-integrity.test.js` starts asserting against it for real:

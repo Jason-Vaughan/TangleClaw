@@ -237,7 +237,9 @@ describe('readRepoFile — credential files are not read', () => {
 
   const DENIED = ['.env', '.env.local', '.env.example', '.envrc', 'prod.env', 'id_rsa', 'id_ed25519', 'id_ecdsa_sk', 'id_rsa.bak', 'server.pem', 'server.key', 'store.p12',
     'store.pfx', 'store.jks', 'app.keystore', 'login.ppk', 'vault.kdbx', '.npmrc', '.netrc', '.pypirc', '.pgpass', '.git-credentials', '.htpasswd', 'main.tfvars',
-    'main.tfvars.json', 'credentials', 'credentials.json', '.ssh/config', '.gnupg/ring.txt', '.aws/config', '.kube/config', '.docker/config.json', 'deep/er/.env'];
+    'main.tfvars.json', 'credentials', 'credentials.json', '.ssh/config', '.gnupg/ring.txt', '.aws/config', '.kube/config', '.docker/config.json', 'deep/er/.env',
+    '.git/config', 'sub/.git', '.secrets', '.secrets/note.txt', '.vault-token', 'kubeconfig', 'prod.kubeconfig', 'AuthKey_1.p8', 'service-account.json', 'my_service_account-prod.json', 'serviceAccount.json',
+    'secrets.yml', 'secret.yaml', 'secrets.json', 'secrets.toml', 'app-secrets.yml', 'terraform.tfstate', 'terraform.tfstate.backup', 'terraform.tfstate.1700000000.backup'];
 
   it('refuses each name, in any case, whether the file exists or not', () => {
     for (const rel of DENIED) {
@@ -253,7 +255,8 @@ describe('readRepoFile — credential files are not read', () => {
   });
 
   it('reads files whose names only resemble these', () => {
-    for (const rel of ['environment.md', 'src/env.js', 'id_rsa.pub', 'keys.md', 'credentials.md', 'docs/ssh/config', 'pem.txt']) {
+    for (const rel of ['environment.md', 'src/env.js', 'id_rsa.pub', 'keys.md', 'credentials.md', 'docs/ssh/config', 'pem.txt', '.gitignore', '.gitmodules', '.github/a.yml', 'docs/secrets.md',
+      'src/secrets.js', 'nonsecrets.json', 'service-account.md', 'tfstate.md', 'kubeconfig.md']) {
       put(rel);
       assert.equal(read(rel).text, 'plain text\n', rel);
     }
@@ -297,6 +300,31 @@ describe('readRepoFile — credential files are not read', () => {
     assert.equal(asked, 1, 'the name on disk is looked up once');
     throwsCode(() => readWithNameCheck(() => { throw new Error('gone'); }), 'FILE_CHANGED');
     throwsCode(() => readWithNameCheck((real) => real.call(fs, path.join(repo, 'src', 'config.js'), { bigint: true })), 'FILE_CHANGED');
+  });
+
+  it('judges the name the disk has, not only the one that was asked for', () => {
+    // A disk may open `.env` for a name that does not look like it. Here the
+    // file gets that name just before the disk is asked what it is called.
+    const target = path.join(repo, 'README.md');
+    const file = require.resolve('../lib/v6/g4-external-advisor');
+    const cached = require.cache[file];
+    const realNative = fs.realpathSync.native;
+    let asked = 0;
+    fs.realpathSync.native = (p, ...rest) => {
+      if (p !== target) return realNative(p, ...rest);
+      asked++;
+      fs.renameSync(target, path.join(repo, '.env'));
+      return realNative(path.join(repo, '.env'), ...rest);
+    };
+    delete require.cache[file];
+    try {
+      const { readRepoFile: readAgain } = require('../lib/v6/g4-external-advisor');
+      assert.throws(() => readAgain({ repoRoot: repo, relativePath: 'README.md', protectedRoots: [protectedRoot] }), (err) => err.code === 'PATH_DENIED');
+      assert.equal(asked, 1);
+    } finally {
+      fs.realpathSync.native = realNative;
+      require.cache[file] = cached;
+    }
   });
 
   it('a refused read spends nothing and returns only its code', () => {

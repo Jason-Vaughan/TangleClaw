@@ -637,9 +637,10 @@ describe('v6 Settings holds each project\'s folder-trust switch (#3741)', () => 
   /**
    * A shell on `#/settings` over two projects and a utility seat.
    * @param {(url: string, method: string, body: object) => object|null} patch
+   * @param {object[]} [more] - Further projects.
    * @returns {Promise<object>}
    */
-  async function mountSettings(patch) {
+  async function mountSettings(patch, more) {
     const G = loadV6Shell();
     const { doc } = makeDocument([]);
     const root = doc.createElement('div');
@@ -649,7 +650,7 @@ describe('v6 Settings holds each project\'s folder-trust switch (#3741)', () => 
     const notices = [];
     const win = { location: { hash: '#/settings' }, addEventListener() {}, removeEventListener() {} };
     const projects = [{ id: 1, name: 'My Site', acceptFolderTrust: false }, { id: 2, name: 'Ops', acceptFolderTrust: true },
-      { id: 91, name: 'Admin-Claude', tags: ['admin-fleet-utility-seat'] }];
+      { id: 91, name: 'Admin-Claude', tags: ['admin-fleet-utility-seat'] }, ...(more || [])];
     const api = async (url) => (url === '/api/projects' ? { projects } : null);
     api.lastError = 'disk full';
     let shell = null;
@@ -677,6 +678,31 @@ describe('v6 Settings holds each project\'s folder-trust switch (#3741)', () => 
     await flush();
     assert.deepEqual(m.calls, [['PATCH', '/api/projects/My%20Site', { acceptFolderTrust: true }]]);
     assert.match(m.root.innerHTML, /id="v6FolderTrust-1" checked>[\s\S]*?role="status">Saved</);
+  });
+
+  it('a save that stands shows what the server added to it, beside the switch or, after leaving Settings, as a notice (#4267)', async () => {
+    const answer = { ok: true, warnings: ['The engine\'s own trust file was <not> changed.'] };
+    const m = await mountSettings(() => answer);
+    m.flip(1, true);
+    await flush();
+    assert.match(m.root.innerHTML, /id="v6FolderTrust-1" checked>[\s\S]*?role="status">Saved\. The engine(?:'|&#39;)s own trust file was &lt;not&gt; changed\.</);
+
+    let release;
+    const gate = new Promise((r) => { release = r; });
+    const away = await mountSettings(async () => { await gate; return answer; });
+    away.flip(1, true);
+    away.win.location.hash = '#/overview';
+    await away.live.handleRoute({ view: 'overview' });
+    release();
+    await flush();
+    assert.deepEqual(away.notices, [['warn', 'Folder trust for My Site was saved. The engine\'s own trust file was <not> changed.']]);
+  });
+
+  it('a project whose settings were not read has no switch, rather than one that is off (#4300)', async () => {
+    const m = await mountSettings(() => null, [{ id: 3, name: 'Slow <disk>', acceptFolderTrust: false, settingsUnread: true }]);
+    assert.doesNotMatch(m.root.innerHTML, /v6FolderTrust-3/);
+    assert.match(m.root.innerHTML, /Slow &lt;disk&gt;<\/span>\s*<span[^>]*>Not known:/);
+    assert.match(m.root.innerHTML, /id="v6FolderTrust-1">/);
   });
 
   it('a refused save puts the switch back and says why', async () => {
