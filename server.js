@@ -1357,7 +1357,7 @@ route('GET', '/api/master/status', async (req, res) => {
 // launches the session only when absent. The UI calls this before attaching
 // the terminal iframe (ttyd only attaches to EXISTING tmux sessions).
 route('POST', '/api/master/ensure', (req, res) => {
-  if (!operatorProjectCaller(req, res, 'start the Project Master')) return;
+  if (!operatorProjectCaller(req, res, 'start the Admin-PM')) return;
   const result = master.ensureMasterSession();
   if (result.error) {
     // Refused before anything started: the engine could not be shown isolated
@@ -1383,7 +1383,7 @@ route('POST', '/api/master/ensure', (req, res) => {
 // for #968 — a level change binds on the guard at once, but the running master
 // reads its instructions only at launch, so it has to restart to act on one.
 route('POST', '/api/master/kill', (req, res) => {
-  if (!operatorProjectCaller(req, res, 'stop the Project Master')) return;
+  if (!operatorProjectCaller(req, res, 'stop the Admin-PM')) return;
   const result = master.killMasterSession();
   if (result.error) {
     // Same distinction ensure draws, and for the same reason: tmux declining to
@@ -1409,7 +1409,7 @@ route('POST', '/api/master/kill', (req, res) => {
 // command` already gives a project session (`lib/sessions.js#injectCommand`),
 // for a target that has no session row of its own to check admission against.
 route('POST', '/api/master/command', async (req, res, _params, body) => {
-  if (!operatorProjectCaller(req, res, 'type into the Project Master')) return;
+  if (!operatorProjectCaller(req, res, 'type into the Admin-PM')) return;
   const command = body && typeof body.command === 'string' ? body.command : null;
   if (!command) return errorResponse(res, 400, 'command is required', 'BAD_REQUEST');
   const result = await master.injectMasterCommandAsync(command, { enter: body.enter !== false, queue: true });
@@ -1565,9 +1565,9 @@ function _masterAuthorityProofOptions(action) {
     logEvent: 'Refused a Project Master authority change',
     logContext: {},
     fallbackAction: action,
-    sameOriginWhat: 'A Project Master authority change',
-    unauthenticated: `Sign in to ${action}: this is the operator's to change, never the Master's own.`,
-    machineClient: `Only the operator may ${action}. A local process is not the operator, and the Master cannot grant itself authority.`,
+    sameOriginWhat: 'An Admin-PM authority change',
+    unauthenticated: `Sign in to ${action}: this is the operator's to change, never Admin-PM's own.`,
+    machineClient: `Only the operator may ${action}. A local process is not the operator, and Admin-PM cannot grant itself authority.`,
     openToken: `This install has no login, so a request to ${action} must carry the anti-forgery token its `
       + 'dashboard was issued. Reload the dashboard and try again.',
     gateUnsupported: (gateState) => `Cannot ${action} while the login gate is "${gateState}". Resolve the gate first.`
@@ -1595,7 +1595,7 @@ route('POST', '/api/master/authority', async (req, res, _params, body) => {
   // headers and a page token fetched from its own GET /api/auth/me, and
   // _requireOperatorWrite alone would accept it. _requireOperatorWriteExcludingLaunchBinding
   // refuses any caller carrying a launch-binding header outright, first.
-  const proof = _requireOperatorWriteExcludingLaunchBinding(req, res, _masterAuthorityProofOptions('change the Project Master\'s lifecycle authority'));
+  const proof = _requireOperatorWriteExcludingLaunchBinding(req, res, _masterAuthorityProofOptions('change the Admin-PM\'s lifecycle authority'));
   if (!proof) return;
   // Takes its turn after a settings save in progress, when it has to.
   const arrived = store.config.load();
@@ -1648,12 +1648,12 @@ route('POST', '/api/master/authority', async (req, res, _params, body) => {
 // else needs it, so there is no copy to lose in a browser or a transcript.
 route('POST', '/api/master/api-token/rotate', (req, res) => {
   const proof = _requireOperatorWriteExcludingLaunchBinding(req, res,
-    _masterAuthorityProofOptions('replace the Project Master\'s API token'));
+    _masterAuthorityProofOptions('replace the Admin-PM\'s API token'));
   if (!proof) return;
   const config = store.config.load();
   const replaced = masterAuthority.replaceApiToken(config);
   if (!replaced) {
-    return errorResponse(res, 409, 'The Project Master has no API token yet, so there is nothing to replace. '
+    return errorResponse(res, 409, 'The Admin-PM has no API token yet, so there is nothing to replace. '
       + 'It gets one when it is given write access.', 'MASTER_API_TOKEN_NOT_SET');
   }
   store.config.save(config);
@@ -1782,10 +1782,10 @@ route('POST', '/api/master/workspace-relocation/execute', (req, res, _params, bo
 // was launched: the change reaches it at its next launch.
 route('POST', '/api/master/rules/restore-defaults', (req, res) => {
   // It deletes every master rule the operator added, so it is theirs to run.
-  if (!operatorProjectCaller(req, res, 'restore the Project Master\'s default rules')) return;
+  if (!operatorProjectCaller(req, res, 'restore the Admin-PM\'s default rules')) return;
   const rules = master.restoreDefaultMasterRules();
   jsonResponse(res, 200, { ok: true, rules });
-}, { signedInOperator: { action: 'restore the Project Master\'s default rules' } });
+}, { signedInOperator: { action: 'restore the Admin-PM\'s default rules' } });
 
 // POST /api/server/restart — kick the TC server via the platform's
 // process manager (#235). 202 Accepted is sent BEFORE the exec so the
@@ -3627,8 +3627,8 @@ route('GET', '/api/awareness', async (req, res) => {
       unverified: 'something was put on the channel and nothing confirmed the far side — a blind send, or rule shards whose engine hook never posted its receipt',
       'no-rules': 'the launch path ran; the project had no rules to deliver — nothing was owed',
       unaware: 'no evidence awareness ever arrived — the red state',
-      'not-running': 'no Master session is running — nothing launched, nothing to be aware (master only)',
-      unknown: 'tmux could not answer for the Master — said so rather than guessed (master only)'
+      'not-running': 'no Admin-PM session is running — nothing launched, nothing to be aware (master only)',
+      unknown: 'tmux could not answer for Admin-PM — said so rather than guessed (master only)'
     },
     master: await master.getMasterAwarenessAsync(),
     projects
@@ -3772,7 +3772,7 @@ function _masterProposeSessionRule(req, res, target) {
     _refuseProjectWrite(req, res, {
       status: 403,
       code: 'OPERATOR_ONLY',
-      message: `Only the operator can ${target.action}. Admin-PM's fleet-provisioning grant never covers Master's own rules.`
+      message: `Only the operator can ${target.action}. Admin-PM's fleet-provisioning grant never covers Admin-PM's own rules.`
     }, { claimedRole: 'master' });
     return null;
   }
@@ -3991,7 +3991,7 @@ route('POST', '/api/session-rules', (req, res, _params, body) => {
     projectId: body ? body.projectId : undefined,
     kind: body ? body.kind : undefined,
     proposalAction: true,
-    action: 'create a Project Master rule'
+    action: 'create an Admin-PM rule'
   });
   if (!caller) return;
   if (!body || typeof body.content !== 'string' || !body.content.trim()) {
@@ -4087,7 +4087,7 @@ route('PUT', '/api/session-rules/:id', (req, res, params, body) => {
     const weakens = body.content !== undefined || body.enabled === false || body.enabled === 0;
     if (weakens && refuseUnconfirmedBaselineEdit(existing, body.confirmBaselineEdit === true)) {
       return errorResponse(res, 400,
-        'This is a shipped Master boundary rule — editing or disabling it requires confirmBaselineEdit: true (Restore defaults always recovers the baseline)',
+        'This is a shipped Admin-PM boundary rule — editing or disabling it requires confirmBaselineEdit: true (Restore defaults always recovers the baseline)',
         'CONFIRM_REQUIRED');
     }
     // #2325: `verifiedOperator` decides whether a text edit applies in one
@@ -4144,7 +4144,7 @@ route('DELETE', '/api/session-rules/:id', (req, res, params) => {
     const existing = caller.rule;
     if (refuseUnconfirmedBaselineEdit(existing, query.confirm === 'true')) {
       return errorResponse(res, 400,
-        'This is a shipped Master boundary rule — deleting it requires ?confirm=true (Restore defaults always recovers the baseline)',
+        'This is a shipped Admin-PM boundary rule — deleting it requires ?confirm=true (Restore defaults always recovers the baseline)',
         'CONFIRM_REQUIRED');
     }
     store.sessionRules.delete(Number(params.id), { changedBy: caller.changedBy });
@@ -4495,7 +4495,7 @@ route('POST', '/api/session-rules/:id/restore', (req, res, params, body) => {
         && (target.content !== existing.content || !target.enabled);
       if (weakens) {
         return errorResponse(res, 400,
-          'This is a shipped Master boundary rule — restoring a version that changes or disables it requires confirmBaselineEdit: true (Restore defaults always recovers the baseline)',
+          'This is a shipped Admin-PM boundary rule — restoring a version that changes or disables it requires confirmBaselineEdit: true (Restore defaults always recovers the baseline)',
           'CONFIRM_REQUIRED');
       }
     }
@@ -5989,7 +5989,7 @@ function _judgeMasterCreate(body) {
     if (refused.length === 0) return judged;
   }
   return {
-    refusal: `The Project Master may send only ${MASTER_PROVISIONING_CREATE_ALLOWLIST.join(', ')} when it creates a project, `
+    refusal: `The Admin-PM may send only ${MASTER_PROVISIONING_CREATE_ALLOWLIST.join(', ')} when it creates a project, `
       + `not ${_refusedFieldNames(refused)}. No project was created.`,
     code: 'FORBIDDEN'
   };
@@ -6486,10 +6486,10 @@ function resolveMasterMedusaTarget() {
   const probe = master.masterLiveness();
   const masterEnabled = master.masterSettings(store.config.load()).medusaEnabled === true;
   if (!probe.answered) {
-    return { target: null, enabled: masterEnabled, absent: 'tmux did not answer, so whether the Project Master is running is unknown; refusing' };
+    return { target: null, enabled: masterEnabled, absent: 'tmux did not answer, so whether the Admin-PM is running is unknown; refusing' };
   }
   if (!probe.live) {
-    return { target: null, enabled: masterEnabled, absent: 'The Project Master is not running, so there is no session' };
+    return { target: null, enabled: masterEnabled, absent: 'The Admin-PM is not running, so there is no session' };
   }
   const settings = master.masterSettings(store.config.load());
   const level = settings.accessLevel;

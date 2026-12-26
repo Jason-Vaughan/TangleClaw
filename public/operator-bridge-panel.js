@@ -59,7 +59,7 @@
    * @type {Readonly<Record<string, function(object): string>>}
    */
   const CONFIRMATIONS = Object.freeze({
-    enable: () => 'Enable the operator bridge? Messages from the allowlisted Discord author will reach TangleClaw and may start the Project Master.',
+    enable: () => 'Enable the operator bridge? Messages from the allowlisted Discord author will reach TangleClaw and may start the Admin-PM.',
     allowlist: (f) => `Set the allowlist to exactly this author (${f.authorId}), server (${f.spaceId}) and channel (${f.channelId})? `
       + 'Messages from anyone else, or anywhere else, are refused.',
     'dm-allowlist': (f) => `Pin ${f.dmChannelId} as the DM channel and turn the DM surface on? A direct message from the allowlisted author on that channel `
@@ -77,7 +77,7 @@
     requeue: (f) => `Put item ${f.outboundId} back in the queue to be posted?`,
     withdraw: (f) => `Withdraw item ${f.outboundId}? It will never be posted. If it is a route's answer, that route is closed.`,
     'withdraw-candidate': (f) => `Withdraw candidate ${f.candidateId}? Nobody has decided it, and it will then never be approved or posted.`,
-    'forget-nickname': (f) => `Forget the nickname @${f.nickname}? A message addressed by it will then be suggested for nobody. Nicknames are set by asking the Project Master in the chat.`,
+    'forget-nickname': (f) => `Forget the nickname @${f.nickname}? A message addressed by it will then be suggested for nobody. Nicknames are set by asking the Admin-PM in the chat.`,
     // Taking a project out of reach narrows what the bridge can do, and asks nothing. Putting one back widens it.
     'opt-in': (f) => `Put project ${f.projectId} back within reach of the bridge? Messages may then be routed to it, and a session launched for it when you say yes in the chat.`
   });
@@ -381,7 +381,7 @@
         ${notice}
         ${line('Bridge', s.enabled ? '<strong>enabled</strong>' : '<strong>disabled</strong>')}
         <div class="ob-controls">${s.enabled ? button('disable', 'Disable the bridge') : button('enable', 'Enable the bridge')} ${button('refresh', 'Refresh')}</div>
-        ${line('Project Master', `${s.masterCredential ? `generation ${escapeHtml(s.masterCredential.generation)} (${escapeHtml(s.masterCredential.status)})` : 'no live credential'}; `
+        ${line('Admin-PM', `${s.masterCredential ? `generation ${escapeHtml(s.masterCredential.generation)} (${escapeHtml(s.masterCredential.status)})` : 'no live credential'}; `
           + `listener ${s.masterListener && s.masterListener.enabled ? escapeHtml(s.masterListener.state || 'on') : '<strong>off</strong>'}`
           + (s.routesMasterNotTold ? `; <strong>${escapeHtml(s.routesMasterNotTold)} route(s) it has not been told of</strong>` : ''))}
         ${line('Routes', `${escapeHtml(s.openRoutes)} open${routes ? ` (${routes})` : ''}${s.oldestOpenRouteAt ? `, oldest since ${escapeHtml(s.oldestOpenRouteAt)}` : ''}`)}
@@ -411,10 +411,10 @@
 
         <div class="gs-section-sublabel">What the bridge may reach</div>
         ${line('Scope', scope.kind === 'unresolved'
-          ? `<strong>UNRESOLVED</strong>: the Project Master\'s scope cannot be resolved (${escapeHtml(scope.why || 'no reason given')}), so the bridge reaches <strong>no project</strong>. Put the scope right in the Master settings.`
-          : (scope.kind === 'group' ? `the Project Master\'s scope, the ${escapeHtml(scope.groupName)} group` : 'every project on this install'))}
+          ? `<strong>UNRESOLVED</strong>: the Admin-PM\'s scope cannot be resolved (${escapeHtml(scope.why || 'no reason given')}), so the bridge reaches <strong>no project</strong>. Put the scope right in the Admin Fleet Settings.`
+          : (scope.kind === 'group' ? `the Admin-PM\'s scope, the ${escapeHtml(scope.groupName)} group` : 'every project on this install'))}
         <div class="form-hint">Every project in scope is reachable without being set up, and a new one is reachable at once. Taking one out of reach is done here and nowhere else:
-          the Project Master cannot do it, and nothing said in the chat can. Nothing is then routed to it and no session is launched for it.</div>
+          the Admin-PM cannot do it, and nothing said in the chat can. Nothing is then routed to it and no session is launched for it.</div>
         ${reachable.length ? reachable.map((p) => `<div class="ob-item" data-bridge-reachable="${escapeHtml(p.projectId)}">project ${escapeHtml(p.projectId)}: ${escapeHtml(p.name)} `
           + `${button('opt-out', 'Take out of reach', { project: p.projectId })}</div>`).join('')
           : '<div class="form-hint">No project is within reach.</div>'}
@@ -423,12 +423,12 @@
           : ''}
 
         <div class="gs-section-sublabel">Nicknames</div>
-        <div class="form-hint">Set, renamed and forgotten by asking the Project Master in the chat ("@master remember @name means a project"). Shown here to look at, and to remove one that is wrong.
-          A nickname is only a suggestion to the Master: it routes nothing and grants nothing.</div>
+        <div class="form-hint">Set, renamed and forgotten by asking the Admin-PM in the chat ("@master remember @name means a project"). Shown here to look at, and to remove one that is wrong.
+          A nickname is only a suggestion to Admin-PM: it routes nothing and grants nothing.</div>
         ${nicknames.length ? nicknames.map((n) => `<div class="ob-item" data-bridge-nickname="${escapeHtml(n.nickname)}">@${escapeHtml(n.display)} means `
-          + `${n.destination && n.destination.kind === 'master' ? 'the Project Master' : `project ${escapeHtml(n.destination ? n.destination.projectId : '')}${n.destination && n.destination.name ? `: ${escapeHtml(n.destination.name)}` : ''}`}`
+          + `${n.destination && n.destination.kind === 'master' ? 'the Admin-PM' : `project ${escapeHtml(n.destination ? n.destination.projectId : '')}${n.destination && n.destination.name ? `: ${escapeHtml(n.destination.name)}` : ''}`}`
           + `${n.reachable ? '' : ` <strong>(out of reach: ${escapeHtml(n.outOfReach)}; it names nothing now)</strong>`}; `
-          + `${n.changedBy ? `set by ${n.changedBy === 'master' ? `the Project Master on your message ${escapeHtml(n.confirmedRouteId)}` : 'you'}, ${escapeHtml(n.changedAt)}` : `set ${escapeHtml(n.createdAt)}`} `
+          + `${n.changedBy ? `set by ${n.changedBy === 'master' ? `the Admin-PM on your message ${escapeHtml(n.confirmedRouteId)}` : 'you'}, ${escapeHtml(n.changedAt)}` : `set ${escapeHtml(n.createdAt)}`} `
           + `${button('forget-nickname', 'Forget', { nickname: n.nickname })}</div>`).join('')
           : '<div class="form-hint">No nicknames are stored.</div>'}
 

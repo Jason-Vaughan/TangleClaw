@@ -1,6 +1,6 @@
 # Discord operator notifications
 
-Status: **the bridge shipped in v5.31.0; cutover is per install.** The Master-mediated bridge is
+Status: **the bridge shipped in v5.31.0; cutover is per install.** Admin-PM-mediated bridge is
 off by default; the operator enables it by completing
 [Activate the operator bridge](runbooks/activate-the-operator-bridge.md). The direct procedure below
 applies only on an install with an existing, explicitly authorized direct procedure. A fresh install
@@ -11,7 +11,7 @@ On the project's own install, whose rule store numbers them, Rule #188 was activ
 2026-10-15 20:50:39Z. Those numbers are that installation's historical identifiers: these
 identifiers are installation-local and must not be assumed on another install. Outbound posts
 through the bridge are proved there; one fresh operator
-message carried through to the Project Master and answered back is not yet (#1836), and an
+message carried through to the Admin-PM and answered back is not yet (#1836), and an
 incomplete verification does not revive a retired rule. See [operator-bridge.md](operator-bridge.md)
 for what is built.
 
@@ -20,9 +20,9 @@ not parallel: the first is retired when the second goes live.
 
 | | Direct (only where an existing rule authorizes it) | The bridge (shipped in v5.31.0, off until the operator enables it) |
 |---|---|---|
-| What it is | The Architect session posts to Discord by hand | The Master-mediated bridge |
+| What it is | The Architect session posts to Discord by hand | Admin-PM-mediated bridge |
 | Governed by | The operator's rule for it (Rule #145 on the project's own install, now retired) | [ADR 0023](adr/0023-master-mediated-operator-bridge.md), and the installation's active rule for it |
-| Who decides what is sent | The Architect | The Project Master session |
+| Who decides what is sent | The Architect | The Admin-PM session |
 | Who posts | The Architect, and nobody else | The Discord helper, a local process |
 | Direction | Outbound only | Both ways |
 | Tracked in | #2040 | #2031, #1956, #1799 |
@@ -101,37 +101,37 @@ nonce.
 - **It is not an authority channel.** Nothing written in Discord approves a merge, a release, a
   deletion or a credential change.
 
-## The Master-mediated bridge
+## Admin-PM-mediated bridge
 
 [ADR 0023](adr/0023-master-mediated-operator-bridge.md) records the rulings. In outline:
 
 1. The Discord helper authenticates, applies the allowlist, and durably delivers the operator's
-   message to the Master gateway, which is server code.
+   message to Admin-PM gateway, which is server code.
 2. The gateway works out where the message looks to be going, from a reply, a pin, an exact
    alias or the default, and records that as a suggestion. It sends the message nowhere.
-3. The Project Master session routes every message, to the suggested place or another. An
-   unaddressed message is suggested for the Master itself, which routes it to itself and
+3. The Admin-PM session routes every message, to the suggested place or another. An
+   unaddressed message is suggested for Admin-PM itself, which routes it to itself and
    answers it, or routes it to a project.
 4. A correlated, tracked Medusa message goes to the target session, and its correlated reply
    comes back to the gateway and is held there.
-5. Master releases the answer, using that reply as its source. Nothing from a target session
+5. Admin-PM releases the answer, using that reply as its source. Nothing from a target session
    goes straight to Discord.
 6. The answer returns through the helper to the original Discord conversation.
 
 The helper acknowledges a message as soon as it is durably received. If there is no final answer
 after 5 minutes, the operator gets at most one pending notice. Nothing repeats.
 
-If Master is unavailable the message is kept and the operator is told it is queued. It does not
+If Admin-PM is unavailable the message is kept and the operator is told it is queued. It does not
 fall back to the Architect.
 
-Neither the gateway nor the Master session is authority, and Discord still cannot approve a
+Neither the gateway nor Admin-PM session is authority, and Discord still cannot approve a
 reserved action.
 
 ### What a session with news for the operator does through it
 
-Much the same as the direct procedure, with Master in the Architect's place. A verified session submits a
-candidate `milestone` or `operator-action-required` item to Master, with its facts and receipts.
-Only Master validates it, consolidates it and turns it into something the gateway may send. No
+Much the same as the direct procedure, with Admin-PM in the Architect's place. A verified session submits a
+candidate `milestone` or `operator-action-required` item to Admin-PM, with its facts and receipts.
+Only Admin-PM validates it, consolidates it and turns it into something the gateway may send. No
 project session posts to Discord directly.
 
 Besides those items, only three other things reach Discord: a reply to something the operator
@@ -205,7 +205,7 @@ fence, and no channel or user id in a tracked document.
 ## Cutover
 
 The bridge is disabled by default. The operator enables it locally, and that enablement is also
-the consent for an inbound Discord message to start the Master session.
+the consent for an inbound Discord message to start Admin-PM session.
 
 Cutover happens only when both of these are true:
 
@@ -227,7 +227,7 @@ At cutover:
 - **The interim procedure is retired, not merged into the new path.** This page's interim section
   is kept for one use only: the rollback fallback above.
 - **The Architect leaves the routine delivery path** and keeps architectural and governance
-  oversight. Master becomes the sole filter and router, and the helper the sole Discord sender.
+  oversight. Admin-PM becomes the sole filter and router, and the helper the sole Discord sender.
 
 Until an install cuts over, nothing here changes who may post on it. A helper that is installed but
 not enabled is not a live transport.

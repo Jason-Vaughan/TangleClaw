@@ -15,7 +15,7 @@ alone (`classifyPlane`, never content- or mtime-based):
 |---|---|---|---|
 | 1 | **Product** | users, operators, contributors seeking orientation | `README.md`, `docs/product/**`, `docs/getting-started.md`, `docs/security.md` |
 | 2 | **Maintainer** | human maintainers, architectural-work agents, reviewers | `CLAUDE.md`, `docs/adr/**`, `docs/architecture/**`, `docs/**` (catch-all) |
-| 3 | **Operational memory** | the current/next agent session, Project Master | `.tangleclaw/memories/**`, `.tangleclaw/handoff/**`, `.prawduct/**`, `changelog.d/**`, `CHANGELOG.md`, `FEATURES.md` |
+| 3 | **Operational memory** | the current/next agent session, Admin-PM | `.tangleclaw/memories/**`, `.tangleclaw/handoff/**`, `.prawduct/**`, `changelog.d/**`, `CHANGELOG.md`, `FEATURES.md` |
 | 4 | **Historical archive** | searchable, but excluded from default context | any path containing an `archive/` segment |
 
 A path matching none of the rules above defaults to **Plane 3 (operational memory)**, not to

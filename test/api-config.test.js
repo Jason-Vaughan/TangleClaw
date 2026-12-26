@@ -1793,7 +1793,7 @@ describe('API endpoints', () => {
         // claimed to ban. Removed rather than repaired — the positive assertion
         // above already fails on a revert, and a guard that looks like a second
         // check while testing nothing is worse than one fewer check.
-        assert.match(second.data.error, /Restart the master session/,
+        assert.match(second.data.error, /Restart Admin-PM session/,
           'and it must say what to do about it');
       } finally {
         // Order matters, and getting it wrong is what the neighbouring comment
@@ -1852,7 +1852,7 @@ describe('API endpoints', () => {
         assert.equal(noGuard.status, 500);
         assert.equal(noGuard.data.code, 'MASTER_LEVEL_NOT_APPLIED');
         assert.match(noGuard.data.error, /was written as "read-only" and its instructions were refreshed, but the level file and the write guard did not both read back/);
-        assert.match(noGuard.data.error, /Repair the master's home directory and the `\.claude` directory inside it so they are writable, then restart the master session: a master that resolves as Claude Code has its write guard regenerated at start\. Check the guard status in Master settings afterwards\. Do not change the access level to retry\.$/);
+        assert.match(noGuard.data.error, /Repair Admin-PM's home directory and the `\.claude` directory inside it so they are writable, then restart Admin-PM session: a master that resolves as Claude Code has its write guard regenerated at start\. Check the guard status in Admin Fleet Settings afterwards\. Do not change the access level to retry\.$/);
         assert.doesNotMatch(noGuard.data.error, /change it back/, 'the remedy must never ask for a temporary grant');
         assert.match(noGuard.data.error, /do not rely on this change having taken effect for a master running Claude Code/);
         assert.doesNotMatch(noGuard.data.error, /could not determine which engine|may be a step behind|still enforcing/);

@@ -392,7 +392,7 @@ describe('Admin-PM fleet-provisioning grant (#3697)', () => {
           // The list in this text is pinned: a field added to what the Master
           // may change on a project has to be decided for creation as well.
           assert.equal(await refused('master-refused', { name: 'master-refused', ...extra, [field]: value }, 'FORBIDDEN'),
-            `The Project Master may send only ${CREATE_FIELDS} when it creates a project, not "${field}". No project was created.`);
+            `The Admin-PM may send only ${CREATE_FIELDS} when it creates a project, not "${field}". No project was created.`);
         }
       }
       const proto = JSON.parse('{"name":"master-refused","__proto__":{"engine":"claude"}}');

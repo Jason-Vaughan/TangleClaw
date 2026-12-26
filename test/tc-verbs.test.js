@@ -2646,7 +2646,7 @@ describe('tc and the launch-isolation inventory\'s own rows for an override (#22
     const marked = line({ state: 'verified', role: 'project', sessionId: 1 });
     assert.match(marked, /\(session 1\) is recorded as not isolated, started under the operator's override \(a relaunch can isolate it only on a Codex version TangleClaw has verified; /);
     assert.ok(marked.indexOf('started under the operator\'s override') < marked.indexOf(inv.sessions[0].reason));
-    assert.match(line({ state: 'verified', role: 'master', sessionId: null }), /\(the Project Master\) is recorded as not isolated, started under the operator's override /);
+    assert.match(line({ state: 'verified', role: 'master', sessionId: null }), /\(the Admin-PM\) is recorded as not isolated, started under the operator's override /);
     const unproved = line({ state: 'verified', role: 'project', sessionId: 2 });
     assert.equal(unproved, `Server's record (not a verdict about this shell): the launch this shell's binding names (session 2) is recorded as not isolated. ${inv.sessions[1].reason} That does not show this shell is that launch.`);
     assert.ok(unproved.includes(inventory.OVERRIDE_UNPROVED));

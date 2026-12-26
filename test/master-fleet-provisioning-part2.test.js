@@ -321,7 +321,7 @@ describe('Admin-PM fleet-provisioning grant, Part 2 — Groups/Shared Docs + con
         { content: 'Admin-PM should never be able to propose this.', kind: 'master' }, headers);
       assert.equal(res.status, 403);
       assert.equal(res.body.code, 'OPERATOR_ONLY');
-      assert.match(res.body.error, /\. Admin-PM's fleet-provisioning grant never covers Master's own rules\.$/);
+      assert.match(res.body.error, /\. Admin-PM's fleet-provisioning grant never covers Admin-PM's own rules\.$/);
     });
 
     it('session-rule-propose: a live Master is refused when the grant is not enabled', async () => {

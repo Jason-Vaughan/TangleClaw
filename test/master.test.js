@@ -611,8 +611,8 @@ describe('ensureMasterSession', () => {
         const r = master.ensureMasterSession({ refreshFleet: NO_FLEET, home, tmuxLib: t, enginesLib: enginesSpy });
         assert.equal(r.created, false);
         assert.equal(r.code, 'ENGINE_PROFILE_INVALID');
-        assert.match(r.error, /^Engine "claude" was not started for the Project Master: its profile is not usable \(what the store returned /);
-        assert.match(r.error, /must be a JSON object whose "id" is exactly "claude"\. Install or restore a valid profile, or repair the file, then start the Project Master again\. Nothing was started\.$/);
+        assert.match(r.error, /^Engine "claude" was not started for the Admin-PM: its profile is not usable \(what the store returned /);
+        assert.match(r.error, /must be a JSON object whose "id" is exactly "claude"\. Install or restore a valid profile, or repair the file, then start the Admin-PM again\. Nothing was started\.$/);
         assert.deepEqual(detected, [], 'the engine was not looked for');
         assert.equal(t.calls.length, 0, 'no pane was created');
       });
@@ -2997,7 +2997,7 @@ describe('access level — the guard reads it per invocation (#755)', () => {
             master.applyMasterAccessLevel('read-only', { home, enginesLib: STRUCTURAL });
             const identity = fs.readFileSync(master.masterIdentityPath(home), 'utf8');
             const err = thrownBy(() => master.applyMasterAccessLevel('write', { home, enginesLib: NOTHING }));
-            assert.match(err.message, /no engine could be resolved for the Master/);
+            assert.match(err.message, /no engine could be resolved for Admin-PM/);
             assert.equal(err.levelApplied, undefined);
             assert.equal(err.runtimeUnknown, undefined);
             assert.equal(levelOf(home), 'read-only');
@@ -4367,7 +4367,7 @@ describe('ensureMasterSession — Codex daemon isolation (#1895)', () => {
       assert.equal(result.created, false);
       assert.equal(result.code, 'LAUNCH_ISOLATION_UNVERIFIED');
       assert.equal(result.isolation.reasonCode, reasonCode);
-      assert.match(result.error, /did not start the engine for the Project Master/);
+      assert.match(result.error, /did not start the engine for the Admin-PM/);
       assert.match(result.error, /0\.156\.1 or 0\.157\.1/, 'the message names what to install');
       assert.match(result.error, /Nothing was started/);
       assert.equal(command, null, 'no tmux session was created');

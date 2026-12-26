@@ -211,7 +211,7 @@ async function main() {
             + `(${err.cause?.message || err.message}). That is not proof the server is down: a managed sandbox `
             + 'can block localhost even while the host service is healthy. Before reporting an outage, have a '
             + 'host-context check made — the launchd state of com.tangleclaw.server, or a listening socket on '
-            + 'the port — by the operator or the Project Master; until then say the API was unreachable from '
+            + 'the port — by the operator or the Admin-PM; until then say the API was unreachable from '
             + 'here, and stop')
       );
       unreachable.code = 'API_UNREACHABLE_FROM_CONTEXT';

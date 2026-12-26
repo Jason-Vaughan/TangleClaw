@@ -269,10 +269,9 @@ an Architect, some Builders, a PR reviewer — on a machine that already runs Ta
     its line: the group is not checked until it does. The operator can instead read every member's
     mode in its dashboard **Settings**.
 
-    **Optional, one step: from the Project Master's pane only.** On an install that runs a Project
-    Master, the Master sees every row whole and can judge the whole group at once. Run this only in
-    the Master's own pane, and only after `tc whoami` there prints
-    `Launch binding: verified (this is the live Project Master's launch).` It sends that pane's own
+    **Optional, one step: from the Admin-PM's pane only.** On an install that runs Admin-PM, it sees every row whole and can judge the whole group at once. Run this only in
+    Admin-PM's own pane, and only after `tc whoami` there prints
+    `Launch binding: verified (this is the live Admin-PM's launch).` It sends that pane's own
     role and launch id, which TangleClaw exported into it. It works from no other pane: a project
     pane's launch id stays that project's whatever role it claims, so never send these headers from
     a Builder's or any other project's pane, and use the per-pane check above there.
@@ -298,7 +297,7 @@ an Architect, some Builders, a PR reviewer — on a machine that already runs Ta
     EOF_SCRIPT
     ```
     Expected: each member listed with its mode, then `OWNERS_OK`. `MASTER_NOT_VERIFIED` means
-    TangleClaw did not take this pane as the Master, so it judges nothing; fall back to the per-pane
+    TangleClaw did not take this pane as Admin-PM, so it judges nothing; fall back to the per-pane
     roll-up. If `OWNER_CONFLICT` prints, the payload says which of the three conditions failed — a
     member id that resolves to no project, more or fewer than one owner, or a non-owner whose mode
     is not `off` (a `null` or unrecognised mode counts). Fix it before any Builder wraps.
@@ -344,8 +343,8 @@ an Architect, some Builders, a PR reviewer — on a machine that already runs Ta
 - `tc rules` in one Builder's launched pane prints the live-checkout rule, and it names `Acme-Core`
   — not that Builder's own path.
 - Every group member's pane has printed 10a's `SELF_OK` line, and **exactly one** of them is
-  `SELF_OK owner` while every other is `SELF_OK off` (or, on an install with a Project Master, the
-  Master pane's one-step check prints `OWNERS_OK`). Inspecting a single project does not establish
+  `SELF_OK owner` while every other is `SELF_OK off` (or, on an install with an Admin-PM, the
+  Admin-PM pane's one-step check prints `OWNERS_OK`). Inspecting a single project does not establish
   this.
 
 ## Phase 4 — running the fleet concurrently

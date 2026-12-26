@@ -419,7 +419,7 @@ describe('bridge helper: the relay against the real server (#2031)', () => {
       assert.equal(discord.posts.length, 1);
       const [post] = discord.posts;
       assert.deepEqual([post.channelId, post.content, post.replyTo, post.allowedMentions],
-        [IDS.channelId, '**Project Master**\nTwo sessions are working. @everyone', messageId, { parse: [] }]);
+        [IDS.channelId, '**Admin-PM**\nTwo sessions are working. @everyone', messageId, { parse: [] }]);
       assert.equal(post.nonce, nonceFor(relay.state.salt, outboundId, 0));
 
       assert.deepEqual(atBridge(outboundId), ['delivered', post.id], 'the bridge holds Discord\'s own id for the post');
@@ -439,7 +439,7 @@ describe('bridge helper: the relay against the real server (#2031)', () => {
       const { messageId, outboundId } = await answered(long);
       assert.deepEqual(await outbound().pass(), { ok: true, posted: 1, acked: 1, held: 0 });
       assert.ok(discord.posts.length > 1 && discord.posts.every((p) => Array.from(p.content).length <= PART_MAX));
-      assert.equal(discord.posts.map((p) => p.content).join(''), `**Project Master**\n${long}`);
+      assert.equal(discord.posts.map((p) => p.content).join(''), `**Admin-PM**\n${long}`);
       assert.deepEqual(discord.posts.map((p) => p.replyTo), [messageId, ...discord.posts.slice(1).map(() => null)], 'only the first part is a reply');
       assert.equal(new Set(discord.posts.map((p) => p.nonce)).size, discord.posts.length);
       assert.deepEqual(atBridge(outboundId), ['delivered', discord.posts[0].id]);
@@ -590,7 +590,7 @@ describe('bridge helper: the relay against the real server (#2031)', () => {
       discord.script.push({ status: 400, body: { code: 50035 } });
       const relay = outbound();
       assert.deepEqual(await relay.pass(), { ok: true, posted: 1, acked: 1, held: 0 });
-      assert.deepEqual(discord.posts.map((p) => p.content), ['**Project Master**\nthe one after it']);
+      assert.deepEqual(discord.posts.map((p) => p.content), ['**Admin-PM**\nthe one after it']);
       assert.deepEqual([atBridge(bad.outboundId)[0], atBridge(good.outboundId)[0]], ['blocked', 'delivered']);
       assert.equal(bridgeStore.outbound.get(bad.outboundId).blockCode, 'rejected-by-chat');
       assert.equal(bridgeStore.outbound.get(bad.outboundId).text, 'the one Discord refuses', 'its text is still held: nothing was discarded');
@@ -646,7 +646,7 @@ describe('bridge helper: the relay against the real server (#2031)', () => {
       });
       assert.equal(res.status, 200);
       assert.deepEqual(await relay.pass(), { ok: true, posted: 2, acked: 2, held: 0 });
-      assert.deepEqual(discord.posts.map((p) => p.content).sort(), ['**Project Master**\nfirst', '**Project Master**\nsecond']);
+      assert.deepEqual(discord.posts.map((p) => p.content).sort(), ['**Admin-PM**\nfirst', '**Admin-PM**\nsecond']);
       assert.deepEqual([atBridge(one.outboundId)[0], atBridge(two.outboundId)[0]], ['delivered', 'delivered']);
     });
 
@@ -668,7 +668,7 @@ describe('bridge helper: the relay against the real server (#2031)', () => {
         const calls = discord.calls();
         assert.deepEqual(await outbound().pass(), { ok: true, posted: 1, acked: 1, held: 0 }, JSON.stringify(refusal));
         assert.equal(discord.calls() - calls, 2, 'the threaded attempt, and exactly one more');
-        assert.deepEqual(discord.posts.map((p) => [p.content, p.replyTo]), [['**Project Master**\nthe answer', null]]);
+        assert.deepEqual(discord.posts.map((p) => [p.content, p.replyTo]), [['**Admin-PM**\nthe answer', null]]);
         assert.deepEqual([atBridge(outboundId)[0], bridgeStore.circuit.open()], ['delivered', null]);
       }
       assert.equal(logged().filter((c) => c === 'outbound-reply-target-missing').length, 3);
@@ -792,7 +792,7 @@ describe('bridge helper: the relay against the real server (#2031)', () => {
       assert.equal(discord.calls() - calls, 3, 'one more call: by itself, not as a reply again');
       assert.equal(discord.script.length, 1, 'the refusal waiting for a reply was never asked for');
       discord.script.length = 0;
-      assert.deepEqual(discord.posts.map((p) => [p.content, p.replyTo, p.nonce]), [['**Project Master**\nthe answer', null, nonceFor(relay.state.salt, outboundId, 0)]]);
+      assert.deepEqual(discord.posts.map((p) => [p.content, p.replyTo, p.nonce]), [['**Admin-PM**\nthe answer', null, nonceFor(relay.state.salt, outboundId, 0)]]);
       assert.deepEqual(atBridge(outboundId), ['delivered', discord.posts[0].id]);
     });
 
@@ -1058,7 +1058,7 @@ describe('bridge helper: the relay against the real server (#2031)', () => {
       const fresh = outbound();
       assert.deepEqual(fresh.state.entries(), []);
       assert.deepEqual(await fresh.pass(), { ok: true, posted: 1, acked: 1, held: 0 });
-      assert.equal(discord.posts.map((p) => p.content).join(''), `**Project Master**\n${long}`, 'every part once, in order');
+      assert.equal(discord.posts.map((p) => p.content).join(''), `**Admin-PM**\n${long}`, 'every part once, in order');
       assert.deepEqual(bridgeStore.parts.forItem(outboundId), discord.posts.map((p) => p.id));
       assert.deepEqual(atBridge(outboundId), ['delivered', discord.posts[0].id]);
       assert.equal(discord.posts[0].replyTo, messageId);
@@ -1075,12 +1075,12 @@ describe('bridge helper: the relay against the real server (#2031)', () => {
       const since = relay.state.get(outboundId).since;
       assert.ok(since);
       // Meanwhile the part is recorded at the bridge (an operator settled it, or another holder reported it).
-      bridgeStore.parts.insert(outboundId, 0, split(`**Project Master**\n${long}`).length, discord.posts[0].id, new Date(clock).toISOString());
+      bridgeStore.parts.insert(outboundId, 0, split(`**Admin-PM**\n${long}`).length, discord.posts[0].id, new Date(clock).toISOString());
 
       // Long after the nonce window, the item comes round again. The old mark is not about the next part.
       clock += NONCE_WINDOW_MS + bridgeStore.LEASE_MS + 1000;
       assert.deepEqual(await relay.pass(), { ok: true, posted: 1, acked: 1, held: 0 }, 'not held as uncertain on a mark that was already settled');
-      assert.equal(discord.posts.map((p) => p.content).join(''), `**Project Master**\n${long}`, 'every part once');
+      assert.equal(discord.posts.map((p) => p.content).join(''), `**Admin-PM**\n${long}`, 'every part once');
       assert.deepEqual(atBridge(outboundId), ['delivered', discord.posts[0].id]);
     });
 
@@ -1094,7 +1094,7 @@ describe('bridge helper: the relay against the real server (#2031)', () => {
       assert.deepEqual(relay.state.get(outboundId).parts, [discord.posts[0].id], 'the helper\'s own record has it');
 
       assert.deepEqual(await relay.pass(), { ok: true, posted: 1, acked: 1, held: 0 });
-      assert.equal(discord.posts.map((p) => p.content).join(''), `**Project Master**\n${long}`, 'the first part was not posted again');
+      assert.equal(discord.posts.map((p) => p.content).join(''), `**Admin-PM**\n${long}`, 'the first part was not posted again');
       assert.deepEqual(bridgeStore.parts.forItem(outboundId), discord.posts.map((p) => p.id));
     });
 
@@ -1500,7 +1500,7 @@ describe('bridge helper: the relay against the real server (#2031)', () => {
       const waiting = await until(() => sleeps.find((s) => s.ms === 5000), 'the helper to finish a pass');
       waiting.resolve();
       await until(() => bridgeStore.routes.get(route.routeId).state === 'closed', 'the route to close');
-      assert.deepEqual(discord.posts.map((p) => [p.content, p.replyTo]), [['**Project Master**\nTwo sessions are working.', message.id]]);
+      assert.deepEqual(discord.posts.map((p) => [p.content, p.replyTo]), [['**Admin-PM**\nTwo sessions are working.', message.id]]);
 
       // The first pass wrote a snapshot before the session was ready; the one after says so.
       const snapshot = await until(() => {

@@ -257,7 +257,7 @@ describe('refusalFor', () => {
       assert.equal(r.status, 403);
       assert.equal(r.code, 'SHARED_DOCS_BINDING_INVALID');
       assert.ok(r.message.includes(reason));
-      for (const needle of ['x-tangleclaw-role: master', 'x-tangleclaw-launch-id', '$TANGLECLAW_LAUNCH_ID', 'relaunch the Project Master']) {
+      for (const needle of ['x-tangleclaw-role: master', 'x-tangleclaw-launch-id', '$TANGLECLAW_LAUNCH_ID', 'relaunch the Admin-PM']) {
         assert.ok(r.message.includes(needle), `${reason} names ${needle}`);
       }
       assert.ok(!r.message.includes('$TANGLECLAW_PROJECT_ID'), 'the Master has no project id to send');
@@ -292,7 +292,7 @@ describe('refusalFor', () => {
       const r = access.refusalFor(a, OPERATOR);
       assert.equal(r.status, 403, a.kind);
       assert.equal(r.code, 'OPERATOR_ONLY', a.kind);
-      assert.match(r.message, /no project or Project Master binding/, a.kind);
+      assert.match(r.message, /no project or Admin-PM binding/, a.kind);
     }
   });
 });
@@ -454,7 +454,7 @@ describe('projectRefusalFor (#1752)', () => {
       assert.equal(r.status, 403, a.kind);
       assert.equal(r.code, 'OPERATOR_ONLY', a.kind);
       assert.match(r.message, /^Only the operator can create a project\./, a.kind);
-      assert.match(r.message, /no project or Project Master binding/, a.kind);
+      assert.match(r.message, /no project or Admin-PM binding/, a.kind);
     }
   });
 

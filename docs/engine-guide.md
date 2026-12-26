@@ -189,7 +189,7 @@ than one each. Two outcomes are never cached, because neither is an answer: a
 probe killed by its own 2-second cap, and a probe that could not be started at
 all (the machine was out of process slots). "Check again" in the setup wizard
 drops everything cached, and the paths that *gate* a launch — starting a session,
-starting the Project Master — probe fresh every time rather than reading the
+starting the Admin-PM — probe fresh every time rather than reading the
 cache, so an engine you have just installed is never refused.
 
 ### Capabilities
@@ -726,40 +726,40 @@ only when the lookup failed:
   `.json`; for an OpenClaw session, `openclaw`). **A launch checks this first**: before the
   engine is looked for, a pane is created or a pre-key is scheduled, a profile that is not an
   object or does not carry that `id` refuses the launch (`ENGINE_PROFILE_INVALID`, HTTP 409 on
-  the launch route) and nothing is started. **The Project Master is held to the same test**: it
-  does not start an engine from such a profile (no engine process, no pane; a Master that is
+  the launch route) and nothing is started. **The Admin-PM is held to the same test**: it
+  does not start an engine from such a profile (no engine process, no pane; an Admin-PM that is
   already running is left as it is), and such an engine cannot be selected as `master.engine`
   in the settings (400, with the reason). **Nothing about the engine's profile is looked at
-  unless a settings change names the engine**: a Master engine already stored whose profile is
-  now missing, unreadable or without its `id` does not stop the Master's other settings from
-  being saved, and is refused when the Master is next started. Naming such an engine in a
+  unless a settings change names the engine**: an Admin-PM engine already stored whose profile is
+  now missing, unreadable or without its `id` does not stop Admin-PM's other settings from
+  being saved, and is refused when Admin-PM is next started. Naming such an engine in a
   change is refused. **Saving a lower access level and applying it are separate steps, and
   the second does not need the engine either**: if TangleClaw cannot work out which engine the
-  Master runs (any installed profile file that does not parse causes that; so does resolution
+  Admin-PM runs (any installed profile file that does not parse causes that; so does resolution
   having no answer. The rule: a configured engine id that is not in TangleClaw's engine
   selection list is passed through as itself; otherwise, when no engine in that list is
   available, there is no answer. A profile hidden from selection is not in the list, so
   having a profile file is not the test), a change that lowers access still writes the level file and puts the Claude Code write guard back in the
-  Master's home. That binds a Master running Claude Code from its next tool call. It does not
-  rewrite the Master's instructions, and a Master on another engine has no write guard, so the
+  Admin-PM's home. That binds an Admin-PM running Claude Code from its next tool call. It does not
+  rewrite Admin-PM's instructions, and an Admin-PM on another engine has no write guard, so the
   request answers 500 (`MASTER_LEVEL_NOT_APPLIED`) and says which part holds. A change that
   raises access is not applied while the engine cannot be resolved. **The resolved engine is
-  not trusted to say whether a guard is needed**: when the engine set for the Master is in
+  not trusted to say whether a guard is needed**: when the engine set for Admin-PM is in
   the selection list but not detected, and another is, TangleClaw resolves the other one, so every change that lowers
   access writes the Claude Code write guard and reads it back whichever engine was resolved
-  (two unused files in the home of a Master on another engine), and a change that raises
+  (two unused files in the home of an Admin-PM on another engine), and a change that raises
   access is refused. It goes through once the configured engine is detected again. Setting
   `master.engine` to the engine TangleClaw resolved also clears the refusal, and is right only
-  if that is the engine the running Master actually uses: do not change it to get past the
+  if that is the engine the running Admin-PM actually uses: do not change it to get past the
   refusal. Two things this does not establish, because TangleClaw keeps no record of the
-  engine a running Master was started on: when the configured engine is Claude Code, a Master started earlier on a substituted engine
+  engine a running Admin-PM was started on: when the configured engine is Claude Code, an Admin-PM started earlier on a substituted engine
   is reported as guarded once Claude Code is detected again, and when no engine is
   configured at all (neither `master.engine` nor `defaultEngine`) a change that raises access
   is applied on whichever available engine is picked. **A command into the
-  Master's pane is refused when its engine cannot be resolved** (`MASTER_ENGINE_UNRESOLVED`):
-  the Master has no session record, so without an engine there is nothing to check its pane
-  against. That arises when no engine can be resolved for the Master, or in the moment after an
-  installed profile file becomes unreadable and before the switchboard next leaves the Master
+  Admin-PM's pane is refused when its engine cannot be resolved** (`MASTER_ENGINE_UNRESOLVED`):
+  Admin-PM has no session record, so without an engine there is nothing to check its pane
+  against. That arises when no engine can be resolved for Admin-PM, or in the moment after an
+  installed profile file becomes unreadable and before the switchboard next leaves Admin-PM
   out of its nudges. Every profile TangleClaw saves or validates has
   one, and so does every bundled profile. A file dropped into the engines directory by hand
   **without** an `id`, or with another profile's, launched and took sends before this check
@@ -1181,7 +1181,7 @@ profile names an adapter that can observe it (`declaresObserver`; today, Codex):
   every tick (#4240).
 - With **no** channel (a session launched before channels existed, or whose server did not start or
   has closed), the nudge holds as `engine-channel-absent`. Relaunching restores wakes.
-- A Project Master on such an engine holds as `master-engine-unobserved`. The Master has no project
+- An Admin-PM on such an engine holds as `master-engine-unobserved`. Admin-PM has no project
   launch and never gets a channel, so a relaunch does not change it.
 - The adapter's own reason (`version-unread`, `thread-ambiguous`, …) is logged whenever it changes.
   The ledger and the peer route carry only the bounded wake code.
@@ -1202,7 +1202,7 @@ Independent of any config file or prime, every tmux session TangleClaw launches 
 on its `PATH` plus `TANGLECLAW_API` / `TANGLECLAW_PROJECT_ID`, `TANGLECLAW_LAUNCH_ID` (which
 launch this pane is: `tc start` finds its sequence by it, and shared-docs requests send it as the
 caller's binding), and `TANGLECLAW_WORKSPACE_ID` when the switchboard minted one, in the pane
-environment. The Project Master's pane carries `TANGLECLAW_ROLE=master` instead of a project id,
+environment. The Admin-PM's pane carries `TANGLECLAW_ROLE=master` instead of a project id,
 and a launch id that serves only as its shared-docs binding: it has no launch sequence, so its
 `tc start` says so. The verbs come from a declared roster — read the list from
 `lib/tc-verbs.js#VERB_ROSTER`, or run `tc` with no arguments, rather than from a copy here that
@@ -1231,7 +1231,7 @@ that case, which is why a launch is kept off a shared engine process when it sta
 are checked at the server.
 
 **Every launch decides all four (#2268).** A launch gives some of those variables and not others: a
-project session has no role, the Project Master has no project id, and a workspace id exists only
+project session has no role, the Admin-PM has no project id, and a workspace id exists only
 with the switchboard on. tmux starts every new session from its server's global environment, which
 holds whatever the process that started that server held. A tmux server started from inside a
 launched pane therefore holds that pane's identity, and a later launch would inherit each variable
@@ -1295,7 +1295,7 @@ variable at launch, and that on one that does not, the operator first runs the
 was installed. To see how the sessions running now were started, run `tc sessions isolation` from
 any launched pane, or read `GET /api/launch/isolation`. It reads the command tmux recorded for each
 pane when it was started (`#{pane_start_command}`), takes TangleClaw's own wrappers off it, and
-gives each live session and the Project Master one verdict:
+gives each live session and the Admin-PM one verdict:
 
 | Verdict | Meaning |
 |---|---|
@@ -1544,11 +1544,11 @@ adapter, lifecycle) plus a bounded `adapterState` only the Codex adapter reads. 
 app-server cannot be started or whose native protocol version is unverified records why it used the
 legacy path. On an explicitly verified Codex 0.156.1 or 0.157.1 binary that path appends
 `--no-daemon`, preventing a new session from inheriting another session's shell snapshot or launch identity through Codex's
-shared background daemon (#1895). The Project Master never opens a native channel, so its launch takes the
+shared background daemon (#1895). The Admin-PM never opens a native channel, so its launch takes the
 same hardening directly: its exact executable is probed and the same version bound applies.
 
 **A Codex launch that cannot be shown isolated does not start (#2233).** Immediately before the pane is
-created, for project sessions, relaunches and the Project Master, TangleClaw reads the engine command it is
+created, for project sessions, relaunches and the Admin-PM, TangleClaw reads the engine command it is
 about to run and allows exactly two forms: the probed executable attached with `--remote` to the socket of
 the app-server this launch started from that same executable, on a server version the profile's
 `verifiedVersions` lists, or the probed executable with `--no-daemon` on a version verified to accept it.
@@ -1574,7 +1574,7 @@ The launch's version probe is synchronous: while `codex --version` runs, up to i
 whole server waits. A launch reaches the probe from up to three places (the capability read, the
 app-server start and the legacy command), so one launch now asks its executable once and hands that
 answer on. When the executable fails, times out or prints something that is not a version, that is
-remembered for 60 seconds, and a project launch, relaunch or Project Master start inside that time is
+remembered for 60 seconds, and a project launch, relaunch or Admin-PM start inside that time is
 refused at once without running it. The refusal keeps its code, `version_unknown`, and its recovery
 text; its message says the executable was asked less than a minute ago, was not asked again, and in
 about how many seconds it will be. Launching again after that time asks it again. So does replacing the
@@ -1630,7 +1630,7 @@ every version it names was measured; the remedy that names no version does not.
   are under "Sessions that were already running" above. Each relaunch either starts isolated or is
   refused with the reason. The launch check itself says nothing about a session until it is
   relaunched; the inventory is what reads the ones still running. If the inventory cannot be read,
-  end and relaunch every Codex session, and the Project Master if it runs Codex.
+  end and relaunch every Codex session, and the Admin-PM if it runs Codex.
 - **A refused executable is never run.** Whether the resolved executable may be run as Codex at all (it
   is named `codex`, and its path can be placed in a command) is decided before the version probe and
   before the per-launch server, both of which execute that path. A wrapper or an unnameable path is
@@ -1662,7 +1662,7 @@ every version it names was measured; the remedy that names no version does not.
     and nothing softens what such a session may then be refused.
   - **Where it is turned on and off.** On the dashboard: **Global Settings →
     Launch isolation override** for the whole install, which says it covers every project and the
-    Project Master, and a project's **Settings → Launch isolation override** for that project, which
+    Admin-PM, and a project's **Settings → Launch isolation override** for that project, which
     says when the install-wide one already covers it. Both carry the sentence under "What it risks".
     Turning one on needs a signed-in operator: where no login is in force the switch stays off and
     shows the refusal (`LOGIN_GATE_REQUIRED`: a login must be in force), and turning one off still
@@ -1672,7 +1672,7 @@ every version it names was measured; the remedy that names no version does not.
     or a newer message replaces it. Its
     settings button is removed when the refusal is dismissed or replaced, or when the button is
     used.
-    The same switch is reached from the project's Settings at any time. A session's own page and the Project Master's settings offer neither
+    The same switch is reached from the project's Settings at any time. A session's own page and the Admin-PM's settings offer neither
     switch.
   - **Where a running one shows.** The project's Settings, under **Launch readiness**, has a line
     for the project's running session when the isolation inventory marks it: "running under the
@@ -1680,12 +1680,11 @@ every version it names was measured; the remedy that names no version does not.
     "override unproved" when the pane runs that command and no record shows the launch was started
     under an override. It says nothing for any other session, never calls one isolated, and has no
     line for a launch that has ended.
-  - **The Project Master** belongs to no project, so only the install-wide override starts it.
+  - **The Admin-PM** belongs to no project, so only the install-wide override starts it.
   - **Fail closed.** If the override cannot be read, the launch is refused as if none were set.
   - **What it leaves, each time.** A warning in the server log; a `launch.isolation_overridden`
     activity event; `isolationOverride` in the launch's answer; and a mark on that session's row of
-    `tc sessions isolation` and `GET /api/launch/isolation`. Each names the project (or the Project
-    Master), the version read and the refusal that was set aside. The row still reads
+    `tc sessions isolation` and `GET /api/launch/isolation`. Each names the project (or the Admin-PM), the version read and the refusal that was set aside. The row still reads
     `NOT ISOLATED`: the mark says how the launch was allowed to start, and is never a verdict.
     A relaunch isolates it only on a Codex version TangleClaw has verified; on the same version it
     starts the same way while the override stands, and is refused once the override is cleared.
@@ -2087,8 +2086,7 @@ At launch, `lib/engine-temp-root.js` creates `<TangleClaw base>/run/<engine>-tmp
 directory and the leaf must be real directories, not symlinks. The leaf must be yours, at `0700`.
 Every ancestor of its real path must be owned by you or root, and none may be group- or
 world-writable without the sticky bit. The real path plus `socketSuffix` (the widest possible pid)
-must fit in `maxSocketPathBytes`. A root that passes is exported to the pane, and to the Project
-Master's pane, as `env`. It sits above the ambient floor and below the profile's own `launch.env`.
+must fit in `maxSocketPathBytes`. A root that passes is exported to the pane, and to the Admin-PM's pane, as `env`. It sits above the ambient floor and below the profile's own `launch.env`.
 Setting the variable yourself, in `launch.env` or in TangleClaw's own environment, means TangleClaw
 provisions nothing.
 

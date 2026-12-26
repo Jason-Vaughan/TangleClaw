@@ -71,7 +71,7 @@ describe('the operator bridge runbooks (#2031)', () => {
       assert.match(text, /Every rule carries the `baseline` badge and none was ever edited or added:\*\* press \*\*Restore defaults\*\*/);
       assert.match(text, /Anything else, or you are not sure:\*\* do not restore defaults\. .* press \*\*Add\*\*\. Check the new row is enabled and reads the same\. Then untick the old first rule to disable it, and confirm "Rule #N is a shipped boundary rule\. Disable it anyway\? Restore defaults can always bring it back\." Do not delete it\./);
       assert.ok(read('public/api-helper.js').includes('is a shipped boundary rule. Disable it anyway? Restore defaults can always bring it back.'));
-      assert.match(text, /the Master would refuse steps 13, 14 and 18 and the rollback's close/);
+      assert.match(text, /Admin-PM would refuse steps 13, 14 and 18 and the rollback's close/);
       assert.match(text, /First copy the current rule list into the cutover notes\./);
       // The Discord rule: added under a new number, and only then are the old two disabled and kept.
       assert.match(text, /put the text of step 15 into "Add a startup rule…" and press \*\*Add\*\*\. The new row is active at once\. The release executor records its number: `tc_record discord_rule <N>`\. Only then untick \*\*Rule #145\*\* and \*\*Rule #128\*\* to disable them\. Do not delete either\./);
@@ -828,7 +828,7 @@ describe('the operator bridge runbooks (#2031)', () => {
       assert.deepEqual(cites(RESTORE, 'activate-the-operator-bridge.md'), ['snapshot']);
       assert.match(ACTIVATE, /1\. <a id="snapshot"><\/a>\*\*Release executor:\*\* while the old build is still running, take a\n   snapshot of the store and write the cutover receipt\./);
       assert.match(ACTIVATE, /3a\. <a id="checked-commands"><\/a>\*\*Release executor:\*\* prove what was installed/);
-      assert.match(ACTIVATE, /6\. <a id="master-rule"><\/a>\*\*Operator:\*\* bring the Master's first hard rule to the shipped text\./);
+      assert.match(ACTIVATE, /6\. <a id="master-rule"><\/a>\*\*Operator:\*\* bring Admin-PM's first hard rule to the shipped text\./);
       assert.match(ACTIVATE, /7\. <a id="master-relaunch"><\/a>\*\*Operator:\*\* relaunch Admin-PM\./);
     });
   });
@@ -925,12 +925,12 @@ describe('the operator bridge runbooks (#2031)', () => {
         assert.ok(text.includes(already), already);
       }
       // A Master whose stored rule is the old one.
-      assert.match(text, /The Master declines, saying its rules forbid it: its stored first rule is the old one\. Do \[the Master rule step\]\(activate-the-operator-bridge\.md#master-rule\) and then \[the Master relaunch step\]\(activate-the-operator-bridge\.md#master-relaunch\)/);
+      assert.match(text, /Admin-PM declines, saying its rules forbid it: its stored first rule is the old one\. Do \[Admin-PM rule step\]\(activate-the-operator-bridge\.md#master-rule\) and then \[Admin-PM relaunch step\]\(activate-the-operator-bridge\.md#master-relaunch\)/);
       // A bridge rolled back stays on v5.31.0; the restore is something else.
       assert.match(text, /If the steps above gave their expected results, the rollback is complete: stay on v5\.31\.0 and do not restore the database\./);
       // The end state: both lists empty, by the words the code prints.
       const done = text.slice(text.indexOf('## Done when'), text.indexOf('## If this doesn\'t work'));
-      assert.match(done, /`tc bridge routes`, run by the Master, prints `No routes in those states\.`/);
+      assert.match(done, /`tc bridge routes`, run by Admin-PM, prints `No routes in those states\.`/);
       assert.match(done, /"Nothing is queued without a route\."/);
       assert.match(done, /`helper: not running`/);
       // And the server can be started again after it was booted out.
@@ -943,9 +943,9 @@ describe('the operator bridge runbooks (#2031)', () => {
       assert.match(text, /\*\*Operator:\*\* relaunch Admin-PM\. In the Admin Fleet bar press \*\*Kill\*\* and confirm "Stop Admin-PM\?"\. The bar says `Admin-PM stopped`\. Then press \*\*Retry\*\*, or \*\*Launch\*\* if the bar shows that instead: both start it again\./);
       assert.match(text, /one started before v5\.31\.0 holds no bridge credential/);
       const at = (needle) => { const i = text.indexOf(needle); assert.ok(i > -1, needle); return i; };
-      assert.ok(at('bring the Master\'s first hard rule to the shipped text') < at('relaunch Admin-PM') && at('relaunch Admin-PM') < at('press **Enable the bridge**'),
+      assert.ok(at('bring Admin-PM\'s first hard rule to the shipped text') < at('relaunch Admin-PM') && at('relaunch Admin-PM') < at('press **Enable the bridge**'),
         'the rule, then the relaunch, then enable');
-      assert.match(text, /A refusal, or the Master declines to run it: the rule or the relaunch did not take\. Repeat steps 6 and 7\. Do not enable the bridge\./);
+      assert.match(text, /A refusal, or Admin-PM declines to run it: the rule or the relaunch did not take\. Repeat steps 6 and 7\. Do not enable the bridge\./);
       assert.match(text, /then `tc bridge close <route-id> --version <n>` for the Operator's route/);
       // Every inbound waits for the Master's route decision: the steps show it waiting, and the final one routes before it answers.
       assert.match(text, /shown as `awaiting-master` with `suggested: master \(by default\)\. Nothing is sent until you route it\.`/);
@@ -955,7 +955,7 @@ describe('the operator bridge runbooks (#2031)', () => {
       assert.ok(read('lib/tc-verbs.js').includes("'. Nothing is sent until you route it.'") && read('lib/tc-verbs.js').includes('suggested: ${s.to ?'));
       assert.match(text, /Other posts headed `TangleClaw` may appear: those are the server's own notices\./);
       assert.match(text, /Message Content Intent on, and the bot in the server with View Channel, Send Messages, Read Message History and Add Reactions/);
-      assert.match(text, /The \*\*Master\*\* runs `tc bridge candidates`, then `tc bridge approve <candidate-id> --version <n>`/);
+      assert.match(text, /The \*\*Admin-PM\*\* runs `tc bridge candidates`, then `tc bridge approve <candidate-id> --version <n>`/);
       // Step 17 looks for the verb where it arrives: the section a session is given as it starts, and
       // nowhere a session can re-read. Held to the code that renders that section and serves a review.
       assert.match(text, /ask it: "In the TangleClaw Ecosystem section of your opening context, does the list of `tc` verbs name `candidate`\?"/);

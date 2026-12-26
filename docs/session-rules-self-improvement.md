@@ -22,7 +22,7 @@ machine-specific — TangleClaw's SessionStart hooks live in the ignored
 ## Data model
 
 - `session_rules` — `id`, `project_id` (required at the API/store layer — the global
-  NULL-project tier was retired; the column stays nullable pending the Master settings
+  NULL-project tier was retired; the column stays nullable pending the Admin Fleet Settings
   surface, which plans master-scoped rows on this machinery),
   `content`, `enabled`, `created_by` (`operator` | `ai`), nullable `owner` (auth seam),
   nullable `source_learning_id` (provenance for promoted rules), timestamps.
@@ -39,7 +39,7 @@ machine-specific — TangleClaw's SessionStart hooks live in the ignored
 - `session_rules.status` — `proposed` | `active` | `rejected` | `retired` (#569, #1709).
   **Orthogonal to `enabled`**: `enabled` is the operator's on/off switch for a rule they
   own, `status` is how far the rule has got through review and force. Only `active` is
-  ever injected — by the launch prime, the Project Master, or the wrap's own prompts.
+  ever injected — by the launch prime, the Admin-PM, or the wrap's own prompts.
   Keeping `status` separate from `enabled` is what makes a REJECTED rule distinguishable
   from an unreviewed one; collapse them and the wrap re-proposes declined rules at every
   wrap that sees the same learning. Status moves only along `SESSION_RULE_TRANSITIONS`
@@ -51,8 +51,8 @@ machine-specific — TangleClaw's SessionStart hooks live in the ignored
   Approve / Reject / Delete / toggle controls and status lines, the wrap drawer's proposal
   rows and summary, the `rule-proposal` step's detail, `tc rules`, the startup rules
   delivered to a session (inline, over the hook channel and in the launch step), the wrap
-  rules in the wrap prompt, the Hard rules in the Project Master's instructions, the
-  delivery ledger, and the operator-only refusal message. The Master's shipped baseline,
+  rules in the wrap prompt, the Hard rules in the Admin-PM's instructions, the
+  delivery ledger, and the operator-only refusal message. Admin-PM's shipped baseline,
   used only when no Hard rule is stored, has no id and renders as written. Every rule object from the API
   carries `label` (`"Rule #<id>"`). The authored text is displayed after the label; when it
   opens with a `RULE #<id> — ` prefix naming the **same** rule, that prefix is dropped from
@@ -161,7 +161,7 @@ rule, `replacementOrigin` `edit` or `restore`) and answers `202` with
 text until that proposal is approved. This applies even to the operator's own edit —
 authorship does not exempt a change to a governing rule from approval. A `proposed`
 rule (one not yet active) is unaffected: its content still changes in place, `200`, no
-proposal filed — it has nothing governing yet to protect. Master rules are outside this
+proposal filed — it has nothing governing yet to protect. Admin-PM rules are outside this
 contract; they keep their own confirmed-baseline path.
 
 ## Learnings ingestion (the DB writer, #466)
@@ -206,7 +206,7 @@ routes above that can change the rules in force (`POST`, `PUT :id`, `DELETE :id`
 `PUT :id/status`, `POST :id/restore`) rewrites them from the store after its write, so a cleared
 session is re-delivered the rules in force at that moment: a rule approved mid-session is there,
 a retired, disabled or deleted one is not. The files are rewritten when a `startup` rule enters or
-leaves the set in force; a proposal, a `wrap` rule and a Project Master rule change nothing in
+leaves the set in force; a proposal, a `wrap` rule and an Admin-PM rule change nothing in
 them. The rewritten block states how many rules are in force and when it was written.
 
 The store stays the authority and `tc rules` reads it. The rule change never fails because of
@@ -297,7 +297,7 @@ using the caller model every operator-only project route uses (`sharedDocsAccess
 
 - **The operator** (an authenticated dashboard session) may create a governing rule, and edit,
   disable, delete, restore, approve or reject any rule, promote a learning, and restore the
-  Project Master's default rules.
+  Admin-PM's default rules.
 - **A session bound to the project** (its `x-tangleclaw-project-id` and `x-tangleclaw-launch-id`
   headers, verified against a live launch) may propose a rule for its OWN project, and revise,
   withdraw or decline an AI proposal in that project, the wrap's included, while it is still
@@ -305,7 +305,7 @@ using the caller model every operator-only project route uses (`sharedDocsAccess
   recorded as `createdBy:'ai'` and lands `proposed`, whatever the body claims. Once the operator
   approves a proposal, the session that wrote it has no more rights over it than any other.
 - **Anyone else** — no binding, a binding that does not verify, another project's session, the
-  Project Master — changes nothing, and is told why (`PROJECT_BINDING_REQUIRED`,
+  Admin-PM — changes nothing, and is told why (`PROJECT_BINDING_REQUIRED`,
   `PROJECT_BINDING_INVALID`, `OTHER_PROJECT`, `PROJECT_READ_ONLY`, `OPERATOR_ONLY`).
 
 Attribution follows the caller: `changedBy` in a rule's version history is `operator` for the
