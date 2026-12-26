@@ -2224,7 +2224,7 @@ An engine profile that can be launched with a chosen model declares how. A profi
 ```json
 "models": {
   "flag": "--model",
-  "offered": ["gpt-5.6-sol", "gpt-6-luna"],
+  "offered": ["gpt-6.2-sol", "gpt-6-luna"],
   "roster": { "source": "codex-models-cache", "maxAgeHours": 168 }
 }
 ```
@@ -2237,7 +2237,7 @@ An engine profile that can be launched with a chosen model declares how. A profi
 | `deny` | Optional. Model ids TangleClaw never offers, each with the reason |
 | `roster.maxAgeHours` | Optional. A roster older than this is treated as unreadable. Codex, Grok and Antigravity declare 168 (seven days), a provisional bound: a judgment about how stale a list may be and still be called current, not a measured property of the CLI |
 
-A model can be chosen when the CLI's own list, no older than `maxAgeHours`, names it (#4265). Three kinds of listed models are left out: those the CLI hides, those in the profile's `migrations` (retired), and those in `deny`. The list is the CLI's own account of what it can run for this account and is asked at every save and launch, so a model that the CLI adds can be selected, and one that it drops cannot, without a TangleClaw release. `offered` makes no model launchable, except a stored one while Antigravity or Grok has no list at all. An engine whose CLI keeps no list declares `static-list`, and there `offered` decides.
+A model can be chosen when the CLI's own list, no older than `maxAgeHours`, names it (#4265). Three kinds of listed models are left out: those the CLI hides, those in the profile's `migrations` (retired), and those in `deny`. The list is the CLI's own account of what it can run for this account and is asked at every save and launch, so a model that the CLI adds can be selected, and one that it drops cannot, without a TangleClaw release. `offered` makes no model launchable, except while there is no list at all: then a stored one for Grok, and any of them for Antigravity. An engine whose CLI keeps no list declares `static-list`, and there `offered` decides.
 
 A stored model goes on launching when the CLI only hides it, or when the list that names it is too old: the launch is what renews the list. A new choice is refused in both cases.
 

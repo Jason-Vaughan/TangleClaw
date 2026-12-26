@@ -74,9 +74,8 @@ To keep a model that a CLI lists out of the pickers, add it to `models.deny` wit
 
    Remove the id from `models.offered` in `data/engines/<engine>.json`. If the profile declares a
    `migrations` block (added for model-sunset handling under #3440/#3456), add an entry naming
-   what replaces it and when you confirmed the retirement — but only once that block actually
-   exists in `data/engines/<engine>.json` on `main`; as of #3442 none of the five profiles carry a
-   populated one yet, so check first rather than assuming the field is there.
+   what replaces it and when it was retired. `data/engines/codex.json` and
+   `data/engines/antigravity.json` have entries to copy the form from.
 
    Once a profile's `migrations` DOES carry the entry you just confirmed, the deterministic
    `RETIRED` gate in `test/model-catalog-integrity.test.js` starts asserting against it for real:

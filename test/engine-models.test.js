@@ -780,12 +780,13 @@ describe('#2188 engine-models', () => {
       assert.deepEqual(engines.validateProfile(bundled('codex')).errors, []);
     });
 
-    it('Codex offers the two trial models and nothing else', () => {
+    it('Codex comes with the default the Operator chose and one more model (#4265)', () => {
       const codex = bundled('codex');
       assert.deepEqual(models.selectionState(codex), { state: 'ok' });
-      assert.deepEqual(codex.models.offered, ['gpt-5.6-sol', 'gpt-6-luna']);
+      assert.deepEqual(codex.models.offered, ['gpt-6.2-sol', 'gpt-6-luna']);
       assert.equal(codex.models.flag, '--model');
-      assert.equal(codex.defaults.standard, 'gpt-5.6-sol', '#3672 standard lanes use the quota-conscious default');
+      const { standard, lightweight, minimum } = codex.defaults;
+      assert.deepEqual([standard, lightweight, minimum], ['gpt-6.2-sol', 'gpt-6.2-sol', 'gpt-6.2-sol'], 'one default for every tier, as before (#3672)');
       assert.ok(codex.models.offered.includes('gpt-6-luna'), 'gpt-6-luna remains available for explicit opt-in');
     });
 
@@ -1150,6 +1151,62 @@ describe('#2188 project settings — model selection (lib/projects.js wiring)', 
       const save = async (patch) => (await projects.updateProject(name, patch)).errors.length;
       assert.deepEqual([await save({ model: other }), await save({ model: stored, effort: 'high' })], [1, 0], `${engine}, what a save may change`);
     }
+  });
+
+  it('refuses a new choice from an old Antigravity list where a model is saved, before a launch and at the launch, and passes it only without any list (#4265)', async (t) => {
+    const sessions = require('../lib/sessions');
+    const enginesModule = require('../lib/engines');
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-old-agy-list-'));
+    const list = path.join(home, 'agy-model-list.json');
+    const before = { detect: enginesModule.detectEngine, TANGLECLAW_HOME: process.env.TANGLECLAW_HOME, PATH: process.env.PATH };
+    enginesModule.detectEngine = () => ({ available: true, path: '/fake/bin/agy' });
+    // A page that shows the project has the CLI asked again: this one never answers with a list.
+    fs.writeFileSync(path.join(home, 'agy'), '#!/bin/sh\nexit 7\n', { mode: 0o755 });
+    Object.assign(process.env, { TANGLECLAW_HOME: home, PATH: `${home}${path.delimiter}${process.env.PATH}` });
+    t.after(() => {
+      enginesModule.detectEngine = before.detect;
+      for (const name of ['TANGLECLAW_HOME', 'PATH']) if (before[name] === undefined) delete process.env[name]; else process.env[name] = before[name];
+      models._internals._clearAgyModelsCache();
+      fs.rmSync(home, { recursive: true, force: true });
+    });
+    const [stored, other] = ['gemini-4-neon-high', 'gemini-4-carbon-high'];
+    const project = store.projects.create({ name: 'old-list-agy', path: path.join(projectsDir, 'old-list-agy'), engine: 'antigravity' });
+    fs.mkdirSync(project.path, { recursive: true });
+    /** Start again with a list of these models that is this many days old, or with none. */
+    let listed = [stored, other];
+    const given = (days, model = stored) => {
+      fs.rmSync(list, { force: true });
+      if (days !== null) {
+        fs.writeFileSync(list, JSON.stringify({ command: 'agy models', readAt: new Date(Date.now() - days * 24 * 3600000).toISOString(), binary: null, models: listed.map((id) => ({ id, label: id })) }));
+      }
+      models._internals._clearAgyModelsCache();
+      store.projectConfig.save(project.path, { model });
+    };
+    // A level nobody has: the launch stops there, and only when the model has passed.
+    const launch = (options) => sessions.launchSession('old-list-agy', { ...options, effort: 'nobody-has-this' }).code === 'EFFORT_UNCONFIRMED';
+    const passes = async (days, model) => {
+      given(days);
+      const options = model === stored ? {} : { model };
+      const check = sessions.preflightSessionLaunch('old-list-agy', { probeEngineAuth: () => ({ authenticated: true }), ...options }).checks.find((c) => c.id === 'model_confirmed');
+      return [(await projects.updateProject('old-list-agy', { model })).errors.length === 0, check.ok, (given(days), launch(options))];
+    };
+    for (const [days, what] of [[8, 'an old list'], [-8, 'a list from the future']]) {
+      given(days);
+      assert.match(models.checkSelection(store.engines.get('antigravity'), stored).note, /only confirmed by an old list: .*Refresh/, what);
+      assert.deepEqual(await passes(days, stored), [true, true, true], `${what}, the stored model`);
+      assert.deepEqual(await passes(days, other), [false, false, false], `${what} that names the new choice`);
+      listed = [stored];
+      assert.deepEqual(await passes(days, other), [false, false, false], `${what} that does not name the new choice`);
+      listed = [other];
+      assert.deepEqual((await passes(days, stored)).slice(1), [false, false], `${what} that does not name the stored model`);
+      listed = [stored, other];
+    }
+    assert.deepEqual(await passes(null, stored), [true, true, true], 'no list, the stored model');
+    assert.deepEqual(await passes(null, other), [true, true, true], 'no list, a new choice: checked after the launch');
+    assert.deepEqual(await passes(0, other), [true, true, true], 'a list of today');
+    // What replaces a retired model is nobody's stored choice either.
+    const replaced = (days) => { given(days, 'argon'); return launch({ autoRemapRetiredModel: true }); };
+    assert.deepEqual([8, -8, null, 0].map(replaced), [false, false, true, true]);
   });
 
   it('null clears a stored model unconditionally', async () => {
