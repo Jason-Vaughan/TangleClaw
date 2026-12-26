@@ -151,6 +151,28 @@ describe('Launch Mode picker (#596)', () => {
     assert.match(list.innerHTML, /Only use in isolated environments/);
   });
 
+  it('says before the start that a mode\'s sandbox may keep TangleClaw\'s commands out (#4344)', () => {
+    const { doc, ctx } = setupLanding();
+    const codex = readEngine('codex');
+    ctx.openLaunchModeModal('MyProj', codex);
+    const options = doc.getElementById('launchModeList').innerHTML.split('<label').slice(1);
+    const option = (key) => options.find((html) => html.includes(`value="${key}"`));
+    for (const key of ['default', 'fullAuto']) {
+      assert.match(option(key), /<span class="launch-mode-notice">Note: Codex&#39;s sandbox|<span class="launch-mode-notice">Note: Codex's sandbox/);
+      assert.ok(option(key).indexOf('launch-mode-notice') < option(key).indexOf('</label>'), 'inside the label, so it is read with the choice');
+    }
+    assert.doesNotMatch(option('default'), /launch-mode-warning/);
+    assert.doesNotMatch(option('bypassPermissions'), /launch-mode-notice/);
+  });
+
+  it('shows no such note for a mode that does not declare the block', () => {
+    const { doc, ctx } = setupLanding();
+    ctx.openLaunchModeModal('MyProj', {
+      id: 'x', launchModes: { default: { label: 'One', sandboxNotice: 'stray text' }, other: { label: 'Two', sandboxBlocksLoopback: true } }
+    });
+    assert.doesNotMatch(doc.getElementById('launchModeList').innerHTML, /launch-mode-notice|stray text|undefined/);
+  });
+
   it('wires Launch button to doLaunchProject with selected mode', async () => {
     const { doc, ctx } = setupLanding();
     const claude = readEngine('claude');

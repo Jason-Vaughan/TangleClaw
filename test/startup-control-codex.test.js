@@ -2384,6 +2384,52 @@ describe('Codex startupControl adapter', () => {
       assert.equal(state.serverVersion, '0.156.1');
     });
 
+    describe('the sandbox the session started in (#4344)', () => {
+      /**
+       * Fire once against a server that names this sandbox, and read back what was kept.
+       * @param {*} sandbox - The `sandbox` of the answer to `thread/resume`.
+       * @param {object} [stateOver] - Adapter state the channel already has.
+       * @returns {Promise<object>} The channel's adapter state.
+       */
+      async function keptFrom(sandbox, stateOver) {
+        store.getDb().prepare('DELETE FROM startup_control_channels').run();
+        store.getDb().prepare('DELETE FROM startup_prompt_fires').run();
+        await serve({ 'turn/start': startAndFinish('completed'), 'thread/resume': () => ({ thread: { id: THREAD }, sandbox }) });
+        const c = channel(stateOver);
+        await fireAndSettle(pendingFire());
+        server.close();
+        return store.startupControlChannels.get(c.id).adapterState;
+      }
+
+      it('keeps two short words from Codex\'s own answer, and nothing else of it', async () => {
+        const cases = [
+          [{ type: 'workspaceWrite', networkAccess: false, writableRoots: ['/secret/place'] }, 'workspace-write', 'off'],
+          [{ type: 'workspaceWrite', networkAccess: true }, 'workspace-write', 'on'],
+          [{ type: 'readOnly', networkAccess: false }, 'read-only', 'off'],
+          [{ type: 'dangerFullAccess' }, 'none', 'on']
+        ];
+        for (const [sandbox, startSandbox, startNetwork] of cases) {
+          const state = await keptFrom(sandbox);
+          assert.deepEqual([state.startSandbox, state.startNetwork], [startSandbox, startNetwork]);
+          assert.doesNotMatch(JSON.stringify(state), /secret|writableRoots|networkAccess/);
+        }
+      });
+
+      it('calls everything it does not know unknown', async () => {
+        for (const sandbox of [undefined, null, {}, 'workspaceWrite', { type: 'somethingNew', networkAccess: false }, { type: 'toString' }, { type: 'externalSandbox', networkAccess: 'restricted' }]) {
+          const state = await keptFrom(sandbox);
+          assert.deepEqual([state.startSandbox, state.startNetwork], ['unknown', 'unknown'], JSON.stringify(sandbox));
+        }
+        const partly = await keptFrom({ type: 'workspaceWrite' });
+        assert.deepEqual([partly.startSandbox, partly.startNetwork], ['workspace-write', 'unknown']);
+      });
+
+      it('is what the session started in: a later fire does not write over it', async () => {
+        const state = await keptFrom({ type: 'dangerFullAccess' }, { startSandbox: 'workspace-write', startNetwork: 'off' });
+        assert.deepEqual([state.startSandbox, state.startNetwork], ['workspace-write', 'off']);
+      });
+    });
+
     it('accepted from the read-back alone when the notifications preceded the subscription', async () => {
       await serve({ 'turn/start': startAndFinish('completed') });
       channel();
@@ -4816,8 +4862,29 @@ describe('loopbackSandboxNote (#1836)', () => {
   });
 
   it('is null for a mode that does not declare the limitation', () => {
-    assert.equal(codex.loopbackSandboxNote(profile, 'default'), null);
     assert.equal(codex.loopbackSandboxNote(profile, 'bypassPermissions'), null);
+  });
+
+  it('states the sandbox Codex named, with the remedies that work for it (#4344)', () => {
+    const write = codex.loopbackSandboxNote(profile, 'default', { startSandbox: 'workspace-write', startNetwork: 'off' });
+    assert.match(write.reason, /ran this session in its workspace-write sandbox without network/);
+    assert.match(write.remedy, /Bypass, which has no sandbox and asks no questions/);
+    assert.match(write.remedy, /opens the whole network to Codex's commands, not only TangleClaw/);
+    const read = codex.loopbackSandboxNote(profile, 'default', { startSandbox: 'read-only', startNetwork: 'off' });
+    assert.match(read.reason, /read-only sandbox without network/);
+    assert.match(read.remedy, /`network_access` .* does nothing for a session that started read-only/);
+    assert.doesNotMatch(read.remedy, /Or set/, 'it must not advise a setting without effect');
+    assert.equal(codex.loopbackSandboxNote(profile, 'bypassPermissions', { startSandbox: 'read-only', startNetwork: 'off' }).code,
+      'CODEX_SANDBOX_BLOCKS_LOOPBACK', 'what was measured counts, not the mode it was asked for');
+  });
+
+  it('says nothing when the network was open, and falls back to the declaration when it is unknown (#4344)', () => {
+    assert.equal(codex.loopbackSandboxNote(profile, 'default', { startSandbox: 'workspace-write', startNetwork: 'on' }), null);
+    assert.equal(codex.loopbackSandboxNote(profile, 'default', { startSandbox: 'none', startNetwork: 'on' }), null);
+    for (const started of [{}, null, { startSandbox: 'unknown', startNetwork: 'unknown' }, { startSandbox: 'workspace-write', startNetwork: 'unknown' }]) {
+      assert.equal(codex.loopbackSandboxNote(profile, 'default', started).reason, profile.launchModes.default.sandboxNote);
+      assert.equal(codex.loopbackSandboxNote(profile, 'bypassPermissions', started), null);
+    }
   });
 
   it('is null for no profile, no mode, an unknown mode, or a non-string mode', () => {

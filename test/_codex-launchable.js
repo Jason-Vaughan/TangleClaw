@@ -54,7 +54,7 @@ function standInCodex(codexAdapter, version = '0.157.1') {
 function standInCodexLogin(sessions, answer = { authenticated: true }) {
   const previous = sessions.preflightSessionLaunch;
   // `options` last, so a stand-in laid over this one gives the answer.
-  sessions.preflightSessionLaunch = (name, options) => previous(name, { probeEngineAuth: () => answer, ...options });
+  sessions.preflightSessionLaunch = (name, options, waiting) => previous(name, { probeEngineAuth: () => answer, ...options }, waiting);
   return () => { sessions.preflightSessionLaunch = previous; };
 }
 
