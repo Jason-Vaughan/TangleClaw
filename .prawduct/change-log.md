@@ -41,6 +41,209 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 <!-- Older entries live in .prawduct/change-log-archive/YYYY-MM.md, moved there verbatim by `prawduct-hook archive-change-log`. -->
 
+## 2026-12-26 — Never show or save settings that were not read, v6.8.26 W2 PR #4304
+
+<!-- prawduct: type=fix | scope=unread-settings-4300 -->
+
+- **Project Settings no longer shows or saves default values for a project that has not been read yet.** Right after a
+  server start the dashboard's list could hold such a project, and saving any one setting replaced its folder trust,
+  Medusa, release mode and other stored settings with the defaults. The dialog now reads the project before it shows
+  the form, and a save sends only what you changed. Fleet Settings, the folder-trust list and the launch and wrap
+  dialogs treat such a project's settings as unknown. Reload dashboards that were open during the update (#4300).
+
+## 2026-12-26 — Let Fleet Settings decide a seat's engine, model, effort and launch mode, v6.8.26 W2 PR #4303
+
+<!-- prawduct: type=feat | scope=fleet-owned-settings-4264 -->
+
+- **Fleet Settings is the place to change a seat's engine, model, effort and launch mode.** The bulk form has lists
+  that fit each other: the engine decides which models and launch modes are listed, the model which efforts. A seat's
+  Project Settings show the four values read-only with a button to its fleet, and the V6 engine pickers become that
+  button. Archived projects are hidden from the seat list until you show them. This applies to a group whose Fleet
+  Settings have been saved; other projects keep their own pickers (#4264).
+
+## 2026-12-26 — Make gpt-6.2-sol the default Codex model, and let no new choice pass on an old Antigravity list, v6.8.26 W2 PR #4309
+
+<!-- prawduct: type=feat | scope=codex-default-4265 -->
+
+- **Antigravity: an old model list no longer lets a new choice pass.** When the last list from `agy` is more than a
+  week old or dated in the future, a newly chosen model is refused, as for Codex and Grok, and the message says to
+  press **Refresh**. A model that a project already uses goes on launching. An `agy` that hangs is now stopped after
+  ten seconds, so that it can no longer block every later read of the list until TangleClaw is restarted (#4265).
+- **Codex's default model is now `gpt-6.2-sol`.** It replaces `gpt-5.6-sol`, which Codex retired on December 23, 2026,
+  in all three tiers. TangleClaw starts its own Codex seat with it, and suggests it for a retired model. A project
+  that has `gpt-5.6-sol` stored keeps that setting: its next launch is refused, says that the model is retired, and
+  names `gpt-6.2-sol`. Choose another model in the project's settings. A project without a chosen model is not
+  affected, unless Global Settings have `gpt-5.6-sol` as the default model: then choose another one there (#4265).
+
+## 2026-12-26 — Show the model lists the installed CLIs keep in every picker, v6.8.26 W2 PR #4301
+
+<!-- prawduct: type=feat | scope=live-model-lists-4265 -->
+
+- **The dashboard no longer starts Antigravity's `agy` at every refresh.** Each project with an Antigravity model had
+  it started again about every ten seconds, and the project list waited for it. The list of models is now read in the
+  background, at most once a day or after an update of the CLI, and is kept across a restart of TangleClaw (#4265).
+- **The model pickers show the list that the installed CLI keeps.** For Codex, Grok and Antigravity a new model can
+  now be chosen as soon as the CLI lists it, without a TangleClaw release. Models that the CLI hides, or that are
+  retired, can no longer be newly chosen; a project that already uses a hidden one goes on launching with it. Each
+  picker says where its list comes from and how old it is, and **Refresh** reads it again. When a list cannot be read,
+  the last good one stays, and without one the pickers show the models that come with TangleClaw, marked as not
+  confirmed. A stored model or effort level no longer stops a launch only because the list is more than a week old:
+  the launch is what renews it (#4265).
+
+## 2026-12-26 — Let only the Operator decide folder trust, and set it in Fleet Settings, v6.8.26 W2 PR #4297
+
+<!-- prawduct: type=feat | scope=folder-trust-4267 -->
+
+- The Operator decides folder trust. Only the Operator can change a project's **Accept the folder-trust dialog at
+  launch** setting. An attached or imported repository starts with it off, a seat a fleet coordinator provisions
+  starts with the coordinator's own setting, and a second provisioning run keeps a seat's settings. The home folder,
+  the disk root and the projects folder are never trusted. **⚙ Fleet Settings** can turn it on or off for several
+  seats after a confirmation that names them, and a save says why the engine's own trust file was not written (#4267).
+
+## 2026-12-26 — Recognise more secret names in the support scrubber (part 2), v6.8.26 W2 PR #4294
+
+<!-- prawduct: type=fix | scope=support-scrubber-names-2-4252 -->
+
+- The support scrubber recognises more names and more forms in which a password or a token is written, and the project
+  advisor does not read more kinds of files that hold them (PR #4294).
+
+## 2026-12-26 — Hold a session whose model is not verified without trying to wake it, v6.8.26 W2 PR #4293
+
+<!-- prawduct: type=fix | scope=held-wake-backoff-4240 -->
+
+- A session whose launch model is not verified is no longer nudged into a refusal every few seconds: the wake monitor
+  names the hold, types nothing, and asks again after 10 seconds, 30 seconds and then once a minute. Verifying the
+  model again wakes the session once. The project card says "Model not verified" and how to clear it, and the server
+  log says it once when the hold lasts ten minutes. A session whose engine server runs another version than it was
+  launched on is asked at the same steps (#4240).
+
+## 2026-12-26 — Log a refused request for new recovery codes, v6.8.26 W2 PR #4292
+
+<!-- prawduct: type=fix | scope=recovery-codes-log-1420 -->
+
+- A request for new recovery codes with a wrong password now leaves a warning in the log, with the username, as a
+  refused password change does (PR #4292).
+
+## 2026-12-26 — End a proxied terminal or OpenClaw answer when the program behind it breaks off, v6.8.26 W2 PR #4291
+
+<!-- prawduct: type=fix | scope=proxy-upstream-cleanup-4248 -->
+
+- **A terminal or OpenClaw page no longer loads forever when the program behind it drops the connection (#4248).**
+  TangleClaw passes answers on from ttyd and from OpenClaw gateways. When one of them broke off halfway, the browser
+  was left waiting for the rest. Now the browser's connection is closed at once, so it can show an error or try again,
+  or it gets a 502 if nothing had been sent yet. The log names the reason. The same holds for an OpenClaw page over 2
+  MB, for an answer that cannot be sent on, and for a connection closed without any answer. When the browser leaves
+  first, TangleClaw now closes its connection to the program behind it instead of holding it open.
+
+## 2026-12-26 — Start Codex 0.180.0 by the rows it draws at rest, v6.8.26 W2 PR #4287
+
+<!-- prawduct: type=fix | scope=codex-0180-4269 -->
+
+- Sessions on Codex 0.180.0 start by themselves: TangleClaw knows the screen this version draws at rest, and Codex's
+  warning counter beside it no longer holds a launch, on 0.178.0 too. On a Codex version whose screen has not been
+  measured, the launch says so once and names the step that starts it, instead of trying eleven times (#4269).
+
+## 2026-12-26 — Recognise Grok's framed input line when a launch waits for it, v6.8.26 W2 PR #4282
+
+<!-- prawduct: type=fix | scope=grok-start-4271 -->
+
+- Grok sessions get their start text after the folder question is answered: TangleClaw now recognises Grok's input
+  line in its frame, whose bottom border carries the model's name (#4271).
+
+## 2026-12-26 — Judge a running Codex session by the version its own server runs, v6.8.26 W2 PR #4279
+
+<!-- prawduct: type=fix | scope=running-version-4274 -->
+
+- After a Codex upgrade, sessions that were already running keep getting their mail and turns: a running session is
+  judged by the version its own server runs, no longer by the one installed. A server on another version than its
+  launch is held as `engine-version-mismatch`, and the sender is told to relaunch it (#4274).
+
+## 2026-12-26 — Give the browser helper's tests process numbers no system hands out, v6.8.26 W1 PR #4290
+
+<!-- prawduct: type=fix | scope=test-pids-4288 -->
+
+- The tests of the browser helper no longer fail when the system gives the test process one of their made-up process
+  numbers (#4288).
+
+## 2026-12-26 — Keep what the server knows about projects a list leaves out, and wait a second at most for the archived ones, v6.8.26 W1 PR #4286
+
+<!-- prawduct: type=fix | scope=archived-list-4239 -->
+
+- **The list with archived projects no longer waits behind every other project (#4239).** Loading the normal list, or
+  a list filtered by tag or engine, used to throw away what the server knew about the projects it left out. The next
+  list with archived projects then had to read their folders again, behind up to 144 other reads: seconds on a busy
+  disk, and once over a minute. Now only a removed project is forgotten. The archived list shows what the server last
+  knew and refreshes it in the background. For projects whose folder was never read, it waits one second at most and
+  lists them without their Git and governance details until those are read. While a scan of the projects folder runs
+  out of time, the finished list is now kept for a few seconds like any other, instead of being built again for every
+  request; it still says that it is short.
+- **A percent sign in a setting key or glossary term is read as it was sent (#4251).** The two lookups, `GET
+  /api/v6/settings/explain/:key` and `GET /api/v6/glossary/:term`, decoded an address that was already decoded. A name
+  such as `50%` was answered with an error instead of "not found", and one with a percent sign inside could be
+  mistaken for another name. No existing setting or term has a percent sign, so nothing that worked changes.
+
+## 2026-12-26 — Name what the server was doing in the log line of a pause, v6.8.26 W1 PR #4285
+
+<!-- prawduct: type=fix | scope=pause-names-4150 -->
+
+- **A pause during a session launch says which step of the launch took longest (#4150).** The `Server paused` line
+  then has a `step`, for example `baseline and heal` or `tmux create`. Launches are not faster yet: this shows where
+  to start.
+- **The log says what the server was doing when it stood still (#4238).** A `Server paused` line now names the
+  request, by its route, or the background job that took most of the pause, how long that took and when the pause
+  began. It also says how long the server waited for its database, and whether the longest call began a transaction,
+  committed one, read or wrote. That is meant to show why pauses of a second or more still happen; it does not make
+  them shorter. The line never holds an address, a project's name or a database statement.
+  `TANGLECLAW_PAUSE_NAMES=off` turns the naming off at the next start.
+
+## 2026-12-26 — Keep an unechoed chat message in place, and offer a reload after an update, v6.8.26 W1 PR #4280
+
+<!-- prawduct: type=fix | scope=chat-order-and-reload-banner-4242 -->
+
+- **A page left open across an update now says so and offers a Reload button (#4242).** The header follows the server,
+  so an old page named the new version while it still ran the old code. The dashboard, in both views, and the session
+  page show the banner. A page never reloads by itself because of it.
+- **A short answer such as "1" no longer stays below newer replies in the chat (#4268).** Answers to a menu are never
+  repeated by the engine's own screen, so the chat kept them at the bottom and they looked as if they had just been
+  typed. A message now stays at the bottom only until a newer reply appears, and then stands where it was sent, also
+  after a reload.
+
+## 2026-12-26 — Let finalize pass over a commit the remote trunk already has as the same change, v6.8.26 W1 PR #4278
+
+<!-- prawduct: type=fix | scope=finalize-same-patch-4260 -->
+
+- `tc finalize` no longer refuses a session because of a safety branch kept from before a rebase, when the remote
+  trunk already has the same change. The commits passed over are named in the API's answer and in the audit event, and
+  a refusal now names the branches and commits in its way. Everything else still counts as work, and no branch is
+  deleted (#4260).
+
+## 2026-12-26 — Add a Renew button that fills the Mint form from an earlier release lease, v6.8.26 W1 PR #4277
+
+<!-- prawduct: type=feat | scope=lease-renew-button-4254 -->
+
+- Release Leases panel: every lease has a **Renew** button. It fills the Mint form with that lease's approver seat,
+  uses, duration and the versions still ahead of the trusted base, and says what it left out and why. It sends
+  nothing: you check the form and press Mint lease as before (#4254).
+
+## 2026-12-26 — Keep the self-updater's tests out of the real backups folder, v6.8.26 W1 PR #4276
+
+<!-- prawduct: type=chore | scope=updater-backup-guard-4245 -->
+
+- The self-updater's tests can no longer write into the real `~/.tangleclaw/backups`: a guard refuses the write and
+  fails the file, and the one file that still created that folder now uses one of its own (#4245).
+
+## 2026-12-26 — Refuse tc fleet provision before the first seat when the shared group is missing, v6.8.26 W1 PR #4275
+
+<!-- prawduct: type=fix | scope=fleet-provision-refusals-4266 -->
+
+- **`tc fleet provision` makes nothing when the shared group is missing, and no longer reports its refusals as server
+  errors (#4266).** The `<Fleet>-Shared` group is now looked up before the first seat. Without it there is no folder,
+  project, rule or control assignment, and the `409` names the group and says that only the Operator can create it.
+  That is also the answer when every seat named already exists. Before, the first seat was left half made until the
+  call was repeated. Every refusal now has the same status here as in Convert to Fleet: `4xx` when you or the Operator
+  can clear it, for example `409` for a folder that already exists and `422` for a project without an origin remote,
+  and `5xx` only when something failed.
+
 ## 2026-12-25 — v6.8.25 release cut, W-REL
 
 <!-- prawduct: type=chore | scope=release-v6825 -->
