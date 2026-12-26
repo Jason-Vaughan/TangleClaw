@@ -80,6 +80,10 @@ which is present the moment you clone, before you've installed anything. That re
 project is meant to be governed, not that a plugin is loaded in your current session (#1276). Run the
 install command above first; don't take governance-looking advisories as evidence it already happened.
 
+The same settings file holds one `SessionStart` hook. It tells the session when the plugin is not
+installed for this clone or is switched off, and it says nothing when the plugin is there (#4366). The
+text is Prawduct's own: `prawduct-hook install-tripwire` compares it, `--apply` renews it.
+
 ## Running Tests
 
 ```bash

@@ -6,10 +6,11 @@
  * The guard SCRIPT is tracked and reviewable; its WIRING is machine-local, and
  * the split is deliberate:
  *
- *   - The tracked `.claude/settings.json` carries no `hooks` block by contract
- *     (#1022/#1275, asserted by `test/repo-governance-reference.test.js`) —
- *     TangleClaw's own sync writes absolute-path hooks, and a committed hooks
- *     block is what stranded a wrap PR with auto-merge armed.
+ *   - The tracked `.claude/settings.json` carries no machine-local hook by
+ *     contract (#1022/#1275, asserted by `test/repo-governance-reference.test.js`):
+ *     TangleClaw's own sync writes absolute-path hooks, and committing those
+ *     is what stranded a wrap PR with auto-merge armed. Its one hook is
+ *     Prawduct's start warning, which names no checkout (#4366).
  *   - "This checkout is the running install" is a fact about THIS MACHINE, not
  *     about the repository. A committed guard would refuse `public/**` edits
  *     in a contributor's clone, where nothing is being served at all.
@@ -1157,8 +1158,8 @@ function updateActivityAndWarn(status, currentActivity) {
  * harder problem than this check claims to solve, and a check that
  * overclaimed would be worse than one that is honest about its scope. It is
  * still a genuine, checkable fact: this repo's own contract says
- * `settings.json` carries no `hooks` block at all (`test/repo-governance-
- * reference.test.js`), so ANY `PreToolUse` entry appearing there for this
+ * `settings.json` carries one `SessionStart` hook and no other
+ * (`test/repo-governance-reference.test.js`), so ANY `PreToolUse` entry appearing there for this
  * guard's exact matchers is already anomalous by that contract, whatever
  * wrote it.
  *
