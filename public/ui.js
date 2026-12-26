@@ -4719,8 +4719,10 @@ function paintFleetBulkNotes() {
   const notes = [...others.values()].map((o) => (governed
     ? `Also a seat of the fleet "${o.name}": ${o.seats.join(', ')}. Both fleets can set these values, and the last change counts.`
     : `The Fleet Settings of "${o.name}" decide the engine, model, effort and launch mode of ${o.seats.join(', ')}. Change them there.`));
+  // A seat's engine comes from the database, so it is known for a seat whose
+  // settings were not read too, and the note holds for it as well (#4319).
   const { engine } = _readFleetForm().bulk;
-  if (engine && seats.some((p) => p.settingsUnread !== true && ((p.engine && p.engine.id) || null) !== engine)) {
+  if (engine && seats.some((p) => ((p.engine && p.engine.id) || null) !== engine)) {
     notes.push('A seat that changes its engine starts with that engine\'s own model, effort and launch mode, unless you choose them here.');
   }
   const { unread } = _fleetBulkTarget();

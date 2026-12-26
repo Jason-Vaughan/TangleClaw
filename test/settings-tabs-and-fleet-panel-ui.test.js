@@ -1007,6 +1007,14 @@ describe('Fleet Settings decides a seat\'s engine, model, effort and launch mode
     assert.equal(p.at('fleetBulkNotes').innerHTML, '', 'unticked, it is no longer mentioned');
   });
 
+  it('a ticked seat not read is still told that a changed engine starts with that engine\'s own values: its engine comes from the database (#4319)', async () => {
+    const p = await open({ projects: [seat(11, 'codex', { settingsUnread: true })] });
+    await p.tick(11);
+    await p.pick('fleetBulkEngine', 'claude');
+    assert.match(p.at('fleetBulkNotes').innerHTML, /A seat that changes its engine starts with that engine&#39;s own model, effort and launch mode/);
+    assert.match(p.at('fleetBulkNotes').innerHTML, /Not known yet: the settings of Lane 11/);
+  });
+
   it('names the other fleet of a ticked seat before anything is applied', async () => {
     const both = [{ id: 'g1', name: 'Core', governed: true }, { id: 'g2', name: 'Site <B>', governed: true }, { id: 'g3', name: 'Papers', governed: false }];
     const projects = () => [seat(11, 'claude', { groups: both }), seat(12, 'claude')];
