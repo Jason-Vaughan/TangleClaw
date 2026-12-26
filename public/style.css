@@ -8489,8 +8489,6 @@ p.v6-history-secret {
 }
 .fleet-managed-values dt { font-size: 0.82em; opacity: 0.75; }
 .fleet-managed-values dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
-/* The default link blue is unreadable on the dark card. */
-#settingsEngineHint a { color: var(--primary-text); }
 #fleetArchivedToggle { margin-top: 6px; }
 #fleetBulkNotes > div { margin-bottom: 8px; }
 .fleet-rules-list { margin: 6px 0 8px; padding-left: 20px; }

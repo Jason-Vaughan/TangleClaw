@@ -101,7 +101,7 @@ describe('#4264 the session page and a seat whose fleet decides its engine', () 
   it('shows the engine locked, with the fleet and a link to that seat in Fleet Settings', () => {
     const shown = engineShown([{ id: 'g&1', name: 'Site <B>', governed: true }, { id: 'g2', name: 'Papers', governed: false }]);
     assert.equal(shown.disabled, true);
-    assert.match(shown.hint, /The Fleet Settings of &quot;Site &lt;B&gt;&quot; decide this seat's engine\. <a href="\/\?fleetSettings=g%261&amp;seat=11">Change it in Fleet Settings<\/a>/);
+    assert.match(shown.hint, /The Fleet Settings of &quot;Site &lt;B&gt;&quot; decide this seat's engine\. <a href="\/\?fleetSettings=g%261&amp;seat=11" class="btn btn-small">Change it in Fleet Settings<\/a>/);
   });
 
   it('leaves the picker to a project no fleet decides', () => {

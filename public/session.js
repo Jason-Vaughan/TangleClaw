@@ -3805,7 +3805,7 @@ function openSettings() {
   engineSelect.disabled = fleets.length > 0;
   document.getElementById('settingsEngineHint').innerHTML = fleets.length
     ? `The Fleet Settings of ${esc(tcFleetNames(fleets))} decide this seat's engine. ${fleets.map((f) =>
-      `<a href="/?fleetSettings=${encodeURIComponent(f.id)}&amp;seat=${encodeURIComponent(sessionState.project.id)}">Change it in Fleet Settings${fleets.length === 1 ? '' : ` of ${esc(f.name || f.id)}`}</a>`).join(' ')}`
+      `<a href="/?fleetSettings=${encodeURIComponent(f.id)}&amp;seat=${encodeURIComponent(sessionState.project.id)}" class="btn btn-small">Change it in Fleet Settings${fleets.length === 1 ? '' : ` of ${esc(f.name || f.id)}`}</a>`).join(' ')}`
     : 'Takes effect on next session';
 
   // Poll interval
