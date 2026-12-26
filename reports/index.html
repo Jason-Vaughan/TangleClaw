@@ -256,8 +256,8 @@
     <div class="nav-links" style="align-items:center;gap:0.75rem;">
       <label for="topnav-report-picker" style="color:var(--text-muted);font-size:0.82rem;font-weight:700;">Jump to Report (88):</label>
       <select id="topnav-report-picker" aria-label="Select a Sprint Report" onchange="if(this.value)window.location.href=this.value" style="background:var(--bg-card-alt);color:var(--text);border:1px solid var(--cyan);border-radius:8px;padding:0.38rem 0.65rem;font-size:0.84rem;font-weight:600;max-width:390px;cursor:pointer;">
-          <option value="./v6.8.26/">📡 [Live Sprint] v6.8.26 — Live Wave &amp; Gate Tracker</option>
-          <option value="./v6.8.25/" selected>🟢 [Latest Release] v6.8.25 — Correct Token Counts, Orderly Test Runs and Small Fixes (Gate 4 closed, 2 limits missed)</option>
+          <option value="./v6.8.26/" selected>🟢 [Latest Release] v6.8.26 — New Codex and Grok Versions, Model Lists and a Log That Explains Pauses (Gate 4 closed, 2 limits missed)</option>
+          <option value="./v6.8.25/">📄 [Shipped] v6.8.25 — Correct Token Counts, Orderly Test Runs and Small Fixes (Gate 4 closed, 2 limits missed)</option>
           <option value="./v6.8.24/">📄 [Shipped] v6.8.24 — A Server That Types Without Stopping, Launches That Always Begin, and Phone Layouts (Gate 4 closed, 1 limit missed)</option>
           <option value="./v6.8.23/">📄 v6.8.23 — Availability, First Autonomous Release Lease &amp; Wave 9 Bugfix</option>
           <option value="./v6.8.22/">📄 v6.8.22 — Pre-v6.9.0 Leg 6: Bugfix, Hygiene, Release-Lease Unlock &amp; Finalizer-Removal Packet</option>
@@ -380,7 +380,7 @@
           <option value="./v5.35.0/">📄 v5.35.0  Autonomous Multi-Agent Sprint Report</option>
           <option value="./v5.34.0/">📄 v5.34.0  Autonomous Multi-Agent Sprint Report</option>
       </select>
-      <a class="btn btn-primary" style="padding:0.36rem 0.75rem;font-size:0.82rem;" href="./v6.8.25/">v6.8.25 (Latest) →</a>
+      <a class="btn btn-primary" style="padding:0.36rem 0.75rem;font-size:0.82rem;" href="./v6.8.26/">v6.8.26 (Latest) →</a>
       <a class="btn" style="padding:0.36rem 0.75rem;font-size:0.82rem;" href="./v6.5.8-v6.6.0-retrospective/">v6.5.8–v6.6.0 Train Retro</a>
       <a href="https://jason-vaughan.github.io/TangleClaw/">Public Roadmap</a>
       <a href="https://github.com/Jason-Vaughan/TangleClaw/releases" target="_blank" rel="noopener">GitHub Releases</a>
@@ -401,9 +401,9 @@
           <div class="kpi-sub"><code>v5.34.0</code>–<code>v6.6.5</code> + <code>v6.5.8–v6.6.0</code>, <code>v6.2.2–v6.4.0</code>, <code>v6.0.0–v6.2.1</code>, <code>v5.68.0–v5.71.0</code>, <code>v5.65.0–v5.66.0</code>, <code>v5.62.0–v5.64.0</code>, <code>v5.57.0–v5.61.0</code> &amp; <code>v5.54.0–v5.56.0</code> Retrospectives</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-label">Cumulative Sprint PRs</div>
+          <div class="kpi-label">Cumulative Sprint PRs (v5.34.0–v6.6.5)</div>
           <div class="kpi-val">504 PRs Merged</div>
-          <div class="kpi-sub"><strong>213 waves</strong> across 88 reports · <code>v6.6.1–v6.6.5</code> 5-leg train delivered <strong>26/26 true-merged cars</strong> across 5 consecutive autonomous releases</div>
+          <div class="kpi-sub"><strong>213 waves</strong> across 88 reports (<code>v5.34.0–v6.6.5</code> archive total) · <code>v6.6.1–v6.6.5</code> 5-leg train delivered <strong>26/26 true-merged cars</strong> across 5 consecutive autonomous releases</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">Verification &amp; Testament Pool</div>
@@ -412,8 +412,8 @@
         </div>
         <div class="kpi-card">
           <div class="kpi-label">Latest Release Report</div>
-          <div class="kpi-val" style="color:var(--green);">v6.8.25</div>
-          <div class="kpi-sub">Tag <code>v6.8.25 @ 60da9312</code> (<code>PR #4257</code>, autonomous Rule #541 Release Lease cut <code>1/5</code>) · 17 product PRs + <code>W-REC</code> + <code>W-REL</code> · Milestone <code>#173</code> closed (<code>35/35</code>) · Gate 4 closed, 2 limits missed (<code>A-6825-G4-FINAL</code> accepted, stays live).</div>
+          <div class="kpi-val" style="color:var(--green);">v6.8.26</div>
+          <div class="kpi-sub">Tag <code>v6.8.26 @ 031d5923</code> (<code>PR #4314</code>, autonomous Rule #541 Release Lease cut <code>2/5</code>) · 20 product PRs + <code>W-REC</code> + <code>W-REL</code> · Milestone <code>#174</code> closed (<code>0</code> open) · Gate 4 closed, 2 limits missed (<code>A-6826-G4-FINAL</code> accepted, stays live).</div>
         </div>
       </div>
       <!-- Quick Report Picker Bar Inside Hero -->
@@ -424,8 +424,8 @@
         </div>
         <div style="display:flex;align-items:center;gap:0.6rem;flex-wrap:wrap;flex:1;max-width:560px;justify-content:flex-end;">
           <select id="hero-report-picker" aria-label="Quick Report Picker" onchange="if(this.value)window.location.href=this.value" style="flex:1;min-width:260px;background:var(--bg-card);color:var(--text);border:1px solid var(--border-hi);border-radius:10px;padding:0.55rem 0.8rem;font-size:0.9rem;font-weight:600;cursor:pointer;">
-          <option value="./v6.8.26/">📡 [Live Sprint] v6.8.26 — Live Wave &amp; Gate Tracker</option>
-          <option value="./v6.8.25/" selected>🟢 [Latest Release] v6.8.25 — Correct Token Counts, Orderly Test Runs and Small Fixes (Gate 4 closed, 2 limits missed)</option>
+          <option value="./v6.8.26/" selected>🟢 [Latest Release] v6.8.26 — New Codex and Grok Versions, Model Lists and a Log That Explains Pauses (Gate 4 closed, 2 limits missed)</option>
+          <option value="./v6.8.25/">📄 [Shipped] v6.8.25 — Correct Token Counts, Orderly Test Runs and Small Fixes (Gate 4 closed, 2 limits missed)</option>
           <option value="./v6.8.24/">📄 [Shipped] v6.8.24 — A Server That Types Without Stopping, Launches That Always Begin, and Phone Layouts (Gate 4 closed, 1 limit missed)</option>
           <option value="./v6.8.23/">📄 v6.8.23 — Availability, First Autonomous Release Lease &amp; Wave 9 Bugfix</option>
           <option value="./v6.8.22/">📄 v6.8.22 — Pre-v6.9.0 Leg 6: Bugfix, Hygiene, Release-Lease Unlock &amp; Finalizer-Removal Packet</option>
@@ -554,35 +554,27 @@
     </section>
 
     <div class="report-list">
-      <!-- LIVE_SPRINT_CARD_START -->
-      <article class="report-card" style="border-color:rgba(56,189,248,0.65);background:linear-gradient(135deg,rgba(15,23,42,0.96),rgba(14,116,144,0.18));">
+      <!-- v6.8.26 Card -->
+      <article class="report-card">
         <div class="report-header">
           <div>
-            <span class="badge badge-cyan">● Live Sprint In Progress · Updated 2026-12-26 04:32 UTC</span>
-            <h2 class="report-title"><a href="./v6.8.26/">TangleClaw <code>v6.8.26</code> — Live Wave &amp; Gate Tracker</a></h2>
+            <span class="badge badge-green">● Latest Release · Dec 26, 2026 (Gate 4 closed, 2 limits missed)</span>
+            <h2 class="report-title"><a href="./v6.8.26/">TangleClaw <code>v6.8.26</code>: “New Codex and Grok Versions, Model Lists and a Log That Explains Pauses”</a></h2>
           </div>
-          <span class="badge badge-purple">20/20 Cars Merged · 0 In Review</span>
+          <span class="badge badge-cyan">Tag v6.8.26 → 031d5923 · Milestone #174 Closed (0 Open) · Gate 4 Closed</span>
         </div>
         <p style="color:#cbd5e1; margin:0;">
-          <strong>Live Sprint Telemetry (Measured by the Sprint Observer from GitHub):</strong> Active Sprint: `v6.8.26`, a patch: start of new Codex and Grok versions, engine pickers, causes of short pauses. **Building since `00:45Z` on 26 December.**.
-          Current wave status: <code>20 of 20 opened pull requests are merged and 18 of 20 issues are closed. All feature pull requests are merged. The records and release steps come next.</code>.
-          Open the live interactive report below to inspect real-time car progress, Builder/PRR lane assignments, and gate statuses as waves progress.
+          Merged <strong>20 product PRs</strong> plus reconciliation (<code>PR #4313</code>) and release (<code>PR #4314</code>, <code>031d5923</code>) under autonomous Rule #541 Release Lease exercise <code>2/5</code> backed by all 3 server qualification receipts plus Observer O-Gate PASS, closing Milestone <code>#174</code> (<code>0</code> open; <code>#4238</code> and <code>#4150</code> carried forward with pause self-attribution instrumentation to <code>v6.8.27</code>). Live Gate 4 verification (<code>A-6826-G4-FINAL</code>): <strong>Gate 4 closed, 2 limits missed</strong> — <code>2</code> server pauses &ge; 1 s (<code>1,144 ms</code> and <code>1,010 ms</code>, <code>0.06%</code> paused share, both attributed to Codex launch step <code>engine admission and channel</code>) and the first Interactive Codex <code>0.180.0</code> start (<code>#4317</code>, status row <code>Approve for me</code>; second Codex <code>0.180.0</code> start in <code>bypassPermissions</code> passed hands-free in <code>108 s</code>). All other bars passed: <code>0</code> <code>5xx</code> across <code>11,450</code> server and <code>9,874</code> proxy responses, <code>/api/usage/windows</code> <code>p99 0.25 s</code>, <code>2/2</code> pauses named, Grok <code>1.0.116</code> and Claude hands-free launches + wakes passed, zero external live DB opens, and zero leaked tabs. <code>v6.8.26</code> stays live with <code>#4317</code>, <code>#4316</code>, and <code>#4150</code> scheduled first in <code>v6.8.27</code>.
         </p>
-        <div class="meta-pills">
-          <span class="badge badge-cyan">20 Chartered Wave Rows</span>
-          <span class="badge badge-green">20 Merged · 0 In Review</span>
-          <span class="badge badge-purple">State: IN PROGRESS</span>
-        </div>
         <div class="actions">
-          <a class="btn btn-primary" href="./v6.8.26/">📡 Open v6.8.26 Live Sprint Tracker →</a>
+          <a class="btn btn-primary" href="./v6.8.26/">📄 Open v6.8.26 Sprint Report →</a>
         </div>
       </article>
-      <!-- LIVE_SPRINT_CARD_END -->
       <!-- v6.8.25 Card -->
       <article class="report-card">
         <div class="report-header">
           <div>
-            <span class="badge badge-green">● Latest Release · Dec 25, 2026 (Gate 4 closed, 2 limits missed)</span>
+            <span class="badge badge-cyan">● Shipped · Dec 25, 2026 (Gate 4 closed, 2 limits missed)</span>
             <h2 class="report-title"><a href="./v6.8.25/">TangleClaw <code>v6.8.25</code>: “Correct Token Counts, Orderly Test Runs and Small Fixes”</a></h2>
           </div>
           <span class="badge badge-cyan">Tag v6.8.25 → 60da9312 · Milestone #173 Closed (35 Closed, 0 Open) · Gate 4 Closed</span>
@@ -2272,7 +2264,7 @@
           <span class="badge badge-cyan">Tag v5.48.1 @ 7be72520 · Live 5.48.1 &amp; Testament v0.30.0 Pool Verified</span>
         </div>
         <p style="color:#cbd5e1; margin:0;">
-          Three execution waves delivered <strong>4 Sprint PRs (#2738, #2739, #2740, #2741) in ~3 hours 18 minutes</strong> under Charter <code>A486-R1</code> on base <code>77d09e99953e</code> (<code>tag: v5.48.0</code>), closing all <strong>4 distributed-pool &amp; control-plane reliability issues (#2733, #2706, #2723, #2726)</strong> under the new <strong>Rule #294 single-wave 2-issue-per-lane bundling contract</strong> with <strong>Gate 4 verified on <code>main</code></strong>, enrolling host <code>cursatory</code> onto the live <strong>Testament v0.30.0 coordinator (<code>tls://testament-wire.rodeo.illuminati.org:443</code>, 4 runners / 66 slots)</strong>, benchmarking Stage 3 (<code>small</code>, 253 files / 5,834 tests) in <strong>27.115s wall-clock (22.777s pool execution across 175 batches)</strong>, passing Stage 4 (<code>medium</code>, <code>149/150</code> on pool + Issue <code>#2742</code> container JUnit follow-up passing <code>54/54</code> locally), publishing annotated tag and GitHub Release <strong><code>v5.48.1</code> at <code>main @ 7be72520468c620c4780bb2165bdbc15fd3f6e21</code></strong> (<strong>Code released: Verified</strong>), and fast-forwarding the live server at <code>2026-10-31T06:00:41Z</code> with <code>/api/server-info</code> <code>runningVersion=5.48.1</code>, <code>startupSha=7be72520</code>, <code>isStale=false</code>, SQLite <code>schema_version=74</code>, and post-deploy Stage 3 Testament pool pass (<strong>Production updated: Verified · Feature activated: Partially verified</strong> — post-deploy Stage 3 pool <code>GREEN</code>; Codex wake <code>#2723</code> and Medusa retarget <code>#2726</code> activation kept unclaimed in production until separately exercised). Added <code>.devcontainer/Dockerfile</code>, <code>.testament.toml</code>, and <code>scripts/test-stage.js</code> Testament v0.30.0 container pool offload with automatic local fallback (<code>#2733</code>), calibrated <code>LARGE_TIMEOUT_MS</code> from <code>3,600,000 ms</code> (<code>60m</code>) to <code>1,500,000 ms</code> (<code>25m</code>) for Stage 5 contention (<code>#2706</code>), treated Codex <code>systemError</code> bound-thread status as resting (<code>state: 'idle'</code>) in <code>lib/startup-control-codex.js:2486</code> so transient model capacity errors do not wedge Medusa wake delivery (<code>#2723</code>), synchronized <code>tracking</code>, <code>recipient_project_id</code>, and <code>recipient_session_id</code> across <code>lib/medusa-send.js</code>, <code>lib/medusa-exchanges.js</code>, and <code>lib/store.js:6550</code> when a stale workspace handle retargets delivery (<code>#2726</code>), and established <strong>Flagship Finding <code>P44</code></strong> (streamlining Builder Rule <code>#271</code> in <code>v5.49.0+</code> to eliminate redundant internal <code>/prawduct:critic</code> + <code>/prawduct:pr</code> subagents and <code>archive-change-log</code> hooks, saving <code>~4–7m</code> and <code>~136k</code> Claude tokens per round).
+          Three execution waves delivered <strong>4 Sprint PRs (#2738, #2739, #2740, #2741) in ~3 hours 18 minutes</strong> under Charter <code>A486-R1</code> on base <code>77d09e99953e</code> (<code>tag: v5.48.0</code>), closing all <strong>4 distributed-pool &amp; control-plane reliability issues (#2733, #2706, #2723, #2726)</strong> under the new <strong>Rule #294 single-wave 2-issue-per-lane bundling contract</strong> with <strong>Gate 4 verified on <code>main</code></strong>, enrolling host <code>cursatory</code> onto the live <strong>Testament v0.30.0 coordinator (<code>remote Testament pool coordinator</code>, 4 runners / 66 slots)</strong>, benchmarking Stage 3 (<code>small</code>, 253 files / 5,834 tests) in <strong>27.115s wall-clock (22.777s pool execution across 175 batches)</strong>, passing Stage 4 (<code>medium</code>, <code>149/150</code> on pool + Issue <code>#2742</code> container JUnit follow-up passing <code>54/54</code> locally), publishing annotated tag and GitHub Release <strong><code>v5.48.1</code> at <code>main @ 7be72520468c620c4780bb2165bdbc15fd3f6e21</code></strong> (<strong>Code released: Verified</strong>), and fast-forwarding the live server at <code>2026-10-31T06:00:41Z</code> with <code>/api/server-info</code> <code>runningVersion=5.48.1</code>, <code>startupSha=7be72520</code>, <code>isStale=false</code>, SQLite <code>schema_version=74</code>, and post-deploy Stage 3 Testament pool pass (<strong>Production updated: Verified · Feature activated: Partially verified</strong> — post-deploy Stage 3 pool <code>GREEN</code>; Codex wake <code>#2723</code> and Medusa retarget <code>#2726</code> activation kept unclaimed in production until separately exercised). Added <code>.devcontainer/Dockerfile</code>, <code>.testament.toml</code>, and <code>scripts/test-stage.js</code> Testament v0.30.0 container pool offload with automatic local fallback (<code>#2733</code>), calibrated <code>LARGE_TIMEOUT_MS</code> from <code>3,600,000 ms</code> (<code>60m</code>) to <code>1,500,000 ms</code> (<code>25m</code>) for Stage 5 contention (<code>#2706</code>), treated Codex <code>systemError</code> bound-thread status as resting (<code>state: 'idle'</code>) in <code>lib/startup-control-codex.js:2486</code> so transient model capacity errors do not wedge Medusa wake delivery (<code>#2723</code>), synchronized <code>tracking</code>, <code>recipient_project_id</code>, and <code>recipient_session_id</code> across <code>lib/medusa-send.js</code>, <code>lib/medusa-exchanges.js</code>, and <code>lib/store.js:6550</code> when a stale workspace handle retargets delivery (<code>#2726</code>), and established <strong>Flagship Finding <code>P44</code></strong> (streamlining Builder Rule <code>#271</code> in <code>v5.49.0+</code> to eliminate redundant internal <code>/prawduct:critic</code> + <code>/prawduct:pr</code> subagents and <code>archive-change-log</code> hooks, saving <code>~4–7m</code> and <code>~136k</code> Claude tokens per round).
         </p>
         <div class="meta-pills">
           <span class="badge badge-cyan">3 Waves · 4 Sprint PRs (#2738, #2739, #2740, #2741) · Rule #294 2-Issue Bundles</span>

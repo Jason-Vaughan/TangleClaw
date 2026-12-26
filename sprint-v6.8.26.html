@@ -3,31 +3,26 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>TangleClaw Sprint v6.8.26: Live Report</title>
+  <title>TangleClaw Sprint v6.8.26: Final Report</title>
   <!-- TANGLECLAW_OG_META_START -->
-  <meta name="description" content="20 of 20 opened pull requests are merged and 18 of 20 issues are closed. All feature pull requests are merged. The records and release steps come next. This page is updated while the sprint runs, so its numbers will..." />
+  <meta name="description" content="TangleClaw v6.8.26 is released and running live. All 22 pull requests merged, and all 18 issues that it was to finish are closed. The live check missed two limits: the server paused twice, for about a second each..." />
   <meta property="og:type" content="website" />
   <meta property="og:site_name" content="TangleClaw Autonomous Sprint Reports" />
-  <meta property="og:title" content="TangleClaw Sprint v6.8.26: Live Report" />
-  <meta property="og:description" content="20 of 20 opened pull requests are merged and 18 of 20 issues are closed. All feature pull requests are merged. The records and release steps come next. This page is updated while the sprint runs, so its numbers will..." />
+  <meta property="og:title" content="TangleClaw Sprint v6.8.26: Final Report" />
+  <meta property="og:description" content="TangleClaw v6.8.26 is released and running live. All 22 pull requests merged, and all 18 issues that it was to finish are closed. The live check missed two limits: the server paused twice, for about a second each..." />
   <meta property="og:url" content="https://jason-vaughan.github.io/TangleClaw/reports/v6.8.26/" />
   <meta property="og:image" content="https://jason-vaughan.github.io/TangleClaw/reports/assets/og-card.png" />
   <meta property="og:image:type" content="image/png" />
   <meta property="og:image:width" content="1200" />
   <meta property="og:image:height" content="630" />
-  <meta property="og:image:alt" content="TangleClaw Sprint v6.8.26: Live Report" />
+  <meta property="og:image:alt" content="TangleClaw Sprint v6.8.26: Final Report" />
   <meta name="twitter:card" content="summary_large_image" />
-  <meta name="twitter:title" content="TangleClaw Sprint v6.8.26: Live Report" />
-  <meta name="twitter:description" content="20 of 20 opened pull requests are merged and 18 of 20 issues are closed. All feature pull requests are merged. The records and release steps come next. This page is updated while the sprint runs, so its numbers will..." />
+  <meta name="twitter:title" content="TangleClaw Sprint v6.8.26: Final Report" />
+  <meta name="twitter:description" content="TangleClaw v6.8.26 is released and running live. All 22 pull requests merged, and all 18 issues that it was to finish are closed. The live check missed two limits: the server paused twice, for about a second each..." />
   <meta name="twitter:image" content="https://jason-vaughan.github.io/TangleClaw/reports/assets/og-card.png" />
   <link rel="icon" type="image/png" href="https://jason-vaughan.github.io/TangleClaw/reports/assets/logo-icon.png" />
   <link rel="apple-touch-icon" href="https://jason-vaughan.github.io/TangleClaw/reports/assets/apple-touch-icon.png" />
   <!-- TANGLECLAW_OG_META_END -->
-  <meta property="og:title" content="TangleClaw Sprint v6.8.26: Live Report" />
-  <meta property="og:description" content="18 of 20 issues closed. Live progress for TangleClaw v6.8.26, a small patch that gets sessions on new Codex and Grok versions to start again and offers real choices in Fleet Settings." />
-  <meta property="og:image" content="https://jason-vaughan.github.io/TangleClaw/reports/assets/og-card.png" />
-  <meta name="twitter:card" content="summary_large_image" />
-  <link rel="apple-touch-icon" href="https://jason-vaughan.github.io/TangleClaw/reports/assets/apple-touch-icon.png" />
   <style>
     :root {
       --bg: #070b14;
@@ -521,15 +516,144 @@
   </style>
 </head>
 <body>
-  <!-- AUTO_GENERATED_LIVE_SPRINT_REPORT -->
-  <script type="application/json" id="observer-live-state">{"version": "6.8.26", "merged": 20, "total": 20, "ready": 0, "updatedAt": "2026-12-26 04:32 UTC", "summary": "20 of 20 opened pull requests are merged and 18 of 20 issues are closed. All feature pull requests are merged. The records and release steps come next."}</script>
+  <script type="application/json" id="tc-canonical-metrics">
+{
+  "schema_version": "2.0.0",
+  "version": "v6.8.26",
+  "title": "v6.8.26: New Codex and Grok versions, model lists and a log that explains pauses",
+  "charter": "Gate 0 charter",
+  "milestone_number": 174,
+  "milestone_title": "v6.8.26: Fleet & Engine Pickers, Codex 0.180.0 Startup, Launch Pause Diagnostics & Hardening",
+  "timestamps": {
+    "t1_first_activity": "2026-12-26T00:45:09Z",
+    "t2_first_branch_commit": "2026-12-26T00:49:50Z",
+    "t3_first_pr_opened": "2026-12-26T01:05:53Z",
+    "t4_final_feature_pr_merged": "2026-12-26T04:25:59Z",
+    "t5_release_pr_merged": "2026-12-26T04:45:41Z",
+    "t6_release_tag_published": "2026-12-26T04:51:05Z",
+    "t7_live_deploy_completed": "2026-12-26T04:51:36Z",
+    "t8_observer_certification_completed": "2026-12-26T06:13:40Z"
+  },
+  "durations": {
+    "full_engineering_window_hrs": 4.02,
+    "full_engineering_window_human": "4h 01m 15s, first commit to published release",
+    "inter_release_deploy_cadence_hrs": 5.92,
+    "pipeline_overlap_hrs": 0.0
+  },
+  "completion": {
+    "chartered_active_issues": 20,
+    "state_a_implemented_issues": 20,
+    "state_b_integrated_issues": 20,
+    "state_c_verified_closed_issues": 18,
+    "state_c_issue_ids": [
+      4239,
+      4240,
+      4242,
+      4245,
+      4248,
+      4251,
+      4254,
+      4260,
+      4264,
+      4265,
+      4266,
+      4267,
+      4268,
+      4269,
+      4271,
+      4274,
+      4288,
+      4300
+    ],
+    "state_d_externally_accepted_issues": 0,
+    "partial_slice_re_milestoned_issues": 2,
+    "partial_slice_issue_ids": [
+      4150,
+      4238
+    ],
+    "pre_closed_milestone_issues": 0,
+    "pre_closed_issue_ids": [],
+    "milestone_closed_total": 18,
+    "milestone_open_total": 0,
+    "deferred_issue_ids": []
+  },
+  "diff": {
+    "prs_merged": [
+      4275,
+      4276,
+      4277,
+      4278,
+      4279,
+      4280,
+      4282,
+      4285,
+      4286,
+      4287,
+      4290,
+      4291,
+      4292,
+      4293,
+      4294,
+      4297,
+      4301,
+      4303,
+      4304,
+      4309,
+      4313,
+      4314
+    ],
+    "feature_prs": [
+      4275,
+      4276,
+      4277,
+      4278,
+      4279,
+      4280,
+      4282,
+      4285,
+      4286,
+      4287,
+      4290,
+      4291,
+      4292,
+      4293,
+      4294,
+      4297,
+      4301,
+      4303,
+      4304,
+      4309
+    ],
+    "release_prs": [
+      4313,
+      4314
+    ],
+    "true_merge_count": 22,
+    "net_repo_files": 144,
+    "net_repo_insertions": 13227,
+    "net_repo_deletions": 1302,
+    "feature_pr_files_sum": 238,
+    "feature_pr_insertions": 12929,
+    "feature_pr_deletions": 1356
+  },
+  "economics": {
+    "tier1_measured_marginal_api_usd": 0.0,
+    "tier2_allocated_subscription_usd": 9.89
+  },
+  "efficiency": {
+    "throughput_closed_per_eng_hr": 4.48,
+    "unit_allocated_cost_per_closed_issue_usd": 0.55,
+    "legacy_ade_v1_closed": 0.45
+  }
+}
+  </script>
   <header class="topnav">
     <div class="topnav-inner">
       <div class="brand">
         <div class="brand-badge">TC</div>
         <div>
           <div style="font-size:0.94rem;">TangleClaw Sprint Report</div>
-          <div style="font-size:0.74rem;color:var(--text-dim);font-weight:500;">v6.8.26 · Live · 2026-12-26 04:32 UTC</div>
+          <div style="font-size:0.74rem;color:var(--text-dim);font-weight:500;">v6.8.26 · Final Report Locked 2026-12-26 06:13 UTC</div>
         </div>
       </div>
       <nav class="nav-links" id="navLinks" aria-label="Report sections">
@@ -554,77 +678,115 @@
     <section class="hero" id="overview">
       <div class="hero-top">
         <div>
-          <div class="eyebrow">LIVE REPORT · UPDATED 2026-12-26 04:32 UTC</div>
-          <h1>TangleClaw Sprint v6.8.26: New Codex and Grok Versions, Model Lists &amp; a Server Log That Explains Its Pauses</h1>
-          <p class="hero-subtitle">20 of 20 opened pull requests are merged and 18 of 20 issues are closed. All feature pull requests are merged. The records and release steps come next. This page is updated while the sprint runs, so its numbers will change.</p>
+          <div class="eyebrow">FINAL REPORT · RELEASED AND LIVE · MILESTONE #174 · LOCKED 2026-12-26 06:13 UTC</div>
+          <h1 class="hero-title">TangleClaw Sprint v6.8.26: New Codex and Grok Versions, Model Lists &amp; a Log That Explains Pauses</h1>
+          <p class="hero-subtitle">TangleClaw v6.8.26 is released and running live. All 22 pull requests merged, and all 18 issues that it was to finish are closed. The live check missed two limits: the server paused twice, for about a second each time, and one of two Codex sessions did not start by itself. Every other check passed, and the Architect accepted the version.</p>
         </div>
-        <div class="status-pill" style="background:rgba(251,191,36,0.14);color:var(--amber);border-color:rgba(251,191,36,0.4);">● LIVE TRACKING · 18 OF 20 ISSUES CLOSED</div>
+        <div class="status-pill">● v6.8.26 RELEASED AND LIVE</div>
       </div>
       <div id="plain-english" class="subcard" style="margin-bottom:1.4rem;">
         <span class="pillar-num">PLAIN-ENGLISH SUMMARY</span>
-        <h3 style="margin-top:0.4rem;">Plain-English Summary: new engine versions, and settings that keep up with them</h3>
-        <p>New versions of Codex and Grok look different when they start, and TangleClaw no longer recognises them. Such a session does not start by itself, and someone has to help it by hand. v6.8.26 repairs that first. After that, TangleClaw will read the list of models from the installed programs, and Fleet Settings will offer lists to choose from instead of text to type. Nothing here is released yet.</p>
-        <p>The live check of v6.8.25 missed two limits. The server paused once for 1.1 seconds, and it answered one refusal with the wrong code. This version corrects the wrong code (<a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4266">#4266</a>). It does not promise an end to the pauses: it makes the server write down what it was doing, so that the cause can be found (<a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4238">#4238</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4150">#4150</a>).</p>
+        <h3 style="margin-top:0.4rem;">Plain-English Summary: new engine versions start again, and settings keep up with them</h3>
+        <p>New versions of Codex and Grok look different when they start, and TangleClaw no longer recognised them. Somebody had to help each session by hand. v6.8.26 recognises both, with one gap for Codex that the live check found. It also takes the lists of models from the installed programs, so a new model can be chosen without a new TangleClaw, and it writes into its log what it was doing whenever the server paused. It does not make those pauses shorter.</p>
         <div class="grid-2">
           <div>
-            <h4>Merged most recently</h4>
+            <h4>What you get</h4>
             <ul>
-              <li><strong>Engine and model settings.</strong> Project Settings opened right after a server start never shows or saves default values in place of the real ones. <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4304">#4304</a></li>
-              <li><strong>Engine and model settings.</strong> Fleet Settings offers engine, model, effort and launch mode as lists to choose from, not as text to type. <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4303">#4303</a></li>
-              <li><strong>Engine and model settings.</strong> New Codex sessions use the model gpt-6.2-sol unless another one is chosen. This is the second half of #4265. <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4309">#4309</a></li>
-              <li><strong>Engine and model settings.</strong> The lists of models and effort levels come from the installed programs themselves, so a new model appears without an update of TangleClaw. <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4301">#4301</a></li>
-              <li><strong>Other.</strong> Issue #4267 <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4297">#4297</a></li>
-              <li><strong>Other.</strong> A change without an issue of its own. <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4294">#4294</a></li>
+              <li><strong>Sessions that start by themselves.</strong> Grok 1.0.116 is recognised, and so is Codex 0.180.0, with one exception (see What is not finished). A session that was running before a Codex upgrade keeps getting its messages. <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4287">#4287</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4282">#4282</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4279">#4279</a></li>
+              <li><strong>Model lists that keep up.</strong> For Codex, Grok and Antigravity the lists come from the installed programs. The new default for Codex is gpt-6.2-sol. <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4301">#4301</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4309">#4309</a></li>
+              <li><strong>One place for a fleet's settings.</strong> Engine, model, effort and launch mode of a seat are chosen from lists in Fleet Settings. <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4303">#4303</a></li>
+              <li><strong>The Operator decides folder trust.</strong> An attached or imported repository starts with it off, and Fleet Settings can set it for several seats at once. <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4297">#4297</a></li>
+              <li><strong>A log that explains pauses.</strong> Each pause names the request or the job that took most of it. <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4285">#4285</a></li>
+              <li><strong>Settings that are not overwritten.</strong> Project Settings no longer shows or saves default values for a project that has not been read yet. <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4304">#4304</a></li>
+              <li><strong>Less waiting.</strong> The list with archived projects no longer waits behind every other project, and a broken terminal connection ends with an error at once. <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4286">#4286</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4291">#4291</a></li>
+              <li><strong>Pages that tell the truth.</strong> A page that stayed open during an update offers a Reload button, and a short answer in the chat stays where it was sent. <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4280">#4280</a></li>
             </ul>
           </div>
           <div>
-            <h4>What is left</h4>
+            <h4>What is not finished</h4>
             <ul>
-              <li>The records update (<a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4313">#4313</a>), the release itself and the live checks.</li>
+              <li><strong>Codex can still wait for a hand.</strong> When Codex 0.180.0 shows "Approve for me" at the bottom of its screen, TangleClaw does not recognise it, and the session gets no first instructions (<a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4317">#4317</a>). In the launch mode that skips approvals it starts by itself.</li>
+              <li><strong>Short pauses remain.</strong> In the measured hour the server paused twice for about a second, both times at the start of a Codex session (<a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4238">#4238</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4150">#4150</a>).</li>
+              <li><strong>Reload open pages after this update.</strong> A page opened under an older version cannot offer the new button yet, and it still has the old settings window (<a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4300">#4300</a>).</li>
+              <li><strong>Projects that store gpt-5.6-sol do not start.</strong> Codex has retired that model. Choose another one in the project's settings or in Fleet Settings.</li>
+              <li><strong>Known limits.</strong> The <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/blob/v6.8.26/docs/releases/v6.8.26.md">release document</a> lists ten open issues, among them <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4306">#4306</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4307">#4307</a> and <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4311">#4311</a>.</li>
+              <li><strong>Nobody has tried the phone layouts on a real phone yet.</strong></li>
             </ul>
           </div>
         </div>
       </div>
       <div class="kpi-grid">
+        <!-- TANGLECLAW_ADE_KPI_START -->
         <div class="kpi-card">
-          <div class="kpi-label">Pull requests merged</div>
-          <div class="kpi-value" style="color:var(--green)">20 of 20 opened</div>
-          <div class="kpi-meta">All that were opened are merged.</div>
+          <div class="kpi-label">Autonomous Delivery Efficiency (ADE)</div>
+          <div class="kpi-value" style="color:var(--cyan)">4.48/hr · ADE 0.453</div>
+          <div class="kpi-meta">18 issues closed over <code>4.02h</code>. Allocated cost $0.55 per issue. Formula estimates, not a bill.</div>
+        </div>
+        <!-- TANGLECLAW_ADE_KPI_END -->
+        <div class="kpi-card">
+          <div class="kpi-label">Milestone #174</div>
+          <div class="kpi-value" style="color:var(--green)">18 / 18 Milestone issues</div>
+          <div class="kpi-meta">All issues that this patch was to finish are closed. <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4238">#4238</a> and <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4150">#4150</a> got a first step and stay open on purpose. <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/milestone/174">See the milestone.</a></div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-label">Issues closed</div>
-          <div class="kpi-value" style="color:var(--green)">18 of 20</div>
-          <div class="kpi-meta"><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/milestone/174">Milestone #174 on GitHub</a>. Two of them stay open on purpose, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4150">#4150</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4238">#4238</a>: their change finds the cause of the pauses, and the repair comes later.</div>
+          <div class="kpi-label">Pull requests merged</div>
+          <div class="kpi-value" style="color:var(--green)">22 of 22</div>
+          <div class="kpi-meta">20 fixes and small features, the records update <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4313">#4313</a> and the release <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4314">#4314</a>.</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">Total Run Time (Start → Finish)</div>
-          <div class="kpi-value" style="color:var(--amber)">Still running</div>
-          <div class="kpi-meta">3h 42m 55s so far. First commit 00:49:50 UTC; the finish is the release.</div>
+          <div class="kpi-value" style="color:var(--green)">4h 01m 15s</div>
+          <div class="kpi-meta">First commit 00:49:50 UTC to the release at 04:51 UTC on 26 December. Full Engineering Window <code>4.02h</code>.</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-label">CI on <code>main</code></div>
-          <div class="kpi-value" style="color:var(--green)">20 of 20 green</div>
-          <div class="kpi-meta">One full test run after every merge.</div>
+          <div class="kpi-label">Code change</div>
+          <div class="kpi-value" style="color:var(--cyan)">+13,227 / -1,302</div>
+          <div class="kpi-meta">Lines, over 144 files, from the v6.8.25 tag to the v6.8.26 tag. 8,087 of the added lines are tests.</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">CI on pull requests</div>
-          <div class="kpi-value" style="color:var(--green)">26 of 27 green</div>
-          <div class="kpi-meta">1 run failed while the changes were being built. Every pull request is green now.</div>
+          <div class="kpi-value" style="color:var(--green)">28 of 29 green</div>
+          <div class="kpi-meta">One run of <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4286">#4286</a> failed and was repaired before its review.</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-label">Code merged</div>
-          <div class="kpi-value" style="color:var(--cyan)">+20,128 / -2,135</div>
-          <div class="kpi-meta">Lines added and removed. All 20 opened so far: +20,128 / -2,135.</div>
+          <div class="kpi-label">Tests on <code>main</code></div>
+          <div class="kpi-value" style="color:var(--green)">22 of 22 green</div>
+          <div class="kpi-meta">One full test run after every merge, and each passed the first time.</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-label">What comes next</div>
-          <div class="kpi-value" style="color:var(--amber)"><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4313">#4313</a></div>
-          <div class="kpi-meta">The records update is open. The release follows it.</div>
+          <div class="kpi-label">Gate 4 live QA</div>
+          <div class="kpi-value" style="color:var(--amber)">2 limits missed</div>
+          <div class="kpi-meta">The server paused twice, for 1.1 and 1.0 seconds, and one of two Codex sessions did not start by itself. All other checks passed.</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-label">Autonomous Delivery Efficiency (ADE)</div>
-          <div class="kpi-value" style="color:var(--cyan)">LIVE TRACKING</div>
-          <div class="kpi-meta">Not calculated until the sprint is finished and its hours are known.</div>
+          <div class="kpi-label">From plan to release</div>
+          <div class="kpi-value" style="color:var(--green)">4h 05m 56s</div>
+          <div class="kpi-meta">From the accepted plan to the published release. v6.8.25 took 1h 46m 08s, but 12 of its 17 changes were ready before the plan.</div>
+        </div>
+        <div class="kpi-card">
+          <div class="kpi-label">Published to live</div>
+          <div class="kpi-value" style="color:var(--green)">31 seconds</div>
+          <div class="kpi-meta">v6.8.25 took 33 seconds. The Operator had approved this update in advance.</div>
+        </div>
+      </div>
+      <div class="grid-3" style="margin-top:1.4rem;">
+        <div class="subcard">
+          <span class="pillar-num">CHANGE 1 OF 3</span>
+          <h4>Have a stand-in ready for each reviewer</h4>
+          <p>New versions of Codex and Grok had been installed before TangleClaw knew them, and both reviewers ran on these. Finished work waited one and a half hours.</p>
+          <p><strong>Do:</strong> update engines only between sprints, try a new version on one resting lane first, and name a second engine for each reviewer in the plan.</p>
+        </div>
+        <div class="subcard">
+          <span class="pillar-num">CHANGE 2 OF 3</span>
+          <h4>Ask the Operator once, and only what only they can decide</h4>
+          <p>The Observer alone put the same few questions into 26 reports in a row. The Operator said that such process questions should be decided by the team.</p>
+          <p><strong>Do:</strong> the Project Manager asks each question once, with a recommendation and a time. The team decides everything else and writes it down.</p>
+        </div>
+        <div class="subcard">
+          <span class="pillar-num">CHANGE 3 OF 3</span>
+          <h4>Try a repair where it will be used</h4>
+          <p>The repair for Codex was recorded in temporary folders and passed every review. The first real session after the update showed a text that nobody had recorded. Why Codex shows it is not known yet.</p>
+          <p><strong>Do:</strong> before a repair for an engine is accepted, start one real session in each launch mode, in a trusted folder too (<a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4317">#4317</a>).</p>
         </div>
       </div>
     </section>
@@ -633,12 +795,12 @@
       <div class="section-header">
         <div>
           <span class="section-tag">Section 01 · Architecture</span>
-          <h2 class="section-title">How the work is ordered</h2>
-          <p class="section-desc">The Integrator merges one pull request at a time. In the first wave, whatever is ready may go first. The second wave has a planned order.</p>
+          <h2 class="section-title">How the work was ordered</h2>
+          <p class="section-desc">The Integrator merged one pull request at a time, in an order set by the plan. Two issues joined it later.</p>
         </div>
       </div>
       <div class="svg-wrap">
-        <div class="svg-caption"><span>The planned changes, in the planned order</span><span>As of 2026-12-26 04:32 UTC</span></div>
+        <div class="svg-caption"><span>All 20 pull requests, in planned order</span><span>Merge times in UTC, 26 December</span></div>
 <svg viewBox="0 0 1080 320" role="img" aria-label="20 of 20 changes merged, shown as tiles in two waves" class="w-full" style="min-width:820px">
 <text x="10.0" y="34.0" font-size="15" fill="#f8fafc" text-anchor="start" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">Wave 1</text>
 <text x="10.0" y="53.0" font-size="12" fill="#94a3b8" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">12 of 12 merged</text>
@@ -726,118 +888,191 @@
 <text x="144.0" y="261.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Merged 04:25</text>
 <rect x="132.0" y="298.0" width="12.0" height="12.0" rx="3" fill="#34d399" />
 <text x="150.0" y="309.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Merged</text>
-<rect x="302.0" y="298.0" width="12.0" height="12.0" rx="3" fill="#fbbf24" />
-<text x="320.0" y="309.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Open, first in line</text>
-<rect x="472.0" y="298.0" width="12.0" height="12.0" rx="3" fill="#38bdf8" />
-<text x="490.0" y="309.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Waiting its turn</text>
-<rect x="642.0" y="298.0" width="12.0" height="12.0" rx="3" fill="#c084fc" />
-<text x="660.0" y="309.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Planned, no pull request yet</text>
 </svg>
       </div>
-      <p class="section-desc">The letter in each tile is the Builder lane.</p>
-      <div class="grid-3">
+      <p class="section-desc">The letter in each tile is the Builder lane. </p>
+      <div class="grid-3" style="margin-top:1rem;">
         <div class="subcard">
-          <span class="pillar-num">WAVE 1 · 12 OF 12 MERGED</span>
+          <span class="pillar-num">WAVE 1 · 12 MERGED</span>
           <h4>Built side by side</h4>
-          <p>These changes share almost no files, so four lanes can build at the same time. The repair for new Codex and Grok versions comes first.</p>
-          <p>Sessions on the new versions start and can be reached again, and the server log explains its pauses.</p>
+          <p>Twelve changes that share almost no files, built side by side by four lanes.</p>
+          <p>Merged with two changes of the second wave at 03:02 UTC, in one run of three minutes.</p>
           <p><strong>Closes:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4274">#4274</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4269">#4269</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4271">#4271</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4239">#4239</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4251">#4251</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4266">#4266</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4268">#4268</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4242">#4242</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4260">#4260</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4245">#4245</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4254">#4254</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4288">#4288</a>. <strong>Works on, but stay open:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4238">#4238</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4150">#4150</a>.</p>
         </div>
         <div class="subcard">
-          <span class="pillar-num">WAVE 2 · 8 OF 8 MERGED</span>
+          <span class="pillar-num">WAVE 2 · 8 MERGED</span>
           <h4>One after the other</h4>
-          <p>These changes touch files of the first wave or of each other. Each one is built on top of what has merged before it.</p>
-          <p>Model lists that keep up with the installed programs, and Fleet Settings with real choices. The last ones may move to the next patch if time runs out.</p>
+          <p>Mostly changes to the same settings and start code, some of them built on top of others.</p>
+          <p>Six of them merged from 04:12 to 04:26 UTC, after a full test run of all six together.</p>
           <p><strong>Closes:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4240">#4240</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4248">#4248</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4267">#4267</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4265">#4265</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4264">#4264</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4300">#4300</a>.</p>
         </div>
       </div>
-      <h3 class="block">What the live check will measure</h3>
-      <p class="section-desc">QA measures for 60 minutes on the live server, starting at least 10 minutes after its restart, while the lanes work as usual. The last two rows are new.</p>
+      <h3 class="block">Does the server still pause?</h3>
+      <p class="section-desc">Yes, but rarely, and now the log says when. In the measured hour it paused twice, for 1.1 and 1.0 seconds, which is 0.06% of the time. The limit for the share is 1%, and that was met. The limit for single pauses is none of a second or more, and that was missed. Both times the server was preparing a new Codex session.</p>
+      <p class="section-desc">The server does its work one step at a time, so while one step takes long, nobody else gets an answer. Until now the log only said how long a pause was. Since v6.8.26 it also says what the server was doing, so the next patch can repair a known cause instead of a likely one (<a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4238">#4238</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4150">#4150</a>).</p>
+      <div class="svg-wrap" style="margin-top:1rem;">
+        <div class="svg-caption"><span>Share of time the live server was paused</span><span>QA's measurements, 25 and 26 December</span></div>
+<svg viewBox="0 0 1080 216" role="img" aria-label="Share of time the server was paused: 0.64 percent on v6.8.23, 0.34 percent on v6.8.24, 0.03 percent on v6.8.25, 0.06 percent on v6.8.26, against a limit of 1 percent" class="w-full" style="min-width:720px">
+<text x="270.0" y="30.0" font-size="13" fill="#f8fafc" text-anchor="end" font-weight="600" font-family="ui-sans-serif,system-ui,sans-serif">v6.8.23, normal work, 2 h 45 min</text>
+<rect x="284.0" y="10.0" width="435.2" height="28.0" rx="5" fill="#34d399" />
+<text x="731.2" y="30.0" font-size="14" fill="#f8fafc" text-anchor="start" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">0.64%</text>
+<text x="270.0" y="70.0" font-size="13" fill="#f8fafc" text-anchor="end" font-weight="600" font-family="ui-sans-serif,system-ui,sans-serif">v6.8.24, busy measured hour</text>
+<rect x="284.0" y="50.0" width="231.2" height="28.0" rx="5" fill="#34d399" />
+<text x="527.2" y="70.0" font-size="14" fill="#f8fafc" text-anchor="start" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">0.34%</text>
+<text x="270.0" y="110.0" font-size="13" fill="#f8fafc" text-anchor="end" font-weight="600" font-family="ui-sans-serif,system-ui,sans-serif">v6.8.25, measured hour</text>
+<rect x="284.0" y="90.0" width="20.4" height="28.0" rx="5" fill="#34d399" />
+<text x="316.4" y="110.0" font-size="14" fill="#f8fafc" text-anchor="start" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">0.03%</text>
+<text x="270.0" y="150.0" font-size="13" fill="#f8fafc" text-anchor="end" font-weight="600" font-family="ui-sans-serif,system-ui,sans-serif">v6.8.26, measured hour</text>
+<rect x="284.0" y="130.0" width="40.8" height="28.0" rx="5" fill="#34d399" />
+<text x="336.8" y="150.0" font-size="14" fill="#f8fafc" text-anchor="start" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">0.06%</text>
+<text x="270.0" y="190.0" font-size="13" fill="#f8fafc" text-anchor="end" font-weight="600" font-family="ui-sans-serif,system-ui,sans-serif">Limit</text>
+<rect x="284.0" y="170.0" width="680.0" height="28.0" rx="5" fill="#94a3b8" />
+<text x="976.0" y="190.0" font-size="14" fill="#f8fafc" text-anchor="start" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">1%</text>
+</svg>
+      </div>
       <div class="table-wrap">
         <table class="pr-table">
           <thead>
             <tr>
-              <th scope="col">What QA measures</th>
-              <th scope="col">v6.8.24</th>
+              <th scope="col">What QA measured</th>
+              <th scope="col">v6.8.24, busy hour</th>
               <th scope="col">v6.8.25</th>
-              <th scope="col">Limit for v6.8.26</th>
-              <th scope="col">Result on v6.8.26</th>
+              <th scope="col">Limit</th>
+              <th scope="col">v6.8.26</th>
             </tr>
           </thead>
           <tbody>
             <tr><td>Share of an hour the server is paused</td><td>0.34%</td>
                 <td>0.03%</td>
                 <td>Under 1%</td>
-                <td><span class="badge badge-amber">LIVE TRACKING</span></td></tr>
+                <td><span class="badge badge-green">MET</span> 0.06%</td></tr>
             <tr><td>Pauses of 1 second or more</td><td>10</td>
                 <td>1</td>
                 <td>None in the hour</td>
-                <td><span class="badge badge-amber">LIVE TRACKING</span></td></tr>
+                <td><span class="badge badge-rose">NOT MET</span> 2</td></tr>
             <tr><td>Longest pause</td><td>1.6 seconds</td>
                 <td>1.1 seconds</td>
                 <td>Under 1 second</td>
-                <td><span class="badge badge-amber">LIVE TRACKING</span></td></tr>
+                <td><span class="badge badge-rose">NOT MET</span> 1.1 seconds</td></tr>
+            <tr><td>Pauses that the log explains</td><td>Not possible</td>
+                <td>Not possible</td>
+                <td>All</td>
+                <td><span class="badge badge-green">MET</span> 2 of 2</td></tr>
+            <tr><td>New engine versions start without a hand</td><td>No</td>
+                <td>No</td>
+                <td>Codex 0.180.0 and Grok 1.0.116</td>
+                <td><span class="badge badge-rose">NOT MET</span> Grok yes, Codex in one of two starts</td></tr>
             <tr><td>Usage limits request, for 99 of every 100</td><td>0.7 seconds</td>
                 <td>0.65 seconds</td>
                 <td>Under 1 second</td>
-                <td><span class="badge badge-amber">LIVE TRACKING</span></td></tr>
-            <tr><td>Unexpected server errors</td><td>None</td>
-                <td>1, a refusal with the wrong code</td>
-                <td>None after the restart</td>
-                <td><span class="badge badge-amber">LIVE TRACKING</span></td></tr>
-            <tr><td>Pauses in the log that say what the server was doing</td><td>Not possible yet</td>
-                <td>Not possible yet</td>
-                <td>All of them</td>
-                <td><span class="badge badge-amber">LIVE TRACKING</span></td></tr>
-            <tr><td>New sessions that start without help and can be reached</td><td>Not measured</td>
-                <td>Not measured</td>
-                <td>One each on Codex, Grok and Claude</td>
-                <td><span class="badge badge-amber">LIVE TRACKING</span></td></tr>
+                <td><span class="badge badge-green">MET</span> 0.25 seconds</td></tr>
+            <tr><td>Unexpected server errors</td><td>None in about 77,600 requests, over all its hours</td>
+                <td>1 in 21,506 requests</td>
+                <td>None</td>
+                <td><span class="badge badge-green">MET</span> None in 14,464 requests</td></tr>
           </tbody>
         </table>
       </div>
-      <p class="section-desc">The rules for a missed limit were set before the work started. A miss is always reported as a miss. The version stays live if pauses are the only miss, there are at most 5 of them, and none lasts 2 seconds. A server error that is new in this version, one without a known cause, or more than 5 errors in the hour stops the check, and the Architect and the Operator decide what happens.</p>
-      <h3 class="block">What happens after the last merge</h3>
+      <h3 class="block">Every pause the server logged</h3>
+      <div class="table-wrap">
+        <table class="pr-table">
+          <thead>
+            <tr>
+              <th scope="col">Version</th>
+              <th scope="col">Hours counted</th>
+              <th scope="col">Pauses of 1 second or more</th>
+              <th scope="col">Pauses an hour</th>
+              <th scope="col">Longest</th>
+              <th scope="col">Over 3 seconds</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>v6.8.24</td><td>6.6</td>
+                <td>17</td>
+                <td>2.6</td>
+                <td>1.6 seconds</td>
+                <td>0</td></tr>
+            <tr><td>v6.8.25</td><td>5.9</td>
+                <td>8</td>
+                <td>1.4</td>
+                <td>1.4 seconds</td>
+                <td>0</td></tr>
+            <tr><td>v6.8.26</td><td>1.3</td>
+                <td>2</td>
+                <td>1.6</td>
+                <td>1.1 seconds</td>
+                <td>0</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="section-desc">The Observer counted all versions in the same way, over all their hours on the live server up to 06:08 UTC on 26 December, and not only the measured ones. The update itself is left out. The load was not the same, so the table shows how much changed, not why.</p>
+      <div class="table-wrap">
+        <table class="pr-table">
+          <thead>
+            <tr>
+              <th scope="col">Pause of v6.8.26 (UTC)</th>
+              <th scope="col">Length</th>
+              <th scope="col">What the log says the server was doing</th>
+              <th scope="col">Waiting for the database</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>05:05:41</td><td>1.1 seconds</td>
+                <td>POST /api/sessions/:project, step engine admission and channel</td>
+                <td>0.1 seconds</td></tr>
+            <tr><td>05:22:06</td><td>1.0 seconds</td>
+                <td>POST /api/sessions/:project, step engine admission and channel</td>
+                <td>0.0 seconds</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="section-desc"><strong>How it was measured.</strong> QA fixed the hour before any figure for it existed: from 05:05 to 06:05 UTC on 26 December. A Chat page was open all the time, 11 or 12 Claude programs ran, and four sessions were started. No test ran on the computer, and the lanes sent 33 messages, against 228 in the hour of v6.8.25. The load was light, so this hour does not show that the pauses are solved or that the project list stays fast under load. QA and the Observer counted from the logs on their own and got the same result.</p>
+      <p class="section-desc"><strong>What the new log shows.</strong> Both pauses came at the same step, while the server prepared a new Codex session. It waited for the database for less than a tenth of that time. Up to 06:08 UTC six sessions were started on this version. Both Codex starts paused the server, and none of the four starts of Claude and Grok did. Since v6.8.25 went live, a pause fell beside 5 of 6 Codex starts, two of which shared one, and beside 1 of 18 starts on other engines. So the place to repair is known now (<a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4150">#4150</a>).</p>
+      <h3 class="block">What happened after the last feature merge</h3>
       <div class="table-wrap">
         <table class="pr-table">
           <thead>
             <tr>
               <th scope="col">Step</th>
-              <th scope="col">What it does</th>
-              <th scope="col">State</th>
+              <th scope="col">What it did</th>
+              <th scope="col">Result</th>
             </tr>
           </thead>
           <tbody>
-            <tr><td>Records</td><td>One pull request updates the feature index, the guides and the change log for every change</td>
-                <td><span class="badge badge-amber">LIVE TRACKING</span></td></tr>
-            <tr><td>Release</td><td>One pull request prepares v6.8.26. Both reviewers and the Architect must accept the same version of it. A release lease from the Operator covers it, so it needs no separate approval</td>
-                <td><span class="badge badge-amber">LIVE TRACKING</span></td></tr>
-            <tr><td>Live update</td><td>The Integrator backs up the database, updates the live server and restarts it. The Operator has approved this step (03:55 UTC on 26 December). The server answers nobody for a few seconds while it copies the database</td>
-                <td><span class="badge badge-amber">LIVE TRACKING</span></td></tr>
-            <tr><td>Live check</td><td>QA tests the live version, and the Architect decides whether to accept it</td>
-                <td><span class="badge badge-amber">LIVE TRACKING</span></td></tr>
+            <tr><td>Records</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4313">#4313</a> updated the feature index, the change notes and the change log for all 20</td>
+                <td><span class="badge badge-green">Merged 04:33 UTC</span></td></tr>
+            <tr><td>Release</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4314">#4314</a> prepared v6.8.26. Both reviewers and the Architect accepted its first version, the Observer checked it, and it used the release lease</td>
+                <td><span class="badge badge-green">Merged 04:45 UTC</span></td></tr>
+            <tr><td>Live update</td><td>The Integrator backed up the database, updated the live server and restarted it. The new version answered 3 seconds after it had started. The first list of projects took 14.9 seconds</td>
+                <td><span class="badge badge-green">Live 04:51 UTC</span></td></tr>
+            <tr><td>Live check</td><td>QA tested the live version. The Architect closed the check at 06:10 UTC on 26 December. Two limits were missed: no pause of a second or more, and every session starts by itself. v6.8.25 started no session of the new Codex version by itself, so there was no reason to go back. v6.8.26 stays live. The hour was quiet, so QA will read the logs again after the first full working period.</td>
+                <td><span class="badge badge-amber">CLOSED, 2 LIMITS MISSED</span></td></tr>
           </tbody>
         </table>
       </div>
     </section>
 
     <section class="section" id="velocity">
+      <!-- TANGLECLAW_ADE_BANNER_START -->
+      <div id="ade-efficiency-card" data-ade-locked="true" class="subcard" style="margin:0 0 1.4rem;">
+        <span class="pillar-num">AUTONOMOUS DELIVERY EFFICIENCY (ADE)</span>
+        <h3 style="margin-top:0.4rem;">4.48 issues closed per hour, $0.55 allocated per issue</h3>
+        <p><strong>Throughput = 4.48</strong> issues per hour: 18 closed over <code>4.02h</code>, against 1.17 in v6.8.25. The hours are short because no work began before the plan was accepted. In earlier sprints most of it did, so the two figures do not compare the pace of the work.</p>
+        <p><strong>Allocated cost:</strong> 4.02h at the $2.46 hourly share of the subscriptions is $9.89, or $0.75 per thousand lines added.</p>
+        <p><strong>Legacy ADE_v1 = 0.45</strong>: 18 / (4.02h × $9.89). It falls with the square of the hours, so compare it only between sprints of similar length.</p>
+        <p style="margin:0;"><strong>Tokens:</strong> the models wrote about 4.0 million tokens between the first commit and the release. This covers every project on the computer. For Claude the server's own figures agree with a separate count.</p>
+      </div>
+      <!-- TANGLECLAW_ADE_BANNER_END -->
       <div class="section-header">
         <div>
           <span class="section-tag">Section 02 · Velocity</span>
-          <h2 class="section-title">Where the time goes</h2>
+          <h2 class="section-title">Where the time went</h2>
           <p class="section-desc">All times are UTC, taken from GitHub. Times without a date are on 26 December.</p>
         </div>
       </div>
-
-      <div id="ade-efficiency-card" data-ade-locked="true" class="subcard" style="margin:0 0 1.4rem;">
-        <span class="pillar-num">AUTONOMOUS DELIVERY EFFICIENCY (ADE)</span>
-        <h3 style="margin-top:0.4rem;">Autonomous Delivery Efficiency (ADE): LIVE TRACKING</h3>
-        <p style="margin:0;">This score divides closed issues by hours and cost, so it means nothing until the sprint ends. The final report will show it.</p>
-      </div>
       <div class="svg-wrap">
-        <div class="svg-caption"><span>Each pull request from opened to merged</span><span>As of 2026-12-26 04:32 UTC</span></div>
-<svg viewBox="0 0 1080 586" role="img" aria-label="Timeline of each pull request from opened to merged, or to 2026-12-26 04:32 UTC if still open" class="w-full" style="min-width:820px">
+        <div class="svg-caption"><span>Each pull request from opened to merged</span><span>The pink line is Gate 0</span></div>
+<svg viewBox="0 0 1080 586" role="img" aria-label="Timeline of each pull request from opened to merged" class="w-full" style="min-width:820px">
 <line x1="76.0" y1="34" x2="76.0" y2="526" stroke="#1e293b"/>
 <text x="76.0" y="24.0" font-size="12" fill="#94a3b8" text-anchor="middle" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">00:00</text>
 <line x1="260.8" y1="34" x2="260.8" y2="526" stroke="#1e293b"/>
@@ -914,13 +1149,69 @@
 <text x="215.1" y="546.0" font-size="12" fill="#f472b6" text-anchor="middle" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">Gate 0 passed 00:45</text>
 <rect x="76.0" y="564.0" width="12.0" height="12.0" rx="3" fill="#34d399" />
 <text x="94.0" y="575.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Opened to merged</text>
-<rect x="246.0" y="564.0" width="12.0" height="12.0" rx="3" fill="#fbbf24" />
-<text x="264.0" y="575.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Open, first in line</text>
-<rect x="416.0" y="564.0" width="12.0" height="12.0" rx="3" fill="#38bdf8" />
-<text x="434.0" y="575.0" font-size="12" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Open, waiting its turn</text>
 </svg>
       </div>
-      <h3 class="block">Merged so far</h3>
+      <h3 class="block">Where the 4.02 hours went</h3>
+      <div class="svg-wrap">
+        <div class="svg-caption"><span>First commit to published release</span><span>4h 01m 15s</span></div>
+<svg viewBox="0 0 1080 176" role="img" aria-label="The sprint split into six stretches of time" class="w-full" style="min-width:720px">
+<rect x="10.0" y="12.0" width="539.2" height="40.0" rx="4" fill="#fb7185" />
+<text x="280.6" y="37.0" font-size="14" fill="#070b14" text-anchor="middle" font-weight="800" font-family="ui-sans-serif,system-ui,sans-serif">2h 03m</text>
+<rect x="10.0" y="73.0" width="14.0" height="14.0" rx="3" fill="#fb7185" />
+<text x="32.0" y="85.0" font-size="13" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">First commit until the reviewers could read: 2h 03m 10s</text>
+<rect x="551.2" y="12.0" width="41.6" height="40.0" rx="4" fill="#38bdf8" />
+<rect x="540.0" y="73.0" width="14.0" height="14.0" rx="3" fill="#38bdf8" />
+<text x="562.0" y="85.0" font-size="13" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Review of the first 14: 9m 56s</text>
+<rect x="594.8" y="12.0" width="304.0" height="40.0" rx="4" fill="#34d399" />
+<text x="747.8" y="37.0" font-size="14" fill="#070b14" text-anchor="middle" font-weight="800" font-family="ui-sans-serif,system-ui,sans-serif">1h 09m</text>
+<rect x="10.0" y="105.0" width="14.0" height="14.0" rx="3" fill="#34d399" />
+<text x="32.0" y="117.0" font-size="13" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">First landing to the second: 1h 09m 39s</text>
+<rect x="900.8" y="12.0" width="56.9" height="40.0" rx="4" fill="#fbbf24" />
+<rect x="540.0" y="105.0" width="14.0" height="14.0" rx="3" fill="#fbbf24" />
+<text x="562.0" y="117.0" font-size="13" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">The last six merge: 13m 24s</text>
+<rect x="959.7" y="12.0" width="68.2" height="40.0" rx="4" fill="#a78bfa" />
+<text x="994.8" y="37.0" font-size="14" fill="#070b14" text-anchor="middle" font-weight="800" font-family="ui-sans-serif,system-ui,sans-serif">15m</text>
+<rect x="10.0" y="137.0" width="14.0" height="14.0" rx="3" fill="#a78bfa" />
+<text x="32.0" y="149.0" font-size="13" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Last merge to release accepted: 15m 58s</text>
+<rect x="1029.9" y="12.0" width="38.1" height="40.0" rx="4" fill="#94a3b8" />
+<rect x="540.0" y="137.0" width="14.0" height="14.0" rx="3" fill="#94a3b8" />
+<text x="562.0" y="149.0" font-size="13" fill="#cbd5e1" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">Release accepted to published: 9m 08s</text>
+</svg>
+      </div>
+      <div class="table-wrap">
+        <table class="pr-table">
+          <thead>
+            <tr>
+              <th scope="col">Stretch</th>
+              <th scope="col">Time</th>
+              <th scope="col">Share</th>
+              <th scope="col">What happened</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>First commit until the reviewers could read</td><td>2h 03m 10s</td>
+                <td>51.1%</td>
+                <td>13 of the first 14 changes were opened by 02:11 UTC. Both reviewers were at a standstill until the Operator let them run on Claude</td></tr>
+            <tr><td>Review of the first 14</td><td>9m 56s</td>
+                <td>4.1%</td>
+                <td>Both reviewers read 14 pull requests, and each worked alone</td></tr>
+            <tr><td>First landing to the second</td><td>1h 09m 39s</td>
+                <td>28.9%</td>
+                <td>14 changes merged within three minutes. Six more were finished, tested together and reviewed</td></tr>
+            <tr><td>The last six merge</td><td>13m 24s</td>
+                <td>5.6%</td>
+                <td>Four merged in 26 seconds. GitHub refused <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4303">#4303</a>, which had to be brought up to date first</td></tr>
+            <tr><td>Last merge to release accepted</td><td>15m 58s</td>
+                <td>6.6%</td>
+                <td>The records update, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4313">#4313</a>, merged. The first version of the release, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4314">#4314</a>, was accepted by both reviewers and the Architect</td></tr>
+            <tr><td>Release accepted to published</td><td>9m 08s</td>
+                <td>3.8%</td>
+                <td>The Observer made its own check and the release merged. GitHub ran the full tests again, then published it</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="section-desc">After publishing, the live server took a further 31 seconds to update.</p>
+      <h3 class="block">Every merge, in order</h3>
       <div class="table-wrap">
         <table class="pr-table">
           <thead>
@@ -1076,31 +1367,88 @@
                 <td>3m 42s</td>
                 <td><code>a8e38d131</code></td>
                 <td><a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51896523820">green</a></td></tr>
+            <tr><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4313">#4313</a></td><td>Records</td>
+                <td>04:28:35</td>
+                <td>04:33:41</td>
+                <td>5m 06s</td>
+                <td>Opened after Gate 0</td>
+                <td><code>541edd0f1</code></td>
+                <td><a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51897331543">green</a></td></tr>
+            <tr><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4314">#4314</a></td><td>Release</td>
+                <td>04:36:44</td>
+                <td>04:45:41</td>
+                <td>8m 57s</td>
+                <td>Opened after Gate 0</td>
+                <td><code>031d5923b</code></td>
+                <td><a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51898585145">green</a></td></tr>
           </tbody>
         </table>
       </div>
-      <p class="section-desc">“Wait after Gate 0” runs from Gate 0, or from the last green CI run if that came later, to the merge. It covers both reviews, the Architect's acceptance and the merge itself.</p>
-      <h3 class="block">Stretches of the sprint</h3>
+      <p class="section-desc">“Wait after Gate 0” runs from Gate 0, or from the last green CI run if that came later, to the merge. It covers both reviews, the Architect's acceptance and the merge itself, which GitHub does not separate.</p>
+      <div id="canonical-timing-and-cost-audit" class="subcard" style="margin-top:1.4rem;">
+        <span class="pillar-num">TIMING AND COST AUDIT · FORMAT 2.0.0</span>
+        <h3 style="margin-top:0.4rem;">Eight timestamps, four completion states and three cost tiers</h3>
       <div class="table-wrap">
         <table class="pr-table">
           <thead>
             <tr>
-              <th scope="col">Stretch</th>
-              <th scope="col">Time</th>
-              <th scope="col">What happened</th>
+              <th scope="col">Mark</th>
+              <th scope="col">Event</th>
+              <th scope="col">UTC</th>
             </tr>
           </thead>
           <tbody>
-            <tr><td>Gate 0 passed to first commit</td><td>4m 41s</td>
-                <td>The plan had to be accepted before any code. The time is that of the first commit in a pull request</td></tr>
-            <tr><td>Gate 0 passed to first merge</td><td>2h 17m 47s</td>
-                <td>Building, tests and both reviews</td></tr>
-            <tr><td>First merge to latest merge</td><td>1h 23m 03s</td>
-                <td>20 pull requests merged</td></tr>
-            <tr><td>Last merge to release</td><td><span class="badge badge-amber">LIVE TRACKING</span></td>
-                <td>Records, release checks and publishing</td></tr>
+            <tr><td>t1</td><td>Plan accepted, the first recorded activity</td>
+                <td>2026-12-26 00:45:09</td></tr>
+            <tr><td>t2</td><td>First branch commit</td>
+                <td>2026-12-26 00:49:50</td></tr>
+            <tr><td>t3</td><td>First pull request opened</td>
+                <td>2026-12-26 01:05:53</td></tr>
+            <tr><td>t4</td><td>Last feature merged</td>
+                <td>2026-12-26 04:25:59</td></tr>
+            <tr><td>t5</td><td>Release merged</td>
+                <td>2026-12-26 04:45:41</td></tr>
+            <tr><td>t6</td><td>Release published</td>
+                <td>2026-12-26 04:51:05</td></tr>
+            <tr><td>t7</td><td>Live server updated</td>
+                <td>2026-12-26 04:51:36</td></tr>
+            <tr><td>t8</td><td>Report locked</td>
+                <td>2026-12-26 06:13:40</td></tr>
           </tbody>
         </table>
+      </div>
+        <p class="section-desc">Work on the plan before t1 is not counted. The time between t2 and t6 is the engineering window, T_eng = <code>4.02h</code>.</p>
+      <div class="table-wrap">
+        <table class="pr-table">
+          <thead>
+            <tr>
+              <th scope="col">Measure</th>
+              <th scope="col">Value</th>
+              <th scope="col">Basis</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>State A: built</td><td>20 of 20 issues</td>
+                <td>Each issue has a merged pull request. Two of them were only meant to get a first step</td></tr>
+            <tr><td>State B: merged</td><td>20 of 20 issues</td>
+                <td>22 true merge commits, each with two parents</td></tr>
+            <tr><td>State C: checked and closed</td><td>18 of 18 issues</td>
+                <td>Closed on Milestone #174. <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4238">#4238</a> and <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4150">#4150</a> stay open on purpose</td></tr>
+            <tr><td>State D: accepted outside the team</td><td>0</td>
+                <td>No outside acceptance was asked for</td></tr>
+            <tr><td>Time from v6.8.25 to v6.8.26</td><td>5.92 h</td>
+                <td>Published to published</td></tr>
+            <tr><td>Overlap with v6.8.25</td><td>None</td>
+                <td>The first commit came after v6.8.25 was published and checked</td></tr>
+            <tr><td>Tier 1: metered API cost</td><td>$0.00</td>
+                <td>No metered API use was recorded</td></tr>
+            <tr><td>Tier 2: share of the subscriptions</td><td>$9.89</td>
+                <td>4.02h at $2.46 an hour</td></tr>
+            <tr><td>Tier 3: price of the same tokens</td><td>Not calculated</td>
+                <td>The token figures cover every project on the computer, not only this sprint</td></tr>
+          </tbody>
+        </table>
+      </div>
       </div>
     </section>
 
@@ -1108,8 +1456,8 @@
       <div class="section-header">
         <div>
           <span class="section-tag">Section 03 · Deliverables</span>
-          <h2 class="section-title">The 20 planned issues</h2>
-          <p class="section-desc">In the planned order. Issues that share a pull request share a row.</p>
+          <h2 class="section-title">What landed on main</h2>
+          <p class="section-desc">The 20 planned pull requests, in planned order, then the records update and the release. Together they close 18 issues.</p>
         </div>
       </div>
       <div class="svg-wrap">
@@ -1164,8 +1512,8 @@
             <tr><td>2</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4287">#4287</a></td>
                 <td>Start Codex 0.180.0 by the rows it draws at rest</td>
                 <td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4269">#4269</a></td>
-                <td>+2,897 / -151</td>
-                <td>31</td>
+                <td>+2,378 / -89</td>
+                <td>22</td>
                 <td><span class="badge badge-green">Merged</span> <code>39a6b7297</code></td></tr>
             <tr><td>3</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4282">#4282</a></td>
                 <td>Recognise Grok's framed input line when a launch waits for it</td>
@@ -1181,7 +1529,7 @@
                 <td><span class="badge badge-green">Merged</span> <code>1f1d81e09</code></td></tr>
             <tr><td>5</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4285">#4285</a></td>
                 <td>Name what the server was doing in the log line of a pause</td>
-                <td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4238">#4238</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4150">#4150</a> (stay open)</td>
+                <td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4238">#4238</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4150">#4150</a></td>
                 <td>+859 / -70</td>
                 <td>10</td>
                 <td><span class="badge badge-green">Merged</span> <code>85e0337de</code></td></tr>
@@ -1223,15 +1571,15 @@
                 <td><span class="badge badge-green">Merged</span> <code>6c3160753</code></td></tr>
             <tr><td>15</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4292">#4292</a></td>
                 <td>Log a refused request for new recovery codes</td>
-                <td>–</td>
+                <td></td>
                 <td>+27 / -1</td>
                 <td>3</td>
                 <td><span class="badge badge-green">Merged</span> <code>63c71c829</code></td></tr>
             <tr><td>16</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4293">#4293</a></td>
                 <td>Hold a session whose model is not verified without trying to wake it</td>
                 <td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4240">#4240</a></td>
-                <td>+3,386 / -191</td>
-                <td>36</td>
+                <td>+490 / -41</td>
+                <td>10</td>
                 <td><span class="badge badge-green">Merged</span> <code>bdde92b80</code></td></tr>
             <tr><td>17</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4291">#4291</a></td>
                 <td>End a proxied terminal or OpenClaw answer when the program behind it breaks off</td>
@@ -1241,7 +1589,7 @@
                 <td><span class="badge badge-green">Merged</span> <code>98f9b357c</code></td></tr>
             <tr><td>18</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4294">#4294</a></td>
                 <td>Recognise more secret names in the support scrubber (part 2)</td>
-                <td>–</td>
+                <td></td>
                 <td>+284 / -26</td>
                 <td>5</td>
                 <td><span class="badge badge-green">Merged</span> <code>ae7e39094</code></td></tr>
@@ -1259,9 +1607,9 @@
                 <td><span class="badge badge-green">Merged</span> <code>2cc0fe329</code></td></tr>
             <tr><td>21</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4309">#4309</a></td>
                 <td>Make gpt-6.2-sol the default Codex model, and let no new choice pass on an old Antigravity list</td>
-                <td>–</td>
-                <td>+2,602 / -517</td>
-                <td>40</td>
+                <td></td>
+                <td>+210 / -60</td>
+                <td>12</td>
                 <td><span class="badge badge-green">Merged</span> <code>ece688272</code></td></tr>
             <tr><td>22</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4303">#4303</a></td>
                 <td>Let Fleet Settings decide a seat's engine, model, effort and launch mode</td>
@@ -1272,12 +1620,25 @@
             <tr><td>23</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4304">#4304</a></td>
                 <td>Never show or save settings that were not read</td>
                 <td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4300">#4300</a></td>
-                <td>+1,899 / -141</td>
-                <td>30</td>
+                <td>+507 / -31</td>
+                <td>13</td>
                 <td><span class="badge badge-green">Merged</span> <code>a8e38d131</code></td></tr>
+            <tr><td>After</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4313">#4313</a></td>
+                <td>Record the 20 pull requests of v6.8.26</td>
+                <td>No issue</td>
+                <td>+226 / -9</td>
+                <td>11</td>
+                <td><span class="badge badge-green">Merged</span> <code>541edd0f1</code></td></tr>
+            <tr><td>After</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4314">#4314</a></td>
+                <td>Release v6.8.26</td>
+                <td>No issue</td>
+                <td>+167 / -32</td>
+                <td>33</td>
+                <td><span class="badge badge-green">Merged</span> <code>031d5923b</code></td></tr>
           </tbody>
         </table>
       </div>
+      <p class="section-desc">Lines and files are what each merge added to <code>main</code>. They were read from git. For four changes that were built on top of others, GitHub shows more, because it counts the lower change again.</p>
       <h3 class="block">Release facts</h3>
       <div class="table-wrap">
         <table class="pr-table">
@@ -1288,26 +1649,94 @@
             </tr>
           </thead>
           <tbody>
-            <tr><td>Tag and GitHub release</td><td><span class="badge badge-amber">LIVE TRACKING</span></td></tr>
-            <tr><td>Live install</td><td><span class="badge badge-amber">LIVE TRACKING</span> The live install still runs v6.8.25</td></tr>
-            <tr><td>Release approval</td><td>Covered by a release lease that the Operator granted on 25 December for v6.8.25 to v6.8.30. One of its five uses is spent. It ends on 28 December at 21:53 UTC. It does not cover the update of the live server, which the Operator approved separately</td></tr>
+            <tr><td>Tag</td><td><code>v6.8.26</code>, made by <code>github-actions[bot]</code> at 04:51:03 UTC, pointing at <code>031d5923bd76e30839b9d952c8e79e777f345a55</code></td></tr>
+            <tr><td>Release</td><td><a href="https://github.com/Jason-Vaughan/TangleClaw/releases/tag/v6.8.26">v6.8.26 on GitHub</a>, published 04:51:05 UTC, 5m 24s after <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4314">#4314</a> merged</td></tr>
+            <tr><td>Live install</td><td>Running 6.8.26 since 04:51:36 UTC, 31 seconds after the release. The Integrator checked that the running version is the released one</td></tr>
+            <tr><td>After the update</td><td>The Integrator had made a checked backup first. No records were lost, and the Operator's rules file is unchanged</td></tr>
+            <tr><td>Release lease</td><td>Granted by the Operator at 21:53 UTC on 25 December, for up to five patch releases, v6.8.25 to v6.8.30, within 72 hours. This was the second of them</td></tr>
           </tbody>
         </table>
       </div>
-      <h3 class="block">Open, but not part of v6.8.26</h3>
-      <p class="section-desc">These pull requests do not count toward this sprint's numbers.</p>
+      <h3 class="block">What changed, by kind of file</h3>
+      <div class="table-wrap">
+        <table class="pr-table">
+          <thead>
+            <tr>
+              <th scope="col">Kind</th>
+              <th scope="col">Files</th>
+              <th scope="col">Lines</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>Product code</td><td>49</td>
+                <td>+4,424 / -986</td></tr>
+            <tr><td>Tests</td><td>80</td>
+                <td>+8,087 / -221</td></tr>
+            <tr><td>Docs and records</td><td>13</td>
+                <td>+710 / -93</td></tr>
+            <tr><td>Settings and version</td><td>2</td>
+                <td>+6 / -2</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <h3 class="block">Built early and held: not part of v6.8.26</h3>
+      <p class="section-desc">At 06:13 UTC, Builders also had 23 pull requests open for later versions: 10 for v6.9.0, 11 for v6.10.0, 2 not scheduled. None counts toward this sprint's numbers.</p>
       <div class="table-wrap">
         <table class="pr-table">
           <thead>
             <tr>
               <th scope="col">Version</th>
-              <th scope="col">Pull requests</th>
+              <th scope="col">PR</th>
+              <th scope="col">Title</th>
             </tr>
           </thead>
           <tbody>
-            <tr><td>Not scheduled</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3956">#3956</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4148">#4148</a></td></tr>
-            <tr><td>v6.10.0</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4117">#4117</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4122">#4122</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4126">#4126</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4133">#4133</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4136">#4136</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4137">#4137</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4140">#4140</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4142">#4142</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4146">#4146</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4152">#4152</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4156">#4156</a></td></tr>
-            <tr><td>v6.9.0</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3865">#3865</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3868">#3868</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3869">#3869</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3872">#3872</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3876">#3876</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3880">#3880</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4017">#4017</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4114">#4114</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4141">#4141</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4236">#4236</a></td></tr>
+            <tr><td>v6.9.0</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3865">#3865</a></td>
+                <td>Add the single-source settings and help registry with offline search and a day-one parity gate</td></tr>
+            <tr><td>v6.9.0</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3868">#3868</a></td>
+                <td>Export the public help knowledge base as a static, fail-closed bundle</td></tr>
+            <tr><td>v6.9.0</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3869">#3869</a></td>
+                <td>Capture mid-sprint friction as one-line pings (#3551)</td></tr>
+            <tr><td>v6.9.0</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3872">#3872</a></td>
+                <td>Add read-only /api/v6/help/* routes over the one knowledge base (Part A of #3485)</td></tr>
+            <tr><td>v6.9.0</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3876">#3876</a></td>
+                <td>Keep what Admin-Master learned across a governed wrap (#3500)</td></tr>
+            <tr><td>v6.9.0</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3880">#3880</a></td>
+                <td>Extend the two starter walkthroughs into quickstarts</td></tr>
+            <tr><td>v6.9.0</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4017">#4017</a></td>
+                <td>Tell a fleet's Project Manager from the host's Project Master (#3584)</td></tr>
+            <tr><td>v6.9.0</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4114">#4114</a></td>
+                <td>Call the Project Master Admin-Master wherever the app names it (#4016)</td></tr>
+            <tr><td>v6.9.0</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4141">#4141</a></td>
+                <td>Add in-app help: a Help drawer and tab, setting popovers, Show me, and a privacy mask</td></tr>
+            <tr><td>v6.9.0</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4236">#4236</a></td>
+                <td>Apply an update beside the server instead of inside it</td></tr>
+            <tr><td>v6.10.0</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4117">#4117</a></td>
+                <td>Add the policy and evaluator for balancing a fleet by quota (#3480)</td></tr>
+            <tr><td>v6.10.0</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4122">#4122</a></td>
+                <td>Report every kind of quota as one headroom record</td></tr>
+            <tr><td>v6.10.0</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4126">#4126</a></td>
+                <td>Move a fleet's seats when its quota plan says so, once each is at rest (#3481)</td></tr>
+            <tr><td>v6.10.0</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4133">#4133</a></td>
+                <td>Set up quota balancing in Fleet Settings, by role group or by seat (#3482)</td></tr>
+            <tr><td>v6.10.0</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4136">#4136</a></td>
+                <td>Add cross-session history search: FTS5 index with lineage, tc history search, Antigravity and Aider transcript adapters (#3700 Phase 1)</td></tr>
+            <tr><td>v6.10.0</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4137">#4137</a></td>
+                <td>Let a fleet name a Chat Delegate apart from its Decider (#3556)</td></tr>
+            <tr><td>v6.10.0</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4140">#4140</a></td>
+                <td>Track Medusa messages as owned work in a durable queue (#3508, Phase 1)</td></tr>
+            <tr><td>v6.10.0</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4142">#4142</a></td>
+                <td>Add the Action Queue screen to the dashboard (#3508, Phase 2)</td></tr>
+            <tr><td>v6.10.0</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4146">#4146</a></td>
+                <td>Read the chat live view from the transcript and classify CLI gates over the rendered screen</td></tr>
+            <tr><td>v6.10.0</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4152">#4152</a></td>
+                <td>Add a guided setup interview to the fleet wizard (#3695)</td></tr>
+            <tr><td>v6.10.0</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4156">#4156</a></td>
+                <td>Find history by meaning, links and lineage, with a local embedding endpoint (#3700 Phase 2)</td></tr>
+            <tr><td>Not scheduled</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/3956">#3956</a></td>
+                <td>Show which sessions have a current workload report on the dashboard (#3844)</td></tr>
+            <tr><td>Not scheduled</td><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4148">#4148</a></td>
+                <td>Let a project opt in to structured Medusa messages (#3602)</td></tr>
           </tbody>
         </table>
       </div>
@@ -1317,13 +1746,13 @@
       <div class="section-header">
         <div>
           <span class="section-tag">Section 04 · Telemetry</span>
-          <h2 class="section-title">Waits, CI and reviews</h2>
+          <h2 class="section-title">Waits, CI, reviews and live QA</h2>
           <p class="section-desc">Bars are scaled to the longest value in each chart.</p>
         </div>
       </div>
       <div class="grid-2">
         <div class="bar-chart">
-          <h3 class="block">Wait after Gate 0, merged pull requests</h3>
+          <h3 class="block">Wait from green tests to the merge</h3>
         <div class="bar-row">
           <div class="bar-label-row">
             <span><strong>#4279</strong> · Lane D</span>
@@ -1464,10 +1893,10 @@
           </div>
           <div class="bar-track"><div class="bar-fill" style="width:3.2%;background:var(--green);"></div></div>
         </div>
-          <p class="section-desc">Green: 30 minutes or less. Amber: up to an hour. Red: over an hour.</p>
+          <p class="section-desc">Green: 30 minutes or less. Amber: up to an hour. Red: over an hour. The wait starts when the merged version had passed its tests. For the first 14 most of it was the time until the reviewers could start.</p>
         </div>
         <div class="bar-chart">
-          <h3 class="block">Changes per Builder lane</h3>
+          <h3 class="block">Pull requests per Builder lane</h3>
         <div class="bar-row">
           <div class="bar-label-row">
             <span><strong>Lane A</strong> · 4 merged</span>
@@ -1503,30 +1932,7 @@
           </div>
           <div class="bar-track"><div class="bar-fill" style="width:83.3%;background:var(--cyan);"></div></div>
         </div>
-        </div>
-      </div>
-      <div class="bar-chart">
-        <h3 class="block">How far each wave has come</h3>
-        <div class="bar-row">
-          <div class="bar-label-row">
-            <span><strong>Wave 1</strong> · 12 of 12 merged</span>
-            <span style="color:var(--green)"><strong>100%</strong></span>
-          </div>
-          <div class="bar-track"><div class="bar-fill" style="width:100.0%;background:var(--green);"></div></div>
-        </div>
-        <div class="bar-row">
-          <div class="bar-label-row">
-            <span><strong>Wave 2</strong> · 8 of 8 merged</span>
-            <span style="color:var(--green)"><strong>100%</strong></span>
-          </div>
-          <div class="bar-track"><div class="bar-fill" style="width:100.0%;background:var(--green);"></div></div>
-        </div>
-        <div class="bar-row">
-          <div class="bar-label-row">
-            <span><strong>All issues</strong> · 18 of 20 closed</span>
-            <span style="color:var(--amber)"><strong>90%</strong></span>
-          </div>
-          <div class="bar-track"><div class="bar-fill" style="width:90.0%;background:var(--amber);"></div></div>
+          <p class="section-desc">The four lanes with changes ran Claude Opus 5.6. Lane B had none. Its Codex session could not be used, and it ran on Claude only from 02:52 UTC.</p>
         </div>
       </div>
       <h3 class="block">Longitudinal Sprint Comparison</h3>
@@ -1535,37 +1941,325 @@
           <thead>
             <tr>
               <th scope="col">Measure</th>
+              <th scope="col">v6.8.22</th>
+              <th scope="col">v6.8.23</th>
               <th scope="col">v6.8.24</th>
               <th scope="col">v6.8.25</th>
-              <th scope="col">v6.8.26 so far</th>
+              <th scope="col">v6.8.26</th>
             </tr>
           </thead>
           <tbody>
-            <tr><td>Planned issues closed</td><td>70 of 70</td>
-                <td>16 of 16</td>
-                <td>18 of 20</td></tr>
-            <tr><td>Pull requests merged</td><td>62</td>
-                <td>19</td>
-                <td>20</td></tr>
-            <tr><td>Failed CI attempts on pull requests</td><td>5 of 122</td>
+            <tr><td>Wall Time: first commit to release</td><td>18.39h</td>
+                <td>17.87h</td>
+                <td>17.6h</td>
+                <td>13.65h</td>
+                <td>4.02h</td></tr>
+            <tr><td>Build Time: first commit to PR opened, median</td><td>4m 29s</td>
+                <td>6m 47s</td>
+                <td>6m 52s</td>
+                <td>9m 04s</td>
+                <td>15m 40s</td></tr>
+            <tr><td>Open-to-Merge, median feature PR</td><td>7h 24m 41s</td>
+                <td>13h 24m 30s</td>
+                <td>13h 07m 31s</td>
+                <td>2h 21m 31s</td>
+                <td>1h 11m 07s</td></tr>
+            <tr><td>Commits / PR, feature PRs</td><td>1.4</td>
+                <td>1.5</td>
+                <td>1.6</td>
+                <td>2.5</td>
+                <td>2.1</td></tr>
+            <tr><td>Test Suite: test files in the repository</td><td>1,026</td>
+                <td>1,040</td>
+                <td>1,068</td>
+                <td>1,072</td>
+                <td>1,076</td></tr>
+            <tr><td>Failed CI attempts on pull requests</td><td>2 of 58</td>
+                <td>3 of 63</td>
+                <td>5 of 122</td>
                 <td>0 of 34</td>
-                <td>1 of 27</td></tr>
-            <tr><td>Share of time the live server was paused</td><td>0.34% in a busy hour</td>
-                <td>0.03% in a lighter hour</td>
-                <td><span class="badge badge-amber">LIVE TRACKING</span></td></tr>
-            <tr><td>Hours from first commit to release</td><td>17.6</td>
-                <td>13.65</td>
-                <td><span class="badge badge-amber">LIVE TRACKING</span></td></tr>
-            <tr><td>Release merged to published</td><td>5m 30s</td>
+                <td>1 of 29</td></tr>
+            <tr><td>Regressions: failed test runs on <code>main</code></td><td>0 of 26</td>
+                <td>0 of 44</td>
+                <td>0 of 62</td>
+                <td>0 of 19</td>
+                <td>0 of 22</td></tr>
+            <tr><td>Milestone issues closed</td><td>26</td>
+                <td>49</td>
+                <td>70</td>
+                <td>16</td>
+                <td>18</td></tr>
+            <tr><td>Issues closed per hour</td><td>1.41</td>
+                <td>2.74</td>
+                <td>3.98</td>
+                <td>1.17</td>
+                <td>4.48</td></tr>
+            <tr><td>Pull requests merged</td><td>26</td>
+                <td>44</td>
+                <td>62</td>
+                <td>19</td>
+                <td>22</td></tr>
+            <tr><td>Net change, tag to tag</td><td>+5,067 / -2,101, 91 files</td>
+                <td>+16,576 / -2,826, 213 files</td>
+                <td>+23,815 / -3,952, 253 files</td>
+                <td>+6,206 / -839, 81 files</td>
+                <td>+13,227 / -1,302, 144 files</td></tr>
+            <tr><td>Release merged to published</td><td>5m 27s</td>
+                <td>5m 10s</td>
+                <td>5m 30s</td>
                 <td>6m 10s</td>
-                <td><span class="badge badge-amber">LIVE TRACKING</span></td></tr>
-            <tr><td>Published to live</td><td>1m 15s</td>
-                <td>0m 33s</td>
-                <td><span class="badge badge-amber">LIVE TRACKING</span></td></tr>
+                <td>5m 24s</td></tr>
           </tbody>
         </table>
       </div>
-      <p class="section-desc">The pull request counts include the records and release pull requests.</p>
+      <p class="section-desc">One script measured all five versions from git and GitHub. The first four were measured for the earlier reports.</p>
+      <div class="table-wrap">
+        <table class="pr-table">
+          <thead>
+            <tr>
+              <th scope="col">Measure</th>
+              <th scope="col">v6.8.24</th>
+              <th scope="col">v6.8.25</th>
+              <th scope="col">v6.8.26</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>Allocated cost per issue</td><td>$0.62</td>
+                <td>$2.10</td>
+                <td>$0.55</td></tr>
+            <tr><td>ADE</td><td>0.092</td>
+                <td>0.035</td>
+                <td>0.453</td></tr>
+            <tr><td>Accepted plan to published release</td><td>7h 29m 30s</td>
+                <td>1h 46m 08s</td>
+                <td>4h 05m 56s</td></tr>
+            <tr><td>Feature PRs waiting over an hour after green tests</td><td>58 of 60</td>
+                <td>0 of 17</td>
+                <td>9 of 20</td></tr>
+            <tr><td>Release accepted to merged</td><td>4m 13s</td>
+                <td>4m 21s</td>
+                <td>3m 44s</td></tr>
+            <tr><td>Published to live</td><td>1m 15s</td>
+                <td>33s</td>
+                <td>31 seconds</td></tr>
+            <tr><td>Gate 4 live QA</td><td>1 limit missed</td>
+                <td>2 limits missed</td>
+                <td>2 limits missed</td></tr>
+            <tr><td>Kaizen items registered</td><td>24</td>
+                <td>18</td>
+                <td>19</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <h3 class="block">Tokens by model</h3>
+      <div class="table-wrap">
+        <table class="pr-table">
+          <thead>
+            <tr>
+              <th scope="col">Model</th>
+              <th scope="col">Written, first commit to release</th>
+              <th scope="col">All tokens, first commit to release</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>Claude Opus 5.6</td><td>3.63 million</td>
+                <td>873 million</td></tr>
+            <tr><td>Antigravity, model not named in its log</td><td>0.34 million</td>
+                <td>226 million</td></tr>
+            <tr><td>Codex and Grok, all models</td><td>0.05 million</td>
+                <td>12 million</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="section-desc">The Claude figures come from the session records on this computer, with each reply counted once. They cover every project here, so they are an upper limit for this sprint. 98% of all tokens are text the models had already read, which is stored and read again.</p>
+      <p class="section-desc">The server's own figures for Claude and a separate count from the session records agree again: 3,630,117 written tokens and 873,386,082 in all.</p>
+      <h3 class="block">Work by role</h3>
+      <div class="table-wrap">
+        <table class="pr-table">
+          <thead>
+            <tr>
+              <th scope="col">Role</th>
+              <th scope="col">Model</th>
+              <th scope="col">Replies</th>
+              <th scope="col">Written</th>
+              <th scope="col">Wake-up messages</th>
+              <th scope="col">Times its memory was summarised</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>Lane A</td><td>Opus 5.6</td>
+                <td>600</td>
+                <td>0.52 million</td>
+                <td>13</td>
+                <td>11</td></tr>
+            <tr><td>Lane B</td><td>Opus 5.6</td>
+                <td>83</td>
+                <td>0.05 million</td>
+                <td>13</td>
+                <td>0</td></tr>
+            <tr><td>Lane C</td><td>Opus 5.6</td>
+                <td>428</td>
+                <td>0.63 million</td>
+                <td>0</td>
+                <td>8</td></tr>
+            <tr><td>Lane D</td><td>Opus 5.6</td>
+                <td>270</td>
+                <td>0.38 million</td>
+                <td>22</td>
+                <td>6</td></tr>
+            <tr><td>Lane E</td><td>Opus 5.6</td>
+                <td>162</td>
+                <td>0.21 million</td>
+                <td>20</td>
+                <td>3</td></tr>
+            <tr><td>Reviewer A</td><td>Opus 5.6</td>
+                <td>147</td>
+                <td>0.21 million</td>
+                <td>14</td>
+                <td>6</td></tr>
+            <tr><td>Reviewer B</td><td>Opus 5.6</td>
+                <td>138</td>
+                <td>0.20 million</td>
+                <td>16</td>
+                <td>6</td></tr>
+            <tr><td>Integrator</td><td>Opus 5.6</td>
+                <td>723</td>
+                <td>0.57 million</td>
+                <td>116</td>
+                <td>5</td></tr>
+            <tr><td>QA</td><td>Opus 5.6</td>
+                <td>27</td>
+                <td>0.04 million</td>
+                <td>3</td>
+                <td>0</td></tr>
+            <tr><td>Architect</td><td>Opus 5.6</td>
+                <td>352</td>
+                <td>0.38 million</td>
+                <td>59</td>
+                <td>5</td></tr>
+            <tr><td>Observer</td><td>Opus 5.6</td>
+                <td>284</td>
+                <td>0.30 million</td>
+                <td>21</td>
+                <td>4</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="section-desc">From the first commit to the release. Lane B and QA had little to do in this time. The Project Manager runs on Antigravity, whose log does not show this.</p>
+      <h3 class="block">What happened to last sprint's three changes</h3>
+      <div class="table-wrap">
+        <table class="pr-table">
+          <thead>
+            <tr>
+              <th scope="col">Change asked for in v6.8.25</th>
+              <th scope="col">Result</th>
+              <th scope="col">What was measured</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>Find out who uses up the GitHub allowance</td><td><span class="badge badge-green">DONE</span></td>
+                <td>One job was the cause, the one that publishes the public pages. It now uses about 650 points for each run instead of about 2,470. The Observer measured both on the running job (<a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4270">#4270</a>)</td></tr>
+            <tr><td>Check public text before it is sent</td><td><span class="badge badge-amber">PARTLY</span></td>
+                <td>A script searched every new pull request within ten minutes, and all 297 public texts of the sprint before the release. The only find was the old version of one issue, known from v6.8.25. The texts are still searched after they are sent, not before</td></tr>
+            <tr><td>Make a session start without stopping the server</td><td><span class="badge badge-amber">PARTLY</span></td>
+                <td>The log now names what the server was doing at each pause, also the step of a session start (<a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4285">#4285</a>). The repair itself comes later (<a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4150">#4150</a>)</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <h3 class="block">Gate 4 live QA</h3>
+      <p class="section-desc">Two limits were not met, and every other check passed. Live means the server that the Operator uses. Scratch means a separate server with made-up data, so it is not evidence about the live install.</p>
+      <div class="table-wrap">
+        <table class="pr-table">
+          <thead>
+            <tr>
+              <th scope="col">Check</th>
+              <th scope="col">Where</th>
+              <th scope="col">Result</th>
+              <th scope="col">Detail</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>Share of the hour the server is paused</td><td>Live</td>
+                <td><span class="badge badge-green">PASS</span></td>
+                <td>0.06%. Limit 1%</td></tr>
+            <tr><td>No pause of 1 second or more</td><td>Live</td>
+                <td><span class="badge badge-rose">NOT MET</span></td>
+                <td>Two, of 1.1 and 1.0 seconds, at 05:05 and 05:22 UTC (<a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4238">#4238</a>)</td></tr>
+            <tr><td>The log names what caused each pause (<a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4238">#4238</a>)</td><td>Live</td>
+                <td><span class="badge badge-green">PASS</span></td>
+                <td>Both have a name: the start of a session, at the step that prepares Codex</td></tr>
+            <tr><td>Codex 0.180.0 starts without a hand (<a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4269">#4269</a>)</td><td>Live</td>
+                <td><span class="badge badge-rose">NOT MET</span></td>
+                <td>One of two. Reviewer A never got its first instructions. A second session, on Lane D and in the launch mode that skips approvals, was ready after 108 seconds</td></tr>
+            <tr><td>Grok 1.0.116 starts without a hand (<a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4271">#4271</a>)</td><td>Live</td>
+                <td><span class="badge badge-green">PASS</span></td>
+                <td>Ready after 143 seconds</td></tr>
+            <tr><td>Claude starts without a hand</td><td>Live</td>
+                <td><span class="badge badge-green">PASS</span></td>
+                <td>Ready after 35 seconds</td></tr>
+            <tr><td>A message wakes a session that has started</td><td>Live</td>
+                <td><span class="badge badge-green">PASS</span></td>
+                <td>The second Codex session, Grok and Claude each answered one</td></tr>
+            <tr><td>Usage limits request, for 99 of every 100</td><td>Live</td>
+                <td><span class="badge badge-green">PASS</span></td>
+                <td>0.25 seconds in 60 requests. Limit 1 second</td></tr>
+            <tr><td>No unexpected server errors</td><td>Live</td>
+                <td><span class="badge badge-green">PASS</span></td>
+                <td>None in 14,464 requests since the update, in both logs</td></tr>
+            <tr><td>Settings that were not read are not saved (<a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4300">#4300</a>)</td><td>Scratch</td>
+                <td><span class="badge badge-green">PASS</span></td>
+                <td>The form shows the stored values, and saving sends only what was changed. v6.8.25 sent 12 values and switched two settings</td></tr>
+            <tr><td>A page left open during an update (<a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4242">#4242</a>)</td><td>Scratch</td>
+                <td><span class="badge badge-green">PASS</span></td>
+                <td>Within a minute it says that the server has a new version and offers Reload. The update was simulated</td></tr>
+            <tr><td>A lane whose group is missing (<a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4266">#4266</a>)</td><td>Scratch</td>
+                <td><span class="badge badge-green">PASS</span></td>
+                <td>85 of 85 tests passed on the released version</td></tr>
+            <tr><td>A short answer in the chat (<a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4268">#4268</a>)</td><td>Scratch</td>
+                <td><span class="badge badge-green">PASS</span></td>
+                <td>8 of 8 tests passed on the released version</td></tr>
+            <tr><td>The project list stays quick (<a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4239">#4239</a>)</td><td>Live</td>
+                <td><span class="badge badge-green">PASS</span></td>
+                <td>None of 872 took over 4 seconds, and the longest took 0.9. In the hour of v6.8.25 it was 10 of 1,364. The load was lighter this time</td></tr>
+            <tr><td>Lists to choose from in Fleet Settings (<a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4264">#4264</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4265">#4265</a>)</td><td>Live</td>
+                <td><span class="badge badge-green">PASS</span></td>
+                <td>Choosing an engine fills in its models and launch modes. Nothing was saved</td></tr>
+            <tr><td>Renew button on release leases (<a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4254">#4254</a>)</td><td>Live</td>
+                <td><span class="badge badge-green">PASS</span></td>
+                <td>It is there on every lease. QA did not press it</td></tr>
+            <tr><td>Database copies and the global rules</td><td>Live</td>
+                <td><span class="badge badge-green">PASS</span></td>
+                <td>Only the owner can read the copies made before the update, and the rules file did not change</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <h3 class="block">What live QA found</h3>
+      <div class="table-wrap">
+        <table class="pr-table">
+          <thead>
+            <tr>
+              <th scope="col">Finding</th>
+              <th scope="col">Severity</th>
+              <th scope="col">What was seen</th>
+              <th scope="col">Carried by</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>1</td><td>Limit missed</td>
+                <td>A Codex 0.180.0 session that shows "Approve for me" at the bottom of its screen never gets its first instructions. The server tried 11 times in the first two minutes. After ten minutes it began a new round about once a minute, without an end.</td>
+                <td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4317">#4317</a></td></tr>
+            <tr><td>2</td><td>Limit missed</td>
+                <td>Starting a Codex session stops the whole server for about a second. It happened at both Codex starts of the hour.</td>
+                <td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4238">#4238</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4150">#4150</a></td></tr>
+            <tr><td>3</td><td>Not tested</td>
+                <td>Starting such a Codex session by hand with the Fire button. Only the Operator, or somebody they have listed, may press it.</td>
+                <td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4317">#4317</a></td></tr>
+            <tr><td>4</td><td>Not tested</td>
+                <td>The phone layouts on a real phone.</td>
+                <td>Open</td></tr>
+          </tbody>
+        </table>
+      </div>
       <h3 class="block">Review findings at the merged version</h3>
       <div class="table-wrap">
         <table class="pr-table">
@@ -1650,7 +2344,7 @@
             <tr><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4309">#4309</a></td><td>0 / 1 / 2</td>
                 <td>0 / 1 / 1</td>
                 <td>39,063 passed, 0 failed</td>
-                <td>The warning, from both: with the old model as the default in Global Settings, every Codex project without a model of its own is refused too. The release text will say so.</td></tr>
+                <td>The warning, from both: with the old model as the default in Global Settings, every Codex project without a model of its own is refused too. The release document says so.</td></tr>
             <tr><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4303">#4303</a></td><td>0 / 1 / 0</td>
                 <td>0 / 0 / 1</td>
                 <td>39,380 passed, 0 failed</td>
@@ -1659,80 +2353,86 @@
                 <td>0 / 1 / 2</td>
                 <td>39,395 passed, 0 failed</td>
                 <td>The warnings: the Wrap dialog of the session page, and a model or effort with the same name on another engine. Both are older and filed as <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4306">#4306</a>.</td></tr>
+            <tr><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4313">#4313</a></td><td>0 / 0 / 3</td>
+                <td>0 / 0 / 0</td>
+                <td>39,198 passed, 0 failed</td>
+                <td>The records update</td></tr>
+            <tr><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4314">#4314</a></td><td>0 / 0 / 0</td>
+                <td>0 / 0 / 0</td>
+                <td>39,199 passed, 0 failed</td>
+                <td>The release itself. Its text was corrected as a draft, and its first version was merged</td></tr>
           </tbody>
         </table>
       </div>
-      <p class="section-desc">Across the 40 of 40 reviews counted so far: 0 blocking findings, 9 warnings and 34 notes at the merged versions. No merged pull request was sent back. Counts come from the reviewers.</p>
-      <h3 class="block">CI runs that failed on a pull request</h3>
-      <div class="table-wrap">
-        <table class="pr-table">
-          <thead>
-            <tr>
-              <th scope="col">PR</th>
-              <th scope="col">Run</th>
-              <th scope="col">Started</th>
-              <th scope="col">State now</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr><td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4286">#4286</a></td><td><a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51880032925">51880032925</a></td>
-                <td>01:51:16</td>
-                <td>The current version is green</td></tr>
-          </tbody>
-        </table>
-      </div>
-      <p class="section-desc">GitHub can show a red mark beside a merge commit on <code>main</code> even when its tests passed. The mark also counts other jobs. The table in Section 02 reads the test run itself.</p>
+      <p class="section-desc">Across all 44 reviews: 0 blocking findings, 9 warnings and 37 notes at the merged versions. No merged pull request was sent back. Counts come from the reviewers.</p>
+      <p class="section-desc">One CI run failed, on <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4286">#4286</a> before its review. The next one passed.</p>
     </section>
 
     <section class="section" id="postmortem">
       <div class="section-header">
         <div>
           <span class="section-tag">Section 05 · Post-Mortem</span>
-          <h2 class="section-title">What Worked, What Didn't, and the audit so far</h2>
-          <p class="section-desc">Early notes. The final version comes after the live check. The Observer takes part in this sprint, so read this as an insider's account. Every lane may read it.</p>
+          <h2 class="section-title">What Worked, What Didn't, and the audit</h2>
+          <p class="section-desc">The Observer takes part in this sprint, so read this as an insider's account. Every lane may read it.</p>
         </div>
       </div>
       <div class="grid-2">
         <div>
           <h3 class="block" style="color:var(--green);">What Worked</h3>
           <div class="pm-item">
-            <h4>1. The plan was corrected before the work began</h4>
-            <p>The first version of the plan had no merge order, no deadline and no rules for the release and the live check. The Observer sent it back, and the second version has them all.</p>
+            <h4>1. The plan was checked before the first line of code</h4>
+            <p>The first version had no merge order, no closing time for new work and no part for the release. The Observer sent it back with 12 points, and the Architect adopted all of them. The first commit came five minutes after the second version was accepted.</p>
           </div>
           <div class="pm-item">
-            <h4>2. Every lesson from v6.8.25 has an answer</h4>
-            <p>All 18 findings have a decision: 2 are scheduled, 13 are being watched, and 3 are put off with a written reason.</p>
+            <h4>2. What was tested is what was merged</h4>
+            <p>The Integrator, the Architect and the Observer computed the combined code before the second landing and got the same result. All 39,198 tests passed on it, and <code>main</code> is exactly that code. No test run on <code>main</code> failed.</p>
           </div>
           <div class="pm-item">
-            <h4>3. What happens after a missed limit is already decided</h4>
-            <p>v6.8.25 had such a rule for pauses only, and then missed a second limit. This plan has a rule for both.</p>
+            <h4>3. A look next door found an old fault</h4>
+            <p>While Lane A tried out its own change, it saw that Project Settings could overwrite real settings with default ones right after a server start (<a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4300">#4300</a>). The release waited for the repair, which merged 70 minutes later.</p>
           </div>
           <div class="pm-item">
-            <h4>4. No two lanes of the first wave change the same file</h4>
-            <p>The Observer compared the planned files of all changes with each other and with the ten pull requests that wait for v6.9.0. The files that both touch are listed in the plan, so nobody is surprised later.</p>
+            <h4>4. The cause of the GitHub refusals was measured, then removed</h4>
+            <p>GitHub had refused calls in five sprints running. The Observer recorded which program used up the allowance. It was one job, and it now needs about a quarter of what it did (<a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4270">#4270</a>).</p>
           </div>
           <div class="pm-item">
-            <h4>5. What was tested together is what was merged</h4>
-            <p>The first 14 changes were tested as one combined version before the merge. The code on <code>main</code> afterwards is exactly that version, down to the last file.</p>
+            <h4>5. The release text was read as a draft</h4>
+            <p>The Observer corrected ten points before the release was cut, among them the advice for going back to the old version. The first version of <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4314">#4314</a> was then accepted by everyone.</p>
+          </div>
+          <div class="pm-item">
+            <h4>6. The new log named the cause at the first try</h4>
+            <p>Both pauses in the measured hour carry the same name in the log: the step in which the server prepares a Codex session. Until v6.8.25 the log gave only the length. The next repair can now begin at a known place (<a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4285">#4285</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4150">#4150</a>).</p>
           </div>
         </div>
         <div>
           <h3 class="block" style="color:var(--amber);">What Didn't Work</h3>
           <div class="pm-item warn">
-            <h4>1. New engine versions stopped three sessions</h4>
-            <p>Codex and Grok were updated, and TangleClaw did not recognise their new start screens. Both reviewers and lane B came to a standstill. <strong>Fix:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4269">#4269</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4271">#4271</a> and <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4274">#4274</a>, the first changes of this sprint.</p>
+            <h4>1. One Codex session did not start by itself</h4>
+            <p>Codex shows at the bottom of its screen how it asks for approval. TangleClaw knows two of these texts for the new version, and Reviewer A got a third one. The session waited at an empty prompt and never got its instructions. The recordings for the repair had been made in temporary folders. Why Codex showed the third text here is not known yet. <strong>Fix:</strong> first item of the next patch (<a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4317">#4317</a>). <strong>Guardrail:</strong> record every text in every launch mode, in trusted and untrusted folders.</p>
           </div>
           <div class="pm-item warn">
-            <h4>2. The repair cannot help this sprint</h4>
-            <p>It works only after the live server has been updated, and nothing can merge without both reviewers. <strong>Guardrail:</strong> both reviewers run on Claude until this version is live. They now use the same model, so each reads alone and does not see what the other found.</p>
+            <h4>2. Finished work waited for reviewers</h4>
+            <p>New versions of Codex and Grok were installed before TangleClaw knew them, so neither reviewer started by itself. From 01:21 UTC on, six finished changes waited one and a half hours. <strong>Fix:</strong> v6.8.26 knows both versions, with one gap for Codex (<a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4269">#4269</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4271">#4271</a>). <strong>Guardrail:</strong> none yet for the next new version.</p>
           </div>
           <div class="pm-item warn">
-            <h4>3. v6.8.25 missed two limits</h4>
-            <p>One pause of 1.1 seconds, and one refusal with the wrong code. <strong>Fix:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4266">#4266</a> for the code. For the pauses, the server will first write down what it was doing (<a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4238">#4238</a>).</p>
+            <h4>3. The Operator was asked too often</h4>
+            <p>The Observer put the same few questions into 26 reports in a row, although several could have been settled by the team. The Operator had to point this out. <strong>Guardrail:</strong> one question, asked once, by the Project Manager.</p>
           </div>
           <div class="pm-item warn">
-            <h4>4. The Observer read the rules late again</h4>
-            <p>After its memory had been summarised, it went on with its check of the plan for about five minutes before it read the rules again. They had not changed. <strong>Guardrail:</strong> its notes for a new start now begin with that step.</p>
+            <h4>4. The public pages stopped without a word</h4>
+            <p>One refused entry in the data for the roadmap stopped the job that publishes all public pages, until 01:00 UTC. The Observer noticed it when its new page did not appear. <strong>Guardrail:</strong> none yet. The job should leave out what it refuses and say so.</p>
+          </div>
+          <div class="pm-item warn">
+            <h4>5. Two wrong sentences passed the Observer</h4>
+            <p>A change note said that projects without a chosen model are not affected by the retired model. That is wrong where it is the default for the whole installation. Both reviewers found it before the release (<a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4309">#4309</a>). The release text also says that sessions on Codex 0.180.0 start by themselves. The live check found a case where they do not, and a correction now stands at the top of that text (<a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4317">#4317</a>). <strong>Guardrail:</strong> for each sentence that says something always works, look for the case that would make it wrong.</p>
+          </div>
+          <div class="pm-item warn">
+            <h4>6. GitHub refused a branch that git had accepted</h4>
+            <p><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4303">#4303</a> had been built on two other open changes. After both had merged, GitHub would not take it. The trial merge with git had shown nothing. <strong>Guardrail:</strong> count the common starting points before each landing.</p>
+          </div>
+          <div class="pm-item warn">
+            <h4>7. One fault was filed twice</h4>
+            <p><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4299">#4299</a> and <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4300">#4300</a> were filed within half a minute, and then each was closed as a duplicate of the other. For a moment neither was open. The Project Manager put it right. <strong>Guardrail:</strong> before closing a duplicate, check that the other issue is open.</p>
           </div>
         </div>
       </div>
@@ -1748,25 +2448,25 @@
             </tr>
           </thead>
           <tbody>
-            <tr><td><strong>Gate 0</strong> · Charter and scope</td><td>Observer, Architect</td>
+            <tr><td><strong>Gate 0</strong> · Charter and scope</td><td>Observer, Architect, Operator</td>
                 <td><span class="badge badge-green">PASSED</span></td>
-                <td>The Operator chose this patch before v6.9.0. The Architect accepted the corrected plan at 00:44 UTC on 26 December, and the Observer passed it at 00:45 UTC</td></tr>
+                <td>The Operator set the order, this patch before v6.9.0. The Observer passed the second version of the plan at 00:45 UTC, and the Architect had accepted it</td></tr>
             <tr><td><strong>Gate 1</strong> · Code review</td><td>Reviewers A and B</td>
                 <td><span class="badge badge-green">PASSED</span></td>
-                <td>20 of 20 opened pull requests merged with both reviewers accepting</td></tr>
+                <td>Both reviewers accepted all 22, with 0 blocking findings</td></tr>
             <tr><td><strong>Gate 2</strong> · Integration and CI</td><td>Integrator</td>
                 <td><span class="badge badge-green">PASSED</span></td>
-                <td>20 true merge commits, 20 green test runs on <code>main</code></td></tr>
+                <td>22 true merge commits and 22 green test runs on <code>main</code></td></tr>
             <tr><td><strong>Gate 3</strong> · Architecture and records</td><td>Architect</td>
-                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
-                <td>The Architect accepted 10 of the merged pull requests at the exact version. The others are ordinary changes, which the two reviewers decide. The records update, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4313">#4313</a>, is open. The release pull request comes after it</td></tr>
+                <td><span class="badge badge-green">PASSED</span></td>
+                <td>The Architect accepted the 10 changes that needed it, the records and the release. The two reviewers decide on ordinary changes</td></tr>
             <tr><td><strong>Gate 4</strong> · Live QA and final report</td><td>QA, Architect, Observer</td>
-                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
-                <td>Starts after the release</td></tr>
+                <td><span class="badge badge-amber">CLOSED, 2 LIMITS MISSED</span></td>
+                <td>The Architect closed the check at 06:10 UTC on 26 December. Two limits were missed: no pause of a second or more, and every session starts by itself. v6.8.25 started no session of the new Codex version by itself, so there was no reason to go back. v6.8.26 stays live. The hour was quiet, so QA will read the logs again after the first full working period.</td></tr>
           </tbody>
         </table>
       </div>
-      <h3 class="block">Rule #283 16-Point Governance &amp; Process Audit (so far)</h3>
+      <h3 class="block">Rule #283 16-Point Governance &amp; Process Audit (Final, Locked)</h3>
       <div class="table-wrap">
         <table class="pr-table">
           <thead>
@@ -1780,73 +2480,196 @@
           </thead>
           <tbody>
             <tr><td>1</td><td>Operator Interventions &amp; Causes</td>
-                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
-                <td>No target set.<br/>Counted from the start of the sprint. The Operator chose this patch before v6.9.0. Both reviewers were stuck at their start screens, so finished work waited for them. At 02:48 UTC the Operator let them run on Claude for this sprint. At 03:55 UTC the Operator approved the live update, and told the team to settle routine questions itself, as in earlier sprints.</td>
-                <td>Ask the Operator only about product, design and what cannot be undone.</td></tr>
+                <td><span class="badge badge-amber">PARTIAL</span></td>
+                <td>No target set.<br/>The Operator let both reviewers and Lane B run on Claude and chose the new default model for Codex at 02:48 UTC. At 03:55 they approved the release, the live update and the live check. They also said that basic process questions should not reach them. 26 reports of the Observer had ended with the same few questions. The live check needed nothing from them, but the usual launch mode of both reviewers and Lane B can only be set by them. No complete log of their answers to single lanes exists.</td>
+                <td>Each question is asked once, by the Project Manager. Everything else is decided by the team and written down.</td></tr>
             <tr><td>2</td><td>Dispatch-to-Merge Timing Breakdown</td>
-                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
-                <td>No target set.<br/>20 merged. The wait before a merge ran from 3m 33s to 1h 54m 33s. Both reviewers got the first 14 pull requests at about 02:53 UTC. Their last verdicts were in at 03:02 UTC, and the merges took from 03:02 to 03:05 UTC. Before that, finished changes had waited up to an hour and a half for a reviewer.</td>
-                <td>Record when each review starts and ends.</td></tr>
+                <td><span class="badge badge-amber">PARTIAL</span></td>
+                <td>No target set.<br/>Time open ran from 9m 14s to 1h 59m 34s. The wait from green tests to the merge ran from 3m 33s to 1h 54m 33s. From 01:21 to 02:53 UTC six finished changes, and later more, waited because no reviewer could start. Then both reviewers read 14 pull requests in ten minutes. The wait for a local test turn is not recorded.</td>
+                <td>Record when each review and each test turn starts and ends.</td></tr>
             <tr><td>3</td><td>Active vs Allowed Builders &amp; Parallelism</td>
-                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
-                <td>Expected: 5 Builders at work.<br/>Planned issues per Builder: A 5, B 0, C 6, D 4, E 5. Lane B had none, because its Codex session could not be reached. Since 02:52 UTC it runs on Claude and is ready for work. Large local test runs take turns.</td>
-                <td>Record how long each lane waits for its turn.</td></tr>
+                <td><span class="badge badge-amber">MEASURED</span></td>
+                <td>Expected: 5 Builders at work.<br/>Four landed work: A 4, C 5, D 6, E 5. Lane B had none: its Codex session could not be used, and it ran on Claude only from 02:52 UTC. All 20 pull requests were opened after the plan was accepted, the first after 21 minutes.</td>
+                <td>Move a lane to another engine as soon as its own one fails.</td></tr>
             <tr><td>4</td><td>Forced Re-Syncs / Rebases When main Moves</td>
-                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
-                <td>Expected: 0.<br/>None so far.</td>
-                <td>Run the merge trial again whenever a pull request opens or changes.</td></tr>
+                <td><span class="badge badge-amber">MEASURED</span></td>
+                <td>Expected: 0.<br/>One landing was interrupted: GitHub refused <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4303">#4303</a>, which had been built on two other changes, and <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4304">#4304</a> on top of it. Both had to take in <code>main</code> first, which took about 13 minutes. 17 of 22 merged while 1 to 13 merges behind <code>main</code>, which the rules allow.</td>
+                <td>Build a change on one other open change or on main, never on two.</td></tr>
             <tr><td>5</td><td>Open PR Age Since Current main</td>
-                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
-                <td>Expected: none left open at the end.<br/>None is open.</td>
-                <td>Merge the changes that others build on first.</td></tr>
+                <td><span class="badge badge-green">MEASURED</span></td>
+                <td>Expected: no v6.8.26 PR left open.<br/>None is open. Of the 23 pull requests held for later versions, none contains the current <code>main</code>, and 9 now conflict with it: <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4136">#4136</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4137">#4137</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4140">#4140</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4141">#4141</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4142">#4142</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4146">#4146</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4148">#4148</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4152">#4152</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4156">#4156</a>. For v6.9.0 that is only <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4141">#4141</a>.</td>
+                <td>Rebase the ones for v6.9.0 before their last reviews.</td></tr>
             <tr><td>6</td><td>CI Red After Ready (#2595 Pre-Push Hook)</td>
-                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
-                <td>Expected: 0 red.<br/>1 of 27 runs failed, on <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4286">#4286</a>. Each now has a green run.</td>
-                <td>Note the cause of each red run in the pull request.</td></tr>
+                <td><span class="badge badge-green">MEASURED</span></td>
+                <td>Expected: 0 red.<br/>1 of 29 attempts failed, on <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4286">#4286</a> before its review. In v6.8.25 it was 0 of 34.</td>
+                <td>Keep the local checks before each push.</td></tr>
             <tr><td>7</td><td>PRR Review Rounds &amp; Findings by Severity</td>
-                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
-                <td>No target set.<br/>No merged pull request was sent back. In the 40 of 40 reviews counted so far, the merged versions had 0 blocking findings, 9 warnings and 34 notes.</td>
-                <td>Put the round number in every review receipt.</td></tr>
+                <td><span class="badge badge-green">MEASURED</span></td>
+                <td>No target set.<br/>At the merged versions: 0 blocking, 9 warnings, 37 notes, in all 44 reviews. None of the 20 was sent back. Both reviewers ran on the same model until the release, so they were less independent than planned.</td>
+                <td>Let the two reviewers run on different engines, also when one has to be replaced.</td></tr>
             <tr><td>8</td><td>Post-Merge Defects on main</td>
-                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
-                <td>Expected: 0.<br/>20 of 20 test runs on <code>main</code> passed. A browser check found an older fault, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4300">#4300</a>, which <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4239">#4239</a> makes a little more likely. Its repair is part of this sprint, and the release waits for it. Live QA has not run yet, so this stays open.</td>
-                <td>Judge this only after the live check.</td></tr>
+                <td><span class="badge badge-amber">1 FOUND</span></td>
+                <td>Expected: 0.<br/>All 22 test runs on <code>main</code> passed. The live check found one gap in the repair for Codex 0.180.0: one of the texts that Codex can show is not recognised (<a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4317">#4317</a>). It also showed again that the server can pause for a second (<a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4238">#4238</a>).</td>
+                <td>Judge this again after a week of live use.</td></tr>
             <tr><td>9</td><td>Clears, Retries &amp; Stalls</td>
-                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
-                <td>No target set.<br/>Three sessions stood still from the start until 02:52 UTC: both reviewers and lane B. The new versions of Codex and Grok were the reason.</td>
-                <td>Try a new engine version on one lane before the whole team gets it.</td></tr>
+                <td><span class="badge badge-amber">MEASURED</span></td>
+                <td>No target set.<br/>Both reviewers stood still for about an hour and a half after the first changes were ready. The engine summarised a lane's memory 54 times between the first commit and the release: 11 times for Lane A, and 8 for Lane C. GitHub refused calls from 01:53 to 02:01 UTC, because the shared allowance was used up. After the repair one single call was refused.</td>
+                <td>Name a second engine for each reviewer in the plan.</td></tr>
             <tr><td>10</td><td>Wrong Triage / Scope Fields</td>
-                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
-                <td>Expected: 0.<br/>Before the start, the milestone and the plan held the same 18 issues, and every one has a label. Two were added after the start: <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4288">#4288</a> and <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4300">#4300</a>. 18 issues filed since the start.</td>
-                <td>Compare the plan with the milestone before each wave, in both directions.</td></tr>
+                <td><span class="badge badge-amber">PARTIAL</span></td>
+                <td>Expected: 0.<br/>Twenty-one issues were filed between the accepted plan and 06:08 UTC. Two joined this sprint, one was a duplicate, and the other 18 had no milestone while the sprint ran. Two of them had no label either. The Project Manager added both after the live check, by 06:11 UTC.</td>
+                <td>Give each new issue a milestone the day it is filed.</td></tr>
             <tr><td>11</td><td>Rule Breaches &amp; Governance Discipline</td>
-                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
-                <td>Expected: 0.<br/>No merge has skipped a gate. One small breach is known: the Observer read the rules late after its memory had been summarised, as in v6.8.25.</td>
-                <td>Make reading the rules the first step after a summary.</td></tr>
+                <td><span class="badge badge-amber">PARTIAL</span></td>
+                <td>Expected: 0.<br/>No merge skipped a gate. One breach is known: the Observer read the rules late once after its memory had been summarised, and on time every time after that. The first commit came after the accepted plan.</td>
+                <td>Keep the reminder at the top of the notes in every lane.</td></tr>
             <tr><td>12</td><td>Unlabelled PRs, Dirty Clones &amp; Worktrees</td>
-                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
-                <td>Expected: 100% labelled; clean clones.<br/>20 of 20 pull requests are labelled. Clones are checked at the end.</td>
-                <td>Add the label when the pull request is opened.</td></tr>
+                <td><span class="badge badge-amber">PARTIAL</span></td>
+                <td>Expected: 100% labelled; clean clones with 1 branch and 1 worktree.<br/>All 22 have a label. Ten clones were checked at 06:11 UTC on 26 December. None had uncommitted files, and four had one branch and one worktree. The Builder clones held 22 to 65 branches, and lane A had 18 worktrees.</td>
+                <td>Remove a worktree when its pull request has merged.</td></tr>
             <tr><td>13</td><td>Release-Status Lag &amp; Finish-Line Honesty</td>
-                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
-                <td>Expected: records current at release.<br/>Starts at the release. A timer rebuilds this page every ten minutes.</td>
-                <td>Show the age of the data on the page.</td></tr>
+                <td><span class="badge badge-amber">MEASURED</span></td>
+                <td>Expected: records current at release.<br/>Published 5m 24s after the merge and live 31 seconds later. The records update opened 2m 36s after the last merge, against a target of 10 minutes. Until 01:00 UTC the public pages did not update, because one entry in the data for the roadmap was refused and nobody was told.</td>
+                <td>Publish every page that is in order, and send a message when one is refused.</td></tr>
             <tr><td>14</td><td>Conflict Resolution Time</td>
-                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
-                <td>Expected: 0 surprises.<br/>The Observer and the Integrator each compared the planned files of all changes before the start. The changes of the first wave share none. All 20 merges so far are true merge commits. </td>
-                <td>Try the merges of each wave out first.</td></tr>
+                <td><span class="badge badge-green">MEASURED</span></td>
+                <td>Expected: 0 surprises.<br/>No file was in conflict. The trial merge did not show that GitHub would refuse a branch with two common starting points. All 22 merges were replayed with <code>git merge-tree</code>, and each gave the same result.</td>
+                <td>Count the common starting points in the check before a landing.</td></tr>
             <tr><td>15</td><td>Wakes, Tokens &amp; Turns by Role &amp; Model</td>
-                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
-                <td>No target set.<br/>Counted at the end, from the engines' own records.</td>
-                <td>Export turns and tokens after every sprint.</td></tr>
+                <td><span class="badge badge-green">MEASURED</span></td>
+                <td>No target set.<br/>297 wake-up messages, 116 of them for the Integrator, and 1,543 replies with 1.8 million written tokens from the five Builders. 19 of 20 pull requests passed CI the first time. Claude Sonnet 5, which the rule asks about, was not used by any lane.</td>
+                <td>Take the question about Sonnet 5 out of the rule, or give one lane that model.</td></tr>
             <tr><td>16</td><td>4 End-of-Sprint Maintenance Gates</td>
-                <td><span class="badge badge-amber">LIVE TRACKING</span></td>
-                <td>Expected: all 4 met at the end.<br/>Checked when the sprint closes.</td>
-                <td>Define a clean finish for lanes that hold early work.</td></tr>
+                <td><span class="badge badge-amber">PARTIAL</span></td>
+                <td>Expected: all 4 met at exit.<br/>Lane queue: 7,102 bytes at 06:13 UTC, under the limit of 15 KB for a running sprint, but not yet reset to under 6 KB for the exit. Clones: not reset, because the lanes already hold work for later versions. Release records: the release document was ready at the tag, but no v6.8 status document exists; the last one covers v6.6. Leftovers: QA found no idle test process at 06:06 UTC, and its browser and test servers are closed.</td>
+                <td>Define a clean finish for lanes that already hold work for the next version. The last three reports asked for this too.</td></tr>
           </tbody>
         </table>
       </div>
-      <h3 class="block">Issues filed since the sprint started</h3>
+      <h3 class="block">Not measured this sprint</h3>
+      <ul>
+        <li>When each review started and ended.</li>
+        <li>Wake-ups and replies of the Project Manager.</li>
+        <li>A full list of what the Operator answered in single lanes.</li>
+        <li>How long each lane waited for its turn to run local tests.</li>
+        <li>Whether projects of other teams on this computer slowed the server down in the measured hour.</li>
+        <li>The phone layouts on a real phone: touch, keyboard and screen notch.</li>
+      </ul>
+      <h3 class="block">Kaizen: what to keep and what to improve</h3>
+      <div class="svg-wrap">
+        <div class="svg-caption"><span>19 items registered for v6.8.26</span><span>By kind</span></div>
+<svg viewBox="0 0 1080 92" role="img" aria-label="19 Kaizen items by kind" class="w-full" style="min-width:720px">
+<rect x="10.0" y="10.0" width="386.5" height="38.0" rx="6" fill="#34d399" />
+<text x="203.3" y="35.0" font-size="17" fill="#070b14" text-anchor="middle" font-weight="800" font-family="ui-sans-serif,system-ui,sans-serif">7</text>
+<rect x="10.0" y="66.0" width="14.0" height="14.0" rx="3" fill="#34d399" />
+<text x="32.0" y="78.0" font-size="13" fill="#cbd5e1" text-anchor="start" font-weight="600" font-family="ui-sans-serif,system-ui,sans-serif">Keep doing</text>
+<rect x="400.5" y="10.0" width="107.6" height="38.0" rx="6" fill="#fb7185" />
+<text x="454.3" y="35.0" font-size="17" fill="#070b14" text-anchor="middle" font-weight="800" font-family="ui-sans-serif,system-ui,sans-serif">2</text>
+<rect x="222.0" y="66.0" width="14.0" height="14.0" rx="3" fill="#fb7185" />
+<text x="244.0" y="78.0" font-size="13" fill="#cbd5e1" text-anchor="start" font-weight="600" font-family="ui-sans-serif,system-ui,sans-serif">Defects</text>
+<rect x="512.1" y="10.0" width="386.5" height="38.0" rx="6" fill="#fbbf24" />
+<text x="705.4" y="35.0" font-size="17" fill="#070b14" text-anchor="middle" font-weight="800" font-family="ui-sans-serif,system-ui,sans-serif">7</text>
+<rect x="434.0" y="66.0" width="14.0" height="14.0" rx="3" fill="#fbbf24" />
+<text x="456.0" y="78.0" font-size="13" fill="#cbd5e1" text-anchor="start" font-weight="600" font-family="ui-sans-serif,system-ui,sans-serif">Process gaps</text>
+<rect x="902.6" y="10.0" width="163.4" height="38.0" rx="6" fill="#38bdf8" />
+<text x="984.3" y="35.0" font-size="17" fill="#070b14" text-anchor="middle" font-weight="800" font-family="ui-sans-serif,system-ui,sans-serif">3</text>
+<rect x="646.0" y="66.0" width="14.0" height="14.0" rx="3" fill="#38bdf8" />
+<text x="668.0" y="78.0" font-size="13" fill="#cbd5e1" text-anchor="start" font-weight="600" font-family="ui-sans-serif,system-ui,sans-serif">Near miss or repeat</text>
+</svg>
+      </div>
+      <div class="table-wrap">
+        <table class="pr-table">
+          <thead>
+            <tr>
+              <th scope="col">Item</th>
+              <th scope="col">Kind</th>
+              <th scope="col">Finding</th>
+              <th scope="col">Owner</th>
+              <th scope="col">Carried by</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>KZ-01</td><td><span class="badge badge-green">Keep</span></td>
+                <td>The plan is checked against the code before work begins</td>
+                <td>Project Manager</td>
+                <td>Practice for the next sprint</td></tr>
+            <tr><td>KZ-02</td><td><span class="badge badge-green">Keep</span></td>
+                <td>The exact combined state is tested before it merges</td>
+                <td>Integrator</td>
+                <td>Practice for the next sprint</td></tr>
+            <tr><td>KZ-03</td><td><span class="badge badge-green">Keep</span></td>
+                <td>The release text is read as a draft, before the release is cut</td>
+                <td>Integrator</td>
+                <td>Practice for the next sprint</td></tr>
+            <tr><td>KZ-04</td><td><span class="badge badge-green">Keep</span></td>
+                <td>Release, live update and live check are approved in one answer</td>
+                <td>Project Manager</td>
+                <td>Practice for the next sprint</td></tr>
+            <tr><td>KZ-05</td><td><span class="badge badge-green">Keep</span></td>
+                <td>A script checks each new pull request within ten minutes</td>
+                <td>Observer</td>
+                <td>Practice for the next sprint</td></tr>
+            <tr><td>KZ-06</td><td><span class="badge badge-green">Keep</span></td>
+                <td>Who uses up a shared limit is measured before rules are made</td>
+                <td>Project Manager</td>
+                <td>Practice for the next sprint</td></tr>
+            <tr><td>KZ-07</td><td><span class="badge badge-green">Keep</span></td>
+                <td>A lane looks at the running page and finds an older fault</td>
+                <td>Builder</td>
+                <td>Practice for the next sprint</td></tr>
+            <tr><td>KZ-08</td><td><span class="badge badge-amber">Improve</span></td>
+                <td>Finished work waited 1.5 hours because no reviewer could start</td>
+                <td>Project Manager</td>
+                <td>Decided at Gate 0 of the next sprint</td></tr>
+            <tr><td>KZ-09</td><td><span class="badge badge-amber">Improve</span></td>
+                <td>The Operator was asked the same few questions again and again</td>
+                <td>Project Manager</td>
+                <td>Decided at Gate 0 of the next sprint</td></tr>
+            <tr><td>KZ-10</td><td><span class="badge badge-amber">Improve</span></td>
+                <td>One refused entry stopped all public pages without telling anyone</td>
+                <td>Project Manager</td>
+                <td>Decided at Gate 0 of the next sprint</td></tr>
+            <tr><td>KZ-11</td><td><span class="badge badge-amber">Improve</span></td>
+                <td>GitHub refused a branch that had been built on two others</td>
+                <td>Integrator</td>
+                <td>Decided at Gate 0 of the next sprint</td></tr>
+            <tr><td>KZ-12</td><td><span class="badge badge-amber">Improve</span></td>
+                <td>Two wrong sentences were read by the Observer and passed</td>
+                <td>Observer</td>
+                <td>Decided at Gate 0 of the next sprint</td></tr>
+            <tr><td>KZ-13</td><td><span class="badge badge-amber">Improve</span></td>
+                <td>One fault was filed twice, and both issues were closed</td>
+                <td>Project Manager</td>
+                <td>Decided at Gate 0 of the next sprint</td></tr>
+            <tr><td>KZ-14</td><td><span class="badge badge-amber">Improve</span></td>
+                <td>Changing the engine of a lane also changes its launch mode</td>
+                <td>Builder</td>
+                <td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4316">#4316</a></td></tr>
+            <tr><td>KZ-15</td><td><span class="badge badge-amber">Improve</span></td>
+                <td>The Observer read the rules late once, then on time each time</td>
+                <td>Observer</td>
+                <td>Decided at Gate 0 of the next sprint</td></tr>
+            <tr><td>KZ-16</td><td><span class="badge badge-amber">Improve</span></td>
+                <td>Issues filed during the sprint still get no milestone</td>
+                <td>Project Manager</td>
+                <td>Decided at Gate 0 of the next sprint</td></tr>
+            <tr><td>KZ-17</td><td><span class="badge badge-amber">Improve</span></td>
+                <td>The first project list after a restart takes up to 15 seconds</td>
+                <td>Builder</td>
+                <td>Decided at Gate 0 of the next sprint</td></tr>
+            <tr><td>KZ-18</td><td><span class="badge badge-amber">Improve</span></td>
+                <td>Starting a Codex session stops the server for about a second</td>
+                <td>Builder</td>
+                <td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4150">#4150</a></td></tr>
+            <tr><td>KZ-19</td><td><span class="badge badge-amber">Improve</span></td>
+                <td>A repair for an engine was not tried where it is used</td>
+                <td>Architect</td>
+                <td><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4317">#4317</a></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="section-desc">The Project Manager decides what happens to each item at Gate 0 of the next sprint, and the Observer checks that none is left out.</p>
+      <h3 class="block">Issues filed since Gate 0</h3>
       <div class="table-wrap">
         <table class="pr-table">
           <thead>
@@ -1857,8 +2680,6 @@
             </tr>
           </thead>
           <tbody>
-            <tr><td>None</td><td>–</td>
-                <td>–</td></tr>
           </tbody>
         </table>
       </div>
@@ -1869,19 +2690,18 @@
       <div class="section-header">
         <div>
           <span class="section-tag">Section 06 · Wave Explorer</span>
-          <h2 class="section-title">Look up any change</h2>
-          <p class="section-desc">Filter the changes, or search by number, lane, issue or file.</p>
+          <h2 class="section-title">Look up any pull request</h2>
+          <p class="section-desc">Filter all 22, or search by number, lane, issue or file.</p>
         </div>
       </div>
       <div class="explorer-controls">
         <input type="text" id="waveSearch" class="search-input" aria-label="Search pull requests" placeholder="Search by number, lane, issue or file" />
         <div class="filter-group">
-          <button type="button" class="filter-btn active" data-filter="all">All 20</button>
-          <button type="button" class="filter-btn" data-filter="merged">Merged</button>
-          <button type="button" class="filter-btn" data-filter="open">Still open</button>
-          <button type="button" class="filter-btn" data-filter="building">Planned</button>
+          <button type="button" class="filter-btn active" data-filter="all">All 22</button>
           <button type="button" class="filter-btn" data-filter="wave-1">Wave 1</button>
           <button type="button" class="filter-btn" data-filter="wave-2">Wave 2</button>
+          <button type="button" class="filter-btn" data-filter="after">Records and release</button>
+          <button type="button" class="filter-btn" data-filter="warn">Merged with a warning</button>
           <button type="button" class="filter-btn" data-filter="start">Starting AI engines</button>
           <button type="button" class="filter-btn" data-filter="pick">Engine and model settings</button>
           <button type="button" class="filter-btn" data-filter="speed">Speed and pauses</button>
@@ -1889,14 +2709,13 @@
           <button type="button" class="filter-btn" data-filter="set">Fleets and sessions</button>
           <button type="button" class="filter-btn" data-filter="other">Other</button>
           <button type="button" class="filter-btn" data-filter="lane-a">Lane A</button>
-          <button type="button" class="filter-btn" data-filter="lane-b">Lane B</button>
           <button type="button" class="filter-btn" data-filter="lane-c">Lane C</button>
           <button type="button" class="filter-btn" data-filter="lane-d">Lane D</button>
           <button type="button" class="filter-btn" data-filter="lane-e">Lane E</button>
         </div>
       </div>
       <div class="wave-grid" id="waveGrid">
-        <div class="wave-card" data-tags="wave-1 lane-d start merged">
+        <div class="wave-card" data-tags="slow wave-1 lane-d start merged">
           <div class="wave-card-header">
             <div>
               <span class="badge badge-green">#4279 · Wave 1</span>
@@ -1912,7 +2731,7 @@
           <p><strong>Files:</strong> 19 changed, including <code>data/engines/codex.json</code>, <code>docs/engine-guide.md</code>, <code>docs/user-guide.md</code>.</p>
           <p><strong>Checks:</strong> Both reviewers accepted, with 0 warnings and 1 note. The Architect accepted it too. CI run <a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51875827085">51875827085</a>.</p>
         </div>
-        <div class="wave-card" data-tags="wave-1 lane-d start merged">
+        <div class="wave-card" data-tags="slow wave-1 lane-d start merged">
           <div class="wave-card-header">
             <div>
               <span class="badge badge-green">#4287 · Wave 1</span>
@@ -1925,10 +2744,10 @@
           </div>
           <p>A new Codex session starts by itself again, also when Codex shows a warning at the bottom of its screen.</p>
           <p><strong>Closes:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4269">#4269</a>. <strong>PR:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4287">#4287</a>, <code>af3e6838b</code>. <strong>Labels:</strong> bug, release:v6.8.</p>
-          <p><strong>Files:</strong> 31 changed, including <code>data/engines/codex.json</code>, <code>docs/configuration-reference.md</code>, <code>docs/engine-guide.md</code>.</p>
+          <p><strong>Files:</strong> 22 changed, including <code>data/engines/codex.json</code>, <code>docs/configuration-reference.md</code>, <code>docs/engine-guide.md</code>.</p>
           <p><strong>Checks:</strong> Both reviewers accepted, with 0 warnings and 4 notes. The Architect accepted it too. CI run <a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51880199609">51880199609</a>.</p>
         </div>
-        <div class="wave-card" data-tags="wave-1 lane-d start merged">
+        <div class="wave-card" data-tags="slow wave-1 lane-d start merged">
           <div class="wave-card-header">
             <div>
               <span class="badge badge-green">#4282 · Wave 1</span>
@@ -1960,7 +2779,7 @@
           <p><strong>Files:</strong> 6 changed, including <code>lib/projects.js</code>, <code>server.js</code>, <code>test/projects-facts-cache.test.js</code>.</p>
           <p><strong>Checks:</strong> Both reviewers accepted, with 0 warnings and 1 note. CI run <a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51881266103">51881266103</a>.</p>
         </div>
-        <div class="wave-card" data-tags="wave-1 lane-c speed merged">
+        <div class="wave-card" data-tags="slow wave-1 lane-c speed merged">
           <div class="wave-card-header">
             <div>
               <span class="badge badge-green">#4285 · Wave 1</span>
@@ -1976,7 +2795,7 @@
           <p><strong>Files:</strong> 10 changed, including <code>docs/user-guide.md</code>, <code>lib/server-pauses.js</code>, <code>lib/sessions.js</code>.</p>
           <p><strong>Checks:</strong> Both reviewers accepted, with 0 warnings and 2 notes. The Architect accepted it too. CI run <a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51879768183">51879768183</a>.</p>
         </div>
-        <div class="wave-card" data-tags="wave-1 lane-c set merged">
+        <div class="wave-card" data-tags="slow wave-1 lane-c set merged">
           <div class="wave-card-header">
             <div>
               <span class="badge badge-green">#4275 · Wave 1</span>
@@ -1992,7 +2811,7 @@
           <p><strong>Files:</strong> 6 changed, including <code>docs/tc-cli-reference.md</code>, <code>lib/fleet-provisioner.js</code>, <code>lib/routes/tc.js</code>.</p>
           <p><strong>Checks:</strong> Both reviewers accepted, with 0 warnings and 3 notes. CI run <a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51875090094">51875090094</a>.</p>
         </div>
-        <div class="wave-card" data-tags="wave-1 lane-a chat merged">
+        <div class="wave-card" data-tags="slow wave-1 lane-a chat merged">
           <div class="wave-card-header">
             <div>
               <span class="badge badge-green">#4280 · Wave 1</span>
@@ -2008,7 +2827,7 @@
           <p><strong>Files:</strong> 10 changed, including <code>public/index.html</code>, <code>public/landing.js</code>, <code>public/session.js</code>.</p>
           <p><strong>Checks:</strong> Both reviewers accepted, with 0 warnings and 2 notes. CI run <a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51878404127">51878404127</a>.</p>
         </div>
-        <div class="wave-card" data-tags="wave-1 lane-e set merged">
+        <div class="wave-card" data-tags="slow wave-1 lane-e set merged">
           <div class="wave-card-header">
             <div>
               <span class="badge badge-green">#4278 · Wave 1</span>
@@ -2024,7 +2843,7 @@
           <p><strong>Files:</strong> 8 changed, including <code>docs/session-finalize.md</code>, <code>lib/session-finalize.js</code>, <code>lib/session-leftovers.js</code>.</p>
           <p><strong>Checks:</strong> Both reviewers accepted, with 0 warnings and 1 note. The Architect accepted it too. CI run <a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51875577968">51875577968</a>.</p>
         </div>
-        <div class="wave-card" data-tags="wave-1 lane-e set merged">
+        <div class="wave-card" data-tags="slow wave-1 lane-e set merged">
           <div class="wave-card-header">
             <div>
               <span class="badge badge-green">#4276 · Wave 1</span>
@@ -2040,7 +2859,7 @@
           <p><strong>Files:</strong> 6 changed, including <code>test/helpers/live-backups-guard.js</code>, <code>test/update-applier-authored-content.test.js</code>, <code>test/update-applier-global-rules-carry.test.js</code>.</p>
           <p><strong>Checks:</strong> Both reviewers accepted, with 0 warnings and 2 notes. CI run <a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51875562358">51875562358</a>.</p>
         </div>
-        <div class="wave-card" data-tags="wave-1 lane-e set merged">
+        <div class="wave-card" data-tags="warn slow wave-1 lane-e set merged">
           <div class="wave-card-header">
             <div>
               <span class="badge badge-green">#4277 · Wave 1</span>
@@ -2101,7 +2920,7 @@
           </div>
           <p>A session whose model could not be confirmed is shown to the Operator, instead of being tried again every ten seconds.</p>
           <p><strong>Closes:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4240">#4240</a>. <strong>PR:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4293">#4293</a>, <code>141f6e63e</code>. <strong>Labels:</strong> bug, release:v6.8.</p>
-          <p><strong>Files:</strong> 36 changed, including <code>data/engines/codex.json</code>, <code>docs/configuration-reference.md</code>, <code>docs/engine-guide.md</code>.</p>
+          <p><strong>Files:</strong> 10 changed, including <code>docs/engine-guide.md</code>, <code>docs/user-guide.md</code>, <code>lib/medusa-delivery-disposition.js</code>.</p>
           <p><strong>Checks:</strong> Both reviewers accepted, with 0 warnings and 2 notes. CI run <a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51884142546">51884142546</a>.</p>
         </div>
         <div class="wave-card" data-tags="wave-2 lane-e speed merged">
@@ -2152,7 +2971,7 @@
           <p><strong>Files:</strong> 26 changed.</p>
           <p><strong>Checks:</strong> Both reviewers accepted, with 0 warnings and 0 notes. The Architect accepted it too. CI run <a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51888725412">51888725412</a>.</p>
         </div>
-        <div class="wave-card" data-tags="wave-2 lane-c pick merged">
+        <div class="wave-card" data-tags="warn wave-2 lane-c pick merged">
           <div class="wave-card-header">
             <div>
               <span class="badge badge-green">#4301 · Wave 2</span>
@@ -2168,7 +2987,7 @@
           <p><strong>Files:</strong> 37 changed, including <code>data/engines/antigravity.json</code>, <code>data/engines/codex.json</code>, <code>data/engines/grok.json</code>.</p>
           <p><strong>Checks:</strong> Both reviewers accepted, with 3 warnings and 5 notes. The Architect accepted it too. CI run <a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51889826786">51889826786</a>.</p>
         </div>
-        <div class="wave-card" data-tags="wave-2 lane-c pick merged">
+        <div class="wave-card" data-tags="warn wave-2 lane-c pick merged">
           <div class="wave-card-header">
             <div>
               <span class="badge badge-green">#4309 · Wave 2</span>
@@ -2181,10 +3000,10 @@
           </div>
           <p>New Codex sessions use the model gpt-6.2-sol unless another one is chosen. This is the second half of #4265.</p>
           <p><strong>PR:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4309">#4309</a>, <code>a9ef469cb</code>. <strong>Labels:</strong> enhancement, release:v6.8.</p>
-          <p><strong>Files:</strong> 40 changed, including <code>data/engines/antigravity.json</code>, <code>data/engines/codex.json</code>, <code>data/engines/grok.json</code>.</p>
+          <p><strong>Files:</strong> 12 changed, including <code>data/engines/codex.json</code>, <code>docs/engine-guide.md</code>, <code>docs/guides/engines-and-models.md</code>.</p>
           <p><strong>Checks:</strong> Both reviewers accepted, with 2 warnings and 3 notes. CI run <a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51894171955">51894171955</a>.</p>
         </div>
-        <div class="wave-card" data-tags="wave-2 lane-a pick merged">
+        <div class="wave-card" data-tags="warn wave-2 lane-a pick merged">
           <div class="wave-card-header">
             <div>
               <span class="badge badge-green">#4303 · Wave 2</span>
@@ -2200,7 +3019,7 @@
           <p><strong>Files:</strong> 23 changed, including <code>data/engines/codex.json</code>, <code>docs/configuration-reference.md</code>, <code>docs/engine-guide.md</code>.</p>
           <p><strong>Checks:</strong> Both reviewers accepted, with 1 warning and 1 note. The Architect accepted it too. CI run <a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51895455889">51895455889</a>.</p>
         </div>
-        <div class="wave-card" data-tags="wave-2 lane-a pick merged">
+        <div class="wave-card" data-tags="warn wave-2 lane-a pick merged">
           <div class="wave-card-header">
             <div>
               <span class="badge badge-green">#4304 · Wave 2</span>
@@ -2213,8 +3032,40 @@
           </div>
           <p>Project Settings opened right after a server start never shows or saves default values in place of the real ones.</p>
           <p><strong>Closes:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4300">#4300</a>. <strong>PR:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4304">#4304</a>, <code>c0b58261a</code>. <strong>Labels:</strong> bug, release:v6.8, ui.</p>
-          <p><strong>Files:</strong> 30 changed, including <code>data/engines/codex.json</code>, <code>docs/configuration-reference.md</code>, <code>docs/engine-guide.md</code>.</p>
+          <p><strong>Files:</strong> 13 changed, including <code>docs/user-guide.md</code>, <code>lib/projects.js</code>, <code>public/landing.js</code>.</p>
           <p><strong>Checks:</strong> Both reviewers accepted, with 2 warnings and 4 notes. CI run <a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51895546463">51895546463</a>.</p>
+        </div>
+        <div class="wave-card" data-tags="after merged records">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-green">Records · After the waves</span>
+              <h3>Record the 20 pull requests of v6.8.26</h3>
+            </div>
+            <div style="font-size:0.8rem;color:var(--text-dim);">
+              <div>TC-Lane-INT</div>
+              <div>Merged 04:33:41 UTC as <code>541edd0f1</code></div>
+            </div>
+          </div>
+          <p>Brings the feature index, the guides and the change log up to date with all 20 changes.</p>
+          <p><strong>Closes:</strong> none. <strong>PR:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4313">#4313</a>, <code>06ce8b35a</code>. <strong>Labels:</strong> documentation.</p>
+          <p><strong>Files:</strong> 11 changed, +226 / -9.</p>
+          <p><strong>Checks:</strong> Both reviewers and the Architect accepted. CI run <a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51896795301">51896795301</a>.</p>
+        </div>
+        <div class="wave-card" data-tags="after merged release">
+          <div class="wave-card-header">
+            <div>
+              <span class="badge badge-green">Release · After the waves</span>
+              <h3>Release v6.8.26</h3>
+            </div>
+            <div style="font-size:0.8rem;color:var(--text-dim);">
+              <div>TC-Lane-INT</div>
+              <div>Merged 04:45:41 UTC as <code>031d5923b</code></div>
+            </div>
+          </div>
+          <p>Sets the version to 6.8.26, collects the change notes and adds the release document.</p>
+          <p><strong>Closes:</strong> none. <strong>PR:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/pull/4314">#4314</a>, <code>fb7ce0f5d</code>. <strong>Labels:</strong> documentation.</p>
+          <p><strong>Files:</strong> 33 changed, +167 / -32, including <code>docs/releases/v6.8.26.md</code> and <code>version.json</code>.</p>
+          <p><strong>Checks:</strong> Both reviewers accepted without a note, and so did the Architect. The Observer checked it before the merge. CI run <a href="https://github.com/Jason-Vaughan/TangleClaw/actions/runs/51897659621">51897659621</a>.</p>
         </div>
       </div>
     </section>
@@ -2223,54 +3074,55 @@
       <div class="section-header">
         <div>
           <span class="section-tag">Section 07 · Next Sprint</span>
-          <h2 class="section-title">What v6.9.0 may take on</h2>
-          <p class="section-desc"><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/milestone/142">Milestone #142</a> holds 11 open issues. Its scope is not final, and it needs its own go from the Operator.</p>
+          <h2 class="section-title">What comes next</h2>
+          <p class="section-desc">v6.9.0 comes next. It brings help inside the app, and its plan is not accepted yet. <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/milestone/142">Milestone #142</a> held 11 open issues at 06:13 UTC. What the live check found is collected for v6.8.27 in <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/milestone/175">Milestone #175</a>, with 21 open issues at 06:11 UTC and no date yet.</p>
         </div>
       </div>
       <div class="grid-3">
         <div class="subcard">
-          <span class="pillar-num">HELP DATA</span>
-          <h4>One source for every setting</h4>
-          <p>Each setting is described once, and the app and its help use the same text. A search works without the internet.</p>
-          <p><strong>Issues:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3484">#3484</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3485">#3485</a>.</p>
-        </div>
-        <div class="subcard">
-          <span class="pillar-num">HELP DRAWER</span>
+          <span class="pillar-num">v6.9.0</span>
           <h4>Help inside the app</h4>
-          <p>A drawer that opens with the question mark key, short explanations beside each setting, and a Show me button that points to the right place.</p>
-          <p><strong>Issues:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3486">#3486</a>.</p>
+          <p>Each setting is described once, and the app and its help use the same text. A drawer opens with the question mark key.</p>
+          <p><strong>Issues:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3484">#3484</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3485">#3485</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3486">#3486</a>.</p>
         </div>
         <div class="subcard">
-          <span class="pillar-num">WEBSITE</span>
+          <span class="pillar-num">v6.9.0</span>
           <h4>The same help on the website</h4>
           <p>The help pages are also published as a site that can be searched.</p>
           <p><strong>Issues:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3487">#3487</a>.</p>
         </div>
         <div class="subcard">
-          <span class="pillar-num">FIRST STEPS</span>
-          <h4>Guided walkthroughs</h4>
+          <span class="pillar-num">v6.9.0</span>
+          <h4>First steps</h4>
           <p>Short tours for new users, and a guide for people who know other tools of this kind.</p>
           <p><strong>Issues:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3549">#3549</a>.</p>
         </div>
         <div class="subcard">
-          <span class="pillar-num">FEEDBACK</span>
-          <h4>Report friction during a sprint</h4>
-          <p>A lane or the Operator can note a small problem when it happens, not only at the end.</p>
-          <p><strong>Issues:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3551">#3551</a>.</p>
+          <span class="pillar-num">v6.8.27</span>
+          <h4>Codex starts in every launch mode</h4>
+          <p>Every text that Codex 0.180.0 shows while it waits is recorded and recognised. A lane can get its usual launch mode back, or the server says plainly who can set it.</p>
+          <p><strong>Issues:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4317">#4317</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4316">#4316</a>.</p>
         </div>
         <div class="subcard">
-          <span class="pillar-num">NAMES</span>
-          <h4>One name for each manager role</h4>
-          <p>The app calls the Project Master by an old name that reads like a fleet's Project Manager.</p>
-          <p><strong>Issues:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/3584">#3584</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4016">#4016</a>.</p>
+          <span class="pillar-num">v6.8.27</span>
+          <h4>Shorter pauses</h4>
+          <p>The log now names what held the server: the step that prepares a Codex session. The next step is to take that work out of its way.</p>
+          <p><strong>Issues:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4150">#4150</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4238">#4238</a>.</p>
+        </div>
+        <div class="subcard">
+          <span class="pillar-num">v6.8.27</span>
+          <h4>Settings and models without gaps</h4>
+          <p>In a few places a project that has not been read yet still looks as if it had default settings. A model switch must follow the fleet's decision, and a retired default model must be named where it is set.</p>
+          <p><strong>Issues:</strong> <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4306">#4306</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4302">#4302</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4307">#4307</a>, <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4311">#4311</a>.</p>
         </div>
       </div>
+      <p class="section-desc">These plans can still change until they are accepted.</p>
     </section>
   </main>
 
   <footer class="footer">
     <div>
-      <strong>TangleClaw Sprint v6.8.26 · Live Report</strong> · Written by TC-Lane-Obsr, 2026-12-26 04:32 UTC
+      <strong>TangleClaw Sprint v6.8.26 · Final Progress &amp; Telemetry Report</strong> · Locked by TC-Lane-Obsr (2026-12-26 06:13 UTC)
     </div>
     <div style="margin-top:0.5rem;"><a href="../">← All Sprint Reports</a></div>
   </footer>
