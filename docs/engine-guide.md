@@ -1452,7 +1452,7 @@ key only from a declared prompt or an unreadable pane. No bundled profile declar
 #### A sandbox that blocks TangleClaw (`launchModes.<mode>.sandboxBlocksLoopback`)
 
 Every `tc` command is an HTTP request to this machine. A launch mode whose sandbox has no network keeps
-it out, and the session then never reads its launch steps. A mode declares that with
+it out unless Codex runs that command outside the sandbox. A mode declares that with
 `sandboxBlocksLoopback: true` and:
 
 | Field | Where it is shown |
@@ -1463,6 +1463,21 @@ it out, and the session then never reads its launch steps. A mode declares that 
 
 Codex declares it for Interactive and Full Auto. Measured with Codex 0.180.0 on macOS: `read-only` and
 `workspace-write` refuse connections to this machine, the local network and the internet alike.
+
+A command gets out in two ways: a Codex rule (`~/.codex/rules/*.rules`) allows it, or somebody approves it.
+Signed-in starts on a Mac whose rules allow `tc start next` and `tc start ready`, but not `tc message read`
+(2026-12-26, one message sent after each start):
+
+| Mode | Folder | Sandbox | Start | Message after the wake |
+|---|---|---|---|---|
+| Interactive | trusted | `workspace-write`, no network | READY | read, after Codex's own reviewer approved it |
+| Interactive | no entry | `read-only` | READY | an approval question waits in the window |
+| Full Auto | trusted, or no entry | `workspace-write`, no network | READY | blocked, stays unread |
+| Bypass | trusted, or no entry | none | READY | read |
+| any | marked untrusted | no turn runs | held, `trust_required` | not woken |
+
+A rule matches a command that stands alone. `cat notes; tc start next` matched none and was blocked in Full
+Auto. Without such rules nothing gets out by itself; that install was not measured.
 
 **What Codex says about the session comes before the declaration.** After the start text went in,
 the adapter reads the sandbox from Codex's answer to `thread/resume` and keeps two words on the channel,
