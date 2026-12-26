@@ -855,6 +855,7 @@ files = [
   "test/codex-compat-probe.test.js",
   "test/codex-launch-modes.test.js",
   "test/codex-modern-version-compat.test.js",
+  "test/codex-rest-rows.test.js",
   "test/condition-log.test.js",
   "test/config-save-concurrency.test.js",
   "test/conflict-marker-scan.test.js",

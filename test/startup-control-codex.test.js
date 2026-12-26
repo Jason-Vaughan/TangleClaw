@@ -926,7 +926,7 @@ describe('Codex startupControl adapter', () => {
           channel(LAUNCH_PANE);
           const tmuxLog = [];
           const shipped = codexProfile.capabilities.startupControl.remoteTrustPrompt.absentOn;
-          assert.deepEqual(shipped, ['0.156.1', '0.178.0']);
+          assert.deepEqual(shipped, ['0.156.1', '0.178.0', '0.180.0']);
           const settled = await fireWith(pendingFire(), { absentOn: shipped, witness: witnessOver('composer', tmuxLog) }).settled;
           assert.equal(settled.outcome, 'applied');
           assert.deepEqual(tmuxLog, ['pin-pane', 'read-visible-pane %7', 'read-visible-pane %7'], 'the witness read the pane, twice');
@@ -3751,7 +3751,7 @@ describe('Codex startupControl adapter', () => {
               screen = screenOf(fx.panes.idleDefaultLayout);
               ({ answer } = await gate(screen));
               assert.equal(answer.ready, false);
-              assert.match(answer.observation, /something other than a status row is drawn below the composer/);
+              assert.match(answer.observation, new RegExp(`^Codex ${version.replace(/\./g, '\\.')} draws rows below its input line that TangleClaw has not measured$`));
               assert.equal(screen.asked[0].maxStatusRows, 1);
               server.close();
 
@@ -4592,7 +4592,7 @@ describe('Codex startupControl adapter', () => {
       });
 
       it('0.178.0 accepts only its measured model-bound status structure (#3766)', () => {
-        const pattern = codex._internal._statusRowPattern('gpt-5.6-sol', '0.178.0');
+        const pattern = codex._internal._statusRowPattern('gpt-5.6-sol', codexProfile.capabilities.wake.restRows['0.178.0']);
         assert.ok(pattern.test('  GPT-5.6-Sol medium · Ready · never · Context 100% left · weekly 86% left'));
         for (const row of [
           '  Choose a model · continue',
@@ -4601,7 +4601,7 @@ describe('Codex startupControl adapter', () => {
           '  GPT-6.2-Sol medium · Ready · never · Context 100% left · weekly 86% left',
           '  GPT-5.6-Sol medium · Working · never · Context 100% left · weekly 86% left'
         ]) assert.equal(pattern.test(row), false, row);
-        assert.equal(codex._internal._statusRowPattern(null, '0.178.0').test('  anything · goes'), false,
+        assert.equal(codex._internal._statusRowPattern(null, codexProfile.capabilities.wake.restRows['0.178.0']).test('  anything · goes'), false,
           'without the thread model the measured row cannot be proved');
       });
 
@@ -4613,7 +4613,7 @@ describe('Codex startupControl adapter', () => {
         assert.ok(rest(conn('0.161.0'), row('0.161.0')).footerRe instanceof RegExp);
         const v178 = rest(conn('0.178.0'), row('0.178.0'));
         assert.equal(v178.version, '0.178.0');
-        assert.equal(v178.footerRe.source, '^  ← for agents · \\? for shortcuts$');
+        assert.equal(v178.footerRe.source, '^  ← for agents · \\? for shortcuts(?: {2,}⚠ [1-9]\\d* warnings? · f2 to view)?$');
         assert.equal(v178.borderRe.source, '^─+$');
         assert.equal(rest(conn('0.156.1'), row('0.156.1')).footerRe, null);
         assert.deepEqual(rest(conn('0.162.0'), row('0.161.0')), { unproved: true, recorded: '0.161.0', reported: '0.162.0' });
@@ -4643,11 +4643,11 @@ describe('Codex startupControl adapter', () => {
         }
       });
 
-      it('0.178.0 alone carries the measured composer-border rule into the pane witness (#3766)', async () => {
+      it('only the version that declares a composer border carries it into the pane witness (#3766)', async () => {
         const rest = codex._internal._restScreen;
         const realProfile = codex._seams.wakeProfile;
         const entry = { footerRe: /^  ← for agents · \? for shortcuts$/ };
-        codex._seams.wakeProfile = () => ({ restRows: { '0.178.0': entry, '0.178.1': entry } });
+        codex._seams.wakeProfile = () => ({ restRows: { '0.178.0': { ...entry, borderRe: /^─+$/ }, '0.178.1': entry } });
         try {
           const conn = (version) => ({ initResult: { userAgent: `tangleclaw/${version} (x)` } });
           const row = (version) => ({ engineId: 'codex', adapterState: { engineVersion: version } });
@@ -4662,7 +4662,7 @@ describe('Codex startupControl adapter', () => {
       it('declaring a version\'s rows around a turn admits nothing by itself: 0.161.0/0.162.0 stay unlisted (#2059); 0.178.0 is listed only via its own #3776 compat-probe evidence', () => {
         // #2059's post-turn guard is what a later admission needs; it is not one.
         const profile = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'data', 'engines', 'codex.json'), 'utf8'));
-        assert.deepEqual(profile.capabilities.startupControl.verifiedVersions, ['0.156.1', '0.174.0', '0.175.0', '0.178.0']);
+        assert.deepEqual(profile.capabilities.startupControl.verifiedVersions, ['0.156.1', '0.174.0', '0.175.0', '0.178.0', '0.180.0']);
         for (const unlisted of ['0.161.0', '0.162.0']) {
           assert.ok(!profile.capabilities.startupControl.verifiedVersions.includes(unlisted), unlisted);
         }

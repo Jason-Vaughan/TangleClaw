@@ -73,14 +73,14 @@ describe('codex.json\'s startupControl.verifiedRange is well-formed and matches 
     const p = readProfile();
     const block = p.capabilities.startupControl;
     assert.equal('verifiedRange' in block, false, 'a range on a 0.y.z package is a standing claim over future, unprobed releases');
-    assert.deepEqual(block.verifiedVersions, ['0.156.1', '0.174.0', '0.175.0', '0.178.0']);
+    assert.deepEqual(block.verifiedVersions, ['0.156.1', '0.174.0', '0.175.0', '0.178.0', '0.180.0']);
     assert.deepEqual(block.compatibilityProbe, {
       probeSchemaVersion: 1,
       receiptKind: 'digest-bound compatibility receipt'
     });
   });
 
-  it('resolve() admits only the four exact, independently-probed versions — a nearby unlisted release refuses', () => {
+  it('resolve() admits only the five exact, independently-probed versions — a nearby unlisted release refuses', () => {
     const p = readProfile();
     const saved = codex._internal._version.version;
     try {
@@ -101,6 +101,9 @@ describe('codex.json\'s startupControl.verifiedRange is well-formed and matches 
         ['0.177.0', false], // never probed (#3776: the gap between 0.175.0 and the newly-added 0.178.0)
         ['0.178.0', true], // exact, #3776 (Architect Ruling A6817-3776-R1): reused #3735/A6815-1 compat-probe receipt
         ['0.179.0', false], // never probed — adjacent to 0.178.0, still unverified (#3776)
+        ['0.180.0', true], // exact, #4269: its own compat-probe receipt
+        ['0.180.1', false], // never probed
+        ['0.181.0', false], // never probed
         ['0.150.0', false] // never probed
       ]) {
         codex._internal._version.version = version;
