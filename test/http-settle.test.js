@@ -381,7 +381,8 @@ describe('a proxied answer always ends (#4248)', () => {
         assert.equal(told.length, 1);
         assert.match(told[0], why);
         const far = await upstream();
-        if (!far.destroyed) await new Promise((r) => far.once('close', r));
+        const released = far.destroyed || new Promise((r) => far.once('close', r));
+        assert.notEqual(await settlesWithin(Promise.resolve(released), HUNG_MS), 'HUNG', 'the upstream connection must not stay open');
       });
     }
   });
@@ -423,6 +424,39 @@ describe('a proxied answer always ends (#4248)', () => {
         assert.deepEqual(told, [], name);
       });
     }
+  });
+});
+
+describe('when a relayed answer counts as cut off (#4248)', () => {
+  const { PassThrough, Writable } = require('node:stream');
+
+  it('waits for a client that is still receiving the last of a whole answer', async () => {
+    const told = [];
+    const got = [];
+    let release;
+    const res = new Writable({ write(chunk, _enc, cb) { got.push(String(chunk)); release = cb; } });
+    res.writeHead = () => {};
+    const upstream = new PassThrough();
+    const gone = new Promise((r) => upstream.once('close', r));
+    relayResponse(upstream, res, { status: 200, headers: {}, message: 'x', onCut: (reason) => told.push(reason) });
+    upstream.end('whole');
+    await gone;
+    assert.equal(res.destroyed, false, 'the upstream is done, the client is not');
+    const finished = new Promise((r) => res.once('finish', r));
+    release();
+    await finished;
+    assert.deepEqual([got, told], [['whole'], []]);
+  });
+
+  it('counts an upstream that closes without an end and without an error', async () => {
+    const told = [];
+    const res = Object.assign(new PassThrough(), { headersSent: true, writeHead() {} });
+    const upstream = new PassThrough();
+    const closed = new Promise((r) => res.once('close', r));
+    relayResponse(upstream, res, { status: 200, headers: {}, message: 'x', onCut: (reason) => told.push(reason) });
+    upstream.destroy();
+    assert.notEqual(await settlesWithin(closed, HUNG_MS), 'HUNG');
+    assert.deepEqual(told, ['connection closed before the answer was complete']);
   });
 });
 
