@@ -198,9 +198,9 @@ describe('launch step contents (car 21.2)', () => {
     assert.ok(!all.includes('## TangleClaw Ecosystem'), 'the ecosystem primer is pointer-shaped and not served here');
   });
 
-  it('the governance step still tells a fleet\'s Project Manager from the Project Master (#3584)', () => {
+  it('the governance step still tells a fleet\'s Project Manager from Admin-PM (#3584)', () => {
     const { governance } = render();
-    assert.ok(governance.includes(`\n## Project Manager and Project Master\n${ecosystemPrimer.pmVsMasterLines().join('\n')}\n`),
+    assert.ok(governance.includes(`\n## Admin-PM and the Project Managers\n${ecosystemPrimer.pmVsMasterLines().join('\n')}\n`),
       'a lane\'s prime sheds the ecosystem section, so the step is where a lane reads these lines');
   });
 

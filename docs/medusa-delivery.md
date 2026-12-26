@@ -158,8 +158,8 @@ From a pane: `tc message send --priority blocking --reason awaiting-ruling <work
   `tc message` sends a session's headers; both nudges name what a raw call
   needs. The inbox and roster reads need neither.
 - **Who a participant is (#3584).** Every roster entry carries `roleLabel`, and
-  every inbox message `fromRoleLabel`. Each is `Host Master (Project Master)`,
-  `Fleet Project Manager` or `null`. The Project Master is known by its own
+  every inbox message `fromRoleLabel`. Each is `Admin-PM (Admin Fleet)`,
+  `Fleet Project Manager` or `null`. Admin-PM is known by its own
   running listener. A Project Manager is known by the project on this host that
   registered the workspace: the role recorded for it, or a name ending in
   `-PM`. A workspace's own name, id or message never sets a label, so a peer on
