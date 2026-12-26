@@ -41,6 +41,71 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 <!-- Older entries live in .prawduct/change-log-archive/YYYY-MM.md, moved there verbatim by `prawduct-hook archive-change-log`. -->
 
+## 2026-12-26 — v6.8.27 is live, exit records
+
+<!-- prawduct: type=docs | scope=release-v6827 -->
+
+- Published at 12:48Z; the server restarted at 12:48:34Z and answers since 12:48:37Z on
+  `c4a53ecb68c6a7dcf9115d136547c432384660e1`, the merge of #4333.
+- The measured hour, 13:00Z to 14:00Z, had no pause and no server error (16,235 answers of the server, 13,211 of the
+  proxy), with two or more Builders at work in 80 % of the readings and ten local test runs. The first project list after the restart
+  came after 3.5 s; it took 14.9 s on v6.8.26.
+- Two limits were not met. A Codex session in the launch mode Interactive gets its start text by itself, but its sandbox
+  has no network access, so it cannot reach TangleClaw and does not become ready (#4344). The usage totals took 4.8 s once
+  and 1.2 s once in a browser on another device, although the server needed at most 41 ms: the answer is 367 KB and goes
+  out uncompressed (#4350).
+- Met: hands-free starts on Codex 0.180.0 in the launch mode Bypass, Grok 1.0.116 and Claude, each woken by a message.
+- One hour without a pause does not show that the pauses are gone; #4150 and #4238 stay open.
+- The release text, the release document, the guides and the feature list now name the Interactive limit. The release
+  document had said that nothing has to be set for Codex.
+
+## 2026-12-26 — v6.8.27 release cut, W-REL
+
+<!-- prawduct: type=chore | scope=release-v6827 -->
+
+- Compiled 4 changelog fragments, bumped `version.json` to 6.8.27, and wrote the release records.
+- The known-issue line of v6.8.26 above the release list is gone: this release carries the fix (#4317).
+- The release document names what is still open: pauses of about a second at the start of a Codex session (#4150),
+  pauses under load (#4238), and a slow project list that was seen once and is not explained (#4327).
+
+## 2026-12-26 — Bound the registered list's cold start and report the first walk as pending, v6.8.27 W1 PR #4326
+
+<!-- prawduct: type=fix | scope=project-list-cold-start-4319 -->
+
+- The first project list after a server restart comes within about 4 seconds; it took 14.9 seconds for 145 projects.
+  Projects with a running session are read first. A row that is not read yet says so and fills in by itself, and a
+  first folder walk that takes longer is shown as still under way. A project you have just saved is read before all
+  others. The Medusa symbol and the Fleet Settings pickers no longer show default values for a row that is not read
+  yet (#4319, #4306).
+
+## 2026-12-26 — Wait for the Codex app-server without starting a process per look, v6.8.27 W1 PR #4323
+
+<!-- prawduct: type=fix | scope=codex-start-pause-4150 -->
+
+- Starting a Codex session holds the server about 70 ms less: waiting for its app-server no longer starts a process
+  per look. Pauses of about a second at such a start are still possible (#4150).
+
+## 2026-12-26 — Say who can allow a launch mode whose warning nobody would see, v6.8.27 W1 PR #4324
+
+<!-- prawduct: type=fix | scope=hidden-mode-refusal-4316 -->
+
+- A Fleet Coordinator, a session with delegated lifecycle authority or the Project Master that sets a launch mode with
+  a warning on a project whose launch mode picker is off now gets one refusal that says only the Operator can allow
+  it. Before, it was told to resend with `confirmBypassHidden`, which was then refused too (#4316).
+
+## 2026-12-26 — Start Codex 0.180.0 sessions in trusted folders, and stop retrying without end, v6.8.27 W1 PR #4325
+
+<!-- prawduct: type=fix | scope=codex-approval-row-4317 -->
+
+- A Codex 0.180.0 session whose status line shows "Approve for me" now starts by itself; v6.8.26 held every such
+  session, which is every Interactive session in a folder Codex trusts. The "untrusted" line is known now as well; a
+  session in a folder marked untrusted is still not sent to, and says so. A launch that is not ready no longer
+  collects a new round of failed attempts every minute for as long as it is open: TangleClaw looks once a minute,
+  sends the start text when the session is ready, and says once in Launch readiness that it is waiting, why, and what
+  you can do. A start text that you stop in the pane is not sent again by itself in that launch; **Fire startup
+  prompt** still sends it. A row in Codex's status line that TangleClaw does not know is named in that message
+  (#4317).
+
 ## 2026-12-26 — v6.8.26 is live, exit records
 
 <!-- prawduct: type=docs | scope=release-v6826 -->
