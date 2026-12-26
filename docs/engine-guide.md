@@ -1949,7 +1949,8 @@ why. Otherwise the server just started is ended and the launch is refused.
 
 The Codex adapter writes `<socket>.starting.json` in `run/startup-control/` before it starts a server and
 removes it once the channel row names that server, or the server is ended. `start()` ends the servers of
-records that a TangleClaw which is gone left behind.
+records that a TangleClaw which is gone left behind. A record whose process is there but cannot be looked at
+stays for the next start.
 
 **Optionally, `awaitLaunchReady({session, project, sequenceId, witness, windowMs})`** (#2059): the
 launch's readiness gate, described above. It resolves `{ready: true}`, or `{ready: false,

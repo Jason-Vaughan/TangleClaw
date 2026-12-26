@@ -45,6 +45,8 @@ const sessionHierarchy = require('../lib/session-hierarchy');
 const serverPauses = require('../lib/server-pauses');
 const sessions = require('../lib/sessions');
 const { createServer } = require('../server');
+const engineHealthRoutes = require('../lib/routes/engine-health-routes');
+const openInstallToken = require('../lib/open-install-token');
 const { standInCodexLogin } = require('./_codex-launchable');
 const { operatorHeaders, bindProject } = require('./_shared-docs-callers');
 const { uniqueSessionName } = require('./_tmux-session-names');
@@ -137,6 +139,7 @@ describe('a launch that waits for its engine (#4150)', () => {
   });
 
   afterEach(() => {
+    sessions._launchesEnded.reason = null;
     for (const row of store.getDb().prepare("SELECT id FROM sessions WHERE status = 'active'").all()) store.sessions.kill(row.id, 'test cleanup');
     store.getDb().prepare('DELETE FROM startup_control_channels').run();
   });
@@ -570,6 +573,61 @@ describe('a launch that waits for its engine (#4150)', () => {
       assert.match(result.error, /TangleClaw is shutting down/);
       assert.deepEqual(machine.panes, []);
       assert.deepEqual(records(), []);
+    });
+
+    it('and none begins after that, whoever starts it', async () => {
+      const project = newProject();
+      assert.equal(sessions.stopWaitingLaunches('TangleClaw is shutting down'), 0);
+      const res = await request('POST', `/api/sessions/${project.name}`, {});
+      assert.deepEqual([res.status, res.body.code], [409, 'LAUNCH_STOPPED']);
+      assert.match(res.body.error, /TangleClaw is shutting down/);
+      assert.equal(sessions.launchSession(project.name).code, 'LAUNCH_STOPPED');
+      assert.deepEqual([machine.spawned, machine.panes], [[], []]);
+    });
+
+    describe('from the box about a crashed engine', () => {
+      const failover = (project, action, extra = {}) => request('POST', `/api/sessions/${project.name}/engine-failover`,
+        { action, userConfirmed: true, ...extra }, { ...operatorHeaders(server), 'x-tc-open-token': openInstallToken.mint() });
+
+      /**
+       * A project whose last session crashed.
+       * @returns {object}
+       */
+      function crashedProject() {
+        const project = newProject();
+        store.sessions.markCrashed(bindProject(project).sessionId, 'tmux session died');
+        return project;
+      }
+
+      for (const [what, make] of [['after a crash', crashedProject], ['when it is the first launch ever', newProject]]) {
+        it(`by a kill, ${what}: no session appears`, async () => {
+          const project = make();
+          const launch = await underway(project);
+          const killed = await failover(project, 'kill');
+          assert.deepEqual([killed.status, killed.body], [200, { project: project.name, action: 'kill', killed: true, stoppedLaunch: true }]);
+          assert.equal((await launch.finish()).code, 'LAUNCH_STOPPED');
+          nothingLeft(project, launch.server);
+        });
+      }
+
+      it('but not by a restart or a swap: they say what is going on and touch nothing', async () => {
+        const project = crashedProject();
+        const launch = await underway(project);
+        engineHealthRoutes._suppressed.set(project.name, 1);
+        for (const [action, extra] of [['restart', {}], ['swap', { targetEngine: 'claude' }]]) {
+          const refused = await failover(project, action, extra);
+          assert.deepEqual([refused.status, refused.body.code], [409, 'LAUNCH_IN_FLIGHT']);
+          assert.match(refused.body.error, /already starting for ".*press Kill first/);
+        }
+        assert.equal(engineHealthRoutes._suppressed.delete(project.name), true, 'what was known about the crash is still known');
+        assert.ok((await launch.finish()).session, 'and the launch goes on');
+      });
+
+      it('and a kill with nothing to stop answers as before', async () => {
+        const killed = await failover(crashedProject(), 'kill');
+        assert.deepEqual([killed.status, 'stoppedLaunch' in killed.body], [200, false]);
+        assert.equal((await failover(newProject(), 'kill')).status, 404);
+      });
     });
 
     it('but the shutdown leaves the server of a session that has started', async () => {

@@ -248,6 +248,20 @@ describe('the record of an app-server that is still starting (#4150)', () => {
       assert.equal(records().length, 1);
     });
 
+    it('leaves a server it cannot look at, until it can or the process is gone', () => {
+      const table = { 700: { birth: 'then', command: '' } };
+      leave({ pid: 700, birth: 'then' });
+      assert.deepEqual(codex.sweepStarting(machine(table)), { found: 1, ended: 0, left: 1 }, 'its command cannot be read');
+      const forbidden = { ...machine(table), kill: () => { throw Object.assign(new Error('not allowed'), { code: 'EPERM' }); } };
+      assert.deepEqual(codex.sweepStarting(forbidden), { found: 1, ended: 0, left: 1 }, 'nor may it be asked');
+      table[700] = { birth: '', command: serverCommand() };
+      assert.deepEqual(codex.sweepStarting(machine(table)), { found: 1, ended: 0, left: 1 }, 'its birth cannot be read');
+      assert.deepEqual([signals, records().length], [[], 1]);
+      delete table[700];
+      assert.deepEqual(codex.sweepStarting(machine(table)), { found: 1, ended: 0, left: 0 });
+      assert.deepEqual(records(), []);
+    });
+
     it('keeps the record of a server it could not signal', () => {
       leave({ pid: 700, birth: 'then' });
       const deps = machine({ 700: { birth: 'then', command: serverCommand() } });
