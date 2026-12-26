@@ -1140,11 +1140,15 @@ profile names an adapter that can observe it (`declaresObserver`; today, Codex):
   that approval is given was not measured.
 - With a channel present, anything unproven (not asked yet, stale, failed, `unknown`) holds as
   `engine-thread-unknown`. It never falls back to the pane.
+- A server that reports another version than the session was launched on holds as
+  `engine-version-mismatch` (#4274). It does not clear by itself, so the sender is told the class
+  `configuration` and the next action `relaunch-recipient`. A version that could not be read stays
+  `engine-thread-unknown`. An upgrade of the installed engine alone holds nothing.
 - With **no** channel (a session launched before channels existed, or whose server did not start or
   has closed), the nudge holds as `engine-channel-absent`. Relaunching restores wakes.
 - A Project Master on such an engine holds as `master-engine-unobserved`. The Master has no project
   launch and never gets a channel, so a relaunch does not change it.
-- The adapter's own reason (`version-mismatch`, `thread-ambiguous`, …) is logged whenever it changes.
+- The adapter's own reason (`version-unread`, `thread-ambiguous`, …) is logged whenever it changes.
   The ledger and the peer route carry only the bounded wake code.
 - A session held as `engine-thread-unknown`, with mail waiting, for 10 minutes (`WAKE_STALL_ALERT_MS`) is
   reported (#1978). One warning is logged per episode, and `/api/server-info` carries
@@ -1472,6 +1476,19 @@ through `installedVersion()`, which answers synchronously from a value it probed
 earlier. Capability resolution never spawns a process. A version not listed in
 `verifiedVersions`, or no version at all, resolves to unsupported (`version_unverified`), never
 guessed at. `tc capabilities` and the fire path read this one decision, so they cannot disagree.
+
+**A running session is judged by the version its own server runs, not by the installed one (#4274).**
+After an engine upgrade the two differ for every session that was already running. For a session with
+an open channel, `startupControl.resolveSession` asks whether the version its launch recorded
+(`recordedVersion(channel)`) is admitted, by the same list, range or receipt; the receipt is the one
+that launch recorded (`recordedCompatibility`). So a session on an admitted version keeps working after
+an upgrade to one that is not, and a session on a version nobody admitted gets no turn because an
+admitted one is installed now. A session with no channel keeps the installed-version answer. The
+adapter proves the version again on the connection and asks the same question
+(`startupControl.resolveRunning`) before each of the three things that send a turn: a startup fire, a
+coordinator rotation and its re-entry turn. The wake only reads, so it needs the version proved and
+not admitted.
+
 An engine profile that cannot be read resolves to unsupported (`engine_profile_unreadable`),
 instead of failing the request that asked.
 
@@ -1726,8 +1743,8 @@ native launch too: a preKey is a keystroke, and an Enter on a fresh trust dialog
 default before readiness could refuse `trust_required`. Codex declares none on any path (#2177).
 
 **Readiness is read from the protocol; the pane is consulted in one case only.** Before a send the
-adapter needs all of: the app-server's `initialize` version equal to the installed and the recorded
-one; `config/read` naming the project directory as trusted, or the trust exception below;
+adapter needs all of: the app-server's `initialize` version equal to the one the launch recorded, and
+that version admitted (`version_unverified` otherwise); `config/read` naming the project directory as trusted, or the trust exception below;
 `account/read` naming an account; `account/rateLimits/read` explicitly allowing
 usage or reporting a usable credit balance; exactly one loaded thread whose canonical cwd is the
 project directory (the recorded one once seen); and that thread `idle`. On a version that declares
@@ -1834,7 +1851,9 @@ a composer without a trust entry. Every entry must also be in `verifiedVersions`
 permits a send without the witness.
 
 **The adapter contract** (what `ADAPTERS` entries implement): `installedVersion()` (synchronous,
-cached, never spawns); `probeVersionSync({enginePath})` (the launch path only), and optionally
+cached, never spawns); `recordedVersion(channel)` and `recordedCompatibility({channel, version, declaration})`
+(what the launch recorded about the server it started; without the first, a running session is judged by the
+installed version); `probeVersionSync({enginePath})` (the launch path only), and optionally
 `probeForLaunch({enginePath})`, the same probe returning `{version, enginePath}` so the launch can hand it
 to the later steps as `probe` instead of asking again; `prepareLaunch({project,
 engineProfile, launchCmd, enginePath, env, probe})` returning `{ok, handle, command}` or `{ok: false, reasonCode,
@@ -1874,7 +1893,7 @@ engine's own configuration says not to type; the reason code names the rule, and
 it through as it does the other three states.
 
 The Codex adapter reads it from the protocol alone and opens no turn. It speaks only for the launch's
-own app-server process (command, socket and birth time) on the installed and recorded version, and for
+own app-server process (command, socket and birth time) on the recorded version, and for
 the launch's recorded thread, which it identifies exactly (#1978). Other loaded threads whose canonical
 cwd is the project directory (subagents, or a thread the operator opened) cannot make the recorded one
 unknowable, but they can hold the answer:

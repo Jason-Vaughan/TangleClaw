@@ -394,6 +394,58 @@ describe('startupControl resolve', () => {
     assert.match(r.reason, /openclaw:abc/);
   });
 
+  describe('a running session is judged by the version its own server runs (#4274)', () => {
+    /** An adapter with one installed version and channels that recorded another. */
+    const adapterWith = (over = {}) => ({ fake: { installedVersion: () => '9.9.9', recordedVersion: (c) => c.adapterState.version, ...over } });
+    const openOn = (version, over = {}) => () => ({ engineId: 'eng', adapter: 'fake', adapterState: { version }, ...over });
+    const session = { id: 7, engineId: 'eng' };
+    const ask = (openChannel, adapters = adapterWith(), value = block()) => sc.resolveSession(session, openChannel, () => profile(value), adapters);
+
+    it('admitted while running, although another version is installed; refused while running unadmitted, although an admitted one is', () => {
+      assert.equal(ask(openOn('1.0.0')).supported, true);
+      const old = ask(openOn('0.9.0'), adapterWith({ installedVersion: () => '1.0.0' }));
+      assert.deepEqual([old.supported, old.reasonCode, old.adapter], [false, 'version_unverified', null]);
+      assert.match(old.reason, /the running session's engine eng is at version 0\.9\.0/);
+      assert.match(ask(openOn(null)).reason, /the running session's engine eng's version is unknown/);
+    });
+
+    it('a verified range admits a running version as it admits an installed one', () => {
+      const ranged = block({ verifiedRange: { min: '1.0.0', max: '1.2.0' } });
+      assert.equal(ask(openOn('1.1.0'), adapterWith(), ranged).supported, true);
+      assert.equal(ask(openOn('1.3.0'), adapterWith(), ranged).supported, false);
+    });
+
+    it('a receipt is looked up on the channel, never for the installed executable', () => {
+      const probed = block({ compatibilityProbe: { probeSchemaVersion: 1, receiptKind: 'digest-bound compatibility receipt' } });
+      const seen = [];
+      const adapters = adapterWith({
+        compatibilityStatus: () => ({ compatible: true, receipt: { of: 'installed' } }),
+        recordedCompatibility: (about) => { seen.push(about); return { compatible: about.version === '0.9.0', receipt: { of: 'launch' } }; }
+      });
+      const r = ask(openOn('0.9.0'), adapters, probed);
+      assert.deepEqual([r.supported, r.compatibilityReceipt], [true, { of: 'launch' }]);
+      assert.deepEqual([seen[0].version, seen[0].declaration, seen[0].channel.adapter], ['0.9.0', probed.compatibilityProbe, 'fake']);
+      assert.equal(ask(openOn('0.8.0'), adapters, probed).supported, false);
+      assert.equal(ask(openOn('0.9.0'), adapterWith({ compatibilityStatus: () => ({ compatible: true }) }), probed).supported, false,
+        'an adapter that cannot read a recorded receipt has none');
+    });
+
+    it('without a channel of its own engine the installed version answers, as before', () => {
+      const installed = adapterWith({ installedVersion: () => '1.0.0' });
+      const cases = {
+        'no channel': () => null,
+        'a channel of another engine': openOn('0.9.0', { engineId: 'other' }),
+        'a channel of an adapter nobody registered': openOn('0.9.0', { adapter: 'gone' }),
+        'a channel record that cannot be read': () => { throw new Error('db locked'); }
+      };
+      for (const [name, openChannel] of Object.entries(cases)) {
+        assert.equal(ask(openChannel, installed).supported, true, name);
+        assert.equal(ask(openChannel).reasonCode, 'version_unverified', name);
+      }
+      assert.equal(ask(openOn('0.9.0'), { fake: { installedVersion: () => '1.0.0' } }).supported, true, 'an adapter that records no version');
+    });
+  });
+
   it('does not resolve an inherited property as an adapter', () => {
     const r = sc.resolve(profile(block({ adapter: 'toString' })), {});
     assert.equal(r.supported, false);

@@ -29,6 +29,7 @@ const store = require('../lib/store');
 const codex = require('../lib/startup-control-codex');
 const { FakeAppServer } = require('./helpers/ws-test-server');
 
+const CODEX_CONTROL = require('../data/engines/codex.json').capabilities.startupControl;
 const PROJECT_PATH = '/private/tmp/tc-b2-project';
 const THREAD = '01a0d0ce-f772-7493-8737-33579a9f8ef1';
 const TURN = '019a1c00-0000-7000-8000-000000000001';
@@ -108,18 +109,36 @@ describe('Codex startupControl adapter', () => {
   }
 
   /**
-   * An open channel row pointing at the fake server (or at a dead path).
+   * What a launch records for a version it admitted by a compatibility
+   * receipt: the executable it started, its digest and the receipt itself.
+   * @param {string} version - The version launched.
+   * @returns {object} Adapter state fields.
+   */
+  function admittedByReceipt(version) {
+    const binding = { canonicalExecutablePath: '/opt/codex/bin/codex', executableSha256: 'c'.repeat(64) };
+    return {
+      ...binding,
+      compatibilityReceipt: { kind: 'digest-bound compatibility receipt', status: 'pass', engineId: 'codex', ...binding, reportedVersion: version, probeSchemaVersion: 1 }
+    };
+  }
+
+  /**
+   * An open channel row pointing at the fake server (or at a dead path). A
+   * version the profile does not list carries the receipt its launch needed.
    * @param {object} [stateOver] - Adapter state overrides.
    * @param {object} [rowOver] - Row overrides.
    * @returns {object}
    */
   function channel(stateOver = {}, rowOver = {}) {
     // LAUNCH_PANE (below) is what a launch records: its pane and the tmux server that issued it.
+    const version = 'engineVersion' in stateOver ? stateOver.engineVersion : '0.156.1';
+    const listed = CODEX_CONTROL.verifiedVersions.includes(version);
     return store.startupControlChannels.open({
       sessionId: session.id, sequenceId: 100, engineId: 'codex', adapter: 'codex',
       adapterState: {
         pid: 4242, birth: 'Wed Sep 23 18:00:04 2026', socketPath: '/x/requested.sock',
-        resolvedSocketPath: server ? server.sockPath : '/x/nothing.sock', engineVersion: '0.156.1', threadId: null, serverVersion: null, ...stateOver
+        resolvedSocketPath: server ? server.sockPath : '/x/nothing.sock', engineVersion: '0.156.1', threadId: null, serverVersion: null,
+        ...(version && !listed ? admittedByReceipt(version) : {}), ...stateOver
       },
       ...rowOver
     });
@@ -253,7 +272,7 @@ describe('Codex startupControl adapter', () => {
       assert.match(settled.reason, /did not answer/);
     });
 
-    it('a server version other than the installed one, or than the channel\'s recorded one, is a version mismatch', async () => {
+    it('a server version other than the one the channel was launched on is a version mismatch', async () => {
       await serve({ initialize: () => ({ userAgent: 'tangleclaw/0.157.0 (x)' }) });
       channel();
       let r = await fireAndSettle(pendingFire());
@@ -460,8 +479,10 @@ describe('Codex startupControl adapter', () => {
       it('an engine profile under another id that names this adapter: the fire reads that profile\'s patterns, the ones the wake reads for the session', async () => {
         const wakeTable = require('../lib/medusa-wake').ENGINE_WAKE_PROFILES;
         const variant = { ...wakeTable.codex, headerRe: /\bengine:\s+\S/, startingRe: /\bengine:\s+warming\b/ };
-        const realProfile = codex._seams.wakeProfile;
+        const { wakeProfile: realProfile, admitsRunning } = codex._seams;
         const asked = [];
+        // No profile file has this id: the bundled one decides which versions it may run.
+        codex._seams.admitsRunning = (row, version) => admitsRunning({ ...row, engineId: 'codex' }, version);
         // What the wake's table would hold for a profile `codex-variant`.
         codex._seams.wakeProfile = (engineId) => { asked.push(engineId); return engineId === 'codex-variant' ? variant : wakeTable[engineId]; };
         try {
@@ -476,7 +497,7 @@ describe('Codex startupControl adapter', () => {
           assert.equal(witnessed[0].startingRe, variant.startingRe);
           assert.notEqual(witnessed[0].startingRe, wakeTable.codex.startingRe, 'not the patterns of the profile that happens to be called codex');
         } finally {
-          codex._seams.wakeProfile = realProfile;
+          Object.assign(codex._seams, { wakeProfile: realProfile, admitsRunning });
         }
       });
 
@@ -2058,7 +2079,7 @@ describe('Codex startupControl adapter', () => {
       assert.deepEqual(await observe(), { state: 'unknown', reasonCode: 'threads-unreadable' });
     });
 
-    it('a version other than the recorded or installed one is unknown', async () => {
+    it('a version other than the recorded one is unknown', async () => {
       await serve({ initialize: () => ({ userAgent: 'tangleclaw/0.157.0 (x)' }) });
       channel({ threadId: THREAD });
       assert.deepEqual(await observe(), { state: 'unknown', reasonCode: 'version-mismatch' });
@@ -2072,6 +2093,118 @@ describe('Codex startupControl adapter', () => {
     it('an unreachable app-server is unknown', async () => {
       channel({ threadId: THREAD, resolvedSocketPath: path.join(os.tmpdir(), 'tcb2-absent.sock') });
       assert.deepEqual(await observe(), { state: 'unknown', reasonCode: 'channel-unreachable' });
+    });
+
+    // #4274. Codex was upgraded on the host while sessions ran on the version
+    // before it. What is installed says what the next launch would start.
+    describe('a session that keeps running after Codex was upgraded', () => {
+      const UNADMITTED = '0.155.0';
+      const row = () => store.startupControlChannels.getOpenBySession(session.id);
+      const userAgent = (version) => ({ initialize: () => ({ userAgent: `tangleclaw/${version} (Mac OS 26; arm64)` }) });
+
+      /** The three paths that send a turn, each answering only: was it let through, or why not. */
+      const SENDERS = {
+        fire: async () => {
+          const { settled } = await fireAndSettle(pendingFire('pending', { sequenceId: 100 }));
+          return settled.outcome === 'blocked' ? settled.reasonCode.replace('_', '-') : 'sent';
+        },
+        rotation: async () => {
+          const seen = await codex.rotationThreads(row(), project, ours);
+          return seen.blocker || (seen.threads.length === 1 ? 'sent' : 'no thread');
+        },
+        're-entry turn': async () => {
+          const sent = await codex.deliverTurn(row(), project, { threadId: THREAD, text: () => 'resume', clientId: 'd'.repeat(64) }, ours);
+          return sent.blocker || sent.status;
+        }
+      };
+
+      /**
+       * Serve one running version and ask every sender about it.
+       * @param {string} running - What the app-server reports.
+       * @param {string|null} installed - What the host has installed now.
+       * @param {object} [state] - Channel state beside the version.
+       * @returns {Promise<{answers: Object<string, string>, turns: number}>}
+       */
+      async function askAll(running, installed, state = {}) {
+        const answers = {};
+        let turns = 0;
+        for (const [name, ask] of Object.entries(SENDERS)) {
+          if (server) server.close();
+          store.getDb().prepare('DELETE FROM startup_control_channels').run();
+          store.getDb().prepare('DELETE FROM startup_prompt_fires').run();
+          await serve({ ...userAgent(running), 'turn/start': startAndFinish('completed') });
+          codex._internal._version.version = installed;
+          channel({ threadId: THREAD, engineVersion: running, ...state });
+          answers[name] = await ask();
+          turns += server.calls('turn/start').length;
+        }
+        return { answers, turns };
+      }
+
+      it('is observed by the version it runs: another one installed, or none, does not make it unknown', async () => {
+        await serve();
+        channel({ threadId: THREAD });
+        for (const installed of ['0.999.0', null]) {
+          codex._internal._version.version = installed;
+          assert.deepEqual(await observe(), { state: 'idle', reasonCode: 'thread-idle' }, String(installed));
+        }
+      });
+
+      it('gets its turns while its own version is admitted, whatever is installed now', async () => {
+        for (const installed of [UNADMITTED, '0.999.0', null]) {
+          const { answers, turns } = await askAll('0.156.1', installed);
+          assert.deepEqual(answers, { fire: 'sent', rotation: 'sent', 're-entry turn': 'sent' }, String(installed));
+          assert.equal(turns, 2, 'the fire and the re-entry turn; reading the threads sends nothing');
+        }
+      });
+
+      it('gets no turn on a version nobody admitted, although an admitted one is installed now', async () => {
+        const { answers, turns } = await askAll(UNADMITTED, '0.156.1', { compatibilityReceipt: null });
+        assert.deepEqual(answers, { fire: 'version-unverified', rotation: 'version-unverified', 're-entry turn': 'version-unverified' });
+        assert.equal(turns, 0);
+      });
+
+      it('is admitted by the receipt its own launch recorded, and by no other', async () => {
+        assert.deepEqual((await askAll('0.162.0', '0.999.0')).answers, { fire: 'sent', rotation: 'sent', 're-entry turn': 'sent' });
+        const good = admittedByReceipt('0.162.0');
+        const wrong = {
+          'a receipt for another version': { compatibilityReceipt: { ...good.compatibilityReceipt, reportedVersion: '0.161.0' } },
+          'a receipt for another executable': { executableSha256: 'e'.repeat(64) },
+          'a receipt that is not a pass': { compatibilityReceipt: { ...good.compatibilityReceipt, status: 'fail' } },
+          'a receipt of another probe': { compatibilityReceipt: { ...good.compatibilityReceipt, probeSchemaVersion: 2 } },
+          'an executable that was never recorded': { canonicalExecutablePath: undefined, compatibilityReceipt: { ...good.compatibilityReceipt, canonicalExecutablePath: undefined } }
+        };
+        for (const [name, state] of Object.entries(wrong)) {
+          const { answers, turns } = await askAll('0.162.0', '0.156.1', state);
+          assert.deepEqual([answers, turns], [{ fire: 'version-unverified', rotation: 'version-unverified', 're-entry turn': 'version-unverified' }, 0], name);
+        }
+      });
+
+      it('gets no turn, and is not observed, when its launch recorded no version', async () => {
+        const { answers, turns } = await askAll('0.156.1', '0.156.1', { engineVersion: undefined });
+        assert.deepEqual([answers, turns], [{ fire: 'version-mismatch', rotation: 'version-unread', 're-entry turn': 'version-unread' }, 0]);
+        assert.deepEqual(await observe(), { state: 'unknown', reasonCode: 'version-unread' });
+      });
+
+      it('says a mismatch only of two known versions that differ: one the server does not report may still come', async () => {
+        await serve({ initialize: () => ({}) });
+        channel({ threadId: THREAD });
+        assert.deepEqual(await observe(), { state: 'unknown', reasonCode: 'version-unread' });
+      });
+
+      it('may still be read by the wake monitor on an unadmitted version: a read sends nothing', async () => {
+        await serve(userAgent(UNADMITTED));
+        channel({ threadId: THREAD, engineVersion: UNADMITTED, compatibilityReceipt: null });
+        assert.equal((await observe()).state, 'idle');
+        assert.equal((await codex.rotationThreads(row(), project, ours, { forReading: true })).threads.length, 1);
+        assert.deepEqual(await codex.rotationThreads(row(), project, ours), { blocker: 'version-unverified' });
+      });
+
+      it('a refused fire says what runs and what to do', async () => {
+        await serve(userAgent('0.157.0'));
+        channel({ threadId: THREAD });
+        assert.match((await fireAndSettle(pendingFire())).settled.reason, /reports version 0\.157\.0 and the channel was started on 0\.156\.1\. Relaunch the session/);
+      });
     });
   });
 

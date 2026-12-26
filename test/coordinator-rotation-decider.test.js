@@ -174,15 +174,16 @@ describe('checkDeciderReachability — not yet a problem', () => {
 });
 
 describe('checkDeciderReachability — fires and records a durable decision_requests alert', () => {
-  it('fires on unread mail + engine-thread-unknown, via decisionRouting.createDecisionRequest', () => {
+  // A lasting version mismatch (#4274) is as unreachable as a lost thread, and is named as what it is.
+  for (const reason of ['engine-thread-unknown', 'engine-version-mismatch']) it(`fires on unread mail + ${reason}, via decisionRouting.createDecisionRequest`, () => {
     const nowMs = Date.parse(START);
     store.coordinatorRoles.grant({ roleId: 'role-1', projectId: PM_PROJECT, role: 'project-manager', note: null, now: START });
     const { session } = startDeciderSession(PM_PROJECT, { receiptAgeMs: MINUTE, nowMs });
-    const exchange = openExchangeTo('pm-workspace', PM_PROJECT, new Date(nowMs - 30 * MINUTE).toISOString());
+    openExchangeTo('pm-workspace', PM_PROJECT, new Date(nowMs - 30 * MINUTE).toISOString());
 
-    const result = rotation.checkDeciderReachability(PM_PROJECT, deps({ wakeVerdict: () => ({ reason: 'engine-thread-unknown' }) }));
-    assert.equal(result.fired, true);
-    assert.equal(result.reason, 'engine-thread-unknown');
+    const result = rotation.checkDeciderReachability(PM_PROJECT, deps({ wakeVerdict: () => ({ reason }) }));
+    assert.deepEqual([result.fired, result.reason], [true, reason]);
+    assert.match(result.request.prompt, new RegExp(reason));
     assert.equal(result.request.gate, rotation.DECIDER_UNREACHABLE_GATE);
     assert.equal(result.request.requiredAuthority, 'human');
     assert.equal(result.request.state, decisionRouting.STATES.WAITING_DECISION);
@@ -197,7 +198,6 @@ describe('checkDeciderReachability — fires and records a durable decision_requ
     // (not this test's fixed `nowMs`) is what deadlineAt is computed from,
     // so compare against the request's own createdAt, the same clock read.
     assert.equal(Date.parse(read.deadlineAt) - Date.parse(read.createdAt), rotation.DECIDER_ALERT_TTL_MS);
-    void exchange;
   });
 
   it('a message the coordinator already read does not count toward silence, even sitting alongside a genuinely unread one (PRR-A I-Gate Round 2)', () => {

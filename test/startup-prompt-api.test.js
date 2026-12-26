@@ -517,5 +517,20 @@ describe('startup prompt routes (#1825)', () => {
       assert.equal(after.enabled, false);
       assert.match(after.detail, /unsupported: engine codex's installed version is unknown/);
     });
+
+    it('answers for the version the session runs, not for the one installed since (#4274)', async () => {
+      const l = launched('codex');
+      const sequence = store.launchSequences.getBySession(l.session.id);
+      const channel = store.startupControlChannels.open({
+        sessionId: l.session.id, sequenceId: sequence.id, engineId: 'codex', adapter: 'codex', adapterState: { engineVersion: '0.156.1' }
+      });
+      const ask = async () => json(await send('GET', `/api/tc/whoami?projectId=${l.project.id}`, { browser: false })).capabilities.find((c) => c.id === 'startup-control');
+      const cap = await ask();
+      assert.equal(cap.enabled, true, cap.detail);
+      assert.match(cap.detail, /verified version 0\.156\.1/);
+      store.startupControlChannels.setAdapterState(channel.id, { engineVersion: '0.155.0' });
+      assert.match((await ask()).detail, /the running session's engine codex is at version 0\.155\.0/);
+      assert.equal(require('../lib/startup-prompt').DEFAULT_DEPS.openChannel(l.session.id).id, channel.id, 'the fire service looks the same channel up');
+    });
   });
 });
