@@ -10,7 +10,7 @@ The registry classifies each setting by exposure: `ui` settings have a dashboard
 
 ## Project settings
 
-Project settings live in the project's own `.tangleclaw/project.json` and apply to that project's sessions. Most are changed with `PATCH /api/projects/:name`, or from Project Settings (the gear on a project card or the `#/settings` route in the Fleet Shell). `GET /api/projects/:name` returns many of them, not all: an entry that does not name it can be read only in the file. Some settings, such as `testCommand`, are set only by hand in that file, and `PATCH` ignores them without saying so. A project's own session can read and write that file directly, so a project setting is never a security boundary against the project itself.
+Project settings live in the project's own `.tangleclaw/project.json` and apply to that project's sessions. Most are changed with `PATCH /api/projects/:name`, or from Project Settings (the gear on a project card or the `#/settings` route in the Fleet Shell); `acceptFolderTrust` is the exception, which only the Operator may change (a project's own session is answered `403 OPERATOR_ONLY`). `GET /api/projects/:name` returns many of them, not all: an entry that does not name it can be read only in the file. Some settings, such as `testCommand`, are set only by hand in that file, and `PATCH` ignores them without saying so. A project's own session can read and write that file directly, so a project setting is never a security boundary against the project itself.
 
 ## Secrets and internal values
 

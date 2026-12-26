@@ -12,7 +12,7 @@ Every port goes through PortHub. A `409 PORT_CONFLICT` names the project that ho
 
 ## Folder trust dialogs
 
-An engine that asks whether to trust the project folder blocks the launch until answered. With `acceptFolderTrust` on, TangleClaw records the folder as trusted in the engine's own file before the launch, where it can, and answers the dialog with the engine profile's declared keys if it is positively observed in the pane all the same. With it off, the launch waits until someone answers the dialog in the session's terminal.
+An engine that asks whether to trust the project folder blocks the launch until answered. With `acceptFolderTrust` on, TangleClaw records the folder as trusted in the engine's own file before the launch, where it can, and answers the dialog with the engine profile's declared keys if it is positively observed in the pane all the same. With it off, the launch waits until someone answers the dialog in the session's terminal. Only the Operator decides this setting (a project's own session is refused with `403 OPERATOR_ONLY`), and the home folder, the disk root, the projects folder and every folder above one of them are never written as trusted, whatever the setting says.
 
 ## A session that will not wake
 
