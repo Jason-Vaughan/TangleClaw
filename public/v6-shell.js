@@ -1488,7 +1488,8 @@
             // into sprint-wave-ui.js, so renderReleaseRoadmap never needs its
             // own extra parameter just to see them.
             ? Object.assign({}, waves.data.snapshot, {
-              projectName: waves.data.projectName, groupName: waves.data.groupName, roadmapUrl: waves.data.roadmapUrl
+              projectName: waves.data.projectName, groupName: waves.data.groupName, roadmapUrl: waves.data.roadmapUrl,
+              feed: waves.data.feed // #4330: whose live feed this is, as roadmapPanelMarkup hands it on
             })
             : null;
           const html = ui.renderCharterReadinessPanel({ charter: c, activeVersion, startupSummary, approvals, roadmapSnapshot });
@@ -1681,6 +1682,36 @@
       + (g.stale ? ' — bound to a different head' : '');
     return `<span class="v6-sprint-gate-badge is-${escapeHtml(g.status)}${g.source === 'stage' ? ' is-inferred' : ''}${g.stale ? ' is-stale' : ''}"`
       + ` role="img" title="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}">${escapeHtml(g.label)}${g.source === 'stage' ? '~' : ''}</span>`;
+  }
+
+  /**
+   * What an empty Sprint & Cars board says, and why (#4330). The route's
+   * `feed.reason` is a closed list (`lib/routes/sprint-wave-routes.js`
+   * `FEED_REASONS`); a reason that means "no live feed reached this board"
+   * is spelled out for the fleet or project the board is for, so an empty
+   * board is never mistaken for a board with nothing to show. The host's
+   * own repository is never named here (A-6828-W1-4330-1 a): the roadmap's
+   * own repository may be, since it is that fleet's. An unknown or absent
+   * reason keeps the plain line.
+   * @param {object} data - `GET /api/sprint-waves`'s body.
+   * @returns {string} HTML.
+   */
+  function sprintEmptyMarkup(data) {
+    const feed = data && data.feed && typeof data.feed === 'object' ? data.feed : null;
+    const reason = feed && typeof feed.reason === 'string' ? feed.reason : '';
+    const repo = feed && typeof feed.repo === 'string' && feed.repo ? ` (${escapeHtml(feed.repo)})` : '';
+    const WHY = {
+      'no-repo-named': 'its roadmap names no repository, so nothing from another repository is shown.',
+      'repo-unreadable': 'its roadmap names something that is not a repository, so no live issues are shown.',
+      'other-repo': `this server reads live issues only for its own repository, not for the one its roadmap names${repo}.`,
+      'not-read': `the live feed${repo} has not been read yet.`,
+      'no-feed': 'this server reads no live feed.',
+      'scope-unresolved': 'this fleet or project was not found.'
+    };
+    if (!Object.prototype.hasOwnProperty.call(WHY, reason)) return '<p class="v6-workspace-empty">No cars are on the board yet.</p>';
+    const who = [data.groupName, data.projectName].find((v) => typeof v === 'string' && v.trim());
+    return `<p class="v6-workspace-empty" data-feed-reason="${escapeHtml(reason)}">No cars are on the board`
+      + (who ? ` for ${escapeHtml(who.trim())}` : '') + `: ${WHY[reason]}</p>`;
   }
 
   /**
@@ -1918,7 +1949,7 @@
     if (mode === 'sprint') {
       const dispatch = data.dispatch && typeof data.dispatch === 'object' ? data.dispatch : {};
       const ids = Object.keys(dispatch);
-      if (!ids.length) return '<p class="v6-workspace-empty">No cars are on the board yet.</p>';
+      if (!ids.length) return sprintEmptyMarkup(data);
       if (ui && typeof ui.renderSprintWaveBoard === 'function') {
         try {
           const html = ui.renderSprintWaveBoard(null, data);
@@ -2073,7 +2104,7 @@
   function roadmapPanelMarkup(data, ui) {
     const d = data && typeof data === 'object' ? data : {};
     const snapshot = d.snapshot && typeof d.snapshot === 'object'
-      ? Object.assign({}, d.snapshot, { projectName: d.projectName, groupName: d.groupName, roadmapUrl: d.roadmapUrl })
+      ? Object.assign({}, d.snapshot, { projectName: d.projectName, groupName: d.groupName, roadmapUrl: d.roadmapUrl, feed: d.feed })
       : null;
     // #3747: Released Versions newest first. Active and planned releases
     // keep the read's own order: the next release to ship leads those.

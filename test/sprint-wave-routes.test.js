@@ -848,3 +848,135 @@ describe('sprint-wave-routes: #3835 — shipped releases and live issues come on
     assert.deepEqual(control.snapshot.releases.shipped, [], 'and still takes no release tags from a feed that names no repo');
   });
 });
+
+describe('sprint-wave-routes: #4330 — a named project or fleet takes live issues only from its own repository', () => {
+  const { FEED_REASONS } = require('../lib/routes/sprint-wave-routes');
+  const emptySprintData = { version: null, cars: [], lanes: [], pullRequests: [], waves: [] };
+  /** The feed this server holds: the HOST install's own repository. */
+  const hostFeed = {
+    schema: 'tc.roadmap-feed/v1',
+    repo: 'jason-vaughan/tangleclaw',
+    shippedVersions: ['6.8.26'],
+    releases: [
+      { version: 'v6.8.27', shipped: false, issues: [
+        { number: 3983, title: 'host issue', url: 'https://github.com/jason-vaughan/tangleclaw/issues/3983', state: 'open', label: 'Not started' },
+        { number: 4207, title: 'host pr', url: 'https://github.com/jason-vaughan/tangleclaw/issues/4207', state: 'in-review', label: 'In review' }
+      ] }
+    ]
+  };
+  /** A fleet seat and its group, both resolved, as server.js answers for a real fleet. */
+  const FLEET = { projectId: 74, fleetId: null, groupId: 'g-core', projectPath: '/seats/core-a', sharedDir: '/shared/core', memberProjectIds: [74], projectName: 'Core-A', groupName: 'Core' };
+  const UNSCOPED = { projectId: null, fleetId: null, groupId: null, projectPath: null, sharedDir: null, memberProjectIds: null, projectName: null, groupName: null };
+
+  /**
+   * One board through the real router.
+   * @param {{query?: string, scope?: object, repo?: *, source?: string, feed?: (object|false|'cold'), coldMs?: number, sprintData?: object}} o
+   * @returns {Promise<{body: object, ms: number}>}
+   */
+  async function board(o = {}) {
+    const deps = {
+      resolveScope: () => o.scope || UNSCOPED,
+      getSprintData: async () => o.sprintData || emptySprintData,
+      getRoadmapData: async () => ({ data: { releases: [] }, repo: 'repo' in o ? o.repo : null, source: o.source || ('repo' in o && o.repo ? 'roadmap2-data.json' : 'fallback') })
+    };
+    if (o.feed === 'cold') deps.getRoadmapFeed = () => new Promise(() => {}); // never answers: a feed this server has not read
+    else if (o.feed !== false) deps.getRoadmapFeed = async () => ({ ok: true, doc: o.feed || hostFeed });
+    if (o.coldMs) deps.coldFeedTimeoutMs = o.coldMs;
+    const router = createSprintWaveRouter(deps);
+    if (o.feed !== 'cold') await new Promise((resolve) => { setImmediate(resolve); });
+    const { res, json } = fakeRes();
+    const t0 = Date.now();
+    await router.handle(fakeReq('GET', `/api/sprint-waves${o.query || ''}`), res);
+    return { body: json(), ms: Date.now() - t0 };
+  }
+  const ghCars = (body) => Object.keys(body.dispatch).filter((id) => /^gh-\d+$/.test(id));
+
+  it('the bare dashboard with a roadmap naming no repository still takes this install\'s own feed (unchanged)', async () => {
+    const { body } = await board({ query: '' });
+    assert.deepEqual(ghCars(body).sort(), ['gh-3983', 'gh-4207']);
+    assert.deepEqual(body.feed, { repo: null, reason: FEED_REASONS.INSTALL_OWN });
+  });
+
+  for (const [label, query, scope] of [
+    ['a project in a fleet', '?projectId=74&groupId=g-core', FLEET],
+    ['a fleet alone', '?groupId=g-core', { ...FLEET, projectId: null, projectPath: null, projectName: null, memberProjectIds: [74, 75] }]
+  ]) {
+    it(`${label} whose roadmap names no repository gets NO feed: no host car, and the answer says no-repo-named`, async () => {
+      const { body } = await board({ query, scope });
+      assert.deepEqual(ghCars(body), [], 'the host install\'s own issues must not stand on this board');
+      assert.deepEqual(body.snapshot.cars, []);
+      assert.deepEqual(body.feed, { repo: null, reason: FEED_REASONS.NO_REPO_NAMED });
+      assert.equal(JSON.stringify(body).includes('tangleclaw'), false, 'the host repository\'s slug reaches no other project\'s answer');
+    });
+  }
+
+  it('a fleet named by fleetId alone is unresolvable today (#3465), so it says scope-unresolved and shows no host car either', async () => {
+    const { body } = await board({ query: '?fleetId=Core', scope: { ...UNSCOPED, fleetId: 'Core' } });
+    assert.equal(body.scopeResolved, false);
+    assert.deepEqual(ghCars(body), []);
+    assert.deepEqual(body.feed, { repo: null, reason: FEED_REASONS.SCOPE_UNRESOLVED });
+  });
+
+  it('a named scope whose roadmap names no repository does not wait for a cold feed (A-6828-W1-4330-1 d)', async () => {
+    const { body, ms } = await board({ query: '?projectId=74&groupId=g-core', scope: FLEET, feed: 'cold', coldMs: 2000 });
+    assert.deepEqual(body.feed, { repo: null, reason: FEED_REASONS.NO_REPO_NAMED });
+    assert.ok(ms < 1000, `answered in ${ms} ms without waiting on the feed`);
+  });
+
+  it('a fleet whose roadmap names the SAME repository takes the feed, as #3835 already did (same-repo)', async () => {
+    const { body } = await board({ query: '?projectId=74&groupId=g-core', scope: FLEET, repo: 'Jason-Vaughan/TangleClaw' });
+    assert.deepEqual(ghCars(body).sort(), ['gh-3983', 'gh-4207']);
+    assert.deepEqual(body.feed, { repo: 'jason-vaughan/tangleclaw', reason: FEED_REASONS.SAME_REPO });
+  });
+
+  it('our own fleet\'s board is the same whether asked for by scope or from the bare dashboard (cars, pills, shipped versions)', async () => {
+    const sprintData = { ...emptySprintData, version: '6.8.27', cars: [{ id: 'V1-W1-E', version: '6.8.27', issues: [{ id: 3983, state: 'open' }] }] };
+    const scoped = await board({ query: '?projectId=74&groupId=g-core', scope: FLEET, repo: 'Jason-Vaughan/TangleClaw', sprintData });
+    const bare = await board({ query: '', repo: 'Jason-Vaughan/TangleClaw', sprintData });
+    assert.deepEqual(scoped.body.dispatch, bare.body.dispatch);
+    assert.deepEqual(scoped.body.snapshot.cars, bare.body.snapshot.cars);
+    assert.deepEqual(scoped.body.snapshot.releases, bare.body.snapshot.releases);
+    assert.deepEqual(scoped.body.feed, bare.body.feed);
+    assert.equal(scoped.body.snapshot.cars.find((c) => c.id === 'V1-W1-E').issues[0].pill.code, 'open', 'the live pill is there on both');
+  });
+
+  it('a fleet whose roadmap names ANOTHER repository gets no feed and says other-repo, naming only its own repository', async () => {
+    const { body } = await board({ query: '?projectId=74&groupId=g-core', scope: FLEET, repo: 'Acme/Widgets' });
+    assert.deepEqual(ghCars(body), []);
+    assert.deepEqual(body.feed, { repo: 'acme/widgets', reason: FEED_REASONS.OTHER_REPO });
+    assert.equal(JSON.stringify(body).includes('tangleclaw'), false);
+  });
+
+  it('a roadmap naming something that is not a repository says repo-unreadable, with no repository to name', async () => {
+    const { body } = await board({ query: '?projectId=74&groupId=g-core', scope: FLEET, repo: 'not a repo at all' });
+    assert.deepEqual(ghCars(body), []);
+    assert.deepEqual(body.feed, { repo: null, reason: FEED_REASONS.REPO_UNREADABLE });
+  });
+
+  it('a fleet naming the same repository on a server whose feed is not read yet says not-read, after the bounded wait', async () => {
+    const { body, ms } = await board({ query: '?projectId=74&groupId=g-core', scope: FLEET, repo: 'Jason-Vaughan/TangleClaw', feed: 'cold', coldMs: 30 });
+    assert.deepEqual(ghCars(body), []);
+    assert.deepEqual(body.feed, { repo: 'jason-vaughan/tangleclaw', reason: FEED_REASONS.NOT_READ });
+    assert.ok(ms >= 25 && ms < 1000, `waited the bound, ${ms} ms`);
+  });
+
+  it('a server without a feed says no-feed, for the bare dashboard and for a fleet naming a repository alike', async () => {
+    const bare = await board({ query: '', feed: false });
+    assert.deepEqual(bare.body.feed, { repo: null, reason: FEED_REASONS.NO_FEED });
+    const fleet = await board({ query: '?projectId=74&groupId=g-core', scope: FLEET, repo: 'Acme/Widgets', feed: false });
+    assert.deepEqual(fleet.body.feed, { repo: 'acme/widgets', reason: FEED_REASONS.NO_FEED });
+    const unnamed = await board({ query: '?projectId=74&groupId=g-core', scope: FLEET, feed: false });
+    assert.deepEqual(unnamed.body.feed, { repo: null, reason: FEED_REASONS.NO_REPO_NAMED }, 'no repository named is the first reason, feed or not');
+  });
+
+  it('a named scope that was not found says scope-unresolved and reads nothing', async () => {
+    const { body } = await board({ query: '?projectId=74', scope: UNSCOPED });
+    assert.equal(body.scopeResolved, false);
+    assert.deepEqual(body.feed, { repo: null, reason: FEED_REASONS.SCOPE_UNRESOLVED });
+    assert.deepEqual(body.dispatch, {});
+  });
+
+  it('the reason list is closed: every reason the route can answer is one of FEED_REASONS', () => {
+    assert.deepEqual(Object.values(FEED_REASONS).sort(), ['install-own', 'no-feed', 'no-repo-named', 'not-read', 'other-repo', 'repo-unreadable', 'same-repo', 'scope-unresolved']);
+  });
+});
