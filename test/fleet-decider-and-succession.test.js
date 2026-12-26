@@ -565,6 +565,92 @@ describe('bulk-config: folder trust (#4267)', () => {
   });
 });
 
+describe('bulk-config: archived seats, confirmations and other fleets (#4264)', () => {
+  /** A fleet of `n` seats, its bulk url, and a router that records what it applies. */
+  function bulkFixture(t, n) {
+    freshStore();
+    t.after(cleanup);
+    const applied = [];
+    const made = fleet(n);
+    const r = router({ successionDeps: { applySeatUpdate: async (p, u) => { applied.push([p.id, u]); return { ok: true, errors: [], warnings: [] }; } } });
+    return { ...made, applied, post: (body, groupId = made.groupId) => call(r, 'POST', `/api/v6/fleets/${groupId}/bulk-config`, body) };
+  }
+
+  /** Change a seat's stored config. */
+  function setConfig(id, change) {
+    const { path: dir } = store.projects.get(id);
+    store.projectConfig.save(dir, { ...store.projectConfig.load(dir), ...change });
+  }
+
+  it('leaves an archived seat out, refuses one that is named, and says so when every seat is archived', async (t) => {
+    const { ids, applied, post } = bulkFixture(t, 2);
+    store.projects.archive(ids[0]);
+    let res = await post({ config: { effort: 'high' } });
+    assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+    assert.deepEqual(applied.splice(0).map(([id]) => id), [ids[1]]);
+    res = await post({ config: { effort: 'high' }, memberIds: ids });
+    assert.equal(res.statusCode, 422);
+    assert.deepEqual(res.body.failures.map((f) => [f.projectId, f.error]), [[ids[0], 'is archived; restore it before you configure it']]);
+    store.projects.archive(ids[1]);
+    res = await post({ config: { effort: 'high' } });
+    assert.equal(res.body.code, 'NO_MEMBERS');
+    assert.match(res.body.error, /every seat of the fleet is archived/);
+    assert.deepEqual(applied, []);
+  });
+
+  it('asks for the seats that would launch into a warned mode unseen, and confirms only the ones named', async (t) => {
+    const { ids, applied, post } = bulkFixture(t, 3);
+    setConfig(ids[0], { showLaunchModePicker: false });
+    setConfig(ids[2], { showLaunchModePicker: false });
+    const config = { defaultLaunchMode: 'bypassPermissions' };
+    let res = await post({ config });
+    assert.equal(res.statusCode, 422);
+    assert.deepEqual(res.body.failures.map((f) => [f.projectId, f.needsConfirm]), [[ids[0], true], [ids[2], true]]);
+    res = await post({ config, confirmBypassHidden: [ids[0]] });
+    assert.deepEqual(res.body.failures.map((f) => f.projectId), [ids[2]], 'a seat nobody confirmed is still refused');
+    assert.deepEqual(applied, []);
+    res = await post({ config, confirmBypassHidden: ids });
+    assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+    const sure = { ...config, confirmBypassHidden: true };
+    assert.deepEqual(applied, [[ids[0], sure], [ids[1], config], [ids[2], sure]]);
+    const logged = audit('fleet.bulk_config').map(detailOf).filter((d) => d.outcome === 'applied');
+    assert.deepEqual(logged.map((d) => d.confirmedBypassHidden), [[ids[0], ids[2]]]);
+    for (const bad of [true, 'all', ['x'], null]) {
+      res = await post({ config, confirmBypassHidden: bad });
+      assert.equal(res.statusCode, 400, JSON.stringify(bad));
+    }
+    res = await post({ config: { ...config, confirmBypassHidden: true } });
+    assert.equal(res.statusCode, 400, 'the confirmation is not a seat value');
+    res = await post({ config: { defaultLaunchMode: 'bogus' }, confirmBypassHidden: ids });
+    assert.equal(res.statusCode, 422);
+    assert.equal(res.body.failures[0].needsConfirm, undefined, 'a confirmation excuses nothing else');
+  });
+
+  it('a group that decides nothing may not change a seat another fleet decides; a second fleet that decides may', async (t) => {
+    const { groupId, ids, applied, post } = bulkFixture(t, 1);
+    const govern = (id) => succession.updateSettings(id, { primaryDeciderId: ids[0] }, { expectedRevision: 0, actor: 'op' });
+    govern(groupId);
+    const other = store.projectGroups.create({ name: 'other-group' });
+    store.projectGroups.addMember(other.id, ids[0]);
+    let res = await post({ config: { effort: 'high' } }, other.id);
+    assert.equal(res.statusCode, 422);
+    assert.match(res.body.failures[0].error, /seat of the fleet "demo-fleet", and Fleet Settings decides its effort/);
+    res = await post({ config: { acceptFolderTrust: false } }, other.id);
+    assert.equal(res.statusCode, 200, 'folder trust is not one of the four');
+    assert.equal((await post({ config: { effort: 'high' } })).statusCode, 200);
+    govern(other.id);
+    assert.equal((await post({ config: { effort: 'low' } }, other.id)).statusCode, 200);
+    assert.deepEqual(applied.map(([, u]) => u), [{ acceptFolderTrust: false }, { effort: 'high' }, { effort: 'low' }]);
+  });
+
+  it('null clears a value: it reaches the seat as null, and a field left out does not', async (t) => {
+    const { applied, post } = bulkFixture(t, 1);
+    const res = await post({ config: { model: null, effort: null } });
+    assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+    assert.deepEqual(applied[0][1], { model: null, effort: null });
+  });
+});
+
 describe('bulk-config: a member whose apply throws', () => {
   it('is recorded as that member\'s failure; earlier and later members still apply; 207 PARTIAL_APPLY and the audit name exactly which changed', async (t) => {
     freshStore();

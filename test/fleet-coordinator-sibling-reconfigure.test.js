@@ -33,6 +33,9 @@ setLevel('error');
 
 const store = require('../lib/store');
 const { createServer } = require('../server');
+const master = require('../lib/master');
+const masterAuthority = require('../lib/master-authority');
+const sharedDocsAccess = require('../lib/shared-docs-access');
 const { bindProject, sendAs, operatorHeaders } = require('./_shared-docs-callers');
 
 /** Make `project` a verified Fleet Coordinator: the flag on disk, the role in the DB. */
@@ -345,6 +348,159 @@ describe('PATCH /api/projects/:name — governed sibling reconfigure (#3455, Arc
       assert.ok(line.includes('by a Fleet Coordinator with delegated lifecycle authority'), `message should name both classes: ${line}`);
       assert.ok(line.includes('verifiedFleetCoordinator=true'), `missing verifiedFleetCoordinator=true: ${line}`);
       assert.ok(line.includes('verifiedDelegatedLifecycle=true'), `missing verifiedDelegatedLifecycle=true: ${line}`);
+    });
+  });
+
+  describe('a governed fleet decides its seats\' engine, model, effort and launch mode (#4264)', () => {
+    const STORED = { model: 'claude-opus-5-6', effort: 'high', defaultLaunchMode: 'plan' };
+    const CHANGES = {
+      engine: ['codex'], model: ['claude-sonnet-5-6', null], effort: ['low', null], defaultLaunchMode: ['acceptEdits', 'default']
+    };
+    const realLiveMasterLaunchId = master.liveMasterLaunchId;
+    let serial = 0;
+
+    after(() => { master.liveMasterLaunchId = realLiveMasterLaunchId; });
+
+    /** Make `project` a seat of a new group; `governed` saves the group's governance row. */
+    function joinFleet(project, name, governed) {
+      const group = store.projectGroups.create({ name });
+      store.projectGroups.addMember(group.id, project.id);
+      if (governed) {
+        store.fleetGovernance.write(group.id, {
+          primaryDeciderId: project.id, backupDeciderIds: [], failoverPolicy: 'manual', batonHolderId: project.id, fleetRules: []
+        }, { expectedRevision: 0, updatedBy: 'test' });
+      }
+      return group;
+    }
+
+    /** A Claude seat with a stored model, effort and launch mode, in a group of its own. */
+    function makeSeat(governed) {
+      serial += 1;
+      const seat = makeProject(`Lock${serial}-Lane`);
+      store.projectConfig.save(seat.path, { ...store.projectConfig.load(seat.path), ...STORED });
+      const group = joinFleet(seat, `lock-fleet-${serial}`, governed);
+      return { seat, group };
+    }
+
+    const urlOf = (seat) => `/api/projects/${encodeURIComponent(seat.name)}`;
+    const storedOf = (seat) => {
+      const { engine, model, effort, defaultLaunchMode, tags } = store.projectConfig.load(seat.path);
+      return { row: store.projects.getByName(seat.name).engineId, engine, model, effort, defaultLaunchMode, tags };
+    };
+
+    it('refuses the operator every change of the four values, whatever else the request carries, and writes nothing', async () => {
+      const { seat, group } = makeSeat(true);
+      const before = storedOf(seat);
+      for (const [field, values] of Object.entries(CHANGES)) {
+        for (const value of values) {
+          for (const more of [{}, { tags: ['mixed'] }, { name: `${seat.name}-New` }, { acceptFolderTrust: true }]) {
+            const body = { ...more, [field]: value };
+            const res = await sendAs(server, 'PATCH', urlOf(seat), body, operatorHeaders(server));
+            assert.equal(res.status, 409, `${JSON.stringify(body)} answered ${JSON.stringify(res.data)}`);
+            assert.equal(res.data.code, 'FLEET_MANAGED');
+            assert.deepEqual(res.data.fields, [field]);
+            assert.deepEqual(res.data.fleets, [{ id: group.id, name: group.name }]);
+            assert.ok(res.data.error.includes(seat.name) && res.data.error.includes(group.name), res.data.error);
+          }
+        }
+      }
+      assert.deepEqual(storedOf(seat), before);
+      assert.equal(store.projectConfig.load(seat.path).acceptFolderTrust === true, false);
+    });
+
+    it('lets the operator save everything else, with the four values sent as they are stored', async () => {
+      const { seat } = makeSeat(true);
+      for (const body of [{ tags: ['a'] }, { engine: 'claude', ...STORED, tags: ['b'] }, { acceptFolderTrust: true, engine: 'claude' }]) {
+        const res = await sendAs(server, 'PATCH', urlOf(seat), body, operatorHeaders(server));
+        assert.equal(res.status, 200, `${JSON.stringify(body)} answered ${JSON.stringify(res.data)}`);
+      }
+      const bare = makeProject('Lock-Bare');
+      joinFleet(bare, 'lock-bare', true);
+      const res = await sendAs(server, 'PATCH', urlOf(bare),
+        { engine: 'claude', model: null, effort: null, defaultLaunchMode: 'default' }, operatorHeaders(server));
+      assert.equal(res.status, 200, `nothing stored is the same as null and "default": ${JSON.stringify(res.data)}`);
+    });
+
+    it('leaves a seat of a group without a saved governance row to its Project Settings', async () => {
+      const { seat } = makeSeat(false);
+      for (const [field, [value]] of Object.entries(CHANGES).reverse()) {
+        const res = await sendAs(server, 'PATCH', urlOf(seat), { [field]: value }, operatorHeaders(server));
+        assert.equal(res.status, 200, `${field} answered ${JSON.stringify(res.data)}`);
+      }
+      assert.equal(storedOf(seat).row, 'codex');
+    });
+
+    it('leaves the seat\'s own session, its Fleet Coordinator, a delegate and the Master to their own grants', async () => {
+      const callers = {
+        'its own session': async (seat) => bindProject(seat).headers,
+        'its Fleet Coordinator': async (seat) => {
+          const pm = makeProject(`${seat.name.split('-')[0]}-PM`);
+          makeCoordinator(pm);
+          return bindProject(pm).headers;
+        },
+        'a delegate': async (seat) => {
+          const delegate = makeProject(`Delegate-of-${seat.name}`);
+          await grantLifecycleAuthority(seat, delegate);
+          return bindProject(delegate).headers;
+        },
+        'the Master': async () => {
+          master.liveMasterLaunchId = () => ({ launchId: 'm-lock', answered: true, cause: null });
+          const config = store.config.load();
+          if (config.master && typeof config.master === 'object') config.master = { ...config.master };
+          const { generation } = masterAuthority.applyOperatorFleetProvisioningChange(config, { enabled: true, actor: 'test-operator' });
+          config.master.apiTokenEnabled = true;
+          masterAuthority.ensureApiTokenWhenEnabled(config);
+          store.config.save(config);
+          return {
+            'x-tangleclaw-role': 'master', 'x-tangleclaw-launch-id': 'm-lock', Authorization: `Bearer ${config.master.apiToken}`,
+            [sharedDocsAccess.AUTHORITY_GENERATION_HEADER]: String(generation)
+          };
+        }
+      };
+      for (const [who, headersFor] of Object.entries(callers)) {
+        const { seat } = makeSeat(true);
+        const headers = await headersFor(seat);
+        const fields = who === 'the Master' ? ['defaultLaunchMode', 'engine'] : ['defaultLaunchMode', 'effort', 'model', 'engine'];
+        for (const field of fields) {
+          const res = await sendAs(server, 'PATCH', urlOf(seat), { [field]: CHANGES[field][0] }, headers);
+          assert.equal(res.status, 200, `${who}, ${field}: ${JSON.stringify(res.data)}`);
+        }
+        assert.equal(storedOf(seat).row, 'codex', who);
+      }
+    });
+
+    it('names both fleets of a seat that has two, and ends with the last membership, the values kept', async () => {
+      const { seat, group } = makeSeat(true);
+      const second = joinFleet(seat, `lock-second-${serial}`, true);
+      const shared = joinFleet(seat, `lock-shared-${serial}`, false);
+      const change = () => sendAs(server, 'PATCH', urlOf(seat), { effort: 'low' }, operatorHeaders(server));
+      const both = await change();
+      assert.deepEqual(both.data.fleets.map((f) => f.id).sort(), [group.id, second.id].sort());
+      store.projectGroups.removeMember(group.id, seat.id);
+      assert.equal((await change()).status, 409);
+      store.projectGroups.removeMember(second.id, seat.id);
+      assert.deepEqual(store.projectGroups.getByProject(seat.id).map((g) => g.id), [shared.id]);
+      assert.equal(storedOf(seat).effort, 'high', 'leaving a fleet changes no value');
+      assert.equal((await change()).status, 200);
+    });
+
+    it('refuses when the stored values cannot be read, for there is nothing to compare with', async () => {
+      const { seat } = makeSeat(true);
+      fs.writeFileSync(path.join(seat.path, '.tangleclaw', 'project.json'), '{ broken');
+      const res = await sendAs(server, 'PATCH', urlOf(seat), { effort: 'low' }, operatorHeaders(server));
+      assert.equal(res.status, 409);
+      assert.equal(res.data.code, 'PROJECT_CONFIG_UNREADABLE');
+    });
+
+    it('tells the pages which groups decide, and which members are archived', async () => {
+      const { seat, group } = makeSeat(true);
+      const shared = joinFleet(seat, `lock-plain-${serial}`, false);
+      const listed = await sendAs(server, 'GET', urlOf(seat), undefined, operatorHeaders(server));
+      assert.deepEqual(Object.fromEntries(listed.data.groups.map((g) => [g.id, g.governed])), { [group.id]: true, [shared.id]: false });
+      const members = async () => (await sendAs(server, 'GET', `/api/groups/${group.id}/members`, undefined, operatorHeaders(server))).data.members;
+      assert.deepEqual((await members()).map((m) => [m.id, m.archived]), [[seat.id, false]]);
+      store.projects.archive(seat.id);
+      assert.deepEqual((await members()).map((m) => [m.id, m.archived]), [[seat.id, true]]);
     });
   });
 

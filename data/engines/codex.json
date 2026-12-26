@@ -27,7 +27,7 @@
       {
         "id": "folder-trust",
         "match": "Trust this folder\\?",
-        "humanAction": "Answer Codex's folder-trust prompt in the pane. TangleClaw does not accept folder trust on your behalf.",
+        "humanAction": "Answer Codex's folder-trust prompt in the pane. TangleClaw does not accept folder trust on your behalf unless it is on in the project's settings, and then it records the trust before a launch.",
         "evidence": {
           "verifiedOn": "2026-10-07",
           "source": "Live captures of codex-cli 0.156.1 launched as `codex --no-daemon` in a folder its home did not trust (throwaway CODEX_HOME, private tmux server). The dialog reads `Trust this folder? Codex can read, edit, and run files here…`, with `› 1. Trust and continue` highlighted and `enter continue · esc quit` below. It was first drawn between 2.7 s and 3.8 s after the pane was created, below the opening composer row, which stays on screen above it."

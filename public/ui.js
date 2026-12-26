@@ -2379,6 +2379,10 @@ function openSettings(name, options) {
     project.engine ? project.engine.id : '', project.model || null, project.effort || null
   );
 
+  // #4264: Fleet Settings decides these four values for a seat of a fleet with
+  // saved settings, so here they are text and a way there, not controls.
+  const fleetManaged = tcManagingFleets(project).length > 0;
+
   const hasSession = project.session && project.session.active;
 
   // Silent prime toggle (#103) — rendered into a stable container so we can
@@ -2493,9 +2497,10 @@ function openSettings(name, options) {
   document.getElementById('settingsBody').innerHTML = `
       ${settingsCard('AI Engine, Model & Effort — Launch Mode', 'engine', `
         <div class="form-group">
-          <label class="form-label" for="settingsEngine">Engine</label>
+          ${fleetManaged ? `<input type="hidden" id="settingsEngine" value="${esc(project.engine ? project.engine.id : '')}">
+          <div id="settingsFleetManaged">${renderFleetManagedSettings(project)}</div>` : `<label class="form-label" for="settingsEngine">Engine</label>
           <select class="form-select" id="settingsEngine">${engineOpts}</select>
-          <div class="form-hint">Takes effect on next session launch</div>
+          <div class="form-hint">Takes effect on next session launch</div>`}
           <div id="settingsGeneratedConfigContainer"></div>
         </div>
         <div id="settingsModelEffortContainer"></div>
@@ -2659,7 +2664,8 @@ function openSettings(name, options) {
     project.defaultLaunchMode || 'default',
     project.showLaunchModePicker !== false,
     null,
-    project.engine || null
+    project.engine || null,
+    fleetManaged
   );
   renderStartupRulesWarning(project.engine ? project.engine.id : '', project.engine || null);
   // (#2188) Async — may resolve after the modal is already visible, same as
@@ -2669,7 +2675,7 @@ function openSettings(name, options) {
   // and saves through the plain `claude` 3-phase picker, not a blank one —
   // `initialSelection` (computed once, above) already carries the normalized
   // engine/model/effort for exactly this.
-  renderModelEffortPicker(initialSelection.engine, initialSelection.model, initialSelection.effort);
+  if (!fleetManaged) renderModelEffortPicker(initialSelection.engine, initialSelection.model, initialSelection.effort);
   // #3436: the Aider host/model card, shown only while the dropdown is Aider.
   let aiderFormNow = project.aiderSettings || null;
   settingsAiderBaseline = aiderFormFromSettings(aiderFormNow);
@@ -3357,8 +3363,10 @@ function renderProjectMapToggle(engineId, preserveChecked, projectEngine, silent
  *   only while the dropdown still names it — `state.engines` omits
  *   connection-backed ids (e.g. `openclaw:<connId>`), and this is where their
  *   launch modes come from instead (#1264).
+ * @param {boolean} [fleetManaged] - Fleet Settings decides the mode (#4264), so
+ *   only the picker's visibility can be chosen here.
  */
-function renderLaunchModeSettings(engineId, preserveMode, preserveShow, resetFrom = null, projectEngine = null) {
+function renderLaunchModeSettings(engineId, preserveMode, preserveShow, resetFrom = null, projectEngine = null, fleetManaged = false) {
   const container = document.getElementById('settingsLaunchModeContainer');
   if (!container) return;
   const profile = tcResolveEngineProfile(state.engines, engineId, projectEngine);
@@ -3377,13 +3385,13 @@ function renderLaunchModeSettings(engineId, preserveMode, preserveShow, resetFro
   const opts = enabledEntries.map(([key, m]) =>
     `<option value="${esc(key)}" ${key === selected ? 'selected' : ''}>${esc(m.label || key)}${m.warning ? ' ⚠' : ''}</option>`
   ).join('');
-  container.innerHTML = `
+  container.innerHTML = `${fleetManaged ? '' : `
     <div class="form-group">
       <label class="form-label" for="settingsDefaultLaunchMode">Default launch mode</label>
       <select class="form-select" id="settingsDefaultLaunchMode">${opts}</select>
       <div class="form-hint">The mode this project launches in when no mode is chosen at launch — API launches, and direct launches with the picker hidden.</div>
       ${resetFrom ? `<div class="form-hint" id="settingsLaunchModeReset" role="status">Reset for this engine: the mode chosen for ${esc(resetFrom.name)} does not carry over. Choose one here if you want one.</div>` : ''}
-    </div>
+    </div>`}
     <div class="form-group">
       <label class="gs-toggle-label">
         <span>Show launch mode picker</span>
@@ -3930,6 +3938,30 @@ function renderFleetAuthoritySection(project) {
 }
 
 /**
+ * What stands in Project Settings in place of the engine, model, effort and
+ * launch mode controls when a fleet decides them (#4264): the stored values
+ * as text, who decides them, and a button to each fleet's settings.
+ * @param {object} project - An enriched project of {@link tcManagingFleets}.
+ * @returns {string} HTML.
+ */
+function renderFleetManagedSettings(project) {
+  const fleets = tcManagingFleets(project);
+  const engine = project.engine || null;
+  const mode = project.defaultLaunchMode || 'default';
+  const modeConfig = (tcResolveEngineProfile(state.engines, engine ? engine.id : '', engine) || {}).launchModes || {};
+  const values = [
+    ['Engine', engine ? engine.name : 'none'],
+    ['Model', project.model || 'Engine default'],
+    ['Reasoning effort', project.effort || 'Engine default'],
+    ['Default launch mode', (modeConfig[mode] && modeConfig[mode].label) || mode]
+  ];
+  return `
+      <dl class="fleet-managed-values">${values.map(([label, value]) => `<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>
+      <div class="form-hint">The Fleet Settings of ${esc(tcFleetNames(fleets))} decide these four values for this seat, so they are changed there.</div>
+      ${fleets.map((f) => `<button type="button" class="btn btn-small" data-action="open-fleet-seat" data-group-id="${esc(f.id)}">⚙ Change in Fleet Settings${fleets.length === 1 ? '' : ` of ${esc(f.name || f.id)}`}</button>`).join(' ')}`;
+}
+
+/**
  * Describe one seat's place in a fleet's succession chain, from the settings
  * `GET /api/v6/fleets/:groupId/settings` returns (#3460, #3463).
  * @param {number} projectId - The seat's project id.
@@ -4100,8 +4132,18 @@ const FLEET_BULK_IDS = {
 };
 
 /**
- * The open panel's state: `{groupId, name, read, members, rules, saving, status, trustConfirm}`, or null while closed.
- * `trustConfirm` holds a bulk apply that waits for its confirmation: `{config, memberIds, changes, chain}`.
+ * The bulk pickers' value for "back to the engine's own default", which is a
+ * change and is sent as null, unlike "unchanged" (#4264). No model or effort
+ * id can hold a space or a parenthesis.
+ */
+const FLEET_BULK_DEFAULT = '(engine default)';
+const FLEET_BULK_UNCHANGED = '<option value="">— unchanged —</option>';
+
+/**
+ * The open panel's state: `{groupId, name, read, members, rules, saving, status, archivedShown, lists, trustConfirm,
+ * hiddenConfirm}`, or null while closed. `lists` holds what the model and effort pickers offer
+ * ({@link refreshFleetBulkPickers}). `trustConfirm` (`{config, memberIds, changes, form}`) and `hiddenConfirm`
+ * (`{config, memberIds, seats, form}`) each hold a bulk apply that waits for its confirmation.
  */
 let fleetSettingsState = null;
 
@@ -4110,7 +4152,7 @@ let fleetSettingsState = null;
  * @param {string} groupId
  * @param {string} name - The fleet's display name.
  * @param {object|null} read - The settings read, or null when it failed.
- * @param {Array<{id: number, name: (string|null)}>|null} members - The roster, or null when it failed.
+ * @param {Array<{id: number, name: (string|null), archived: (boolean|undefined)}>|null} members - The roster, or null when it failed.
  * @param {string|null} error - Why a read failed.
  * @returns {object}
  */
@@ -4125,8 +4167,20 @@ function buildFleetSettingsModel(groupId, name, read, members, error) {
     error: (!read || !Array.isArray(members)) ? (error || 'the fleet settings could not be read') : null,
     saving: false,
     status: null,
-    trustConfirm: null
+    archivedShown: false,
+    lists: { engineId: null },
+    trustConfirm: null,
+    hiddenConfirm: null
   };
+}
+
+/**
+ * Whether a bulk apply waits for a confirmation, so nothing else may change under it.
+ * @param {object} model - The panel's state.
+ * @returns {boolean}
+ */
+function _fleetApplyWaits(model) {
+  return Boolean(model.trustConfirm || model.hiddenConfirm);
 }
 
 /**
@@ -4149,6 +4203,96 @@ function renderFleetTrustConfirm(pending) {
         <button type="button" class="btn btn-small btn-primary" data-action="fleet-trust-confirm">Turn ${on ? 'on' : 'off'} for ${n} seat${n === 1 ? '' : 's'}</button>
         <button type="button" class="btn btn-small" data-action="fleet-trust-cancel">Cancel</button>
       </div>`;
+}
+
+/**
+ * The step before a bulk apply that lets seats launch straight into a mode
+ * that carries a warning, with no picker to show it (#4264): which seats, and
+ * what each warning says.
+ * @param {{config: object, seats: Array<{projectId: number, name: string}>}} pending
+ * @returns {string} HTML.
+ */
+function renderFleetHiddenConfirm(pending) {
+  const n = pending.seats.length;
+  const warnings = new Map();
+  for (const seat of pending.seats) {
+    const project = state.projects.find((x) => x.id === seat.projectId) || {};
+    const engineId = pending.config.engine || (project.engine && project.engine.id);
+    const key = pending.config.defaultLaunchMode || project.defaultLaunchMode;
+    const mode = ((tcResolveEngineProfile(state.engines, engineId, project.engine || null) || {}).launchModes || {})[key];
+    if (mode && mode.warning) warnings.set(mode.label || key, mode.warning);
+  }
+  return `
+      <div class="fleet-settings-section" id="fleetHiddenConfirm" role="group" aria-labelledby="fleetHiddenConfirmTitle">
+        <p id="fleetHiddenConfirmTitle"><strong>Let ${n} seat${n === 1 ? '' : 's'} launch without showing this warning?</strong></p>
+        <p>${esc(pending.seats.map((s) => s.name || `Project ${s.projectId}`).join(', '))}</p>
+        ${[...warnings].map(([label, text]) => `<p class="launch-mode-warning">${esc(label)}: ${esc(text)}</p>`).join('')}
+        <p class="form-hint form-group">Their launch mode picker is off, so every launch goes straight into this mode and no warning is shown.</p>
+        <button type="button" class="btn btn-small btn-primary" data-action="fleet-hidden-confirm">Apply without the warning</button>
+        <button type="button" class="btn btn-small" data-action="fleet-hidden-cancel">Cancel</button>
+      </div>`;
+}
+
+/**
+ * One bulk picker with its label (#4264).
+ * @param {string} field - A name from {@link FLEET_BULK_FIELDS}.
+ * @param {string} label
+ * @param {string} options - `<option>` markup.
+ * @param {object} [more]
+ * @param {boolean} [more.disabled]
+ * @param {string} [more.below] - HTML under the picker.
+ * @returns {string} HTML.
+ */
+function _fleetBulkSelect(field, label, options, more) {
+  const m = more || {};
+  return `<label class="form-label" for="${FLEET_BULK_IDS[field]}">${label}</label>
+          <select class="form-select" id="${FLEET_BULK_IDS[field]}"${m.disabled ? ' disabled' : ''}>${options}</select>${m.below || ''}`;
+}
+
+/**
+ * The bulk model picker's options: unchanged, the engine's default, then the engine's own list.
+ * @param {object|null} answer - From `GET /api/engines/:id/models`; null while no engine is known.
+ * @param {string} chosen - The picker's value.
+ * @returns {string} `<option>` markup.
+ */
+function _fleetBulkModelOptions(answer, chosen) {
+  const own = chosen === FLEET_BULK_DEFAULT;
+  return `${FLEET_BULK_UNCHANGED}<option value="${FLEET_BULK_DEFAULT}"${own ? ' selected' : ''}>Engine default</option>`
+    + (answer ? tcBuildModelOptions(answer, own ? null : chosen || null, esc, null) : '');
+}
+
+/**
+ * The model, effort or launch mode part of the bulk form, for the engine and
+ * model that {@link refreshFleetBulkPickers} last worked out (#4264).
+ * @param {object} model - The panel's state.
+ * @param {string} field - `model`, `effort` or `defaultLaunchMode`.
+ * @returns {string} HTML.
+ */
+function renderFleetBulkField(model, field) {
+  const { engineId, models, effort, modelId, engine } = model.lists;
+  const locked = Boolean(model.error) || model.saving || _fleetApplyWaits(model);
+  const base = `${FLEET_BULK_UNCHANGED}<option value="${FLEET_BULK_DEFAULT}">Engine default</option>`;
+  const reading = '<option value="">Reading the list…</option>';
+  const none = '<option value="">Engine default (CLI-managed)</option>';
+  const hint = (text) => `<div class="form-hint">${text}</div>`;
+  if (field === 'model') {
+    if (!engineId) return _fleetBulkSelect(field, 'Model', base, { disabled: locked, below: hint('Choose an engine, or select seats that all run the same one, to see its models.') });
+    if (!models) return _fleetBulkSelect(field, 'Model', reading, { disabled: true });
+    if (models.state === 'invalid') return `<div class="form-label">Model</div>${_modelsNotShownHtml(models)}`;
+    if (!models.models.length) return _fleetBulkSelect(field, 'Model', none, { disabled: true });
+    return _fleetBulkSelect(field, 'Model', _fleetBulkModelOptions(models, ''), { disabled: locked, below: '<div id="fleetBulkModelSource"></div>' });
+  }
+  if (field === 'effort') {
+    if (!engineId) return _fleetBulkSelect(field, 'Effort', base, { disabled: locked });
+    if (!effort) return _fleetBulkSelect(field, 'Effort', reading, { disabled: true });
+    if (effort.state !== 'ok') return `<div class="form-label">Effort</div><div class="form-hint form-hint--caveat">The effort levels cannot be shown (${esc((effort.errors || []).join('; '))}). What is stored stays as it is.</div>`;
+    if (effort.levels.length) return _fleetBulkSelect(field, 'Effort', base + effort.levels.map((l) => `<option value="${esc(l.id)}">${esc(l.label)}</option>`).join(''), { disabled: locked });
+    if (effort.perModel && !modelId) return _fleetBulkSelect(field, 'Effort', base, { disabled: locked, below: hint('Choose a model, or select seats that all use the same one, to see its effort levels.') });
+    return _fleetBulkSelect(field, 'Effort', none, { disabled: true });
+  }
+  const modes = engineId ? tcHonoredLaunchModes(tcResolveEngineProfile(state.engines, engineId, engine)).filter(([key]) => key !== 'default') : [];
+  return _fleetBulkSelect(field, 'Launch mode', `${FLEET_BULK_UNCHANGED}<option value="default">Default</option>${modes
+    .map(([key, m]) => `<option value="${esc(key)}">${esc(m.label || key)}${m.warning ? ' ⚠' : ''}</option>`).join('')}`, { disabled: locked });
 }
 
 /**
@@ -4178,20 +4322,21 @@ function renderFleetChainPicker(id, label, selected, members, disabled) {
 function renderFleetSettingsPanel(model) {
   const settings = model.read && model.read.settings ? model.read.settings : {};
   // While a bulk apply waits for its confirmation nothing else may change under it.
-  const locked = Boolean(model.error) || model.saving || Boolean(model.trustConfirm);
+  const locked = Boolean(model.error) || model.saving || _fleetApplyWaits(model);
   const backups = Array.isArray(settings.backupDeciderIds) ? settings.backupDeciderIds : [];
   const byId = new Map(model.members.map((m) => [m.id, m]));
   const nameOf = (id) => (byId.get(id) && byId.get(id).name) || `Project ${id}`;
   const stale = model.read && Array.isArray(model.read.stale) ? model.read.stale : [];
   const policyOpts = FLEET_FAILOVER_OPTIONS.map(([v, label]) =>
     `<option value="${v}"${v === (settings.failoverPolicy || 'manual') ? ' selected' : ''}>${esc(label)}</option>`).join('');
-  const rosterRows = model.members.map((m) => {
+  const archived = model.members.filter((m) => m.archived).length;
+  const rosterRows = model.members.filter((m) => !m.archived || model.archivedShown).map((m) => {
     const p = state.projects.find((x) => x.id === m.id) || {};
     const engine = p.engine && p.engine.id ? p.engine.id : '—';
     return `
         <tr>
-          <td><input type="checkbox" class="fleet-roster-check" data-member-id="${esc(m.id)}" aria-label="Select ${esc(m.name || `Project ${m.id}`)}"${locked ? ' disabled' : ''}></td>
-          <td>${esc(m.name || `Project ${m.id}`)}</td>
+          <td><input type="checkbox" class="fleet-roster-check" data-member-id="${esc(m.id)}" aria-label="Select ${esc(m.name || `Project ${m.id}`)}"${locked || m.archived ? ' disabled' : ''}></td>
+          <td>${esc(m.name || `Project ${m.id}`)}${m.archived ? ' (archived)' : ''}</td>
           <td>${esc(engine)}</td>
           <td>${esc(p.model || '—')}</td>
           <td>${esc(p.effort || '—')}</td>
@@ -4230,26 +4375,29 @@ function renderFleetSettingsPanel(model) {
     </section>
     <section class="fleet-settings-section" aria-labelledby="fleetRosterHeading">
       <h4 id="fleetRosterHeading">Members</h4>
+      ${model.error || !model.read ? '' : `<div class="form-hint" id="fleetSeatsDecidedHere">${settings.revision
+    ? 'Engine, model, effort and launch mode of these seats are changed here. Their Project Settings only show them.'
+    : 'This fleet has no saved settings yet, so each seat\'s engine, model, effort and launch mode can also be changed in its Project Settings. Choose a Primary Decider above and save, and they are changed only here.'}</div>`}
       <div class="fleet-roster-scroll">
         <table class="fleet-roster-table">
           <thead><tr><th scope="col"><span class="sr-only">Select</span></th><th scope="col">Seat</th><th scope="col">Engine</th><th scope="col">Model</th><th scope="col">Effort</th><th scope="col">Launch mode</th><th scope="col">Folder trust</th></tr></thead>
-          <tbody>${rosterRows || '<tr><td colspan="7" class="form-hint">This fleet has no members.</td></tr>'}</tbody>
+          <tbody>${rosterRows || `<tr><td colspan="7" class="form-hint">${archived ? 'Every seat of this fleet is archived.' : 'This fleet has no members.'}</td></tr>`}</tbody>
         </table>
       </div>
+      ${archived ? `<button type="button" class="btn btn-small" id="fleetArchivedToggle" data-action="fleet-toggle-archived" aria-expanded="${model.archivedShown}">${model.archivedShown ? 'Hide' : 'Show'} archived (${archived})</button>` : ''}
       <div class="fleet-bulk-grid">
         <div class="form-group"><label class="form-label" for="fleetBulkEngine">Engine</label>
           <select class="form-select" id="fleetBulkEngine"${locked ? ' disabled' : ''}><option value="">— unchanged —</option>${buildEngineOptions(state.engines || [], '')}</select></div>
-        <div class="form-group"><label class="form-label" for="fleetBulkModel">Model</label>
-          <input type="text" class="form-input" id="fleetBulkModel" placeholder="unchanged" autocomplete="off"${locked ? ' disabled' : ''}></div>
-        <div class="form-group"><label class="form-label" for="fleetBulkEffort">Effort</label>
-          <input type="text" class="form-input" id="fleetBulkEffort" placeholder="unchanged" autocomplete="off"${locked ? ' disabled' : ''}></div>
-        <div class="form-group"><label class="form-label" for="fleetBulkLaunchMode">Launch mode</label>
-          <input type="text" class="form-input" id="fleetBulkLaunchMode" placeholder="unchanged" autocomplete="off"${locked ? ' disabled' : ''}></div>
+        <div class="form-group" id="fleetBulkModelField">${renderFleetBulkField(model, 'model')}</div>
+        <div class="form-group" id="fleetBulkEffortField">${renderFleetBulkField(model, 'effort')}</div>
+        <div class="form-group" id="fleetBulkLaunchModeField">${renderFleetBulkField(model, 'defaultLaunchMode')}</div>
         <div class="form-group"><label class="form-label" for="fleetBulkFolderTrust">Folder trust</label>
           <select class="form-select" id="fleetBulkFolderTrust"${locked ? ' disabled' : ''}><option value="">— unchanged —</option><option value="on">On</option><option value="off">Off</option></select></div>
       </div>
+      <div class="form-hint" id="fleetBulkNotes" aria-live="polite"></div>
       <button type="button" class="btn btn-small" data-action="fleet-bulk-apply"${locked ? ' disabled' : ''}>Apply to selected seats</button>
       ${model.trustConfirm ? renderFleetTrustConfirm(model.trustConfirm) : ''}
+      ${model.hiddenConfirm ? renderFleetHiddenConfirm(model.hiddenConfirm) : ''}
     </section>
     <section class="fleet-settings-section" aria-labelledby="fleetRulesHeading">
       <h4 id="fleetRulesHeading">Fleet Rules</h4>
@@ -4284,47 +4432,219 @@ function readFleetChainForm() {
 
 /**
  * The bulk seat configuration the panel's controls name now: only the fields
- * that were filled in (#3463).
+ * that were filled in (#3463). "Engine default" is a choice and becomes null.
  * @returns {object}
  */
 function readFleetBulkForm() {
   const config = {};
-  for (const field of FLEET_BULK_FIELDS) {
-    const el = document.getElementById(FLEET_BULK_IDS[field]);
-    const v = el ? String(el.value || '').trim() : '';
-    if (v) config[field] = field === 'acceptFolderTrust' ? v === 'on' : v;
+  for (const [field, raw] of Object.entries(_readFleetForm().bulk)) {
+    const v = raw.trim();
+    if (v === FLEET_BULK_DEFAULT) config[field] = null;
+    else if (v) config[field] = field === 'acceptFolderTrust' ? v === 'on' : v;
   }
   return config;
 }
 
 /**
- * Put a bulk form and its chosen seats back after a repaint, so a cancelled
- * confirmation loses nothing the operator filled in.
- * @param {{config: object, memberIds: number[]}} pending
- * @returns {void}
+ * Everything the operator has filled in and not yet saved or applied, as the
+ * controls show it: the chain, the bulk fields, the ticked seats and the text
+ * of a rule being written.
+ * @returns {{chain: object, bulk: Object<string, string>, memberIds: number[], rule: string}}
  */
-function _restoreFleetBulkForm(pending) {
-  for (const [field, value] of Object.entries(pending.config)) {
-    const el = document.getElementById(FLEET_BULK_IDS[field]);
-    if (el) el.value = field === 'acceptFolderTrust' ? (value ? 'on' : 'off') : value;
-  }
-  document.querySelectorAll('#fleetSettingsBody .fleet-roster-check')
-    .forEach((el) => { el.checked = pending.memberIds.includes(Number(el.getAttribute('data-member-id'))); });
+function _readFleetForm() {
+  const value = (id) => { const el = document.getElementById(id); return el ? String(el.value || '') : ''; };
+  return {
+    chain: readFleetChainForm(),
+    bulk: Object.fromEntries(FLEET_BULK_FIELDS.map((field) => [field, value(FLEET_BULK_IDS[field])])),
+    memberIds: Array.from(document.querySelectorAll('#fleetSettingsBody .fleet-roster-check'))
+      .filter((el) => el.checked).map((el) => Number(el.getAttribute('data-member-id'))),
+    rule: value('fleetRuleInput')
+  };
 }
 
 /**
- * Repaint the open panel from `fleetSettingsState` (#3463).
+ * Put a form back after a repaint, so a redraw loses nothing the operator filled in.
+ * @param {object} form - From {@link _readFleetForm}; a part that is left out stays as drawn.
  * @returns {void}
  */
-function paintFleetSettings() {
+function _restoreFleetForm(form) {
+  if (form.chain) _restoreFleetChainForm(form.chain);
+  for (const [field, value] of Object.entries(form.bulk || {})) {
+    const el = document.getElementById(FLEET_BULK_IDS[field]);
+    if (el) el.value = value;
+  }
+  const rule = document.getElementById('fleetRuleInput');
+  if (rule && form.rule !== undefined) rule.value = form.rule;
+  document.querySelectorAll('#fleetSettingsBody .fleet-roster-check')
+    .forEach((el) => { el.checked = form.memberIds.includes(Number(el.getAttribute('data-member-id'))); });
+}
+
+/**
+ * Repaint the open panel from `fleetSettingsState` (#3463), keeping what the
+ * operator filled in.
+ * @param {string} [drop] - What to draw afresh instead: `all` for a panel just
+ *   opened, or one part of {@link _readFleetForm}.
+ * @returns {void}
+ */
+function paintFleetSettings(drop) {
   const body = document.getElementById('fleetSettingsBody');
   if (!body || !fleetSettingsState) return;
+  const form = drop === 'all' ? null : _readFleetForm();
+  if (form && drop) delete form[drop];
+  const active = document.activeElement;
+  const focusId = active && body.contains(active) ? active.id : null;
   body.innerHTML = renderFleetSettingsPanel(fleetSettingsState);
+  if (form) _restoreFleetForm(form);
+  _wireFleetBulkModel();
+  paintFleetBulkNotes();
+  const focused = focusId ? document.getElementById(focusId) : null;
+  if (focused) focused.focus();
   // The footer's Save lives outside the repainted body, so it is locked here
   // under the same rule as every control inside it: while a read or write is
   // in flight, and after a failed read.
   const save = document.getElementById('fleetSettingsSaveBtn');
-  if (save) save.disabled = Boolean(fleetSettingsState.saving || fleetSettingsState.error || fleetSettingsState.trustConfirm);
+  if (save) save.disabled = Boolean(fleetSettingsState.saving || fleetSettingsState.error || _fleetApplyWaits(fleetSettingsState));
+}
+
+/**
+ * The dashboard's rows of the ticked seats.
+ * @returns {object[]} One per seat; `{id}` alone where the dashboard has no row.
+ */
+function _tickedFleetSeats() {
+  return _readFleetForm().memberIds.map((id) => state.projects.find((p) => p.id === id) || { id });
+}
+
+/**
+ * The engine and model the bulk form is about (#4264): what was chosen, else
+ * what all ticked seats have in common, else null.
+ * @returns {{engineId: (string|null), modelId: (string|null), engine: (object|null)}} `engine` is a ticked seat's own
+ *   profile, for an engine that the picker roster leaves out.
+ */
+function _fleetBulkTarget() {
+  const chosen = _readFleetForm().bulk;
+  const seats = _tickedFleetSeats();
+  const common = (values) => (values.length && values.every((v) => v === values[0]) ? values[0] : null);
+  const engineOf = (p) => (p.engine && p.engine.id) || null;
+  const engineId = chosen.engine || common(seats.map(engineOf));
+  const same = seats.find((p) => engineOf(p) === engineId);
+  // A seat that changes engine starts with the new one's default model.
+  const stays = common(seats.map((p) => (engineOf(p) === engineId ? p.model || null : null)));
+  const modelId = chosen.model === FLEET_BULK_DEFAULT ? null : chosen.model || stays;
+  return { engineId, modelId, engine: same ? same.engine : null };
+}
+
+/**
+ * Make the bulk pickers fit the chosen engine and model and the ticked seats
+ * (#4264): another engine starts the model, effort and launch mode over,
+ * another model the effort. Lists are read from the server as the operator
+ * chooses, and an answer for a choice since left is dropped.
+ * @returns {void}
+ */
+function refreshFleetBulkPickers() {
+  const st = fleetSettingsState;
+  if (!st || st.error) return;
+  const url = (engineId, rest) => `${ENGINES_API_BASE}/${encodeURIComponent(engineId)}/${rest}`;
+  const failed = () => ({ state: 'invalid', errors: [api.lastError || 'no answer'] });
+  let { engineId, modelId, engine } = _fleetBulkTarget();
+  if (st.lists.engineId !== engineId) {
+    const lists = { engineId, engine };
+    st.lists = lists;
+    ['model', 'effort', 'defaultLaunchMode'].forEach(paintFleetBulkField);
+    // The model that was chosen belonged to the other engine.
+    ({ modelId } = _fleetBulkTarget());
+    if (engineId) {
+      api(url(engineId, 'models')).then((answer) => {
+        if (fleetSettingsState !== st || st.lists !== lists) return;
+        lists.models = answer || failed();
+        paintFleetBulkField('model');
+      });
+    }
+  }
+  const lists = st.lists;
+  if (engineId && lists.modelId !== modelId) {
+    lists.modelId = modelId;
+    lists.effort = null;
+    paintFleetBulkField('effort');
+    api(url(engineId, `effort${modelId ? `?model=${encodeURIComponent(modelId)}` : ''}`)).then((answer) => {
+      if (fleetSettingsState !== st || st.lists !== lists || lists.modelId !== modelId) return;
+      lists.effort = answer || failed();
+      paintFleetBulkField('effort');
+    });
+  }
+  paintFleetBulkNotes();
+}
+
+/**
+ * Redraw one bulk picker, back at "unchanged".
+ * @param {string} field - `model`, `effort` or `defaultLaunchMode`.
+ * @returns {void}
+ */
+function paintFleetBulkField(field) {
+  const slot = document.getElementById(`${FLEET_BULK_IDS[field]}Field`);
+  if (!slot) return;
+  slot.innerHTML = renderFleetBulkField(fleetSettingsState, field);
+  if (field === 'model') _wireFleetBulkModel();
+}
+
+/**
+ * Say under the bulk model picker where its list comes from, with the button
+ * that reads it again ({@link tcShowModelSource}).
+ * @returns {void}
+ */
+function _wireFleetBulkModel() {
+  const lists = fleetSettingsState.lists;
+  const select = document.getElementById('fleetBulkModel');
+  const slot = document.getElementById('fleetBulkModelSource');
+  if (!select || !slot || !lists.models) return;
+  tcShowModelSource(select, slot, lists.models, {
+    options: (answer) => _fleetBulkModelOptions(answer, select.value),
+    chosen: () => (select.value === FLEET_BULK_DEFAULT ? '' : select.value),
+    read: async () => {
+      const newer = await _readModelsAgain(lists.engineId);
+      if (newer) lists.models = newer;
+      return newer;
+    }
+  });
+}
+
+/**
+ * What the operator should know before applying to the ticked seats (#4264):
+ * which of them another fleet decides too, and what a change of engine starts over.
+ * @returns {void}
+ */
+function paintFleetBulkNotes() {
+  const slot = document.getElementById('fleetBulkNotes');
+  const st = fleetSettingsState;
+  if (!slot || !st || st.error || !st.read) return;
+  const seats = _tickedFleetSeats();
+  const nameOf = (p) => p.name || `Project ${p.id}`;
+  const governed = Boolean(st.read.settings && st.read.settings.revision);
+  const others = new Map();
+  for (const p of seats) {
+    for (const f of tcManagingFleets(p)) {
+      if (String(f.id) !== String(st.groupId)) others.set(f.id, { name: f.name || f.id, seats: [...((others.get(f.id) || {}).seats || []), nameOf(p)] });
+    }
+  }
+  const notes = [...others.values()].map((o) => (governed
+    ? `Also a seat of the fleet "${o.name}": ${o.seats.join(', ')}. Both fleets can set these values, and the last change counts.`
+    : `The Fleet Settings of "${o.name}" decide the engine, model, effort and launch mode of ${o.seats.join(', ')}. Change them there.`));
+  const { engine } = _readFleetForm().bulk;
+  if (engine && seats.some((p) => ((p.engine && p.engine.id) || null) !== engine)) {
+    notes.push('A seat that changes its engine starts with that engine\'s own model, effort and launch mode, unless you choose them here.');
+  }
+  slot.innerHTML = notes.map((n) => `<div>${esc(n)}</div>`).join('');
+}
+
+/**
+ * A changed control of the Fleet Settings panel: a ticked seat or a bulk
+ * picker decides what the other pickers offer (#4264).
+ * @param {Event} e
+ * @returns {void}
+ */
+function handleFleetSettingsChange(e) {
+  const target = e.target;
+  if (target && (target.id === FLEET_BULK_IDS.engine || target.id === FLEET_BULK_IDS.model
+    || (target.classList && target.classList.contains('fleet-roster-check')))) refreshFleetBulkPickers();
 }
 
 /**
@@ -4352,6 +4672,7 @@ function ensureFleetSettingsModal() {
     if (e.target === modal) { closeFleetSettings(); return; }
     handleFleetSettingsEvent(e);
   });
+  modal.addEventListener('change', handleFleetSettingsChange);
   return modal;
 }
 
@@ -4360,9 +4681,10 @@ function ensureFleetSettingsModal() {
  * roster, then render. Over the Settings modal when opened from it.
  * @param {string} groupId
  * @param {string} [name] - The fleet's display name, when the caller has it.
+ * @param {number|null} [seatId] - A seat to open the panel for (#4264): it is ticked and the bulk form comes into view.
  * @returns {Promise<void>}
  */
-async function openFleetSettings(groupId, name) {
+async function openFleetSettings(groupId, name, seatId) {
   const modal = ensureFleetSettingsModal();
   const label = name || groupId;
   document.getElementById('fleetSettingsTitle').textContent = `⚙ Fleet Settings — ${label}`;
@@ -4370,7 +4692,7 @@ async function openFleetSettings(groupId, name) {
   fleetSettingsState.error = null;
   fleetSettingsState.status = 'Reading the fleet settings…';
   fleetSettingsState.saving = true;
-  paintFleetSettings();
+  paintFleetSettings('all');
   modal.classList.add('open');
   const [read, roster] = await Promise.all([
     fetchFleetSettings(groupId).then((r) => ({ r, err: r ? null : api.lastError })),
@@ -4379,7 +4701,35 @@ async function openFleetSettings(groupId, name) {
   if (!fleetSettingsState || fleetSettingsState.groupId !== groupId) return;
   const members = roster.r && Array.isArray(roster.r.members) ? roster.r.members : null;
   fleetSettingsState = buildFleetSettingsModel(groupId, label, read.r, members, read.err || roster.err);
-  paintFleetSettings();
+  paintFleetSettings('all');
+  if (seatId == null || fleetSettingsState.error) return;
+  const box = document.querySelector(`#fleetSettingsBody .fleet-roster-check[data-member-id="${Number(seatId)}"]`);
+  if (!box || box.disabled) return;
+  box.checked = true;
+  refreshFleetBulkPickers();
+  document.getElementById('fleetRosterHeading').scrollIntoView();
+  document.getElementById('fleetBulkEngine').focus({ preventScroll: true });
+}
+
+/**
+ * Open Fleet Settings for one seat when the address asks for it (#4264): the
+ * session page's link, `/?fleetSettings=<group id>&seat=<project id>`. It only
+ * opens the panel. The two parameters are taken out of the address, so a
+ * reload does not open it again.
+ * @returns {void}
+ */
+function consumeFleetSettingsQueryParam() {
+  const params = new URLSearchParams(location.search);
+  const groupId = params.get('fleetSettings');
+  if (!groupId) return;
+  const seat = /^\d+$/.test(params.get('seat') || '') ? Number(params.get('seat')) : null;
+  params.delete('fleetSettings');
+  params.delete('seat');
+  const qs = params.toString();
+  history.replaceState(null, '', `${location.pathname}${qs ? `?${qs}` : ''}${location.hash}`);
+  const project = state.projects.find((p) => p.id === seat);
+  const group = ((project && project.groups) || []).find((g) => String(g.id) === groupId);
+  openFleetSettings(groupId, group ? group.name : groupId, seat);
 }
 
 /**
@@ -4400,7 +4750,7 @@ function closeFleetSettings() {
  */
 async function saveFleetSettings() {
   const st = fleetSettingsState;
-  if (!st || st.error || st.saving || st.trustConfirm) return;
+  if (!st || st.error || st.saving || _fleetApplyWaits(st)) return;
   const patch = Object.assign(readFleetChainForm(), {
     fleetRules: st.rules.slice(),
     expectedRevision: st.read && st.read.settings ? st.read.settings.revision : 0
@@ -4422,7 +4772,28 @@ async function saveFleetSettings() {
   st.read = Object.assign({}, st.read, res);
   st.rules = res.settings && Array.isArray(res.settings.fleetRules) ? res.settings.fleetRules.slice() : st.rules;
   st.status = 'Saved.';
+  paintFleetSettings('chain');
+  // A fleet's first save makes it decide its seats' values, which their rows say (#4264).
+  if (!patch.expectedRevision) await reloadFleetSeats(st);
+}
+
+/**
+ * Read the dashboard's rows again after a change to seats, and redraw what
+ * shows them: this panel's table and the Project Settings under it.
+ * @param {object} st - The panel's state when the change was made.
+ * @returns {Promise<void>}
+ */
+async function reloadFleetSeats(st) {
+  await loadProjects();
+  const managed = document.getElementById('settingsFleetManaged');
+  const project = managed ? state.projects.find((p) => p.name === settingsTarget) : null;
+  if (project && tcManagingFleets(project).length) {
+    managed.innerHTML = renderFleetManagedSettings(project);
+    document.getElementById('settingsEngine').value = project.engine ? project.engine.id : '';
+  }
+  if (fleetSettingsState !== st) return;
   paintFleetSettings();
+  refreshFleetBulkPickers();
 }
 
 /**
@@ -4433,9 +4804,9 @@ async function saveFleetSettings() {
  */
 async function applyFleetBulkConfig() {
   const st = fleetSettingsState;
-  if (!st || st.error || st.saving || st.trustConfirm) return;
-  const memberIds = Array.from(document.querySelectorAll('#fleetSettingsBody .fleet-roster-check'))
-    .filter((el) => el.checked).map((el) => Number(el.getAttribute('data-member-id')));
+  if (!st || st.error || st.saving || _fleetApplyWaits(st)) return;
+  const form = _readFleetForm();
+  const { memberIds } = form;
   const config = readFleetBulkForm();
   if (!memberIds.length) { st.status = 'Select at least one seat to configure.'; paintFleetSettings(); return; }
   if (!Object.keys(config).length) { st.status = 'Fill in at least one field to apply.'; paintFleetSettings(); return; }
@@ -4445,12 +4816,9 @@ async function applyFleetBulkConfig() {
       && (state.projects.find((x) => x.id === m.id) || {}).acceptFolderTrust !== config.acceptFolderTrust)
       .map((m) => m.name || `Project ${m.id}`);
     if (changes.length) {
-      const chain = readFleetChainForm();
-      st.trustConfirm = { config, memberIds, changes, chain };
+      st.trustConfirm = { config, memberIds, changes, form };
       st.status = null;
       paintFleetSettings();
-      _restoreFleetChainForm(chain);
-      _restoreFleetBulkForm(st.trustConfirm);
       const confirm = document.querySelector('#fleetTrustConfirm [data-action="fleet-trust-confirm"]');
       if (confirm) confirm.focus();
       return;
@@ -4460,21 +4828,21 @@ async function applyFleetBulkConfig() {
 }
 
 /**
- * Answer the folder-trust confirmation: send the apply that waited, or put
- * the filled form back.
+ * Answer the confirmation a bulk apply waits for: send it, or put the filled
+ * form back.
  * @param {boolean} yes
  * @returns {Promise<void>}
  */
-async function answerFleetTrustConfirm(yes) {
+async function answerFleetConfirm(yes) {
   const st = fleetSettingsState;
-  const pending = st && st.trustConfirm;
+  const pending = st && (st.trustConfirm || st.hiddenConfirm);
   if (!pending) return;
   st.trustConfirm = null;
-  if (yes) { await sendFleetBulkConfig(pending.config, pending.memberIds); return; }
+  st.hiddenConfirm = null;
+  if (yes) { await sendFleetBulkConfig(pending.config, pending.memberIds, (pending.seats || []).map((s) => s.projectId)); return; }
   st.status = 'Nothing was changed.';
   paintFleetSettings();
-  _restoreFleetChainForm(pending.chain);
-  _restoreFleetBulkForm(pending);
+  _restoreFleetForm(pending.form);
   const apply = document.querySelector('#fleetSettingsBody [data-action="fleet-bulk-apply"]');
   if (apply) apply.focus();
 }
@@ -4483,20 +4851,35 @@ async function answerFleetTrustConfirm(yes) {
  * Send one bulk apply and say what became of it. The server validates every
  * seat first and applies none if any is refused; a partial apply (207) names
  * each seat that did not take it, and a seat's warnings are shown beside it.
+ * When all that is missing is the operator's yes to seats that launch without
+ * showing a warning, it is asked for here.
  * @param {object} config
  * @param {number[]} memberIds
+ * @param {number[]} [confirmed] - The seats that yes was given for.
  * @returns {Promise<void>}
  */
-async function sendFleetBulkConfig(config, memberIds) {
+async function sendFleetBulkConfig(config, memberIds, confirmed) {
   const st = fleetSettingsState;
+  const form = _readFleetForm();
   st.saving = true;
   st.status = 'Applying…';
   paintFleetSettings();
-  const res = await fleetGovernanceWrite(`/api/v6/fleets/${encodeURIComponent(st.groupId)}/bulk-config`, 'POST', { config, memberIds });
+  const res = await fleetGovernanceWrite(`/api/v6/fleets/${encodeURIComponent(st.groupId)}/bulk-config`, 'POST',
+    Object.assign({ config, memberIds }, confirmed && confirmed.length ? { confirmBypassHidden: confirmed } : {}));
   if (fleetSettingsState !== st) return;
   st.saving = false;
+  const refused = !res && api.lastErrorCode === 'BULK_CONFIG_REJECTED' && api.lastBody && Array.isArray(api.lastBody.failures) ? api.lastBody.failures : [];
+  const final = refused.filter((f) => !f.needsConfirm);
+  if (refused.length && !final.length) {
+    st.hiddenConfirm = { config, memberIds, seats: refused, form };
+    st.status = null;
+    paintFleetSettings();
+    const confirm = document.querySelector('#fleetHiddenConfirm [data-action="fleet-hidden-confirm"]');
+    if (confirm) confirm.focus();
+    return;
+  }
   if (!res) {
-    st.status = `Not applied: ${api.lastError || 'the request failed'}`;
+    st.status = `Not applied: ${final.map((f) => `${f.name || f.projectId}: ${f.error}`).join('; ') || api.lastError || 'the request failed'}`;
   } else if (res.ok === false && Array.isArray(res.results)) {
     const failed = res.results.filter((r) => !r.ok);
     st.status = `Applied to ${res.results.length - failed.length} of ${res.results.length} seats. Not applied: ${failed.map((r) => `${r.name || r.projectId} (${(r.errors || []).join('; ')})`).join(', ')}.`;
@@ -4505,8 +4888,8 @@ async function sendFleetBulkConfig(config, memberIds) {
   }
   const noted = res && Array.isArray(res.results) ? res.results.filter((r) => r.ok && Array.isArray(r.warnings) && r.warnings.length) : [];
   if (noted.length) st.status += ` Note: ${noted.map((r) => `${r.name || r.projectId}: ${r.warnings.join(' ')}`).join(' ')}`;
-  paintFleetSettings();
-  if (typeof loadProjects === 'function') loadProjects();
+  paintFleetSettings(res && res.ok !== false ? 'bulk' : undefined);
+  await reloadFleetSeats(st);
 }
 
 /**
@@ -4522,23 +4905,23 @@ function handleFleetSettingsEvent(e) {
   if (action === 'fleet-close') closeFleetSettings();
   else if (action === 'fleet-save') saveFleetSettings();
   else if (action === 'fleet-bulk-apply') applyFleetBulkConfig();
-  else if (action === 'fleet-trust-confirm') answerFleetTrustConfirm(true);
-  else if (action === 'fleet-trust-cancel') answerFleetTrustConfirm(false);
+  else if (action === 'fleet-trust-confirm' || action === 'fleet-hidden-confirm') answerFleetConfirm(true);
+  else if (action === 'fleet-trust-cancel' || action === 'fleet-hidden-cancel') answerFleetConfirm(false);
+  else if (action === 'fleet-toggle-archived' && st) {
+    st.archivedShown = !st.archivedShown;
+    paintFleetSettings();
+  }
   else if (action === 'fleet-add-rule' && st && !st.error) {
     const input = document.getElementById('fleetRuleInput');
     const text = input ? input.value.trim() : '';
     if (!text) return;
-    const chain = readFleetChainForm();
     st.rules.push(text);
     st.status = 'Rule added; Save Fleet Settings to keep it.';
-    paintFleetSettings();
-    _restoreFleetChainForm(chain);
+    paintFleetSettings('rule');
   } else if (action === 'fleet-remove-rule' && st && !st.error) {
-    const chain = readFleetChainForm();
     st.rules.splice(Number(target.getAttribute('data-index')), 1);
     st.status = 'Rule removed; Save Fleet Settings to keep the change.';
     paintFleetSettings();
-    _restoreFleetChainForm(chain);
   }
 }
 
@@ -4566,12 +4949,12 @@ function handleSettingsFleetEvent(e) {
   const target = e.target.closest('[data-action]');
   if (!target) return;
   const action = target.getAttribute('data-action');
-  if (action === 'open-fleet-settings') {
+  if (action === 'open-fleet-settings' || action === 'open-fleet-seat') {
     e.preventDefault();
     const groupId = target.getAttribute('data-group-id');
     const project = state.projects.find((p) => p.name === settingsTarget);
     const group = project && Array.isArray(project.groups) ? project.groups.find((g) => String(g.id) === groupId) : null;
-    openFleetSettings(groupId, group ? group.name : groupId);
+    openFleetSettings(groupId, group ? group.name : groupId, action === 'open-fleet-seat' ? project.id : null);
   } else if (action === 'edit-global-rules') {
     e.preventDefault();
     closeSettings();
@@ -6684,8 +7067,9 @@ async function saveSettings(launchAfter = false) {
 async function doSaveSettings(launchAfter = false) {
   if (!settingsTarget) return;
   const newName = document.getElementById('settingsName').value.trim();
+  const engineEl = document.getElementById('settingsEngine');
   const body = {
-    engine: document.getElementById('settingsEngine').value,
+    engine: engineEl.value,
     tags: document.getElementById('settingsTags').value.split(',').map(t => t.trim()).filter(Boolean)
   };
   if (newName && newName !== settingsTarget) {
@@ -6810,6 +7194,10 @@ async function doSaveSettings(launchAfter = false) {
   // them into the stored block.
   const aiderPatch = aiderSettingsPatch(settingsAiderBaseline, readAiderSettingsForm());
   if (aiderPatch) body.rules = { extensions: { aider: aiderPatch } };
+  // A hidden field, not a picker, holds the engine of a seat whose fleet
+  // decides it (#4264): the settings above are judged against it, and it is
+  // not sent.
+  if (engineEl.type === 'hidden') delete body.engine;
   // Eyes-open guard (client half — the server enforces the same rule): hiding
   // the picker while the effective default mode carries a warning removes the
   // red warning from the launch flow, so route through an explicit confirm.
@@ -6825,7 +7213,7 @@ async function doSaveSettings(launchAfter = false) {
     const effShow = body.showLaunchModePicker !== undefined
       ? body.showLaunchModePicker
       : (project2 ? project2.showLaunchModePicker !== false : true);
-    const guardProfile = tcResolveEngineProfile(state.engines, body.engine, project2 ? project2.engine : null);
+    const guardProfile = tcResolveEngineProfile(state.engines, engineEl.value, project2 ? project2.engine : null);
     const modeConfig = guardProfile && guardProfile.launchModes && guardProfile.launchModes[effMode];
     // `effShow`/`effMode` already fall back to the project's STORED posture
     // when this PATCH doesn't touch those two fields — which is exactly the
@@ -12872,6 +13260,8 @@ if (typeof window.tcCreateV6Shell === 'function') {
     },
     // #3464: a sidebar fleet's gear opens Car 1's Fleet Settings panel for its real fleet (#3463).
     onOpenFleetSettings(groupId, name) { openFleetSettings(groupId, name); },
+    // #4264: the engine of a seat whose fleet decides it is changed there, with that seat ticked.
+    onConfigureFleetSeat(groupId, name, projectId) { openFleetSettings(groupId, name, projectId); },
     onRefreshChat() { v6Live.refresh(); },
     onOpenProjectSettings(projectName) { openSettings(projectName); },
     // #3847, #4182: Kill and Wrap in the Fleet view and the sidebar ask in this page's own dialogs.
