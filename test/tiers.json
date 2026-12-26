@@ -819,6 +819,8 @@
     "test/fleet-coordinator-sibling-reconfigure.test.js",
     "test/fleet-governance-routes-mount.test.js",
     "test/fleet-lifecycle-deferral-cli.test.js",
+    "test/fleet-provisioner-seat-add.test.js",
+    "test/fleet-provisioner-shared-group.test.js",
     "test/fleet-provisioner.test.js",
     "test/fleet-recovery-panel.test.js",
     "test/gate-fallback-command.test.js",
