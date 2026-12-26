@@ -6,7 +6,8 @@
  *
  * A test about what is typed, and when, replaces `tmux.capturePane`,
  * `tmux.hasSession`, `tmux.sendKeys` and the like with stand-ins. The product
- * reads and types through the functions in the background instead, which this
+ * reads and types through the functions in the background instead (and a launch
+ * looks for its engine through one, #4359), which this
  * sends to whatever stand-in is in place at the time of the call, or to the real
  * blocking function where the test has none. That the background functions do
  * the same as the blocking ones is for `test/wakes-off-server-thread.test.js`
@@ -14,6 +15,7 @@
  * uses this.
  */
 
+const engines = require('../../lib/engines');
 const tmux = require('../../lib/tmux');
 const startupDialog = require('../../lib/startup-dialog');
 
@@ -23,6 +25,7 @@ const startupDialog = require('../../lib/startup-dialog');
  * @returns {void}
  */
 function throughStandIns() {
+  engines.detectEngineAsync = async (profile, options) => engines.detectEngine(profile, options);
   // Read when it is looked at, so a stand-in still counts the reads a decision
   // rests on: one that never looks at the pane leaves it unread, as before.
   const paneOf = (name, options) => ({
