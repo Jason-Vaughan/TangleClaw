@@ -41,6 +41,17 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 <!-- Older entries live in .prawduct/change-log-archive/YYYY-MM.md, moved there verbatim by `prawduct-hook archive-change-log`. -->
 
+## 2026-12-26 — v6.8.29 release cut, W-REL
+
+<!-- prawduct: type=chore | scope=release-v6829 -->
+
+- Compiled 8 changelog fragments, bumped `version.json` to 6.8.29, and wrote the release records.
+- The known-issue line above the release list stays, with new words: v6.8.29 warns about Codex's sandbox and names it,
+  and does not open it (#4344, #4367).
+- The release document names what is still open: pauses of about half a second when a Codex session starts, longer ones
+  at the start of a Fleet Coordinator (#4339) and while the disk is busy (#4238), and what "verified" does not promise
+  (#4372).
+
 ## 2026-12-26 — Let the server go on while the check before a session launch waits, v6.8.29 W2 PR #4378
 
 <!-- prawduct: type=fix | scope=launch-check-4359 -->
