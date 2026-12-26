@@ -169,11 +169,11 @@ const SEATS = [
 ];
 
 describe('renderMasterUtilitySeats / switchSeat — run for real (#3445)', () => {
-  it('renders an Admin-Master lead pill plus every seat, pending seats as inert disabled buttons', () => {
+  it('renders an Admin-PM lead pill plus every seat, pending seats as inert disabled buttons', () => {
     const h = liftRenderMasterUtilitySeats();
     h.render(SEATS);
     const html = h.rows.master._raw;
-    assert.match(html, /data-seat="admin-pm"[^>]*>Admin-Master<\/button>/);
+    assert.match(html, /data-seat="admin-pm"[^>]*>Admin-PM<\/button>/);
     assert.match(html, /<button type="button" class="master-seat-chip master-seat-chip-pending" data-seat="admin-claude" disabled/);
     assert.match(html, /<button type="button" class="master-seat-chip master-seat-chip-pending" data-seat="admin-codex" disabled/);
     assert.match(html, /<button type="button" class="master-seat-chip master-seat-chip-pending" data-seat="admin-agy" disabled/);
@@ -232,7 +232,7 @@ describe('renderMasterUtilitySeats / switchSeat — run for real (#3445)', () =>
 
     const masterOpen = liftRenderMasterUtilitySeats({ masterOpen: true, advisorOpen: false });
     masterOpen.render(SEATS);
-    assert.match(masterOpen.rows.master._raw, /data-seat="admin-pm"[^>]*>Admin-Master<\/button>/);
+    assert.match(masterOpen.rows.master._raw, /data-seat="admin-pm"[^>]*>Admin-PM<\/button>/);
     assert.match(masterOpen.rows.master._raw.match(/<button[^>]*data-seat="admin-pm"[^>]*>/)[0], /master-seat-chip-active/);
 
     const advisorOpen = liftRenderMasterUtilitySeats({ masterOpen: false, advisorOpen: true });
@@ -1777,16 +1777,4 @@ describe('Edit Session takes focus, so the first Escape closes it (#3834)', () =
     assert.equal(classes.has('open'), false, 'one Escape closed it');
     assert.equal(doc.activeElement, redrawn);
   });
-});
-
-describe('the old name of the fleet lead is not shown (#4016)', () => {
-  // Read as text on purpose: some of these texts show only after a failure. A
-  // comment may keep the old name, which saved records still use; code may not.
-  for (const file of ['public/ui.js', 'public/api-helper.js']) {
-    it(`${file} says Admin-Master, and Admin-PM in comments only`, () => {
-      const code = fs.readFileSync(path.join(__dirname, '..', file), 'utf8').split('\n').filter((line) => !/^\s*(\*|\/\/|\/\*)/.test(line));
-      assert.deepEqual(code.filter((line) => line.includes('Admin-PM')), []);
-      assert.ok(code.some((line) => /Admin-Master|ADMIN_FLEET_LEAD_LABEL/.test(line)), 'and the new name is there');
-    });
-  }
 });

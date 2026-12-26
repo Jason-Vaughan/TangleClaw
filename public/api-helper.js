@@ -3694,7 +3694,7 @@
       <select id="masterModelSelect" class="form-select" data-action="master-model"><option value="">(loading…)</option></select>
       <div id="masterModelSelectSource"></div>
       <div id="masterEffortBody"></div>
-      <div class="form-hint">Admin-Master's own model/effort pin. Applies the next time the master session starts.</div>`;
+      <div class="form-hint">Admin-PM's own model/effort pin. Applies the next time the master session starts.</div>`;
       loadMasterModelOptions(engineId, engineUnchanged ? shown.model : null, engineUnchanged ? shown.effort : null);
     }
 
@@ -5513,12 +5513,12 @@
       <button type="button" class="banner-btn" id="${p}PopoutBtn"
               aria-label="Open in separate window" title="Open the Master terminal in its own window">&#x2197;</button>
       <button type="button" class="banner-btn" id="${p}UploadBtn"
-              aria-label="Attach a file, photo, or screenshot" title="Attach a file, photo, or screenshot for Admin-Master">Upload</button>
+              aria-label="Attach a file, photo, or screenshot" title="Attach a file, photo, or screenshot for Admin-PM">Upload</button>
       <input type="file" class="hidden" id="${p}UploadInput" aria-hidden="true">
       <button class="banner-btn" id="${p}SettingsBtn"
               aria-label="Master settings" title="Master settings">&#9881;</button>
       <button type="button" class="banner-btn btn-wrap" id="${p}WrapBtn"
-              title="Capture a continuity handoff capsule, then stop and restart Admin-Master.">Wrap</button>
+              title="Capture a continuity handoff capsule, then stop and restart Admin-PM.">Wrap</button>
       <button type="button" class="banner-btn btn-launch hidden" id="${p}LaunchBtn"
               title="Start a fresh Master session. Its memory/ files survive; the conversation does not.">Launch</button>
       <button type="button" class="banner-btn btn-kill" id="${p}KillBtn"

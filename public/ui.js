@@ -7810,7 +7810,7 @@ function _loadAdminFleetDefaultsCard() {
   const card = document.getElementById('gsAdminFleetDefaultsCard');
   if (!card) return;
   card.innerHTML = `
-    <div class="form-hint"><strong>Admin-Master</strong> model/effort is pinned from Master Settings, alongside its
+    <div class="form-hint"><strong>Admin-PM</strong> model/effort is pinned from Master Settings, alongside its
       engine, launch mode and scope. <button type="button" class="btn btn-small" id="gsOpenMasterSettingsBtn">Open Master Settings &rarr;</button></div>
     <div class="form-hint"><strong>Admin utility seats</strong> (Admin-Claude/Codex/AGY/Grok) are pinned to the
       minimum model tier at low reasoning effort, with automatic self-healing enabled. This policy is fixed
@@ -10853,7 +10853,7 @@ async function ensureMasterAttached() {
       api.lastError || 'Failed to start the master session', true);
     return;
   }
-  setMasterStatus('live', result.created ? 'Admin-Master session started' : 'Admin-Master session live');
+  setMasterStatus('live', result.created ? 'Admin-PM session started' : 'Admin-PM session live');
   // Repaint the access controls from a full status read rather than from
   // `result`: the ensure response carries the level and the enforcement tier but
   // not the guard readback, and the guard readback is the half that says whether
@@ -10928,7 +10928,7 @@ async function relaunchMaster() {
         api.lastError || 'Failed to relaunch the master session', true);
       return;
     }
-    setMasterStatus('live', 'Admin-Master session relaunched');
+    setMasterStatus('live', 'Admin-PM session relaunched');
     if (masterBar) masterBar.loadAccess();
     reattachMasterFrame();
   } catch (err) {
@@ -10962,7 +10962,7 @@ function addMasterRelaunchButton(prefix) {
   btn.type = 'button';
   btn.id = `${prefix}RelaunchBtn`;
   btn.className = 'banner-btn';
-  btn.title = 'Stop and immediately restart the Admin-Master session — for one that is wedged or has run out of context.';
+  btn.title = 'Stop and immediately restart the Admin-PM session — for one that is wedged or has run out of context.';
   btn.textContent = 'Relaunch';
   btn.addEventListener('click', relaunchMaster);
   killBtn.parentNode.insertBefore(btn, killBtn);
@@ -11021,7 +11021,7 @@ function reattachMasterFrame() {
 // vocabulary contract already documents for the layer beneath this one.
 
 /**
- * Rename the Master's visible static surfaces to Admin Fleet / Admin-Master.
+ * Rename the Master's visible static surfaces to Admin Fleet / Admin-PM.
  * Mutates text/attributes only — never replaces a child element (the
  * `masterDot` span inside the toggle button survives untouched).
  * @returns {void}
@@ -11029,7 +11029,7 @@ function reattachMasterFrame() {
 function renameMasterSurfacesToAdminFleet() {
   const toggle = document.getElementById('masterToggle');
   if (toggle) {
-    toggle.title = 'Admin Fleet, led by Admin-Master — the global assistant above all projects; '
+    toggle.title = 'Admin Fleet, led by Admin-PM — the global assistant above all projects; '
       + 'what it may write is the access level on its control bar';
     for (const node of toggle.childNodes) {
       if (node.nodeType === Node.TEXT_NODE && node.textContent.includes('Master')) {
@@ -11040,7 +11040,7 @@ function renameMasterSurfacesToAdminFleet() {
   const panel = document.getElementById('masterPanel');
   if (panel) panel.setAttribute('aria-label', 'Admin Fleet');
   const frame = document.getElementById('masterFrame');
-  if (frame) frame.title = 'Admin-Master terminal';
+  if (frame) frame.title = 'Admin-PM terminal';
 }
 
 /**
@@ -11084,19 +11084,19 @@ function addMasterFleetRow(prefix) {
 async function wrapAndRelaunchMaster() {
   if (state.masterEnsuring) return;
   if (!window.confirm(
-    'Wrap and relaunch Admin-Master?\n\n'
+    'Wrap and relaunch Admin-PM?\n\n'
     + 'This captures a continuity handoff capsule, then stops the current session and starts a fresh one '
     + 'in its place. Its durable notes under memory/ survive; the conversation it is holding does not.'
   )) return;
   state.masterEnsuring = true;
-  setMasterStatus('pending', 'Wrapping and relaunching Admin-Master…');
+  setMasterStatus('pending', 'Wrapping and relaunching Admin-PM…');
   try {
     const result = await api('/api/master/wrap', { method: 'POST' });
     if (!result) {
-      setMasterStatus('down', api.lastError || 'Failed to wrap and relaunch Admin-Master', true);
+      setMasterStatus('down', api.lastError || 'Failed to wrap and relaunch Admin-PM', true);
       return;
     }
-    setMasterStatus('live', 'Admin-Master wrapped and relaunched');
+    setMasterStatus('live', 'Admin-PM wrapped and relaunched');
     if (masterBar) masterBar.loadAccess();
     reattachMasterFrame();
     // Re-read so the banner reflects the fresh session's (reset) continuity
@@ -11106,7 +11106,7 @@ async function wrapAndRelaunchMaster() {
   } catch (err) {
     // A thrown rejection (rather than api()'s own resolved-null failure
     // shape) still must not leave the retry latch stuck closed (#3540).
-    setMasterStatus('down', api.lastError || (err && err.message) || 'Failed to wrap and relaunch Admin-Master', true);
+    setMasterStatus('down', api.lastError || (err && err.message) || 'Failed to wrap and relaunch Admin-PM', true);
   } finally {
     state.masterEnsuring = false;
   }
@@ -11548,7 +11548,7 @@ function _masterTerminalLineDelta(beforeLines, nowLines) {
 /**
  * Whether `line` is the pty's own echo of what was just sent (#3218 R-Gate
  * R4 BLOCKING 3) — either bare, or prefixed by a prompt the terminal
- * printed alongside it (`"Admin-Master > status?"`, `"❯ status?"`, `"$
+ * printed alongside it (`"Admin-PM > status?"`, `"❯ status?"`, `"$
  * status?"`, …). Stripping a leading prompt is deliberately generic (any
  * run of prompt-ish characters, or a named-prompt-then-delimiter form)
  * rather than a fixed list of exact prompts, since this project's own
@@ -11559,15 +11559,15 @@ function _masterTerminalLineDelta(beforeLines, nowLines) {
  */
 /**
  * A run of prompt-ish decoration a terminal prints alongside whatever it's
- * showing — a named prompt then a delimiter (`"Admin-Master > "`, the older
- * `"Admin-PM > "`, `"tangleclaw-master$ "`), or just bare prompt characters (`"$ "`,
+ * showing — a named prompt then a delimiter (`"Admin-PM > "`,
+ * `"tangleclaw-master$ "`), or just bare prompt characters (`"$ "`,
  * `"❯ "`). Shared by {@link isMasterTerminalEchoLine} (what's left after
  * stripping it must equal the sent text, to recognize an echo) and {@link
  * _isMasterPromptLine} (what's left after stripping it must be NOTHING AT
  * ALL, to recognize the terminal sitting at a bare, idle prompt — #3218
  * R-Gate R8).
  */
-const MASTER_TERMINAL_PROMPT_PREFIX = /^(?:.*?(?:Admin-(?:PM|Master)|tangleclaw-master)\s*[:>$❯›#]|[\s>$❯›#%]+)\s*/i;
+const MASTER_TERMINAL_PROMPT_PREFIX = /^(?:.*?(?:Admin-PM|tangleclaw-master)\s*[:>$❯›#]|[\s>$❯›#%]+)\s*/i;
 
 function isMasterTerminalEchoLine(line, sentText) {
   if (line === sentText) return true;
@@ -12138,7 +12138,7 @@ async function _dispatchNextQueuedMasterSend(term) {
   if (!delivered) {
     _masterActiveTurns.pop();
     const reason = api.lastError ? ` (${api.lastError})` : '';
-    appendMasterChatTurn('assistant', `Could not deliver that to Admin-Master${reason} — open Under the Hood and type it there directly.`);
+    appendMasterChatTurn('assistant', `Could not deliver that to Admin-PM${reason} — open Under the Hood and type it there directly.`);
     _dispatchNextQueuedMasterSend(term);
     return;
   }
@@ -12220,16 +12220,16 @@ function addMasterChatWorkspace() {
   workspace.id = 'masterChatWorkspace';
   workspace.className = 'master-chat-workspace v6-chat-workspace';
   workspace.innerHTML = `
-    <div id="masterChatHeader" style="display:flex;align-items:center;justify-content:space-between;padding:6px 12px;background:rgba(139,195,74,0.12);border-bottom:1px solid rgba(139,195,74,0.35);font-weight:600;font-size:13px;"><span>🧠 Admin Fleet — Admin-Master (Global Assistant)</span><button type="button" id="masterChatCloseBtn" class="banner-btn" title="Close Admin Fleet drawer and return to active view">✕ Close Admin Fleet</button></div>
-    <ul id="masterChatStream" class="v6-chat-stream master-chat-stream" role="log" aria-label="Admin-Master Conversation Stream">
-      <li class="v6-conversation-event is-assistant"><span class="v6-conversation-content">Admin Fleet — Admin-Master. Messages sent here go straight to the live terminal below; open "Under the Hood" for the raw CLI.</span></li>
+    <div id="masterChatHeader" style="display:flex;align-items:center;justify-content:space-between;padding:6px 12px;background:rgba(139,195,74,0.12);border-bottom:1px solid rgba(139,195,74,0.35);font-weight:600;font-size:13px;"><span>🧠 Admin Fleet — Admin-PM (Global Assistant)</span><button type="button" id="masterChatCloseBtn" class="banner-btn" title="Close Admin Fleet drawer and return to active view">✕ Close Admin Fleet</button></div>
+    <ul id="masterChatStream" class="v6-chat-stream master-chat-stream" role="log" aria-label="Admin-PM Conversation Stream">
+      <li class="v6-conversation-event is-assistant"><span class="v6-conversation-content">Admin Fleet — Admin-PM. Messages sent here go straight to the live terminal below; open "Under the Hood" for the raw CLI.</span></li>
     </ul>
     <div id="masterUnderHoodBar" style="display:flex; align-items:center; gap:8px; padding:4px 8px;">
       <button type="button" id="masterUnderHoodToggle" class="banner-btn" aria-expanded="false" aria-controls="masterFrame">Under the Hood &middot; CLI Terminal</button>
     </div>
     <div id="masterChatComposer" class="v6-chat-composer master-chat-composer" style="display:flex; gap:6px; padding:4px 8px; align-items:flex-end;">
       <button type="button" id="masterChatAttachBtn" class="v6-chat-attach-btn" title="Attach file or image"><span aria-hidden="true">📎</span></button>
-      <textarea id="masterChatInput" class="v6-chat-input" rows="2" style="flex:1 1 auto;" placeholder="Message Admin-Master (Enter to send, Shift+Enter for newline, or drop/paste files)…"></textarea>
+      <textarea id="masterChatInput" class="v6-chat-input" rows="2" style="flex:1 1 auto;" placeholder="Message Admin-PM (Enter to send, Shift+Enter for newline, or drop/paste files)…"></textarea>
       <button type="button" id="masterChatSendBtn" class="btn btn-primary v6-chat-send-btn">Send</button>
     </div>`;
 
@@ -12864,12 +12864,12 @@ async function refreshMasterDot() {
       // when a caller has not passed it, the lead chip renders exactly as
       // it did before this badge existed, rather than guessing a status
       // for Admin-PM from data it was never given.
-      const leadBadge = masterInfo ? seatIndicator({ name: 'Admin-Master' }, null, masterInfo) : null;
+      const leadBadge = masterInfo ? seatIndicator({ name: 'Admin-PM' }, null, masterInfo) : null;
       const leadChip = `<button type="button" class="master-seat-chip master-seat-chip-live master-seat-chip-lead`
         + `${activeKey === 'admin-pm' ? ' master-seat-chip-active' : ''}" data-seat="admin-pm" `
         + `aria-pressed="${activeKey === 'admin-pm'}"`
         + `${leadBadge ? ` title="${esc(leadBadge.label)}" aria-label="${esc(leadBadge.label)}"` : ''}>`
-        + `${leadBadge ? leadBadge.badge : ''}Admin-Master</button>`;
+        + `${leadBadge ? leadBadge.badge : ''}Admin-PM</button>`;
       const seatChips = seats.map((seat) => {
         if (seat.wired && seat.panel === 'advisor') {
           const { badge, label } = seatIndicator(seat, null, state.advisorStatus || null);
@@ -12929,8 +12929,8 @@ async function refreshMasterDot() {
     if (!critical) return;
     const pct = typeof continuity.remainingPercent === 'number' ? Math.round(continuity.remainingPercent) : null;
     text.textContent = pct === null
-      ? 'Admin-Master is low on context.'
-      : `Admin-Master is low on context (${pct}% remaining).`;
+      ? 'Admin-PM is low on context.'
+      : `Admin-PM is low on context (${pct}% remaining).`;
   }
 
   // #3541 Dual-PRR REVISE round 2: the identical overlapping-call race

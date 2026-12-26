@@ -899,7 +899,7 @@ describe('API — Medusa exchanges (#1839)', () => {
       }
     });
 
-    it('names the Project Master for a message it sent, and not for one that only claims its id (#3584)', async () => {
+    it('names Admin-PM for a message it sent, and not for one that only claims its id (#3584)', async () => {
       const launchId = 'the-live-master-launch';
       const real = { liveMasterLaunchId: master.liveMasterLaunchId, masterLiveness: master.masterLiveness, masterMedusaTarget: master.masterMedusaTarget };
       const config = store.config.load();
@@ -918,7 +918,7 @@ describe('API — Medusa exchanges (#1839)', () => {
           builderSocket.recv({ type: 'new_message', messageId: id, message: { id, from, message: 'please wrap' } });
         }
         assert.deepEqual(medusa.getMessages(bBuilder.sessionId).map((m) => [m.id, m.fromRoleLabel]),
-          [[sent.data.id, 'Host Master (Project Master)'], ['hub-claims-to-be-the-master', null]]);
+          [[sent.data.id, 'Admin-PM (Admin Fleet)'], ['hub-claims-to-be-the-master', null]]);
       } finally {
         medusa.stopSession(target.sessionId);
         Object.assign(master, real);

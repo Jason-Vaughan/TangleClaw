@@ -200,7 +200,7 @@ describe('#3541 Admin Fleet seat pills — engine/model badge + live status, fro
     const html = renderSeats({ projects: [] }, { exists: true, settings: { resolvedEngine: 'claude' } });
     const chip = chipFor(html, 'admin-pm');
     assert.match(chip, /CC/);
-    assert.match(chip, /aria-label="Admin-Master: live, engine claude"/);
+    assert.match(chip, /aria-label="Admin-PM: live, engine claude"/);
   });
 
   it('Admin-PM renders with no badge at all when a caller has not passed masterInfo (backward compatible)', () => {
@@ -208,7 +208,7 @@ describe('#3541 Admin Fleet seat pills — engine/model badge + live status, fro
     const chip = chipFor(html, 'admin-pm');
     assert.doesNotMatch(chip, /master-seat-chip-badge/);
     assert.equal(chip, '<button type="button" class="master-seat-chip master-seat-chip-live master-seat-chip-lead" '
-      + 'data-seat="admin-pm" aria-pressed="false">Admin-Master</button>');
+      + 'data-seat="admin-pm" aria-pressed="false">Admin-PM</button>');
   });
 });
 
@@ -411,10 +411,10 @@ describe('#3541 PRR-B — the seat row reacts when data arrives AFTER its first 
     });
 
     await run.refreshMasterDot();
-    assert.match(chipFor(rows.master.innerHTML, 'admin-pm'), /aria-label="Admin-Master: offline, no engine selected"/);
+    assert.match(chipFor(rows.master.innerHTML, 'admin-pm'), /aria-label="Admin-PM: offline, no engine selected"/);
 
     await run.ensureMasterAttached();
-    assert.match(chipFor(rows.master.innerHTML, 'admin-pm'), /aria-label="Admin-Master: live, engine claude"/,
+    assert.match(chipFor(rows.master.innerHTML, 'admin-pm'), /aria-label="Admin-PM: live, engine claude"/,
       'a successful ensure must update the SAME rendered lead chip immediately, from the engine the ensure itself confirmed');
   });
 
@@ -436,7 +436,7 @@ describe('#3541 PRR-B — the seat row reacts when data arrives AFTER its first 
     };
     const { rows, run, fetchCounts } = buildInitSandbox(apiResponses);
     await run.refreshMasterDot();
-    assert.match(chipFor(rows.master.innerHTML, 'admin-pm'), /aria-label="Admin-Master: live, engine claude"/);
+    assert.match(chipFor(rows.master.innerHTML, 'admin-pm'), /aria-label="Admin-PM: live, engine claude"/);
     assert.equal(fetchCounts['/api/master/status'], 1);
 
     apiResponses['/api/master/status'] = {
@@ -445,7 +445,7 @@ describe('#3541 PRR-B — the seat row reacts when data arrives AFTER its first 
     await run.onMasterKilled();
     assert.equal(fetchCounts['/api/master/status'], 2,
       'onMasterKilled must trigger a REAL re-read, not synthesize the new state itself');
-    assert.match(chipFor(rows.master.innerHTML, 'admin-pm'), /aria-label="Admin-Master: offline, engine claude"/,
+    assert.match(chipFor(rows.master.innerHTML, 'admin-pm'), /aria-label="Admin-PM: offline, engine claude"/,
       'offline now, but the configured engine must survive the kill — never nulled out by this function itself');
   });
 
@@ -489,14 +489,14 @@ describe('#3541 PRR-B — the seat row reacts when data arrives AFTER its first 
       exists: false, settings: { resolvedEngine: 'claude' }, adminFleet: MASTER_STATUS.adminFleet
     };
     await run.onMasterKilled();
-    assert.match(chipFor(rows.master.innerHTML, 'admin-pm'), /aria-label="Admin-Master: offline, engine claude"/,
+    assert.match(chipFor(rows.master.innerHTML, 'admin-pm'), /aria-label="Admin-PM: offline, engine claude"/,
       'the kill\'s own fresh read must apply immediately');
 
     // NOW the earlier, slower page-load call finally resolves — with LIVE
     // data that, uncorrected, would read as a rollback past the kill.
     resolveSlowGet(MASTER_STATUS);
     await firstCallSettled;
-    assert.match(chipFor(rows.master.innerHTML, 'admin-pm'), /aria-label="Admin-Master: offline, engine claude"/,
+    assert.match(chipFor(rows.master.innerHTML, 'admin-pm'), /aria-label="Admin-PM: offline, engine claude"/,
       'a slower, earlier call must not overwrite the newer kill-triggered read that already finished, even when it resolves with live data');
   });
 });
@@ -546,7 +546,7 @@ describe('#3541 PRR-B R5 — an Admin-PM ensure that wins the ticket before the 
     await flush();
 
     assertRowsPopulated(rows);
-    assert.match(chipFor(rows.master.innerHTML, 'admin-pm'), /aria-label="Admin-Master: live, engine claude \(claude-opus-5-5\)"/,
+    assert.match(chipFor(rows.master.innerHTML, 'admin-pm'), /aria-label="Admin-PM: live, engine claude \(claude-opus-5-5\)"/,
       'an ensure that finds the row never rendered must obtain a fresh, post-ensure status read that fills it in');
     assert.equal(fetchCounts['/api/master/status'], 2, 'exactly one fresh read beyond the startup one');
 
@@ -555,7 +555,7 @@ describe('#3541 PRR-B R5 — an Admin-PM ensure that wins the ticket before the 
     await startupSettled;
 
     assertRowsPopulated(rows);
-    assert.match(chipFor(rows.master.innerHTML, 'admin-pm'), /aria-label="Admin-Master: live, engine claude \(claude-opus-5-5\)"/,
+    assert.match(chipFor(rows.master.innerHTML, 'admin-pm'), /aria-label="Admin-PM: live, engine claude \(claude-opus-5-5\)"/,
       'the stale startup read must never revert the lead chip to offline');
     assert.match(chipFor(rows.master.innerHTML, 'admin-claude'), /aria-label="Admin-Claude: live, engine claude"/,
       'the utility seats render their real data too, not an empty row');
@@ -580,13 +580,13 @@ describe('#3541 PRR-B R5 — an Admin-PM ensure that wins the ticket before the 
     resolveStartupGet(STALE_PRE_ENSURE_STATUS);
     await startupSettled;
     assertRowsPopulated(rows);
-    assert.match(chipFor(rows.master.innerHTML, 'admin-pm'), /aria-label="Admin-Master: live, engine claude"/,
+    assert.match(chipFor(rows.master.innerHTML, 'admin-pm'), /aria-label="Admin-PM: live, engine claude"/,
       'the superseded read initializes the row but paints the newer ensure\'s liveness, not its own offline one');
     assert.equal(state._masterSeatInfo.exists, true, 'the stale read must not overwrite the cached post-ensure liveness');
 
     resolveFreshGet(POST_ENSURE_STATUS);
     await flush();
-    assert.match(chipFor(rows.master.innerHTML, 'admin-pm'), /aria-label="Admin-Master: live, engine claude \(claude-opus-5-5\)"/,
+    assert.match(chipFor(rows.master.innerHTML, 'admin-pm'), /aria-label="Admin-PM: live, engine claude \(claude-opus-5-5\)"/,
       'the fresh post-ensure read then completes the badge with the backend\'s resolved model');
   });
 
@@ -604,7 +604,7 @@ describe('#3541 PRR-B R5 — an Admin-PM ensure that wins the ticket before the 
     await run.ensureMasterAttached();
     await flush();
     assertRowsPopulated(rows);
-    assert.match(chipFor(rows.master.innerHTML, 'admin-pm'), /aria-label="Admin-Master: live, engine claude \(claude-opus-5-5\)"/);
+    assert.match(chipFor(rows.master.innerHTML, 'admin-pm'), /aria-label="Admin-PM: live, engine claude \(claude-opus-5-5\)"/);
     assert.equal(fetchCounts['/api/master/status'], 2);
   });
 
@@ -616,7 +616,7 @@ describe('#3541 PRR-B R5 — an Admin-PM ensure that wins the ticket before the 
     await run.ensureMasterAttached();
     await flush();
     assertRowsPopulated(rows);
-    assert.match(chipFor(rows.master.innerHTML, 'admin-pm'), /aria-label="Admin-Master: live, engine claude \(claude-opus-5-5\)"/);
+    assert.match(chipFor(rows.master.innerHTML, 'admin-pm'), /aria-label="Admin-PM: live, engine claude \(claude-opus-5-5\)"/);
     assert.equal(fetchCounts['/api/master/status'], 1);
   });
 
@@ -650,7 +650,7 @@ describe('#3541 PRR-B R5 — an Admin-PM ensure that wins the ticket before the 
     assert.equal(fetchCounts['/api/master/status'], 2,
       'a rendered row whose model was never read must still get the fresh post-ensure status read');
     assertRowsPopulated(rows);
-    assert.match(chipFor(rows.master.innerHTML, 'admin-pm'), /aria-label="Admin-Master: live, engine claude \(claude-opus-5-5\)"/,
+    assert.match(chipFor(rows.master.innerHTML, 'admin-pm'), /aria-label="Admin-PM: live, engine claude \(claude-opus-5-5\)"/,
       'both rows show the live resolved engine AND the configured model, never engine-only indefinitely');
     assert.match(chipFor(rows.master.innerHTML, 'admin-claude'), /aria-label="Admin-Claude: live, engine claude"/);
     assert.equal(state._masterSeatInfo.settings.model, 'claude-opus-5-5');
@@ -664,7 +664,7 @@ describe('#3541 PRR-B R5 — an Admin-PM ensure that wins the ticket before the 
     await run.refreshMasterDot();
     await run.ensureMasterAttached();
     await flush();
-    assert.match(chipFor(rows.master.innerHTML, 'admin-pm'), /aria-label="Admin-Master: live, engine claude"/);
+    assert.match(chipFor(rows.master.innerHTML, 'admin-pm'), /aria-label="Admin-PM: live, engine claude"/);
     assert.equal(fetchCounts['/api/master/status'], 1, 'no fresh read for a row already rendered from a current read: that read\'s model (null here) is already authoritative');
   });
 });

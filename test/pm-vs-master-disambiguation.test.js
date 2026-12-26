@@ -1,13 +1,13 @@
 'use strict';
 
 /**
- * Telling a fleet's Project Manager from the host's Project Master (#3584).
+ * Telling a fleet's Project Manager from the Admin Fleet's lead (#3584).
  *
- * `TC-Lane-PM` manages one fleet. The Project Master (`project-master-<id>`)
- * is the one administrator above all fleets, shown as `Admin-Master` and saved as `Admin-PM`.
+ * `TC-Lane-PM` manages one fleet. `Admin-PM` (workspace `project-master-<id>`)
+ * leads the Admin Fleet, above all fleets; older texts call it Project Master.
  * Sessions read both as "the PM" and took one for the other. These tests cover
  * each place a reader meets the names: the text a session is launched with, the
- * switchboard's roster and inbox, what `tc` prints, and the Master's own texts.
+ * switchboard's roster and inbox, what `tc` prints, and Admin-PM's own texts.
  */
 
 const { describe, it, before, after, beforeEach, afterEach } = require('node:test');
@@ -24,7 +24,7 @@ const master = require('../lib/master');
 const store = require('../lib/store');
 const tc = require('../lib/tc-verbs');
 
-const HOST_MASTER = 'Host Master (Project Master)';
+const HOST_MASTER = 'Admin-PM (Admin Fleet)';
 const FLEET_PM = 'Fleet Project Manager';
 
 let savedLevel;
@@ -41,15 +41,15 @@ describe('the text a session is launched with (#3584)', () => {
 
   afterEach(() => primer.setSwitchReader(() => []));
 
-  it('says in two lines which role each name means, and that Admin-PM is a saved name of the second', () => {
+  it('says in two lines who Admin-PM and every other -PM are, and once what older texts call Admin-PM', () => {
     const lines = primer.buildEcosystemPrimerSection(CTX).join('\n').split('\n');
-    const at = lines.findIndex((line) => line.includes('`*-PM`'));
+    const at = lines.findIndex((line) => line.includes('`<Fleet>-PM`'));
     assert.ok(at > 0, 'the section names the two roles');
-    const [manager, host, next] = lines.slice(at, at + 3);
-    assert.match(manager, /^- \*\*`\*-PM` = a fleet's Project Manager\*\*, scoped to one fleet or repo\.$/);
-    assert.match(host, /^ {2}\*\*`project-master-\*` = the Project Master\*\*, also `Admin-Master` \(`Admin-PM` in saved records\): /);
-    assert.match(host, /host-wide admin above all fleets, never shortened to `PM`\.$/);
+    const [roles, older, next] = lines.slice(at, at + 3);
+    assert.equal(roles, "- **`Admin-PM` leads the Admin Fleet**, above all fleets. Every other `<Fleet>-PM` is that fleet's Project Manager.");
+    assert.equal(older, '  Older rules and records call `Admin-PM` "Project Master" or "Master" (id `project-master-*`). Never just `PM`.');
     assert.match(next, /^- /, 'two lines, then the next fact');
+    assert.equal(lines.join('\n').split('Project Master').length, 2, 'the older name is explained once and used nowhere else');
   });
 
   it('is paid for by shorter wording: no context runs past the cap, and none loses the verb its switch adds', () => {
@@ -311,17 +311,17 @@ describe('what tc prints (#3584)', () => {
   });
 });
 
-describe('the Project Master\'s own texts and older names (#3584)', () => {
-  it('Admin-PM and project-master still resolve to the same role as the new names', () => {
-    for (const name of ['Admin-PM', 'project-master', 'Project Master', 'master', '@master']) {
+describe('Admin-PM\'s own texts and older names (#3584)', () => {
+  it('the older names still resolve to the same role as Admin-PM, which is not one of them', () => {
+    for (const name of ['project-master', 'Project Master', 'master', '@master']) {
       const found = master.resolveOrchestratorRoleIdentifier(name);
       assert.deepEqual([found.matched, found.canonicalKey, found.deprecated], [true, 'orchestrator', true], name);
     }
-    for (const name of [master.ADMIN_FLEET_LEAD_LABEL, 'Host Master']) {
-      const found = master.resolveOrchestratorRoleIdentifier(name);
-      assert.deepEqual([found.matched, found.canonicalKey, found.deprecated], [true, 'orchestrator', false], name);
-    }
-    assert.equal(master.resolveOrchestratorRoleIdentifier('TC-Lane-PM').matched, false, 'a fleet\'s Project Manager is not the Master');
+    assert.equal(master.ADMIN_FLEET_LEAD_LABEL, 'Admin-PM');
+    const shown = master.resolveOrchestratorRoleIdentifier('Admin-PM');
+    assert.deepEqual([shown.matched, shown.canonicalKey, shown.deprecated], [true, 'orchestrator', false]);
+    for (const name of ['Admin-Master', 'Host Master']) assert.equal(master.resolveOrchestratorRoleIdentifier(name).matched, false, `${name} was never in use`);
+    assert.equal(master.resolveOrchestratorRoleIdentifier('TC-Lane-PM').matched, false, 'a fleet\'s Project Manager is not Admin-PM');
   });
 
   it('the values other programs store and read are unchanged', () => {
@@ -331,28 +331,17 @@ describe('the Project Master\'s own texts and older names (#3584)', () => {
     assert.equal(registry.mintId(master.MASTER_MEDUSA_NAME).replace(/[0-9a-f]{8}$/, ''), 'project-master-');
   });
 
-  it('a settings warning shows the new name alone, as the page does (#4016)', () => {
+  it('a settings warning names Admin-PM, as the page does', () => {
     const reset = { model: 'opus', effort: 'high', fromEngine: 'claude', toEngine: 'codex' };
-    assert.match(master.masterModelEffortResetWarning(reset), /^The model "opus" and effort "high" set for Admin-Master are reset to follow /);
-    assert.match(master.masterModelEffortResetWarning({ ...reset, effort: null }), /^The model "opus" set for Admin-Master is reset to follow /);
+    assert.match(master.masterModelEffortResetWarning(reset), /^Admin-PM's model "opus" and effort "high" are reset to follow /);
+    assert.match(master.masterModelEffortResetWarning({ ...reset, effort: null }), /^Admin-PM's model "opus" is reset to follow /);
   });
 
-  it('the Master\'s generated instructions tell it its names, and that every other -PM is a fleet\'s', () => {
+  it('its generated instructions call it Admin-PM, say once whom older texts mean, and that every other -PM is a fleet\'s', () => {
     const text = master.buildMasterClaudeMd({ serverPort: 3102 }, { accessLevel: 'read-only', enforcement: 'instructional' }).replace(/\s+/g, ' ');
-    assert.ok(text.includes('You are also called Host Master, Admin-Master, Orchestrator and Admin-PM.'), text.slice(0, 900));
-    assert.ok(text.includes('Every other name ending in `-PM` is one fleet\'s Project Manager: a different session, for that fleet only.'));
+    assert.ok(text.includes('# CLAUDE.md — TangleClaw Admin-PM You are **Admin-PM**: you lead the Admin Fleet and administer this whole TangleClaw instance, above all projects.'), text.slice(0, 900));
+    assert.equal(text.split('"Project Master" and "Master" in older rules and records mean you.').length, 2);
+    assert.ok(text.includes('Every other name ending in `-PM` is that fleet\'s Project Manager: a different session, for that fleet only.'));
     assert.ok(text.includes('Never shorten your own name to `PM`.'));
   });
-});
-
-describe('the old name of the fleet lead is not shown (#4016)', () => {
-  // Read as text on purpose: some of these texts show only after a failure. A
-  // comment may keep the old name, which saved records still use; code may not.
-  for (const file of ['server.js', 'lib/routes/sessions.js', 'lib/control-api.js', 'lib/control-state.js']) {
-    it(`${file} says Admin-Master, and Admin-PM in comments only`, () => {
-      const code = fs.readFileSync(path.join(__dirname, '..', file), 'utf8').split('\n').filter((line) => !/^\s*(\*|\/\/|\/\*)/.test(line));
-      assert.deepEqual(code.filter((line) => line.includes('Admin-PM')), []);
-      assert.ok(code.some((line) => /Admin-Master|ADMIN_FLEET_LEAD_LABEL/.test(line)), 'and the new name is there');
-    });
-  }
 });

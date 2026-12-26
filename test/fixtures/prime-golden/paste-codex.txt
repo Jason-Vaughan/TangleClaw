@@ -39,8 +39,8 @@ Operating basics for any session: standing context, not a task list.
 - **Project Rules govern your sessions** and live in TangleClaw (Settings → Project Rules), not in this repo. Read: `GET /api/session-rules?projectId=2`. Propose (`startup` injects at launch, `wrap` into wrap prompts): `POST /api/session-rules {"content","projectId":2,"kind"}` with your `x-tangleclaw-project-id` and `x-tangleclaw-launch-id` headers. It stays `proposed` and injects nothing until the operator approves; tell them it is waiting.
 - **Self-improvement loop:** at session wrap, record genuinely recurring project facts or self-corrections as dated `## YYYY-MM-DD — <title>` entries in `.tangleclaw/memories/learnings.md`. One seen on two different days joins future primes and is proposed to the operator as a rule.
 - **Medusa switchboard:** session-to-session messaging. A `## Medusa Switchboard` section in this prime means you participate — it carries your workspace id and endpoints (use those; never register your own listener). No such section: not opted in; the operator can enable it in settings.
-- **`*-PM` = a fleet's Project Manager**, scoped to one fleet or repo.
-  **`project-master-*` = the Project Master**, also `Admin-Master` (`Admin-PM` in saved records): the host-wide admin above all fleets, never shortened to `PM`.
+- **`Admin-PM` leads the Admin Fleet**, above all fleets. Every other `<Fleet>-PM` is that fleet's Project Manager.
+  Older rules and records call `Admin-PM` "Project Master" or "Master" (id `project-master-*`). Never just `PM`.
 - **Ports go through PortHub.** Never pick a listen port ad hoc — request or look up one via the TangleClaw API (<API_ORIGIN>) so projects cannot collide.
 
 # TangleClaw operating primer -- worker

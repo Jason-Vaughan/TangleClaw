@@ -231,7 +231,7 @@ describe('#768 the bar behaves', () => {
     const html = ids.masterPanelBar.innerHTML;
     assert.doesNotMatch(html, /accept="image\/\*"/);
     assert.match(html, /aria-label="Attach a file, photo, or screenshot"/);
-    assert.match(html, /title="Attach a file, photo, or screenshot for Admin-Master"/);
+    assert.match(html, /title="Attach a file, photo, or screenshot for Admin-PM"/);
   });
 
   it('Upload hands the picked file off with its sanitized name too (#3218)', () => {
