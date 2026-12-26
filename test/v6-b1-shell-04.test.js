@@ -1073,6 +1073,16 @@ describe('tcV6MemberIndicators (#3053 item 4, Option A)', () => {
     assert.equal(ind({}).medusa, 'off');
   });
 
+  it('a row whose settings were not read shows the Medusa link as not known yet, never as off (#4306, #4319)', () => {
+    // The row carries the defaults, which read as off; after a server restart
+    // every row is such a one for a moment.
+    assert.equal(ind({ settingsUnread: true, medusaEnabled: false, medusaWake: false }).medusa, 'unknown');
+    assert.equal(ind({ settingsUnread: true, medusaEnabled: true, medusaWake: true }).medusa, 'unknown');
+    assert.equal(ind({ settingsUnread: false, medusaEnabled: true, medusaWake: true }).medusa, 'on');
+    const html = G.tcV6MemberIndicatorsMarkup(ind({ settingsUnread: true, engine: { id: 'claude', name: 'Claude Code' } }), undefined);
+    assert.match(html, /v6-member-link-status is-unknown" title="Medusa link not known yet: this project&#39;s settings have not been read"/);
+  });
+
   it('names the engine by a short code and colours it by its health', () => {
     const health = { claude: { status: 'operational' }, codex: { status: 'degraded' }, antigravity: { status: 'outage' } };
     assert.deepEqual(ind({ engine: { id: 'claude', name: 'Claude Code' } }, health).engine, { code: 'CC', name: 'Claude Code', health: 'operational' });

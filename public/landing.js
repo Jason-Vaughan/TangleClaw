@@ -250,11 +250,41 @@ function setConnected(connected) {
 
 // ── Data Loading ──
 
+/**
+ * Write the server's version into the header as the page opens.
+ * @returns {Promise<void>}
+ */
 async function loadVersion() {
   const data = await api('/api/version');
   if (data) {
     document.getElementById('version').textContent = `v${data.version}`;
+    noteServerVersion(data.version);
   }
+}
+
+// The version the server had when this page first asked, which is the version
+// of the code the page runs (#4242).
+let _pageVersion = null;
+
+/**
+ * Show the Reload banner while the server runs another version than the one
+ * this page was loaded with (#4242). The header follows the server, so an old
+ * page would otherwise name the new version and look up to date. The page
+ * never reloads by itself: something may be typed in it.
+ * @param {string|null|undefined} version - What the server answers now.
+ * @returns {void}
+ */
+function noteServerVersion(version) {
+  if (typeof version !== 'string' || !version) return;
+  if (!_pageVersion) _pageVersion = version;
+  const banner = document.getElementById('reloadPageBanner');
+  if (!banner) return;
+  if (version === _pageVersion) { banner.classList.add('hidden'); return; }
+  const text = `TangleClaw is now v${version}, but this page still runs v${_pageVersion}. Reload it to update.`;
+  const textEl = document.getElementById('reloadPageBannerText');
+  if (textEl.textContent !== text) textEl.textContent = text;
+  document.getElementById('reloadPageBtn').onclick = () => window.location.reload();
+  banner.classList.remove('hidden');
 }
 
 /**
@@ -310,7 +340,7 @@ async function loadServerInfo(opts) {
   // not drive — a terminal `apply-update.js`, `launchctl kickstart`, a launchd
   // respawn — left the header naming a version the server had stopped running,
   // with no signal that would ever correct it.
-  renderRunningVersion(data.runningVersion);
+  renderRunningVersion(data.runningVersion, data.startedAt);
 
   // #227: the clone is behind origin/main. Rendered before the stale-server
   // branches below because those `return` — and a checkout that is both
@@ -362,11 +392,17 @@ async function loadServerInfo(opts) {
  * older server that predates the field should read as "unchanged", not as
  * "version unknown".
  *
+ * So does an answer from before the restart this page has already seen: a poll
+ * may take the one another tab got up to 90 seconds ago.
+ *
  * @param {string|null|undefined} version - `runningVersion` from /api/server-info
+ * @param {string|null} [startedAt] - When the process that answered started.
  * @returns {void}
  */
-function renderRunningVersion(version) {
+function renderRunningVersion(version, startedAt) {
   if (typeof version !== 'string' || !version) return;
+  if (startedAt && state.serverStartedAt && startedAt < state.serverStartedAt) return;
+  noteServerVersion(version);
   _lastRenderedVersion = version;
   const el = document.getElementById('version');
   if (!el || _versionLabelHeld) return; // a check result is occupying the label
@@ -2566,6 +2602,7 @@ function confirmContinuityLaunch() {
 }
 
 function proceedWithLaunchModeCheck(name, project, continuityMode) {
+  if (project && project.settingsUnread) return launchUnreadProject(name, continuityMode);
   if (project && project.showLaunchModePicker === false) {
     return doLaunchProject(name, null, continuityMode);
   }
@@ -2578,6 +2615,20 @@ function proceedWithLaunchModeCheck(name, project, continuityMode) {
   }
 
   doLaunchProject(name, null, continuityMode);
+}
+
+/**
+ * Launch a project whose settings the dashboard's list does not hold (#4300):
+ * read the project first, so that the picker starts from what is stored. If it
+ * cannot be read, the launch names no mode and the server uses the stored one.
+ * @param {string} name - Project name
+ * @param {string|null} continuityMode - Continuity choice to carry into launch
+ * @returns {Promise<void>}
+ */
+async function launchUnreadProject(name, continuityMode) {
+  const row = await api(`/api/projects/${encodeURIComponent(name)}`);
+  if (row && !row.settingsUnread) proceedWithLaunchModeCheck(name, row, continuityMode);
+  else doLaunchProject(name, null, continuityMode);
 }
 
 /**
@@ -3096,7 +3147,10 @@ function openWrapModal(name, hooks) {
   // session open. #1708: reset to the project's setting, which is what a wrap
   // started anywhere else inherits.
   const wrapProject = (state.projects || []).find((p) => p.name === name);
-  document.getElementById('wrapKeepRunning').checked = Boolean(wrapProject && wrapProject.wrapKeepSessionRunning === true);
+  const keepEl = document.getElementById('wrapKeepRunning');
+  keepEl.checked = Boolean(wrapProject && wrapProject.wrapKeepSessionRunning === true);
+  // The box cannot show a setting that was not read (#4300).
+  keepEl._tcUnread = Boolean(wrapProject && wrapProject.settingsUnread);
   const pwGroup = document.getElementById('wrapPasswordGroup');
   if (state.config && state.config.deleteProtected) {
     pwGroup.classList.remove('hidden');
@@ -3225,8 +3279,12 @@ async function confirmWrap() {
   }
   // #1558 / #1708 — the dialog's answer, sent either way: the operator saw the
   // box, pre-ticked from the project setting, so an untick is a choice too.
-  // A wrap that is followed by a relaunch (#4182) always ends its session.
-  options.keepSessionRunning = wrapHooks && wrapHooks.relaunch ? false : document.getElementById('wrapKeepRunning').checked;
+  // A wrap that is followed by a relaunch (#4182) always ends its session. A box
+  // that could not show the setting and is still unticked is no choice (#4300):
+  // the server then uses the project's own setting.
+  const keepEl = document.getElementById('wrapKeepRunning');
+  if (wrapHooks && wrapHooks.relaunch) options.keepSessionRunning = false;
+  else if (keepEl.checked || !keepEl._tcUnread) options.keepSessionRunning = keepEl.checked;
   if (wrapHooks && wrapHooks.auto) options.auto = true;
   if (Object.keys(options).length > 0) body.options = options;
 
@@ -3273,7 +3331,10 @@ async function confirmWrap() {
       return;
     }
     if (hooks) {
-      if (hooks.onSettled) awaitDashboardWrapFailure(target, data.runId).then(hooks.onSettled);
+      if (hooks.onSettled) {
+        let stop = null;
+        awaitDashboardWrapFailure(target, data.runId, (s) => { stop = s; }).then((failure) => hooks.onSettled(failure, stop));
+      }
       closeWrapModal(true);
       hooks.onStarted(data.runId);
       return;
@@ -3324,9 +3385,11 @@ const DASHBOARD_WRAP_POLL_MS = 4000;
  *
  * @param {string} name - Project name
  * @param {string} runId - The run the POST started
+ * @param {(stop: {runId: string, step: string|null, failed: boolean}) => void} [noteStop] - Told
+ *   when the run stopped and waits for an answer (#4312), which null alone does not say.
  * @returns {Promise<string|null>} A reason to show, or null to close the modal
  */
-async function awaitDashboardWrapFailure(name, runId) {
+async function awaitDashboardWrapFailure(name, runId, noteStop) {
   const url = `/api/sessions/${encodeURIComponent(name)}/wrap/status`;
   for (;;) {
     let status = null;
@@ -3338,6 +3401,7 @@ async function awaitDashboardWrapFailure(name, runId) {
     }
     if (status && status.runId === runId && status.running !== true) {
       const result = status.result;
+      if (noteStop && status.wrapBlocked) noteStop(status.wrapBlocked);
       if (result && result.pipelineResult) return null;
       if (result) return result.error || 'Wrap failed.';
       if (status.stale === true) {
@@ -3616,6 +3680,7 @@ async function init() {
   wireVersionCheck();
   await loadProjects();
   consumeLaunchQueryParam();
+  consumeFleetSettingsQueryParam();
   // Opening the dashboard is a real measurement, not a cache read. A release
   // published since the server's last periodic check was previously invisible
   // until that timer next fired — a whole interval of a page that had been

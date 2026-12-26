@@ -117,6 +117,8 @@ describe('Release Leases panel — one click, one mint, nothing while it is in f
     t.click('revoke', { 'data-lease-id': 'L1' });
     t.click('policy-disable');
     t.click('role-grant');
+    t.click('renew', { 'data-lease-id': 'L1' });
+    assert.equal(t.ui.renewHint.textContent, '', 'Renew does not rewrite a form that is being sent');
     await settle();
     assert.equal(t.posts().length, 1, 'still one request in flight: nothing else was sent');
     assert.equal(t.server.held.length, 1);

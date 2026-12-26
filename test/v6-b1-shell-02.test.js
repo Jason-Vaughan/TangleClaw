@@ -332,6 +332,20 @@ describe('tcV6CreateLiveController (#3022 deliverables b–e)', () => {
     while (pending.length) await pending.shift();
   });
 
+  it('says once that a wrap has stopped, and not for one that had stopped before the page was opened (#4312)', async () => {
+    const lane = (id, name, runId) => ({ id, name, engine: { id: 'claude' }, session: { active: true, startedAt: 't', wrapping: false,
+      wrapBlocked: runId ? { runId, step: 'commit', since: 1, failed: false } : null } });
+    let list = [lane(10, 'TC-Lane-A', 'old'), lane(11, 'TC-Lane-B', null)];
+    const notices = [], m = mountLive(baseMap({ '/api/projects': () => ({ projects: list }) }));
+    m.shell.notice = (text, kind) => notices.push([text, kind]);
+    for (const [i, id] of [11, 10, 11].entries()) {
+      m.win.location.hash = `#/resources/${id}/conversation`;
+      await m.settle();
+      if (i === 0) { assert.deepEqual(notices, []); list = [list[0], lane(11, 'TC-Lane-B', 'new')]; }
+    }
+    assert.deepEqual(notices, [['TC-Lane-B\'s wrap stopped at commit and needs an answer: choose Resolve wrap.', 'warn']]);
+  });
+
   // #3405: `lib/projects.js` returns `_unknownSession` (`session.active
   // === null`) when a single `tmux list-sessions` poll times out (#900) —
   // a transient read failure, not evidence the session actually stopped.

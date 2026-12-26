@@ -12,6 +12,9 @@
  * The harness below is `test/v6-b1-shell-02.test.js`'s own `mountLive` (a
  * real shell wired as `public/ui.js` wires it, over the repo's mini-DOM),
  * carried here because that file sits at the test-size cap.
+ *
+ * #4268, at the end, is the other side of it: a message the pane never echoes
+ * (a menu's "1") must not stay at the bottom once newer replies are there.
  */
 
 const { describe, it } = require('node:test');
@@ -183,4 +186,116 @@ describe('a message just sent stays on screen between settling and the reload (#
       const staleTail = doc.getElementById('v6ChatRecordedTail');
       assert.doesNotMatch(String((staleTail && staleTail.innerHTML) || ''), /left behind/, 'nothing was painted into the chat the operator left');
     });
+
+  describe('a recorded message the pane never echoes stands where it was sent, not below newer replies (#4268)', () => {
+    const G = loadV6Shell();
+    const user = (text) => ({ role: 'user', text, recorded: true });
+    const reply = (text) => ({ role: 'assistant', text });
+    const ev = (seq, content) => ({ seq, role: 'user', content });
+    const texts = (html) => [...html.matchAll(/<span class="v6-conversation-content">([^<]*)<\/span>/g)].map((m) => m[1]);
+    const drawn = (events, turns, lastSent) => texts(G.tcV6ConversationViewMarkup({
+      project: { id: 12, name: 'P' }, sessionId: 2, events, chat: { status: 'active', members: [], live: { turns, questions: [] }, lastSent }
+    }));
+
+    it('stands right after the message before it when this chat did not just send it', () => {
+      const two = [user('User1'), reply('Asst1'), user('User2'), reply('Asst2')];
+      assert.deepEqual(drawn([ev(1, 'User1'), ev(2, 'User2'), ev(3, 'User3')], two), ['User1', 'Asst1', 'User2', 'User3', 'Asst2']);
+      assert.deepEqual(drawn([ev(1, 'a'), ev(2, 'b'), ev(3, 'a')], [user('a'), reply('A1'), user('b'), reply('A2')]), ['a', 'A1', 'b', 'a', 'A2']);
+      assert.deepEqual(drawn([ev(1, 'User1'), ev(2, '1'), ev(3, 'User2')], two), ['User1', '1', 'Asst1', 'User2', 'Asst2'], 'between two the pane shows');
+      assert.deepEqual(drawn([ev(1, 'Old'), ev(2, '1')], [reply('Asst')]), ['Old', '1', 'Asst'], 'above, when the pane shows no message at all');
+    });
+
+    it('stays last while no reply is under it, whoever sent it, and a thought is no reply', () => {
+      const events = [ev(1, 'User1'), ev(2, 'from another window')];
+      assert.deepEqual(drawn(events, [user('User1')]), ['User1', 'from another window']);
+      assert.deepEqual(plain(G.tcV6ArrangeRecorded(events, [user('User1'), { ...reply('Hm'), thought: true }], null).tail), [events[1]]);
+      // A reply to the message before it is on the pane: it stays in view, above that reply, until the pane echoes it.
+      assert.deepEqual(drawn(events, [user('User1'), reply('Asst1')]), ['User1', 'from another window', 'Asst1']);
+      assert.deepEqual(drawn(events, [user('User1'), reply('Asst1'), user('from another window')]), ['User1', 'Asst1', 'from another window']);
+    });
+
+    it('is drawn as a recorded message: not as live, not as in progress', () => {
+      const html = G.tcV6ConversationViewMarkup({ project: { id: 12, name: 'P' }, sessionId: 2, events: [ev(1, 'go'), ev(2, '<b>1</b>')],
+        chat: { status: 'active', members: [], live: { turns: [user('go'), { ...reply('Acked.'), trigger: 'switchboard' }], questions: [] } } });
+      assert.match(html, /<li class="v6-conversation-event is-user">[^\n]*?&lt;b&gt;1&lt;\/b&gt;<\/span><\/li>/);
+      assert.doesNotMatch(html, /v6-chat-turn-status--queued/);
+    });
+
+    /**
+     * TC-Lane-B's chat over a pane and a record the test changes, with the
+     * 4-second poll fired by hand.
+     * @param {string[]} lines - What the pane shows first.
+     */
+    async function chatOver(lines) {
+      const at = { lines, stored: [{ seq: 1, role: 'user', content: 'ship it' }], session: 501 };
+      const events = () => ({ events: at.stored.slice() });
+      let tick = null;
+      const map = baseMap({
+        '/api/sessions/TC-Lane-B/status': () => ({ active: true, sessionId: at.session }),
+        '/api/sessions/TC-Lane-B/peek?lines=2000&composer=1': () => ({ lines: at.lines })
+      });
+      for (const id of [501, 502]) {
+        map[`/api/v6/projects/11/sessions/${id}/conversation/events`] = events;
+        map[`/api/v6/projects/11/sessions/${id}/conversation/events?includeDeleted=1`] = events;
+      }
+      // The server records an event as it is posted.
+      const mutate = (url) => {
+        const { content, seq } = m.mutateCalls[m.mutateCalls.length - 1].body || {};
+        if (/\/conversation\/events$/.test(url)) at.stored.push({ seq, role: 'user', content });
+        return true;
+      };
+      const m = mountLive(map, { mutate, setInterval: (fn) => { tick = fn; return 'timer'; } });
+      const list = (id) => texts((m.doc.getElementById(id) || {}).innerHTML || '');
+      const settled = async () => { await m.settle(); };
+      m.win.location.hash = '#/resources/11/conversation';
+      await settled();
+      return {
+        at,
+        /** Send a message, to the end of the reload that follows. */
+        async send(text) { await m.live.sendChat(text); await settled(); },
+        /** One poll, the pane now showing `next`. */
+        async poll(next) { at.lines = next; await tick(); await settled(); },
+        /** Load the chat again, as another route and back would. */
+        async reopen() { m.win.location.hash = '#/overview'; await settled(); m.win.location.hash = '#/resources/11/conversation'; await settled(); },
+        /** The lists after a poll, which repaints each in place. */
+        lists: () => ['v6ChatRecorded', 'v6ChatLive', 'v6ChatRecordedTail'].map(list),
+        page: () => texts(m.root.innerHTML)
+      };
+    }
+    const ASKED = ['❯ ship it', '⏺ Pick 1 or 2.'];
+
+    it('a menu answer goes from the bottom to its place as soon as a poll shows a newer reply', async () => {
+      const chat = await chatOver(ASKED);
+      await chat.send('1');
+      assert.deepEqual(chat.page(), ['ship it', 'Pick 1 or 2.', '1'], 'just sent: last');
+      await chat.poll(ASKED);
+      assert.deepEqual(chat.lists(), [[], ['ship it', 'Pick 1 or 2.'], ['1']], 'no newer reply yet');
+      await chat.poll([...ASKED, '⏺ Picked 1.']);
+      assert.deepEqual(chat.lists(), [[], ['ship it', '1', 'Pick 1 or 2.\nPicked 1.'], []]);
+      await chat.poll(['⏺ Picked 1.', '⏺ All done.']);
+      assert.deepEqual(chat.lists(), [['ship it', '1'], ['Picked 1.\nAll done.'], []], 'its prompt has left the pane');
+      await chat.reopen();
+      assert.deepEqual(chat.page(), ['ship it', '1', 'Picked 1.\nAll done.']);
+    });
+
+    it('two messages in a row wait together, and go together', async () => {
+      const chat = await chatOver(['❯ ship it', '⏺ Working on']);
+      await chat.send('first');
+      await chat.send('second');
+      await chat.poll(['❯ ship it', '⏺ Working on']);
+      assert.deepEqual(chat.lists(), [[], ['ship it', 'Working on'], ['first', 'second']]);
+      await chat.poll(['❯ ship it', '⏺ Working on the release.']);
+      assert.deepEqual(chat.lists(), [[], ['ship it', 'first', 'second', 'Working on the release.'], []], 'above the words that came after them');
+      await chat.poll(['❯ ship it', '⏺ Working on the release.', '❯ first', '❯ second']);
+      assert.deepEqual(chat.lists(), [[], ['ship it', 'Working on the release.', 'first', 'second'], []], 'the pane shows them');
+    });
+
+    it('what waited in one session is forgotten in the next', async () => {
+      const chat = await chatOver(ASKED);
+      await chat.send('1');
+      Object.assign(chat.at, { session: 502, stored: [{ seq: 1, role: 'user', content: 'hello' }, { seq: 2, role: 'user', content: '1' }], lines: ['❯ hello', '⏺ Pick 1 or 2.'] });
+      await chat.reopen();
+      assert.deepEqual(chat.page(), ['hello', '1', 'Pick 1 or 2.']);
+    });
+  });
 });

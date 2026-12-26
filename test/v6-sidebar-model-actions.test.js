@@ -178,6 +178,48 @@ describe('the quick-action popover (#3606)', () => {
     assert.doesNotMatch(root.innerHTML, /id="v6MemberActionStart-m0-0-0"/);
   });
 
+  describe('a stopped wrap that waits for an answer (#4312)', () => {
+    const stopped = (over, session) => Object.assign({}, LIVE_ROW, {
+      session: Object.assign({}, LIVE_ROW.session, { wrapBlocked: Object.assign({ runId: 'r1', step: 'changelog-update', since: 5, failed: false }, over) }, session)
+    });
+    const open = (row) => {
+      const m = mountShell({ tree: TWO_GROUP_TREE });
+      m.shell.setProjects([row]);
+      m.shell.setEngineHealth({ claude: { status: 'operational' } });
+      m.doc.getElementById('v6MemberActionsTrigger-m0-0-0').dispatch('click');
+      return m;
+    };
+
+    it('says so in words on the row, and offers Resolve wrap first in the menu', () => {
+      const m = open(stopped());
+      assert.match(m.root.innerHTML, /<span class="v6-status-pill--wrap-stopped" title="[^"]*the wrap stopped at changelog-update[^"]*">wrap blocked<\/span>/);
+      assert.match(m.root.innerHTML, /<li class="v6-shell-member is-wrap-stopped">/, 'the row gives the words a line of their own');
+      assert.match(m.root.innerHTML, /id="v6MemberActionsWrapStop-m0-0-0"[^>]*>The wrap stopped at changelog-update and needs an answer\. The session is still running\.</);
+      assert.match(m.root.innerHTML, /<a id="v6MemberActionResolve-m0-0-0"[^>]*href="\/session\/TC-Lane-A\?wrap=r1"\s+aria-label="Resolve the wrap of TC-Lane-A">Resolve wrap<\/a>/);
+      assert.equal(m.doc.activeElement, m.doc.getElementById('v6MemberActionResolve-m0-0-0'), 'the keyboard lands on it');
+      assert.match(m.root.innerHTML, /id="v6MemberActionWrap-m0-0-0"/, 'the other actions stay');
+      assert.match(open(stopped({ step: null, failed: true })).root.innerHTML, />wrap failed<\/span>/);
+    });
+
+    it('is not said of a lane that wraps again, is offline, or has no such wrap', () => {
+      for (const row of [stopped({}, { wrapping: { step: 'commit', stale: false } }), stopped({}, { active: false }), stopped({ runId: undefined }), LIVE_ROW]) {
+        const m = open(row);
+        assert.doesNotMatch(m.root.innerHTML, /v6-status-pill--wrap-stopped|v6MemberActionResolve|v6-shell-member is-wrap-stopped/);
+      }
+    });
+
+    it('after Wrap & Relaunch it also says that the lane was not started again, for that run only', async () => {
+      const p = popover({ relaunchAfterWrap: async () => ({ ok: false, message: 'not started again' }), check: async () => ({ ok: true }) });
+      p.click('WrapRelaunch');
+      p.asked[0].request.onStarted('r1');
+      await flush();
+      p.shell.setProjects([stopped()]);
+      assert.match(p.root.innerHTML, /It was not started again\.</);
+      p.shell.setProjects([stopped({ runId: 'r2' })]);
+      assert.doesNotMatch(p.root.innerHTML, /It was not started again\.</);
+    });
+  });
+
   it('an offline member sees only Start -- never Wrap or Kill', () => {
     const { shell, doc, root } = mountShell({ tree: TWO_GROUP_TREE });
     shell.setProjects([OFFLINE_ROW]);
@@ -211,6 +253,28 @@ describe('the quick-action popover (#3606)', () => {
     select.value = 'codex';
     select.dispatch('change');
     assert.deepEqual(changed, [['TC-Lane-A', 'codex']]);
+  });
+
+  it('the engine of a seat whose fleet decides it is a button that opens Fleet Settings for that seat, in the sidebar and on the Overview (#4264)', () => {
+    const opened = [];
+    const changed = [];
+    const groups = [{ id: 'g0', name: 'Papers', governed: false }, { id: 'g1', name: 'Site <B>', governed: true }];
+    const row = Object.assign({}, LIVE_ROW, { groups, engine: { id: 'codex' } });
+    const m = mountShell({ tree: TWO_GROUP_TREE, initialHash: '#/overview', onChangeEngine: (...a) => changed.push(a), onConfigureFleetSeat: (...a) => opened.push(a) });
+    Object.assign(m.G, require('./_api-helper-globals')());
+    m.shell.setProjects([row, OFFLINE_ROW]);
+    m.shell.setEngineHealth({ claude: { status: 'operational' } });
+    m.shell.setDetail({ kind: 'overview', view: { tree: TWO_GROUP_TREE, projects: [row, OFFLINE_ROW] } });
+    m.doc.getElementById('v6MemberActionsTrigger-m0-0-0').dispatch('click');
+    for (const id of ['v6MemberActionsEngine-m0-0-0', 'v6OverviewEngine-11']) {
+      assert.match(m.root.innerHTML, new RegExp(`<button type="button" id="${id}"[^>]*data-action="open-fleet-seat"\\s*aria-label="Engine of TC-Lane-A: codex\\. Change it in Fleet Settings of &quot;Site &lt;B&gt;&quot;"[^>]*>codex ⚙<`));
+      m.doc.getElementById(id).dispatch('click');
+      assert.deepEqual(opened.pop(), ['g1', 'Site <B>', 11], id);
+    }
+    assert.match(m.root.innerHTML, /<select id="v6OverviewEngine-21"/, 'a project no fleet decides keeps its picker');
+    m.doc.getElementById('v6OverviewEngine-21').value = 'aider';
+    m.doc.getElementById('v6OverviewEngine-21').dispatch('change');
+    assert.deepEqual(changed, [['Medusa-PM', 'aider']]);
   });
 
   it('the first click on Wrap, Wrap & Relaunch, Kill or Kill & Relaunch sends nothing and opens the page\'s dialog (#4182)', async () => {
@@ -622,6 +686,8 @@ describe('member session lifecycle actions (#3606)', () => {
       [{ runId: 'r1', running: false, result: { ok: false, outcome: 'cancelled' } }, /cancelled/],
       [{ runId: 'r1', running: false, result: { ok: false, pipelineResult: {} } }, /blocked/],
       [{ runId: 'r1', running: false, result: { ok: false, error: 'tests failed' } }, /tests failed/],
+      [{ runId: 'r1', running: false, wrapBlocked: { runId: 'r1', step: 'commit', failed: false }, result: { ok: false } }, /its wrap stopped at commit and needs an answer/],
+      [{ runId: 'r1', running: false, wrapBlocked: { runId: 'r1', step: null, failed: true }, result: { ok: false, error: 'boom' } }, /its wrap failed \(boom\) and needs an answer/],
       [{ runId: 'r1', running: false, result: { ok: true, sessionOutcome: null } }, /not ended by the wrap/],
       [null, /could not be asked/]
     ]) {
