@@ -66,8 +66,9 @@ Engine profiles live in `~/.tangleclaw/engines/`. TangleClaw ships with six buil
 - **Config file**: `AGENTS.md` (Markdown, project root), written as a **managed block** via the same `antigravity-md` generator Antigravity uses — Grok Build shares the `AGENTS.md` multi-vendor convention, so TangleClaw splices only its own `BEGIN:tangleclaw`/`END:tangleclaw` region and leaves the rest of the file untouched.
 - **Slash commands**: `/compact` (compact conversation history), `/context` (view context usage), `/usage` (view credit usage) — one of dozens the real CLI ships (verified against [docs.x.ai/build/modes-and-commands](https://docs.x.ai/build/modes-and-commands); `/help` lists the full set)
 - **Launch modes**: Interactive (default), Bypass (`--always-approve`, isolated environments only — same "eyes open" posture as the other engines' bypass modes)
-- **Models**: `grok-4.7` (default) with `low`/`medium`/`high`/`xhigh` reasoning effort, read from the installed CLI's own model roster
+- **Models**: those the installed CLI lists, each with its own reasoning-effort levels; `grok-4.7` is the default
 - **Capabilities**: Prime prompt, config file, wake signature (live-measured on the installed `grok` CLI's own tmux pane — see `wake` below)
+- **Start**: on a folder it has not seen, Grok asks whether to trust it. Once that is answered, by the project's **Trust this folder** switch or by hand, TangleClaw types the start text as soon as Grok's empty input line is on screen. It knows that line by the frame Grok draws around it, whose bottom border carries the model's name (measured on 1.0.116). An answer that comes later than 15 minutes after the question appeared is too late: the start text is then not typed.
 
 ### OpenClaw
 
@@ -254,9 +255,24 @@ hook output at 10,000 characters and replaces anything longer with a short previ
 — which means a prime that exceeds it is not shortened, it is *replaced*, and the session never sees
 the directives it carried.
 
-TangleClaw assembles the prime against whatever an engine declares here: bulk sections yield first,
-each replaced by a pointer naming what was dropped, and anything still over budget is shipped whole
-with a notice rather than cut.
+TangleClaw assembles the prime against whatever an engine declares here. While it is over budget,
+sections give way in a fixed order (`PRIME_YIELD_ORDER` in `lib/sessions.js`), each only as far as is
+needed, and whatever still fits afterwards is put back:
+
+1. The Medusa consumer contract shrinks, then becomes a pointer.
+2. Reference material becomes a pointer naming what was dropped: the operating primer and the
+   chunk-boundary protocol, the last session's summary, active learnings, audit detail.
+3. On a launch with a `tc start` sequence, directives take a short form (`lib/prime-short-forms.js`).
+   It keeps the instruction and names the launch step that serves the section whole. A launch with no
+   sequence keeps them whole, because there is no step to point at.
+4. The TangleClaw Ecosystem section goes last. No launch step serves it, so the prime is the only place
+   a session is given it.
+
+The control state (a HOLD or STOP), the rules-delivery check and the index pointers never give way. Anything still over budget is shipped whole with a notice rather than cut.
+
+The server log's `Prime sections yielded to the size budget` line lists what became a pointer
+(`yielded`) and what took its short form (`condensed`). It is written at INFO while the Ecosystem
+section is delivered and at WARN when it is not.
 
 **The cap covers everything the hook prints, not the prime alone (#1888).** Claude's prime hook also
 prints the UI wrap advisory after the prime and, on a `clear` or `compact` fire, the re-entry
@@ -497,7 +513,7 @@ Claude Code asks whether to trust a folder the first time it opens a repository,
 under its cursor is "No, exit". A line ending in Enter typed into that screen ends the session
 (#2128). So a launch on an engine that declares dialogs reads the pane before it types:
 
-- **A declared dialog is up.** Nothing is typed: no pre-key, no prime, no kickoff. The session
+- **A declared dialog is up.** Nothing of the launch's own is typed: no pre-key, no prime, no kickoff. The session
   records a blocker under the entry's `code`, served as `launchBlocker` in session status and kept
   on the session after it ends, so a pane that dies at the dialog leaves a `crashed` session that
   says why. The launch keeps reading for 15 minutes; when the operator answers and the prompt
@@ -513,13 +529,14 @@ under its cursor is "No, exit". A line ending in Enter typed into that screen en
   declared dialog is there. An unknown screen must never cost a healthy launch its first turn.
 
 Every later text send TangleClaw makes into the pane is refused with the code while the dialog is
-up. The refusal is in `tmux.sendKeys`, where text sends converge, so it covers the command bar, a
-wake nudge, a coordinator's command, a wrap's content prompt and the Critic action. What it covers
-depends on what the send names. A send that names the session's engine, which a test requires of
-every caller in `lib/`, has the pane read against that engine's declared dialogs. A send that
-names none cannot be read that way and is refused only while a blocker is already recorded for
-the pane's session. A raw key (`tmux.sendRawKey`) is not checked there; the launch guards its own
-before each pre-key.
+up. The refusal is in `tmux.sendKeysAsync`, which sends without holding the server (#4129, #4139),
+and in `tmux.sendKeys`, which holds it and is left only for the recovery of a wake's lost Enter. Text
+sends converge on those two, so it covers the command bar, a wake nudge, a
+coordinator's command, a wrap's content prompt and the Critic action. What it covers depends on what
+the send names. A send that names the session's engine, which a test requires of every caller in
+`lib/`, has the pane read against that engine's declared dialogs. A send that names none cannot be
+read that way and is refused only while a blocker is already recorded for the pane's session. A raw
+key (`tmux.sendRawKey`) is not checked there; the launch guards its own before each pre-key.
 
 The rule is that a send goes ahead only on positive evidence, or when nothing stands against it.
 One function states it (`withholdFor` in `lib/startup-dialog.js`) and both the injection path and
@@ -550,6 +567,15 @@ the pane writer ask it. Four things withhold a send:
   alone: it keeps an operator's draft and then clears it, which is also how a stranded nudge is
   recovered. So a menu nobody declared that appears mid-session, with no blocker recorded, is
   still typed into by a later injection, as it was before this field existed (#2219).
+
+  Text **nobody typed** does not hold a launch's own send back (#4159): the terminal's own reply
+  (such as `[?1;2c`) and a switchboard line that lost its Enter, alone in the composer. These are
+  the two texts the idle gate excuses, and the same code says so
+  (`medusa-wake.restsOnStrayText`), so a menu, a person's draft, or either text with anything
+  beside it still holds the send back. So do a recorded blocker, a hidden or unread cursor and a
+  half-drawn dialog. It applies only to a send that clears the input line first (the prime, the
+  kickoff, the unready reminder, the operator's recovery wake). A pre-key clears nothing, and its
+  Enter would submit that text, so it stays withheld.
 
 A screen with no dialog text and no row led by the prompt glyph at all withholds nothing, for a
 launch too: an unrecognised screen must not cost a healthy launch its first turn.
@@ -625,9 +651,31 @@ same way whenever tmux has confirmed the pane, and a pane tmux could not answer 
 record. While it stands, the project card shows a "needs you" badge and the session page a
 banner.
 
-**TangleClaw never answers the dialog.** Accepting a trust prompt lets the folder's own hooks, MCP
-servers and permission rules run, which is the operator's decision. It also writes nothing to the
-engine's own state files.
+**TangleClaw answers a project's folder-trust dialog only when that project's `acceptFolderTrust`
+setting is on.** Accepting the dialog lets the folder's own hooks, MCP servers and permission rules
+run, which is the operator's decision, so the setting belongs to one project and never to the whole
+install. Only the Operator decides it (#4267): the settings route refuses every other caller that names
+it. Creating a project in TangleClaw turns it on, unless told otherwise (#3342), and so does a fleet
+seat the Operator adds. A seat a fleet coordinator provisions takes the setting of the coordinator's
+own project. An attached or imported repository starts with it off, whatever its own `project.json`
+says.
+
+- **Off:** TangleClaw types nothing into the dialog by itself, and writes nothing to the engine's
+  own trust files. Turning it off removes nothing from them: a record already written stays.
+  Claude Code and Codex apply their own record for a repository to its subfolders and linked worktrees
+  too, so a worktree seat may not be asked even with the setting off (measured with Claude Code 2.1.358
+  and Codex 0.180.0).
+- **On:** the launch writes the engine's own trust record for the folder before the pane starts
+  (#3702, `lib/folder-trust.js`, recorded as `launch.folder_trust_preseeded`). Saving the setting
+  writes it too, at once (#3741, recorded as `project.folder_trust_preseeded`). If the dialog is
+  still drawn, TangleClaw sends the `acceptKeys` the engine's profile declares, and only after it
+  has positively seen that exact `trust_required` dialog in this session (#2168,
+  `lib/sessions.js#_acceptsFolderTrust`, recorded as `launch.folder_trust_accepted`).
+- **Never:** the home folder, the disk root, the projects folder and every folder above one of them.
+  TangleClaw writes no trust record and answers no dialog for one, whatever the setting says.
+
+Every other startup dialog is left to the operator. The files and the rules for writing them are in
+`docs/configuration-reference.md`, `acceptFolderTrust`.
 
 A dialog matches only when **every** marker is on screen and **no row led by the prompt glyph sits below its last marker**. One
 marker alone can be another dialog's option. The second condition is what tells a dialog from a
@@ -831,12 +879,35 @@ around a turn: `turnRowPattern`, a row that starts a turn's drawing (Codex: `^[�
 message or an answer), `endRowPatterns`, a non-empty list of rows that say a turn ended (Codex:
 `^  Worked for \d` and `^■ Conversation interrupted`), and its own `evidence`. Those patterns are
 anchored at the row's start only, because the end-of-turn row carries the turn's duration and a
-clock; each must start with `^`, hold no `|`, and need some text to match. An entry may hold nothing
-but `footerPattern`, `turnEnd` and `evidence`. A version is never read by another version's entry.
+clock; each must start with `^`, hold no `|`, and need some text to match. 
+An entry may also declare what a version draws between its composer and that footer (#4269):
+`borderPattern`, the whole-row pattern of a rule directly below the composer, and, both or neither,
+`statusPatterns` and `efforts`, the exact shapes of the status row. A status pattern is a whole-row
+pattern that names `{model}` once and `{effort}` once, and may name `{percent}`. The reader fills
+them in: `{model}` is the launch thread's own model as Codex draws it (any case, each hyphen a
+hyphen or one space, `GPT-6.3 Astra` for `gpt-6.3-astra`, every other character itself), `{effort}`
+one of the listed words, `{percent}` a whole number from 0 to 100. A version with status patterns is
+read by those alone, never by the loose ` · ` rule. Codex declares them for `0.178.0` and `0.180.0`:
+both draw a full-width rule, a status row that says `Ready`, then `  ← for agents · ? for shortcuts`,
+to which Codex may add its warning counter at the right (`⚠ 1 warning · f2 to view`). 0.180.0 opens
+and resumes with the rule and a shorter footer alone. Its effort `persistent` is not listed: it draws
+a longer mark there, and what such a session does between turns has not been measured. The approval
+mode in the status row is `never` for 0.178.0. For 0.180.0 it is `never`, `Ask for approval`,
+`Approve for me` or `untrusted`: in Interactive mode the word follows the folder's entry in Codex's
+config (none, trusted, untrusted), and `approvals_reviewer = "auto_review"` draws `Approve for me`
+as well (#4317). A recognised row does not mean that the session can reach TangleClaw: in a trusted
+folder, with Codex's standard settings, Interactive runs in the `workspace-write` sandbox with
+`network_access` false, so `tc start next` ends with `API_UNREACHABLE_FROM_CONTEXT` and the launch does not become READY. The
+profile declares `sandboxBlocksLoopback` for Full Auto only so far (#4344). A status row with any other word is held as `pane_not_ready`, and the reason names
+that row, without the account's shares.
+
+An entry may hold nothing but `footerPattern`, `borderPattern`, `statusPatterns`, `efforts`,
+`turnEnd` and `evidence`. A version is never read by another version's entry.
 Three readers:
 
 - **The wake's pane gate** refuses the pane as `pane-engine-starting` when the footer is the first
-  row drawn below the last bare composer row, **and only for the exact version the session's own
+  row drawn below the last bare composer row, or, for a version with a `borderPattern`, when that rule
+  has a single row under it, **and only for the exact version the session's own
   channel proved** (the version its launch recorded and the one its app-server reports, equal). With
   no version named, or one with no entry, this rule refuses nothing.
 - **The wake's pane gate, for `turnEnd`**, refuses the pane as `pane-turn-in-flight` when a turn
@@ -845,7 +916,8 @@ Three readers:
   the live one is not a turn row. With no version named, or one whose entry declares no `turnEnd`,
   this rule refuses nothing. The startup adapter does not read `turnEnd`.
 - **The startup fire's pane witness**, given the compiled pattern by the Codex adapter, accepts
-  below the composer exactly one status row and then that footer, in that order (see *The pane
+  below the composer exactly the declared border, if there is one, one status row and then that
+  footer, in that order (see *The pane
   witness* under the startup channel). The footer first, the status row alone, a third row, and the
   two in the other order are all refused.
 
@@ -868,7 +940,7 @@ drawn like rest* under the wake's limits below.
 | `decorativePattern` | Optional — a regex source matching cells the engine ANIMATES at rest (decoration the operator did not type). Declare it only where you have watched an idle pane and seen it move |
 | `headerPattern` | Optional, declared with `startingPattern` or not at all — a regex source matching the header row that `startingPattern` is read on, whatever that row says |
 | `startingPattern` | Optional, declared with `headerPattern` or not at all — a regex source matching that header row while the engine is still starting |
-| `restRows` | Optional — a table keyed by exact engine version; each entry is `{footerPattern, evidence}`, optionally with `turnEnd`: the whole-row regex source of the footer that version draws beneath its status row at rest, where it was measured, and the rows it draws around a turn (`{turnRowPattern, endRowPatterns, evidence}`) |
+| `restRows` | Optional — a table keyed by exact engine version; each entry is `{footerPattern, evidence}`, optionally with `turnEnd`: the whole-row regex source of the footer that version draws beneath its status row at rest, where it was measured, and the rows it draws around a turn (`{turnRowPattern, endRowPatterns, evidence}`); also optionally `borderPattern`, and `statusPatterns` with `efforts` |
 
 Every field except `pasteRejectedMarker`, `decorativePattern`, `headerPattern`, `startingPattern` and `restRows` is **required**, `null` included. An author who has not
 measured a value writes `null` and says so in `evidence`, which is a recorded gap; an omitted field
@@ -896,6 +968,26 @@ half-loaded into the gate that decides whether to type into a live pane. Declari
 declaring nothing deliberately agree, so the settings control below can never offer a switch the
 monitor will refuse. The refusal happens at the read and not only in this repo's tests because an
 operator profile in `~/.tangleclaw/engines/` never passes through them.
+
+**How long the launch kickoff waits for a free pane (#4144).** It looks without a break for 90 seconds
+after the boot watch ends, and then for a moment every 30 seconds until the launch's unready window
+opens (`launchSequence.unreadyWindowMinutes`, 10 by default). From then on the pane is the unready
+monitor's. The long wait is there because a screen can go on changing for about two minutes after a
+launch, whether the boot watch ended after one second or ran out. The kickoff stops waiting when the
+session has begun to read, has ended, or has lost its sequence.
+
+Each kickoff that is sent or given up writes one `launch.kickoff` activity entry: `observed: 'sent'`, or
+`observed: 'pane-busy'` with the last `reason`, how often the pane was seen to change (`digestChanges`)
+and for how long it was watched (`watchedMs`). The server log adds which rows changed most, counted from
+the bottom, and whether their words changed or only digits and symbols, as in a clock or a spinner. It
+never quotes a row.
+
+**The kickoff and the unready nudge may go in before the model is known.** A session whose model nobody
+has observed yet takes no ordinary line, and it shows its model only once it has had a turn. So the kickoff
+is marked as the launch's own line. The nudge is sent as an ordinary line first and is marked only when that
+hold refuses it: an ordinary line clears away text nobody typed, such as a terminal's own reply, while a
+launch's line is refused wherever the input line is not empty. Both are still refused once a model was
+observed that the launch did not verify, and at a startup dialog.
 
 **A hand-added `wake` block takes effect at the next restart.** Most of a profile is re-read on
 every request, but the wake table is built once per process and memoised — it compiles a regex per
@@ -1081,16 +1173,23 @@ profile names an adapter that can observe it (`declaresObserver`; today, Codex):
   that approval is given was not measured.
 - With a channel present, anything unproven (not asked yet, stale, failed, `unknown`) holds as
   `engine-thread-unknown`. It never falls back to the pane.
+- A server that reports another version than the session was launched on holds as
+  `engine-version-mismatch` (#4274). It does not clear by itself, so the sender is told the class
+  `configuration` and the next action `relaunch-recipient`. A version that could not be read stays
+  `engine-thread-unknown`. An upgrade of the installed engine alone holds nothing. While it stands, the
+  server is asked again after 10 seconds, 30 seconds and then once a minute (`STANDING_HOLD_MS`), not on
+  every tick (#4240).
 - With **no** channel (a session launched before channels existed, or whose server did not start or
   has closed), the nudge holds as `engine-channel-absent`. Relaunching restores wakes.
 - A Project Master on such an engine holds as `master-engine-unobserved`. The Master has no project
   launch and never gets a channel, so a relaunch does not change it.
-- The adapter's own reason (`version-mismatch`, `thread-ambiguous`, …) is logged whenever it changes.
+- The adapter's own reason (`version-unread`, `thread-ambiguous`, …) is logged whenever it changes.
   The ledger and the peer route carry only the bounded wake code.
 - A session held as `engine-thread-unknown`, with mail waiting, for 10 minutes (`WAKE_STALL_ALERT_MS`) is
   reported (#1978). One warning is logged per episode, and `/api/server-info` carries
   `medusaWakeStalls` (the count, plus the oldest session's project, age and adapter reason) as
-  read-only evidence. No dashboard UI renders it. The alert is derived from the wake verdict, so it clears as soon as
+  read-only evidence. `startup-model-unverified` and `engine-version-mismatch` are reported the same way after
+  the same 10 minutes (#4240). No dashboard UI renders it. The alert is derived from the wake verdict, so it clears as soon as
   the engine answers, the mail is read or the session ends. It never types into the pane or sends a
   message.
 
@@ -1413,6 +1512,19 @@ through `installedVersion()`, which answers synchronously from a value it probed
 earlier. Capability resolution never spawns a process. A version not listed in
 `verifiedVersions`, or no version at all, resolves to unsupported (`version_unverified`), never
 guessed at. `tc capabilities` and the fire path read this one decision, so they cannot disagree.
+
+**A running session is judged by the version its own server runs, not by the installed one (#4274).**
+After an engine upgrade the two differ for every session that was already running. For a session with
+an open channel, `startupControl.resolveSession` asks whether the version its launch recorded
+(`recordedVersion(channel)`) is admitted, by the same list, range or receipt; the receipt is the one
+that launch recorded (`recordedCompatibility`). So a session on an admitted version keeps working after
+an upgrade to one that is not, and a session on a version nobody admitted gets no turn because an
+admitted one is installed now. A session with no channel keeps the installed-version answer. The
+adapter proves the version again on the connection and asks the same question
+(`startupControl.resolveRunning`) before each of the three things that send a turn: a startup fire, a
+coordinator rotation and its re-entry turn. The wake only reads, so it needs the version proved and
+not admitted.
+
 An engine profile that cannot be read resolves to unsupported (`engine_profile_unreadable`),
 instead of failing the request that asked.
 
@@ -1613,8 +1725,33 @@ through the channel by the same service the dashboard and the API use, under the
 caller (`launch-automatic` clearance, attributed to the launch's own project) and the deterministic
 key `launch-<sequence>-r<revision>`. The engine's receipt on that fire row is what says the prompt
 arrived. If the adapter's own pre-send check blocks
-(`trust_required`, `auth_required`, …), that is recorded the same way. There is no paste fallback and
-no automatic retry: the launch panel names the reason and the operator may **Fire** once it clears.
+(`trust_required`, `auth_required`, …), that is recorded the same way. There is no paste fallback: the
+launch panel names the reason and the operator may **Fire** at any time.
+
+**Trying again (#3581, #4317).** A gate that saw the pane not ready is followed by one bounded round of
+attempts (every 4 seconds, at most 10, at most 45 seconds). After that nothing is sent on a guess. Once
+the launch is past its unready window (10 minutes unless the project sets another), the unready monitor asks
+`launch-bootstrap.js`'s `recoverUnready` at every tick, which **looks**: at the first tick, 15 seconds
+later, then once a minute, counted from the start of the look before, for as long as the launch is
+unread. A look asks the launch gate once and
+then what would refuse a fire (the adapter's optional `sendBlocker`, the checks `fire` makes before it
+sends); it sends nothing and writes no fire row by itself.
+
+- Ready and nothing in the way: one fire, key `launch-<sequence>-r<revision>-look-a<N>`. Three of them in
+  a row that did not start the session (refused, or the turn failed) end the sending until a look has
+  found the session not ready in between. After failed turns the same text can stand in the session up to
+  three times in a row.
+- A turn of the start text that was stopped in the pane (`interrupted`), whoever fired it: nothing is sent
+  by itself any more for this launch, whatever the session does meanwhile, and one row says so. Only what
+  a person asks for (Fire by hand, `retry-kickoff`) sends it again.
+- Not ready, or a fire would be refused: one blocked row with that reason code (key
+  `launch-<sequence>-waiting-<N>-…`), one activity entry and one log line. The same reason is not
+  recorded again, after a restart of the server either; at most 10 such rows are written per launch.
+- The gate could not answer at all: a bounded round of attempts, at most three per launch, counted from
+  the rows (`-m<K>-a<N>`).
+
+A HOLD or STOP, a launch that was read or fired at meanwhile, and a replaced session send nothing. What
+a person asks for (`POST /api/sessions/:project/retry-kickoff`) counts against none of these limits.
 
 **The launch's readiness gate (#2059).** Which gate a native launch waits on depends on its engine's
 adapter, and on nothing else:
@@ -1636,6 +1773,15 @@ adapter does not have the method. An adapter that has it and could not answer (i
 or the thread unreadable, a throw, no answer within the window and 15 seconds) is `unknown`, which
 is a launch whose readiness is not established: nothing is sent, and the marker gate is not consulted
 to overrule it, whatever the pane shows.
+
+**A Codex version nobody measured (#4269).** A compatibility receipt can admit a version whose screen
+TangleClaw has no `restRows` entry for. If such a version draws rows below an otherwise empty
+composer, the launch waits out its window once and then says so: `Codex <version> draws rows below
+its input line that TangleClaw has not measured`, with the one step that starts it. In a folder
+Codex trusts that is **Fire**; in any other it is a trust entry in Codex's `config.toml` first. The
+answer is marked `unmeasured`: no retry follows it, and the recovery of a launch that is not ready
+after 10 minutes takes one look first and sends nothing while the answer stays the same. A version in
+`verifiedVersions` is never answered this way.
 
 A gate that does not pass still records the attempt, settled `blocked (pane_not_ready)` with nothing
 sent. For an adapter-proved gate the sentence gives the last thing actually observed (the dialog on
@@ -1667,8 +1813,8 @@ native launch too: a preKey is a keystroke, and an Enter on a fresh trust dialog
 default before readiness could refuse `trust_required`. Codex declares none on any path (#2177).
 
 **Readiness is read from the protocol; the pane is consulted in one case only.** Before a send the
-adapter needs all of: the app-server's `initialize` version equal to the installed and the recorded
-one; `config/read` naming the project directory as trusted, or the trust exception below;
+adapter needs all of: the app-server's `initialize` version equal to the one the launch recorded, and
+that version admitted (`version_unverified` otherwise); `config/read` naming the project directory as trusted, or the trust exception below;
 `account/read` naming an account; `account/rateLimits/read` explicitly allowing
 usage or reporting a usable credit balance; exactly one loaded thread whose canonical cwd is the
 project directory (the recorded one once seen); and that thread `idle`. On a version that declares
@@ -1706,7 +1852,7 @@ under `[projects]` in Codex's `config.toml` with `trust_level = "trusted"`, or r
 the folder outside TangleClaw and accept its prompt, then Fire again.
 
 The operator's decision is that such a fire may go, without a trust entry, when everything else is
-in order. **That allowance is active on Codex 0.156.1 and on no other version**: it applies only to
+in order. **That allowance is active on Codex 0.156.1, 0.178.0 and 0.180.0 and on no other version**: it applies only to
 versions listed in the profile's `startupControl.remoteTrustPrompt.absentOn`, and a version is listed
 only after its own signed-in fire has been probed. 0.156.1 was probed on 2026-10-11 (#2186), by the
 operator's **Fire** in two new folders with no trust entry: both fires were accepted and applied, the
@@ -1743,7 +1889,7 @@ this holds:
   (the version the launch recorded and the one its app-server reports, equal; never the installed
   binary's). A version with no `capabilities.wake.restRows` entry, which is 0.156.1, is read by the
   one-row rule just described, under which any screen that draws a footer is refused. A version
-  with an entry (0.161.0, 0.162.0) must show exactly **one status row and then its declared footer
+  with an entry (for 0.178.0 and 0.180.0 see `restRows` above; what follows is 0.161.0 and 0.162.0) must show exactly **one status row and then its declared footer
   row**, in that order: the footer with no status row above it is refused as a screen still opening
   or resuming, and so are the status row alone, two footers, the two rows in the other order and
   any third row; both rows are read for key names. On such a version one single-item status row is
@@ -1775,7 +1921,9 @@ a composer without a trust entry. Every entry must also be in `verifiedVersions`
 permits a send without the witness.
 
 **The adapter contract** (what `ADAPTERS` entries implement): `installedVersion()` (synchronous,
-cached, never spawns); `probeVersionSync({enginePath})` (the launch path only), and optionally
+cached, never spawns); `recordedVersion(channel)` and `recordedCompatibility({channel, version, declaration})`
+(what the launch recorded about the server it started; without the first, a running session is judged by the
+installed version); `probeVersionSync({enginePath})` (the launch path only), and optionally
 `probeForLaunch({enginePath})`, the same probe returning `{version, enginePath}` so the launch can hand it
 to the later steps as `probe` instead of asking again; `prepareLaunch({project,
 engineProfile, launchCmd, enginePath, env, probe})` returning `{ok, handle, command}` or `{ok: false, reasonCode,
@@ -1788,6 +1936,30 @@ launch's own automatic fire, set by the service from the caller it resolved and 
 adapter; an adapter with no use for any of them ignores it); and `reconcile({session, fire, onUpdate})`. Every
 transition an adapter reports goes through the store's transition map, so no adapter can move a fire
 backwards or out of a terminal outcome.
+
+**Optionally, `probeForLaunchAwaiting`, `compatibilityForLaunchAwaiting`, `prepareLaunchAwaiting` and
+`isolateLaunchAwaiting`** (#4150): the same four launch steps with the same arguments and answers, for a launch that does not hold the server's
+thread. Each returns a promise once it had to wait, or its answer directly when it did not. A launch from the
+launch route uses them where they exist and the plain ones where they do not; a launch inside a rotation, a
+model switch, a hand-off or a utility seat, one through the operator bridge, and Restart and Swap in the box about a
+crashed engine always use the plain ones, because their callers need the answer in the same piece of work. `prepareLaunchAwaiting` is also given `stopped()`: once it answers true, the adapter
+ends what it started and returns `{ok: false}`. `stop()` must end every server that no channel row names yet.
+
+Checking a Codex version that is not on the verified list takes up to 25 seconds, once for each installed
+Codex. Launches that wait for it without holding the thread share one check. A launch that holds the thread
+meanwhile cannot wait for that check, because the check needs the thread to end: `compatibilityForLaunch`
+answers `busy: true` at once, and the launch is refused with `ENGINE_CHECK_RUNNING`. The shutdown ends a
+running check and gives its lock back.
+
+A launch that waited looks again before it creates a pane. The project must have no session, no new HOLD and
+no STOP, the caller must still be allowed to launch it, and everything the launch read before the wait and uses
+after it must be unchanged: `_launchInputs` in `lib/sessions.js` lists what that is, and what is left out and
+why. Otherwise the server just started is ended and the launch is refused.
+
+The Codex adapter writes `<socket>.starting.json` in `run/startup-control/` before it starts a server and
+removes it once the channel row names that server, or the server is ended. `start()` ends the servers of
+records that a TangleClaw which is gone left behind. A record whose process is there but cannot be looked at
+stays for the next start.
 
 **Optionally, `awaitLaunchReady({session, project, sequenceId, witness, windowMs})`** (#2059): the
 launch's readiness gate, described above. It resolves `{ready: true}`, or `{ready: false,
@@ -1815,7 +1987,7 @@ engine's own configuration says not to type; the reason code names the rule, and
 it through as it does the other three states.
 
 The Codex adapter reads it from the protocol alone and opens no turn. It speaks only for the launch's
-own app-server process (command, socket and birth time) on the installed and recorded version, and for
+own app-server process (command, socket and birth time) on the recorded version, and for
 the launch's recorded thread, which it identifies exactly (#1978). Other loaded threads whose canonical
 cwd is the project directory (subagents, or a thread the operator opened) cannot make the recorded one
 unknowable, but they can hold the answer:
@@ -2054,6 +2226,8 @@ When adding a new engine, verify that its generated config includes all of the f
 
 You can change a project's engine at any time from the project settings on the landing page or the session settings modal. The change takes effect on the next session launch — TangleClaw regenerates the config file in the new engine's format.
 
+For a seat of a governed fleet, the engine is changed in the fleet's **⚙ Fleet Settings** (#4264), and the project's settings lead there.
+
 No data is lost when switching engines. Session history and learnings are engine-independent.
 
 One setting does not follow the project to the new engine: the **default launch mode** (#2189). A launch mode is a choice about one engine. Several engines name a mode `bypassPermissions`, and each means something different by it (Codex's removes the sandbox as well as the approvals), so a mode chosen for the old engine is not treated as chosen for the new one. Changing the engine resets the default launch mode to Interactive unless the same save chooses a mode for the new engine, and the save says when it did. Choosing Bypass for the new engine while the launch-mode picker is hidden asks for the confirmation again.
@@ -2104,12 +2278,12 @@ Set to `null` for engines without a known upstream status page.
 
 ## Model selection (`models`)
 
-An engine profile that can be launched with a chosen model declares which ones. A profile with no `models` block offers no model selection, and TangleClaw passes the engine no model argument.
+An engine profile that can be launched with a chosen model declares how. A profile with no `models` block offers no model selection, and TangleClaw passes the engine no model argument.
 
 ```json
 "models": {
   "flag": "--model",
-  "offered": ["gpt-5.6-sol", "gpt-6-luna"],
+  "offered": ["gpt-6.2-sol", "gpt-6-luna"],
   "roster": { "source": "codex-models-cache", "maxAgeHours": 168 }
 }
 ```
@@ -2117,17 +2291,22 @@ An engine profile that can be launched with a chosen model declares which ones. 
 | Field | Meaning |
 |---|---|
 | `flag` | The CLI flag that takes the model id |
-| `offered` | The allowlist: the model ids TangleClaw will offer for this engine. Each is letters, digits, dots, hyphens and underscores, starting with a letter or digit |
+| `offered` | The list that ships with TangleClaw, shown while the CLI's own cannot be read. For `static-list` it is the allowlist. Each id is letters, digits, dots, hyphens and underscores, starting with a letter or digit |
 | `roster.source` | The name of a roster reader in `lib/engine-models.js`. A profile names a reader; it cannot supply one |
-| `roster.maxAgeHours` | Optional. A roster older than this is treated as unreadable. Codex declares 168 (seven days), a provisional bound: a judgment about how stale a list may be and still be called current, not a measured property of the CLI |
+| `deny` | Optional. Model ids TangleClaw never offers, each with the reason |
+| `roster.maxAgeHours` | Optional. A roster older than this is treated as unreadable. Codex, Grok and Antigravity declare 168 (seven days), a provisional bound: a judgment about how stale a list may be and still be called current, not a measured property of the CLI |
 
-A model can be selected only when it is in `offered` **and** in the roster the installed CLI reports at that moment. The two lists do different jobs. The allowlist is a decision: a CLI's roster also holds entries nobody chose to offer (Codex's lists hidden and internal models). The roster is the CLI's own account of what it can run for this account, read fresh every time, so a model the CLI drops stops being selectable without a TangleClaw release.
+A model can be chosen when the CLI's own list, no older than `maxAgeHours`, names it (#4265). Three kinds of listed models are left out: those the CLI hides, those in the profile's `migrations` (retired), and those in `deny`. The list is the CLI's own account of what it can run for this account and is asked at every save and launch, so a model that the CLI adds can be selected, and one that it drops cannot, without a TangleClaw release. `offered` makes no model launchable, except while there is no list at all: then a stored one for Grok, and any of them for Antigravity. An engine whose CLI keeps no list declares `static-list`, and there `offered` decides.
+
+A stored model goes on launching when the CLI only hides it, or when the list that names it is too old: the launch is what renews the list. A new choice is refused in both cases.
+
+[Engines and models](guides/engines-and-models.md) has the sources, when each is read again, and what the pickers show.
 
 `lib/engine-models.js` answers every model question, so saving, launching and listing choices cannot disagree:
 
 - `selectionState(profile)` says where the engine stands: `none` (no `models` block), `invalid` (a block that cannot be used, with the reasons) or `ok`. It has three answers so that a broken profile is never mistaken for an engine that offers nothing.
-- `offeredWithAvailability(profile)` returns that state with every offered model, each with `available` and, when it is not, a `reason`. An unavailable model is still returned, so a UI can show it as unavailable instead of dropping it.
-- `checkSelection(profile, modelId)` returns `{ok: true}` or a refusal with a stable `code` and a `reason`: `MODEL_MALFORMED`, `MODELS_BLOCK_INVALID`, `ENGINE_HAS_NO_MODELS`, `MODEL_NOT_OFFERED` (which is also what another engine's model gets), `ROSTER_UNAVAILABLE`, `MODEL_UNAVAILABLE`.
+- `offeredWithAvailability(profile)` returns that state with every model that can be selected and then the bundled ones that cannot, each with `available` and, when it is not, a `reason`, and with the `source` of the list. An unavailable model is still returned, so a UI can show it as unavailable instead of dropping it.
+- `checkSelection(profile, modelId, { newChoice, recentList })` returns `{ok: true}` or a refusal with a stable `code` and a `reason`: `MODEL_MALFORMED`, `MODELS_BLOCK_INVALID`, `ENGINE_HAS_NO_MODELS`, `MODEL_NOT_OFFERED` (which is also what another engine's model gets), `ROSTER_UNAVAILABLE`, `MODEL_UNAVAILABLE`.
 - `modelArgv(profile, modelId)` returns the flag and the quoted id for the launch command.
 
 Nothing here substitutes a model. A selection that cannot be confirmed is refused.
@@ -2136,11 +2315,7 @@ The roster says the CLI lists a model for this account. It does not prove the ac
 
 A profile whose `models` block is present but invalid is a fault, not an engine without model selection: the validation errors are logged once, reported by `selectionState` and `offeredWithAvailability` as `invalid`, and any selection for that engine is refused with `MODELS_BLOCK_INVALID`.
 
-**Readers.** `codex-models-cache` reads `models_cache.json` under `$CODEX_HOME` (default `~/.codex`), which the Codex CLI rewrites with a fetch time whenever it starts. The roster is unreadable (`ROSTER_UNAVAILABLE`, with what to do about it) when the file is missing or malformed, carries no fetch time, is older than `maxAgeHours`, or is dated more than five minutes into the future. Starting Codex once refreshes it. A fresh list is not proof the account can run a model.
-
-**Which engines declare it.** Codex. Antigravity does not yet: no record has been measured that names the model of a completed turn and ties it to one launch, and offering a model TangleClaw could not confirm it launched would be worse than not offering one.
-
-**Status.** The block and the module are in place. Nothing reads them at save or launch yet, so no project setting, API field or launch command has changed (#2188 is being built in steps).
+**Readers.** `codex-models-cache` reads `models_cache.json` under `$CODEX_HOME` (default `~/.codex`) and `grok-models-cache` the file of the same name under `$GROK_HOME` (default `~/.grok`); each CLI rewrites its file with a fetch time when it starts. The roster confirms no new choice (`ROSTER_UNAVAILABLE`, with what to do about it) when the file is missing or malformed, carries no fetch time, is older than `maxAgeHours`, or is dated more than five minutes into the future. Starting the CLI once refreshes it. `agy-models-cli` runs `agy models` in the background and keeps the last good list. `static-list` is for a CLI that keeps none. A fresh list is not proof the account can run a model.
 
 ## Engine API error detection (`errorPatterns`)
 

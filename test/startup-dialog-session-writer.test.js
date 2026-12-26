@@ -16,6 +16,12 @@ const sessions = require('../lib/sessions');
 const launchKickoff = require('../lib/launch-kickoff');
 const launchBootstrap = require('../lib/launch-bootstrap');
 const fixtures = require('./_startup-dialog-fixtures');
+
+require('./_tmux-guard').installTmuxGuard();
+
+// The product types without holding the thread; the stand-ins below are the blocking functions.
+require('./helpers/background-tmux').throughStandIns();
+
 const { CLAUDE, ESC, styled, TRUST_DIALOG, at, cursorOf, served, QUOTING_SESSION, DIALOGS, WAKE, REAL_SEAMS } = fixtures;
 
 describe('startup dialogs — only the composer at rest is a prompt: session & pane writer (#2128, A160)', () => {
@@ -216,10 +222,10 @@ describe('only the composer at rest is a prompt (#2128, A160)', () => {
       const kicks = [];
       const rows = [];
       startupDialog.watch = async () => ({ outcome: 'timeout', meaning: startupDialog.OUTCOME_MEANINGS.timeout, dialog: null, waitedMs: 45000 });
-      launchKickoff.kickoff = (args) => {
-        const sent = launchKickoff._internal.inject(args.projectName, 'Run `tc start next`', { sessionId: args.sessionId, launchSend: true });
+      launchKickoff.kickoff = async (args) => {
+        const sent = await launchKickoff._internal.inject(args.projectName, 'Run `tc start next`', { sessionId: args.sessionId, launchSend: true });
         kicks.push(sent);
-        return Promise.resolve(sent.ok ? 'sent' : 'inject-failed');
+        return sent.ok ? 'sent' : 'inject-failed';
       };
       const realRecord = store.sessionRuleDeliveries.record;
       store.sessionRuleDeliveries.record = (entry) => { rows.push(entry); return entry; };
@@ -238,6 +244,16 @@ describe('only the composer at rest is a prompt (#2128, A160)', () => {
       }
       return { kicks, rows };
     };
+
+    it('text nobody typed at the prompt: no pre-key, whose Enter would submit it, but the prime, whose paste clears it (#4159)', async () => {
+      const s = start();
+      const line = '❯\u00a0[?1;2c';
+      pane = at([...FRESH.slice(0, FRESH.indexOf(FRESH_ROW)), line, ...FRESH.slice(FRESH.indexOf(FRESH_ROW) + 1)], { visible: true, x: line.length, y: 36, line });
+      const { kicks, rows } = await launchedAfterTimeout(s);
+      assert.deepEqual(typed.filter((t) => t.key || t.text === 'the prime'), [{ text: 'the prime' }]);
+      assert.notEqual(rows[0].outcome, 'skipped');
+      assert.deepEqual(kicks.map((k) => k.ok), [true], 'and the kickoff after it');
+    });
 
     describe('with the guarded dialogs a profile declares for its blind keys (#2177): two guards, one launch', () => {
       // Each guard reads its own declaration. A launch that this module watched
@@ -653,7 +669,7 @@ describe('only the composer at rest is a prompt (#2128, A160)', () => {
             assert.equal(sessions._startupDialogAtSend(s.tmuxSession, VARIANT, 'claude', project.name, { sessionId: s.id }), null, 'the next one, with the list read, is not');
           });
 
-          it('the kickoff\'s send, throw then recover: refused, nothing typed', () => {
+          it('the kickoff\'s send, throw then recover: refused, nothing typed', async () => {
             startupDialog.reset();
             startupDialog._internal.engineProfiles = flaky([1]).list;
             const s = start();
@@ -661,7 +677,7 @@ describe('only the composer at rest is a prompt (#2128, A160)', () => {
             const realGet = store.engines.get;
             store.engines.get = (id) => (id === 'claude' ? { ...VARIANT, id: 'claude' } : realGet.call(store.engines, id));
             try {
-              const sent = launchKickoff._internal.inject(project.name, 'Run `tc start next`', { sessionId: s.id, launchSend: true });
+              const sent = await launchKickoff._internal.inject(project.name, 'Run `tc start next`', { sessionId: s.id, launchSend: true });
               assert.equal(sent.ok, false);
               assert.equal(sent.startupDialog.code, startupDialog.DECLARATION_UNREADABLE);
               assert.deepEqual(typed, []);
@@ -763,7 +779,7 @@ describe('only the composer at rest is a prompt (#2128, A160)', () => {
           });
 
           const SENDERS = {
-            'a command sent over the API': (s) => sessions.injectCommand(project.name, 'ls'),
+            'a command sent over the API': (s) => sessions.injectCommandAsync(project.name, 'ls'),
             'the switchboard wake': (s) => require('../lib/medusa-wake')._internal.injectCommand(project.name, 'you have mail', { sessionId: s.id, controlExempt: 'medusa-wake' }),
             'the unready nudge': (s) => require('../lib/launch-unready')._internal.inject(project.name, 'run tc start next', {}),
             'the wrap hand-back': (s) => require('../lib/wrap-handback')._internal.inject(project.name, 'wrap finished', {}),
@@ -771,12 +787,12 @@ describe('only the composer at rest is a prompt (#2128, A160)', () => {
           };
 
           for (const [name, send] of Object.entries(SENDERS)) {
-            it(`persistent fault, ${name}: refused as startup_dialogs_unreadable, nothing typed, the pane not read`, () => {
+            it(`persistent fault, ${name}: refused as startup_dialogs_unreadable, nothing typed, the pane not read`, async () => {
               startupDialog.reset();
               startupDialog._internal.engineProfiles = broken;
               const s = start();
               pane = AFTER_MENU;
-              const sent = send(s);
+              const sent = await send(s);
               assert.equal(sent.ok, false);
               assert.equal(sent.startupDialog.code, startupDialog.DECLARATION_UNREADABLE);
               assert.equal(sent.startupDialog.label, null);
@@ -945,7 +961,7 @@ describe('only the composer at rest is a prompt (#2128, A160)', () => {
         afterEach(() => { store.engines.get = realEngineGet; });
 
         const SENDERS = {
-          'a command sent over the API': (s) => sessions.injectCommand(project.name, 'ls'),
+          'a command sent over the API': (s) => sessions.injectCommandAsync(project.name, 'ls'),
           'the switchboard wake': (s) => require('../lib/medusa-wake')._internal.injectCommand(project.name, 'you have mail', { sessionId: s.id, controlExempt: 'medusa-wake' }),
           'the unready nudge': () => require('../lib/launch-unready')._internal.inject(project.name, 'run tc start next', {}),
           'the wrap hand-back': () => require('../lib/wrap-handback')._internal.inject(project.name, 'wrap finished', {}),
@@ -969,11 +985,11 @@ describe('only the composer at rest is a prompt (#2128, A160)', () => {
 
         describe('an own declaration with no sound entry', () => {
           for (const [name, send] of Object.entries(SENDERS)) {
-            it(`${name}: refused, nothing typed, the pane not read, no blocker recorded`, () => {
+            it(`${name}: refused, nothing typed, the pane not read, no blocker recorded`, async () => {
               profiles.claude = ALL_BAD;
               const s = start();
               pane = TRUST_DIALOG;
-              refusedUnread(send(s), /^startup_dialogs_unreadable: nothing was typed into the session\. The engine profile "claude" declares startup dialogs TangleClaw could not read \(entry 1: /);
+              refusedUnread(await send(s), /^startup_dialogs_unreadable: nothing was typed into the session\. The engine profile "claude" declares startup dialogs TangleClaw could not read \(entry 1: /);
               assert.equal(store.sessions.get(s.id).launchBlocker, null);
             });
           }
@@ -1091,11 +1107,11 @@ describe('only the composer at rest is a prompt (#2128, A160)', () => {
 
           for (const [fault, make] of Object.entries(FAULTS)) {
             for (const [name, send] of Object.entries(SENDERS)) {
-              it(`${fault}, ${name}: refused, nothing typed, the pane not read`, () => {
+              it(`${fault}, ${name}: refused, nothing typed, the pane not read`, async () => {
                 profiles.claude = make();
                 const s = start();
                 pane = TRUST_DIALOG;
-                refusedUnread(send(s), /^startup_dialogs_unreadable: nothing was typed into the session\. The engine profile "claude" is not available: /);
+                refusedUnread(await send(s), /^startup_dialogs_unreadable: nothing was typed into the session\. The engine profile "claude" is not available: /);
                 assert.equal(store.sessions.get(s.id).launchBlocker, null);
               });
             }
@@ -1149,12 +1165,12 @@ describe('only the composer at rest is a prompt (#2128, A160)', () => {
             // which used to read as a healthy profile with no dialogs.
             const NOT_PROFILES = { 'a number': 7, 'a string': 'claude', 'a list': [], 'an empty list of profiles': [{}], 'null': null };
             for (const [what, value] of Object.entries(NOT_PROFILES)) {
-              it(`${what}: every sender and the pane writer refuse, nothing typed, the pane not read`, () => {
+              it(`${what}: every sender and the pane writer refuse, nothing typed, the pane not read`, async () => {
                 profiles.claude = value;
                 const s = start();
                 pane = TRUST_DIALOG;
                 for (const send of Object.values(SENDERS)) {
-                  const sent = send(s);
+                  const sent = await send(s);
                   assert.equal(sent.ok, false);
                   assert.equal(sent.startupDialog.code, startupDialog.DECLARATION_UNREADABLE);
                   assert.match(sent.error, /The engine profile "claude" is not available: /);
@@ -1215,12 +1231,12 @@ describe('only the composer at rest is a prompt (#2128, A160)', () => {
             };
 
             for (const [what, value] of Object.entries(UNIDENTIFIED)) {
-              it(`${what}: every sender and the pane writer refuse, nothing typed, the pane not read, no blocker touched`, () => {
+              it(`${what}: every sender and the pane writer refuse, nothing typed, the pane not read, no blocker touched`, async () => {
                 profiles.claude = value;
                 const s = start();
                 pane = TRUST_DIALOG;
                 for (const send of Object.values(SENDERS)) {
-                  const sent = send(s);
+                  const sent = await send(s);
                   assert.equal(sent.ok, false);
                   assert.equal(sent.startupDialog.code, startupDialog.DECLARATION_UNREADABLE);
                   assert.match(sent.error, /The engine profile "claude" is not available: what the store returned (does not carry an `id`|identifies itself as ")/);
@@ -1577,7 +1593,7 @@ describe('only the composer at rest is a prompt (#2128, A160)', () => {
         afterEach(() => { startupDialog.check = realCheck; });
 
         const SENDERS = {
-          'a command sent over the API': (s) => sessions.injectCommand(project.name, 'ls'),
+          'a command sent over the API': (s) => sessions.injectCommandAsync(project.name, 'ls'),
           'the switchboard wake': (s) => require('../lib/medusa-wake')._internal.injectCommand(project.name, 'you have mail', { sessionId: s.id, controlExempt: 'medusa-wake' }),
           'the unready nudge': () => require('../lib/launch-unready')._internal.inject(project.name, 'run tc start next', {}),
           'the wrap hand-back': () => require('../lib/wrap-handback')._internal.inject(project.name, 'wrap finished', {}),
@@ -1585,10 +1601,10 @@ describe('only the composer at rest is a prompt (#2128, A160)', () => {
         };
 
         for (const [name, send] of Object.entries(SENDERS)) {
-          it(`${name}: refused as a failed look, nothing typed, the pane not read, no blocker recorded`, () => {
+          it(`${name}: refused as a failed look, nothing typed, the pane not read, no blocker recorded`, async () => {
             const s = start();
             pane = TRUST_DIALOG;
-            const sent = send(s);
+            const sent = await send(s);
             assert.equal(sent.ok, false);
             assert.equal(sent.startupDialog.code, startupDialog.DECLARATION_UNREADABLE);
             assert.match(sent.error, /^startup_dialogs_unreadable: nothing was typed into the session\. The check TangleClaw makes before typing into this session could not be completed \(Cannot read properties of null/);

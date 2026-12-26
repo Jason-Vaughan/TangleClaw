@@ -300,6 +300,47 @@ test('unknown — every silence names itself', async (t) => {
   });
 });
 
+test('paneRead says whether the pane was ever seen, on every way out (#3885)', async (t) => {
+  const GONE = new Error('pane gone');
+  const FAILED = { lines: [] }; // tmux.capturePane's answer when a capture fails: it logs, it does not throw
+  const BLANK = { lines: [''] };
+  const REST = { lines: [AT_REST, IDLE] };
+  const HELD = '› NONCE-x typed';
+  const MARKER = medusaWake.ENGINE_WAKE_PROFILES.antigravity.pasteRejectedMarker;
+  const cursorOn = (line, x = 2) => ({ x, y: 0, line }); // x = 2 is an empty composer
+  /** Answer with a scripted value, or throw it when it is an Error. */
+  const give = (value) => { if (value instanceof Error) throw value; return value; };
+
+  // Each capture takes the next answer and the last one repeats. Antigravity
+  // declares a rejection marker, so its first capture is the one before the settle.
+  for (const [name, paneRead, outcome, reason, captures, cursor, engine = CODEX] of [
+    ['every capture failed without a throw', false, 'unknown', /could not be located/, [FAILED], cursorOn(AT_REST)],
+    ['every capture failed without a throw, and so did the cursor', false, 'unknown', /cursor could not be read/, [FAILED], GONE],
+    ['every capture threw', false, 'unknown', /pane gone/, [GONE], GONE],
+    ['every capture answered nothing', false, 'unknown', /never read/, [null], null],
+    ['the engine has no wake vocabulary, so nothing looked', false, 'unknown', /no wake vocabulary/, [REST], cursorOn(AT_REST), 'openclaw'],
+    ['the pane is blank', true, 'unknown', /could not be located/, [BLANK], cursorOn('', 0)],
+    ['only the cursor could not be read', true, 'unknown', /cursor could not be read/, [REST], GONE],
+    ['the pane died part-way', true, 'unknown', /pane gone/, [REST, GONE], cursorOn(AT_REST)],
+    ['captures failed until the last one', true, 'unknown', /at rest/, [FAILED, FAILED, REST], cursorOn(AT_REST)],
+    ['only the capture before the settle worked', true, 'unknown', /cursor could not be read/, [REST, FAILED], null, 'antigravity'],
+    ['our text is still in the composer', true, 'not-accepted', /still in the composer/, [{ lines: [HELD, IDLE] }], cursorOn(HELD, HELD.length)],
+    ['the engine refused the paste', true, 'not-accepted', /appeared after this send/, [BLANK, { lines: [MARKER] }], null, 'antigravity']
+  ]) {
+    await t.test(`${paneRead}: ${name}`, async () => {
+      const clock = fakeClock(1000);
+      let n = 0;
+      const r = await receipt.verifySubmission('s', engine, 'NONCE-x', {
+        capturePane: () => give(captures[Math.min(n++, captures.length - 1)]),
+        cursorInfo: () => give(cursor),
+        now: clock.now, sleep: clock.sleep
+      });
+      assert.deepEqual([r.outcome, r.paneRead], [outcome, paneRead]);
+      assert.match(r.reason, reason);
+    });
+  }
+});
+
 test('splitting a capture at the composer', async (t) => {
   await t.test('splits at the glyph-led row, not the cursor row', () => {
     const r = require('../lib/medusa-wake').locateComposer(['old', '› typed', 'wrapped continuation'],

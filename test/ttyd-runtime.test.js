@@ -121,6 +121,26 @@ describe('lib/ttyd-runtime (#1245, ADR 0018)', () => {
       });
     });
 
+    // #4000: the real host otool on a real Mac. Current macOS otool exits 0 for
+    // a non-Mach-O file, so the parser, not the exit code, has to refuse it;
+    // a real Mach-O binary that loads only system libraries must still pass.
+    const onMac = process.platform === 'darwin' ? {} : { skip: 'real otool: darwin only' };
+    it('reports the reason otool gives for a non-Mach-O file, through the real host otool (#4000)', onMac, () => {
+      const macho = require('../lib/macho-closure');
+      const r = macho.verifyClosureOnHost(__filename, { bundleDir: path.dirname(__filename) });
+      assert.equal(r.ok, false);
+      assert.equal(r.violations.length, 1);
+      assert.match(r.violations[0].reason, /could not read the image: otool -L: .*is not an object file/);
+    });
+
+    it('still passes a real Mach-O binary that loads only system libraries, through the real host otool (#4000)', onMac, () => {
+      const macho = require('../lib/macho-closure');
+      const r = macho.verifyClosureOnHost('/bin/ls', { bundleDir: '/bin' });
+      assert.deepEqual(r.violations, []);
+      assert.equal(r.ok, true);
+      assert.ok(r.graph.length >= 1 && r.graph[0].deps.length >= 1, 'the real dependency list was read, not an empty one');
+    });
+
     it('skips the Mach-O check cleanly on linux, never reaching otool', () => {
       withPlatform('linux', () => {
         const result = runtime.defaultDeps().verifyClosure(__filename, path.dirname(__filename));

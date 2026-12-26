@@ -23,6 +23,7 @@ direct posting authority by default.
 | The candidate lane: a session offers, the Master decides | Built |
 | The four typed server notifications | Built. The fourth, `lane-silent` (#2262), has not yet been seen to arrive on a live install |
 | Two more types, `gateway-down` and `gateway-recovered` (#2272) | Built. Raised from the helper's own report of its connection. Neither has been seen to arrive on a live install: staging one means holding the live helper off Discord for five minutes |
+| `decision-waiting`, sent as `operator-needed` (#3833) | Built, first in v6.8.21. It has not yet been seen to arrive on a live install |
 | Discord helper (`bin/tc-bridge-helper`) | Shipped in v5.31.0. Run against Discord on the project's own install. See [operator-bridge-helper.md](operator-bridge-helper.md) |
 | The operator's dashboard panel (global settings, Operator bridge) | Shipped in v5.31.0. Configured by the operator on the project's own install |
 | Cutover | Per install, by [Activate the operator bridge](runbooks/activate-the-operator-bridge.md). On the project's own install, Rule #188 was activated at 2026-10-06 04:14:43Z and Rule #145 was retired at 2026-10-15 20:50:39Z (these identifiers are installation-local and must not be assumed on another install). One fresh operator message carried through to the Project Master and answered back is not yet proved there (#1836) |
@@ -700,17 +701,23 @@ the operator asked for, not what any one pane was told.
 
 ## Server notifications
 
-Four typed notifications go straight to the helper's mailbox, without the Master. They are
-transport control the server writes: each comes from a fixed template that takes only a project
-name, a count or a reason code the server resolved, never anything a session or the operator
-typed.
+Four typed notifications go straight to the helper's mailbox, without the Master. Three more ride
+under two of those types, so the mailbox's type column never shows them
+(`lib/bridge-notify.js#_admittedType`): `work-unblocked` under `work-blocked`; `decision-waiting`
+and `operator-resolved` under `operator-needed`. All are transport control the server writes: each
+comes from a fixed template that takes only values the server resolved (a project name, a count, a
+reason code; for `decision-waiting` also a role, a decision id, times and a dashboard link), never a
+message, prompt or answer that a session or the operator typed.
 
 | Type | Raised when | Bound to |
 |---|---|---|
 | `work-blocked` | a lane's workload receipt enters `blocked`. A lane that stays blocked and reports again is not a new event. | that workload receipt |
+| `work-unblocked` (sent as `work-blocked`) | a lane's workload receipt leaves `blocked`, for an episode whose own `work-blocked` notice reached `delivered` (`lib/bridge-notify.js#_workUnblocked`). | the clearing receipt |
 | `operator-needed` | the Medusa watchdog raises an exchange between sessions to its operator rung. Since #2086 that includes ordinary mail left long enough. The sentence says why it was raised (unread, read and unanswered, held by configuration, stalled), from the watchdog's own reason. Never the bridge's own send to a project. | that exchange |
+| `operator-resolved` (sent as `operator-needed`) | the exchange behind a delivered `operator-needed` notice reaches `acknowledged`, `replied` or `closed`, never `read`, which only records that the inbox was fetched (#2853, `lib/bridge-notify.js#_operatorResolved`). The 24-hour and "No backlog" limits below do not apply to it: an exchange handled days later, or while the bridge was off, still gets its all-clear. | that exchange, at most once |
 | `fleet-idle` | the fleet is seen to become idle: every live lane finished and clear | the episode: when it began and which lanes were in it |
 | `lane-silent` | the workload nudge monitor escalated a lane's expired workload report and had no coordinator it could tell, so it recorded the escalation on the operator route ([fleet-workload.md](fleet-workload.md), "When the nudge goes unanswered"). An escalation that reached a coordinator raises nothing. | that record: the `workload_nudge_facts` row |
+| `decision-waiting` (sent as `operator-needed`) | a session's interactive decision is waiting for an answer (#3833). One notice per decision, holding metadata only, and none for a decision raised before the feature first ran with the bridge on. It is raised whoever the decision is for, and when the class is not the Operator's own (`human`) the notice names it ("asked of the PM"); since #3910 "Waiting on: YOU" lists every waiting decision with that same class, so the two stay in step. A reply in Discord does not answer it ([discord-operator-notifications.md](discord-operator-notifications.md), "Waiting-decision notices"). | that decision |
 
 Two more types are about the chat helper itself: `gateway-down` and `gateway-recovered` (#2272;
 ADR 0023 Decision 9 as amended 2026-10-11). A helper that has lost its connection to Discord's
@@ -724,7 +731,7 @@ chat while the operator's own messages cannot, and it is what tells them so.
 
 Both come from the helper's report of its connection, which it sends with every claim and the
 server holds in memory ("The helper's Discord connection", below). The same pass that raises the
-other four reads it, so nothing is raised while the bridge is disabled.
+others reads it, so nothing is raised while the bridge is disabled.
 
 - **Five minutes, counted from the latest of three times:** when the helper says the outage
   began, when this server process first read it as down, and when the bridge was enabled. A

@@ -32,18 +32,19 @@ describe('launchChrome — #B3 (PRR-A R1 revise): a real spawn failure never cra
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-qa-browser-helper-live-spawn-'));
     const statePath = path.join(tmpDir, 'state.json');
     try {
-      const removed = [];
+      let profileDir;
       await assert.rejects(
         helper.launchChrome({}, {
           path: statePath,
+          mkdtempSync: () => { profileDir = fs.mkdtempSync(path.join(tmpDir, 'profile-')); return profileDir; },
           resolveBinary: () => '/definitely/does/not/exist/qa-browser-helper-test-chrome-binary',
           waitPortFile: () => new Promise(() => {}), // would hang forever on its own -- must lose the race to the spawn error
-          waitReady: () => new Promise(() => {}),
-          rmSync: (p) => removed.push(p)
+          waitReady: () => new Promise(() => {})
         }),
         (err) => err.code === 'ENOENT'
       );
-      assert.equal(removed.length, 1, 'the profile dir created before the spawn attempt must still be cleaned up');
+      assert.ok(profileDir, 'the profile dir was created before the spawn attempt');
+      assert.equal(fs.existsSync(profileDir), false, 'and it must still be cleaned up');
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

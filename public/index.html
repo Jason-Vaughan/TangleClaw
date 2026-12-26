@@ -14,6 +14,9 @@
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/tanglelens-stage.css">
   <link rel="stylesheet" href="/beacon.css">
+  <!-- Phone-first Fleet View shell (#4032): one media-scoped sheet, after every
+       other stylesheet so its equal-specificity rules win by source order. -->
+  <link rel="stylesheet" href="/v6-phone-shell.css">
   <link rel="manifest" href="/manifest.json">
   <link rel="icon" type="image/png" href="/logo-icon.png">
   <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
@@ -122,6 +125,14 @@
       <button class="dash-action dash-gear" id="gearBtn" aria-label="Settings" title="Settings">&#9881;&#65039;</button>
     </div>
   </header>
+
+  <!-- Reload banner (#4242). Hidden until the server reports a version other
+       than the one this page was loaded with. Outside .main-scroll, so both
+       views show it. Only its button reloads the page. -->
+  <div id="reloadPageBanner" class="orphan-banner hidden" role="status">
+    <span class="orphan-banner-text" id="reloadPageBannerText"></span>
+    <button type="button" class="btn btn-small orphan-banner-btn" id="reloadPageBtn">Reload</button>
+  </div>
 
   <div class="main-scroll">
   <!-- Project Master Panel (expandable) — chunk G slice 2 (#331). The chat
@@ -641,7 +652,7 @@ Print the Instance Dir explicitly as an absolute path. Prefer a pinned image tag
       </div>
       <!-- #1558 — a finished wrap ends the session unless this is ticked.
            Unticked on every open. -->
-      <div class="form-group">
+      <div class="form-group" id="wrapKeepRunningGroup">
         <label class="wrap-keep-running">
           <input type="checkbox" id="wrapKeepRunning">
           <span>Keep the session running</span>
@@ -939,6 +950,7 @@ Print the Instance Dir explicitly as an absolute path. Prefer a pinned image tag
   <!-- Loaded before ui.js: openGlobalSettings() mounts both into the Global
        Settings modal, beside the operator bridge panel above (#2884). -->
   <script src="/bridge-step-up.js"></script>
+  <script src="/view-access-panel.js"></script>
   <script src="/bridge-settings-ui.js"></script>
   <script src="/fleet-recovery-panel.js"></script>
   <script src="/release-leases.js"></script>
@@ -951,6 +963,9 @@ Print the Instance Dir explicitly as an absolute path. Prefer a pinned image tag
   <!-- Loaded before ui.js: its own bottom-of-file hook feature-detects window.tcCreateV6Shell (#2981). -->
   <script src="/v6-shell.js"></script>
   <script src="/ui.js"></script>
+  <!-- Phone-first Fleet View shell's sheets and badges (#4032): after the shell
+       and ui.js, never changing their mount order. -->
+  <script src="/v6-phone-shell.js"></script>
   <!-- Loaded before history-drawer.js: it calls transcriptSourceBadge (#2881). -->
   <script src="/session-history-ui.js"></script>
   <script src="/history-drawer.js"></script>

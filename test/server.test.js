@@ -189,7 +189,6 @@ describe('server', () => {
     // the SPA shell unauthenticated. Must 404. (`/openclaw-direct/*` was the
     // original subject; it is no longer a bypass path at either gate.)
     const LEAK_VARIANTS = [
-      '//api/health',                 // leading // → new URL host-hijacks to /health
       '/api%2Fhealth',                // %2F stays encoded in new URL → not the /api route
       '/%6Danifest.json',             // encoded letter → no such static file
       '/x/../manifest.json/.'         // dot-segments new URL resolves differently
@@ -197,7 +196,8 @@ describe('server', () => {
     // A spelling the router sends to a page that DOES exist (`//manifest.json`
     // routes to `/`) never reaches this guard; TangleClaw's gate refuses to
     // exempt it instead (`lib/auth-gate.js#evaluate`, pinned in
-    // test/auth-gate.test.js and test/api-auth-session.test.js).
+    // test/auth-gate.test.js and test/api-auth-session.test.js). Since #4228 an
+    // address that starts with `//` reaches neither: it is refused first.
 
     for (const url of LEAK_VARIANTS) {
       it(`refuses bypass-shaped fall-through ${JSON.stringify(url)} with 404, not the SPA shell`, async () => {
@@ -208,6 +208,14 @@ describe('server', () => {
         assert.match(res.body, /NOT_FOUND/);
       });
     }
+
+    it('refuses "//api/health" with 400, not the SPA shell', async () => {
+      const res = await get('//api/health');
+      assert.equal(res.statusCode, 400, 'must fail closed');
+      assert.match(res.contentType, /application\/json/, 'must be the JSON refusal, not index.html');
+      assert.doesNotMatch(res.body, /<!doctype html>/i, 'must not serve the SPA shell');
+      assert.match(res.body, /BAD_REQUEST/);
+    });
 
     // POST /api/auth/credential authorizes on "arrived over loopback", treating
     // that as proof Caddy already authenticated the caller. In caddy mode the
@@ -634,18 +642,20 @@ describe('server', () => {
         it('runs the origin check before any upgrade branch dispatches', () => {
           const src = require('node:fs').readFileSync(
             require('node:path').join(__dirname, '..', 'server.js'), 'utf8');
-          // Bound the slice to handleUpgrade's own body. Running to EOF lets a
+          // `handleUpgrade` only wraps `_dispatchUpgrade` in its catch, so the
+          // guard and the branches are in the latter.
+          // Bound the slice to that function's own body. Running to EOF lets a
           // later function satisfy the branch search, which would make the
           // sanity assert below unfireable — the same "cannot fail" defect this
           // pin replaced.
-          const fnStart = src.search(/function handleUpgrade\s*\(/);
-          assert.notEqual(fnStart, -1, 'handleUpgrade must exist');
+          const fnStart = src.search(/function _dispatchUpgrade\s*\(/);
+          assert.notEqual(fnStart, -1, '_dispatchUpgrade must exist');
           const after = src.slice(fnStart + 1);
           const nextFn = after.search(/^function /m);
           const body = nextFn === -1 ? after : after.slice(0, nextFn);
 
           const guardAt = body.search(/_isSameOriginUpgrade\(/);
-          assert.notEqual(guardAt, -1, 'handleUpgrade must consult the origin guard');
+          assert.notEqual(guardAt, -1, '_dispatchUpgrade must consult the origin guard');
           // No trailing slash on /terminal: the real branch tests
           // startsWith('/terminal'), and a stricter pattern here matched nothing
           // inside the function.
@@ -655,7 +665,7 @@ describe('server', () => {
               .filter((i) => i !== -1)
           );
           assert.notEqual(firstBranchAt, Infinity,
-            'expected the upgrade branches to still exist inside handleUpgrade');
+            'expected the upgrade branches to still exist inside _dispatchUpgrade');
           assert.ok(guardAt < firstBranchAt,
             'the origin guard must precede every prefix branch — /terminal/* is a writable shell '
             + 'and the OpenClaw branches attach the operator gateway token');

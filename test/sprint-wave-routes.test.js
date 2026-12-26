@@ -19,6 +19,7 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const { createSprintWaveRouter } = require('../lib/routes/sprint-wave-routes');
+const roadmapFeed = require('../lib/roadmap-feed');
 
 /** @returns {{res: object, status: () => (number|null), json: () => (*|null)}} */
 function fakeRes() {
@@ -83,6 +84,7 @@ describe('sprint-wave-routes: #3325 scope threading', () => {
     const router = createSprintWaveRouter({
       resolveScope: () => scope,
       getSprintData: async () => ({ version: 'v1.2.3', waves: [], cars: [], lanes: [], pullRequests: [] }),
+      getSyncStatus: async () => null, // the board reads the report only beside it (#4310)
       getSprintReportHtml: async (version, s) => { seenVersion = version; seenScope = s; return null; }
     });
     const { res } = fakeRes();
@@ -672,5 +674,310 @@ describe('sprint-wave-routes: #3803 — Sprint & Cars rows synced with the live 
     await router.handle(fakeReq('GET', '/api/sprint-waves'), res);
     assert.ok(Date.now() - started < 1000, 'answered without awaiting the cold feed');
     assert.deepEqual(Object.keys(json().dispatch), ['V1-W1-C']);
+  });
+});
+
+describe('sprint-wave-routes: #3835 — shipped releases and live issues come only from the roadmap\'s own repo', () => {
+  const emptySprintData = { version: null, cars: [], lanes: [], pullRequests: [], waves: [] };
+  const SHIPPED = Array.from({ length: 20 }, (_, i) => `6.8.${i}`);
+  // The PM checkout's own list, which stops before any v6.8 release.
+  const STALE_CHECKOUT = ['6.7.4', '6.7.5'];
+  const roadmapData = {
+    releases: [
+      { version: '6.7.5', trains: [] },
+      ...SHIPPED.map((version) => ({ version, trains: version === '6.8.10' ? [{ cars: [1] }, { cars: [2] }, { cars: [3282] }] : [] })),
+      { version: '6.9.0', trains: [{ cars: [10] }] }
+    ]
+  };
+  const feedDoc = {
+    schema: 'tc.roadmap-feed/v1',
+    repo: 'jason-vaughan/tangleclaw',
+    shippedVersions: ['6.7.5', ...SHIPPED],
+    // #3282 is deliberately absent: it is older than the feed's issue window.
+    releases: [
+      { version: 'v6.8.10', shipped: true, issues: [{ number: 2, title: 'left open', url: 'u2', state: 'open', label: 'Not started' }] },
+      { version: 'v6.9.0', shipped: false, issues: [
+        { number: 10, title: 'in review', url: 'u10', state: 'in-review', label: 'In review' },
+        { number: 11, title: 'new', url: 'u11', state: 'open', label: 'Not started' }
+      ] }
+    ]
+  };
+
+  /**
+   * One board, answered through the real router with a warm feed.
+   * @param {*} repo - The `repo` the resolved roadmap names.
+   * @param {{doc?: object, sprintData?: object, shipped?: (string[]|undefined)}} [over]
+   * @returns {Promise<object>} The response body.
+   */
+  async function board(repo, over = {}) {
+    const deps = {
+      getSprintData: async () => over.sprintData || emptySprintData,
+      getRoadmapData: async () => ({ data: roadmapData, repo, source: 'roadmap2-data.json' }),
+      getRoadmapFeed: async () => ({ ok: true, doc: over.doc || feedDoc })
+    };
+    if (!('shipped' in over) || over.shipped) deps.getShippedVersions = async () => over.shipped || STALE_CHECKOUT;
+    const router = createSprintWaveRouter(deps);
+    await new Promise((resolve) => { setImmediate(resolve); });
+    const { res, json } = fakeRes();
+    await router.handle(fakeReq('GET', '/api/sprint-waves'), res);
+    return json();
+  }
+  const versions = (list) => list.map((r) => r.version);
+  const row = (body, id) => body.snapshot.cars.find((c) => c.id === id);
+
+  it('a stale checkout with a warm feed groups v6.8.0-v6.8.19 as shipped and leaves only unshipped releases planned', async () => {
+    const { snapshot } = await board('Jason-Vaughan/TangleClaw');
+    assert.deepEqual(versions(snapshot.releases.planned), ['v6.9.0']);
+    assert.deepEqual(versions(snapshot.releases.shipped).sort(), ['v6.7.5', ...SHIPPED.map((v) => `v${v}`)].sort());
+  });
+
+  it('a closed issue outside the feed\'s window reads Completed once its release is known to have shipped (#3282)', async () => {
+    const train = row(await board('Jason-Vaughan/TangleClaw'), 'v6.8.10-train-3');
+    assert.deepEqual(train.pill, { code: 'closed', label: 'Completed' });
+    assert.equal(train.status, 'closed');
+    assert.deepEqual(train.issues.map((i) => [i.id, i.pill.code]), [[3282, 'closed']]);
+  });
+
+  it('an issue still open in a shipped release keeps its live state instead of reading Completed', async () => {
+    const body = await board('Jason-Vaughan/TangleClaw');
+    assert.deepEqual(row(body, 'v6.8.10-train-2').issues[0].pill, { code: 'open', label: 'Not started' });
+    assert.equal(row(body, 'v6.8.10-train-2').status, 'unassigned');
+    assert.equal(row(body, 'v6.8.10-train-1').pill.code, 'closed', 'an issue the feed does not hold keeps its release\'s answer');
+  });
+
+  it('works for a board with real cars too, and when no checkout list is configured', async () => {
+    const sprintData = { ...emptySprintData, version: '6.9.0', cars: [{ id: 'V1-W1-C', version: '6.9.0', issues: [{ id: 10, state: 'open' }] }] };
+    const withCars = await board('Jason-Vaughan/TangleClaw', { sprintData });
+    assert.deepEqual(versions(withCars.snapshot.releases.planned), []);
+    assert.deepEqual(versions(withCars.snapshot.releases.active), ['v6.9.0']);
+    const noList = await board('Jason-Vaughan/TangleClaw', { shipped: undefined });
+    assert.deepEqual(versions(noList.snapshot.releases.planned), ['v6.9.0']);
+  });
+
+  it('compares repos without regard to case or surrounding space', async () => {
+    for (const [scopeRepo, feedRepo] of [['  JASON-VAUGHAN/tangleclaw \n', 'jason-vaughan/tangleclaw'], ['jason-vaughan/tangleclaw', ' Jason-Vaughan/TangleClaw']]) {
+      const body = await board(scopeRepo, { doc: { ...feedDoc, repo: feedRepo } });
+      assert.deepEqual(versions(body.snapshot.releases.planned), ['v6.9.0'], JSON.stringify([scopeRepo, feedRepo]));
+      assert.deepEqual(Object.keys(body.dispatch).sort(), ['gh-10', 'gh-11']);
+    }
+  });
+
+  // `42` cannot come from this server's own reader, but a dep may answer it.
+  for (const repo of ['example/other', 'jason-vaughan/tangleclaw-fork', 'not a slug', 'tangleclaw', 'a/b/c', 'https://github.com/jason-vaughan/tangleclaw', 'jason-vaughan/..', '', 42]) {
+    it(`a roadmap naming ${JSON.stringify(repo)} takes neither release tags nor issues from the feed`, async () => {
+      const { dispatch, snapshot } = await board(repo);
+      assert.deepEqual(versions(snapshot.releases.shipped), ['v6.7.5'], 'only its own checkout says what shipped');
+      assert.equal(snapshot.releases.planned.length, 21);
+      assert.deepEqual(dispatch, {}, 'no gh-<N> dispatch entry');
+      assert.ok(!snapshot.cars.some((c) => String(c.id).startsWith('gh-')), 'no gh-<N> row');
+      assert.equal(row({ snapshot }, 'v6.9.0-train-1').pill.code, 'open', 'issue 10 is this repo\'s own, not the feed\'s');
+    });
+  }
+
+  it('a feed that names no repo reaches no roadmap that does', async () => {
+    const { repo: _repo, ...unnamed } = feedDoc;
+    const { dispatch, snapshot } = await board('Jason-Vaughan/TangleClaw', { doc: unnamed });
+    assert.deepEqual(versions(snapshot.releases.shipped), ['v6.7.5']);
+    assert.deepEqual(dispatch, {});
+  });
+
+  it('a roadmap that names no repo keeps the live issues as before, and takes no release tags', async () => {
+    const { dispatch, snapshot } = await board(null, { shipped: [...STALE_CHECKOUT, '6.8.10'] });
+    assert.deepEqual(versions(snapshot.releases.shipped), ['v6.8.10', 'v6.7.5']);
+    assert.deepEqual(Object.keys(dispatch).sort(), ['gh-10', 'gh-11']);
+    assert.equal(row({ snapshot }, 'v6.9.0-train-1').pill.code, 'in-review');
+    assert.equal(row({ snapshot }, 'v6.8.10-train-2').pill.code, 'closed', 'a completed row is not reopened by a feed that may be another repo\'s');
+  });
+
+  it('a malformed repo never waits on a cold feed it could not use', async (t) => {
+    // #3882 (PRR-A W1 on PR #3851, Arc A6): `coldFeedTimeoutMs` stays at
+    // 60000 on purpose. The feed never settles, so a request that reaches
+    // `awaitWarm` can come back only once that whole budget has run out;
+    // answering well inside it is therefore proof that the guard skipped the
+    // feed for a repo no feed could match, not that a short budget happened
+    // to expire. The timer is mocked and never advanced (a real wait is what
+    // the soak-duration ratchet keeps out of this tier): a request that does
+    // reach `awaitWarm` parks on the mocked timer, and the status assertion
+    // below fails at once, naming the cause, instead of the test passing (as
+    // before #3882) or failing a minute later.
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const router = createSprintWaveRouter({
+      getSprintData: async () => emptySprintData,
+      getRoadmapData: async () => ({ data: roadmapData, repo: 'not a slug', source: 'x' }),
+      getRoadmapFeed: () => new Promise(() => { /* never settles */ }),
+      coldFeedTimeoutMs: 60000
+    });
+    const { res, status, json } = fakeRes();
+    const started = Date.now();
+    const answered = router.handle(fakeReq('GET', '/api/sprint-waves'), res);
+    // One macrotask turn drains every microtask the handler's awaits need;
+    // only a timer could keep it waiting past this point.
+    await new Promise((resolve) => { setImmediate(resolve); });
+    assert.equal(status(), 200, 'GET /api/sprint-waves is still waiting: a malformed repo reached awaitWarm and parked on the 60000ms cold-feed timer');
+    await answered;
+    const elapsedMs = Date.now() - started;
+    assert.ok(elapsedMs < 2000, `expected an answer well inside the 60000ms cold-feed budget, took ${elapsedMs}ms`);
+    const { dispatch, snapshot } = json();
+    assert.deepEqual(dispatch, {}, 'nothing was waited for, so nothing from the feed is on the board');
+    assert.deepEqual(snapshot.releases.shipped, [], 'no checkout list and no feed: nothing has shipped');
+  });
+
+  it('a malformed repo paired with an UNNAMED feed (repo: null) takes 0 feed rows and 0 shipped versions, even from a warm feed (#3882)', async () => {
+    // Only the first guard protects this pairing. `_roadmapRepoIdentity`
+    // gives a malformed repo a null slug, and `normalizeRepoSlug(null)` is
+    // null too, so the second check ("the feed's repo is not this
+    // roadmap's") would read null === null and let the feed through. The
+    // cache is warm here (the eager warm-up resolved before the request), so
+    // a loosened first guard would land the unnamed feed's rows and release
+    // tags on this board; and with no checkout list configured, every
+    // shipped version could only have come from the feed.
+    const unnamed = { ...feedDoc, repo: null };
+    for (const repo of ['not a slug', 'tangleclaw', 'a/b/c', 'https://github.com/jason-vaughan/tangleclaw', 'jason-vaughan/..', '', 42]) {
+      const label = JSON.stringify(repo);
+      assert.equal(roadmapFeed.normalizeRepoSlug(repo), null, `${label} is malformed: the fixture tests the first guard, not the repo comparison`);
+      const { dispatch, snapshot } = await board(repo, { doc: unnamed, shipped: undefined });
+      assert.deepEqual(snapshot.releases.shipped, [], `${label}: 0 shipped versions`);
+      assert.equal(snapshot.releases.planned.length, 22, `${label}: every roadmap release is still planned`);
+      assert.deepEqual(dispatch, {}, `${label}: 0 feed rows in dispatch`);
+      assert.equal(snapshot.cars.filter((c) => String(c.id).startsWith('gh-')).length, 0, `${label}: 0 gh-<N> rows`);
+      assert.equal(row({ snapshot }, 'v6.9.0-train-1').pill.code, 'open', `${label}: issue 10 keeps its own state, not the feed's in-review`);
+    }
+    // The zeros are the guard's doing, not the fixture's: the same unnamed
+    // feed does reach a roadmap that names no repo at all (as before #3835).
+    const control = await board(null, { doc: unnamed, shipped: undefined });
+    assert.deepEqual(Object.keys(control.dispatch).sort(), ['gh-10', 'gh-11']);
+    assert.deepEqual(control.snapshot.releases.shipped, [], 'and still takes no release tags from a feed that names no repo');
+  });
+});
+
+describe('sprint-wave-routes: #4330 — a named project or fleet takes live issues only from its own repository', () => {
+  const { FEED_REASONS } = require('../lib/routes/sprint-wave-routes');
+  const emptySprintData = { version: null, cars: [], lanes: [], pullRequests: [], waves: [] };
+  /** The feed this server holds: the HOST install's own repository. */
+  const hostFeed = {
+    schema: 'tc.roadmap-feed/v1',
+    repo: 'jason-vaughan/tangleclaw',
+    shippedVersions: ['6.8.26'],
+    releases: [
+      { version: 'v6.8.27', shipped: false, issues: [
+        { number: 3983, title: 'host issue', url: 'https://github.com/jason-vaughan/tangleclaw/issues/3983', state: 'open', label: 'Not started' },
+        { number: 4207, title: 'host pr', url: 'https://github.com/jason-vaughan/tangleclaw/issues/4207', state: 'in-review', label: 'In review' }
+      ] }
+    ]
+  };
+  /** A fleet seat and its group, both resolved, as server.js answers for a real fleet. */
+  const FLEET = { projectId: 74, fleetId: null, groupId: 'g-core', projectPath: '/seats/core-a', sharedDir: '/shared/core', memberProjectIds: [74], projectName: 'Core-A', groupName: 'Core' };
+  const UNSCOPED = { projectId: null, fleetId: null, groupId: null, projectPath: null, sharedDir: null, memberProjectIds: null, projectName: null, groupName: null };
+
+  /**
+   * One board through the real router.
+   * @param {{query?: string, scope?: object, repo?: *, source?: string, feed?: (object|false|'cold'), coldMs?: number, sprintData?: object}} o
+   * @returns {Promise<{body: object, ms: number}>}
+   */
+  async function board(o = {}) {
+    const deps = {
+      resolveScope: () => o.scope || UNSCOPED,
+      getSprintData: async () => o.sprintData || emptySprintData,
+      getRoadmapData: async () => ({ data: { releases: [] }, repo: 'repo' in o ? o.repo : null, source: o.source || ('repo' in o && o.repo ? 'roadmap2-data.json' : 'fallback') })
+    };
+    if (o.feed === 'cold') deps.getRoadmapFeed = () => new Promise(() => {}); // never answers: a feed this server has not read
+    else if (o.feed !== false) deps.getRoadmapFeed = async () => ({ ok: true, doc: o.feed || hostFeed });
+    if (o.coldMs) deps.coldFeedTimeoutMs = o.coldMs;
+    const router = createSprintWaveRouter(deps);
+    if (o.feed !== 'cold') await new Promise((resolve) => { setImmediate(resolve); });
+    const { res, json } = fakeRes();
+    const t0 = Date.now();
+    await router.handle(fakeReq('GET', `/api/sprint-waves${o.query || ''}`), res);
+    return { body: json(), ms: Date.now() - t0 };
+  }
+  const ghCars = (body) => Object.keys(body.dispatch).filter((id) => /^gh-\d+$/.test(id));
+
+  it('the bare dashboard with a roadmap naming no repository still takes this install\'s own feed (unchanged)', async () => {
+    const { body } = await board({ query: '' });
+    assert.deepEqual(ghCars(body).sort(), ['gh-3983', 'gh-4207']);
+    assert.deepEqual(body.feed, { repo: null, reason: FEED_REASONS.INSTALL_OWN });
+  });
+
+  for (const [label, query, scope] of [
+    ['a project in a fleet', '?projectId=74&groupId=g-core', FLEET],
+    ['a fleet alone', '?groupId=g-core', { ...FLEET, projectId: null, projectPath: null, projectName: null, memberProjectIds: [74, 75] }]
+  ]) {
+    it(`${label} whose roadmap names no repository gets NO feed: no host car, and the answer says no-repo-named`, async () => {
+      const { body } = await board({ query, scope });
+      assert.deepEqual(ghCars(body), [], 'the host install\'s own issues must not stand on this board');
+      assert.deepEqual(body.snapshot.cars, []);
+      assert.deepEqual(body.feed, { repo: null, reason: FEED_REASONS.NO_REPO_NAMED });
+      assert.equal(JSON.stringify(body).includes('tangleclaw'), false, 'the host repository\'s slug reaches no other project\'s answer');
+    });
+  }
+
+  it('a fleet named by fleetId alone is unresolvable today (#3465), so it says scope-unresolved and shows no host car either', async () => {
+    const { body } = await board({ query: '?fleetId=Core', scope: { ...UNSCOPED, fleetId: 'Core' } });
+    assert.equal(body.scopeResolved, false);
+    assert.deepEqual(ghCars(body), []);
+    assert.deepEqual(body.feed, { repo: null, reason: FEED_REASONS.SCOPE_UNRESOLVED });
+  });
+
+  it('a named scope whose roadmap names no repository does not wait for a cold feed (A-6828-W1-4330-1 d)', async () => {
+    const { body, ms } = await board({ query: '?projectId=74&groupId=g-core', scope: FLEET, feed: 'cold', coldMs: 2000 });
+    assert.deepEqual(body.feed, { repo: null, reason: FEED_REASONS.NO_REPO_NAMED });
+    assert.ok(ms < 1000, `answered in ${ms} ms without waiting on the feed`);
+  });
+
+  it('a fleet whose roadmap names the SAME repository takes the feed, as #3835 already did (same-repo)', async () => {
+    const { body } = await board({ query: '?projectId=74&groupId=g-core', scope: FLEET, repo: 'Jason-Vaughan/TangleClaw' });
+    assert.deepEqual(ghCars(body).sort(), ['gh-3983', 'gh-4207']);
+    assert.deepEqual(body.feed, { repo: 'jason-vaughan/tangleclaw', reason: FEED_REASONS.SAME_REPO });
+  });
+
+  it('our own fleet\'s board is the same whether asked for by scope or from the bare dashboard (cars, pills, shipped versions)', async () => {
+    const sprintData = { ...emptySprintData, version: '6.8.27', cars: [{ id: 'V1-W1-E', version: '6.8.27', issues: [{ id: 3983, state: 'open' }] }] };
+    const scoped = await board({ query: '?projectId=74&groupId=g-core', scope: FLEET, repo: 'Jason-Vaughan/TangleClaw', sprintData });
+    const bare = await board({ query: '', repo: 'Jason-Vaughan/TangleClaw', sprintData });
+    assert.deepEqual(scoped.body.dispatch, bare.body.dispatch);
+    assert.deepEqual(scoped.body.snapshot.cars, bare.body.snapshot.cars);
+    assert.deepEqual(scoped.body.snapshot.releases, bare.body.snapshot.releases);
+    assert.deepEqual(scoped.body.feed, bare.body.feed);
+    assert.equal(scoped.body.snapshot.cars.find((c) => c.id === 'V1-W1-E').issues[0].pill.code, 'open', 'the live pill is there on both');
+  });
+
+  it('a fleet whose roadmap names ANOTHER repository gets no feed and says other-repo, naming only its own repository', async () => {
+    const { body } = await board({ query: '?projectId=74&groupId=g-core', scope: FLEET, repo: 'Acme/Widgets' });
+    assert.deepEqual(ghCars(body), []);
+    assert.deepEqual(body.feed, { repo: 'acme/widgets', reason: FEED_REASONS.OTHER_REPO });
+    assert.equal(JSON.stringify(body).includes('tangleclaw'), false);
+  });
+
+  it('a roadmap naming something that is not a repository says repo-unreadable, with no repository to name', async () => {
+    const { body } = await board({ query: '?projectId=74&groupId=g-core', scope: FLEET, repo: 'not a repo at all' });
+    assert.deepEqual(ghCars(body), []);
+    assert.deepEqual(body.feed, { repo: null, reason: FEED_REASONS.REPO_UNREADABLE });
+  });
+
+  it('a fleet naming the same repository on a server whose feed is not read yet says not-read, after the bounded wait', async () => {
+    const { body, ms } = await board({ query: '?projectId=74&groupId=g-core', scope: FLEET, repo: 'Jason-Vaughan/TangleClaw', feed: 'cold', coldMs: 30 });
+    assert.deepEqual(ghCars(body), []);
+    assert.deepEqual(body.feed, { repo: 'jason-vaughan/tangleclaw', reason: FEED_REASONS.NOT_READ });
+    assert.ok(ms >= 25 && ms < 1000, `waited the bound, ${ms} ms`);
+  });
+
+  it('a server without a feed says no-feed, for the bare dashboard and for a fleet naming a repository alike', async () => {
+    const bare = await board({ query: '', feed: false });
+    assert.deepEqual(bare.body.feed, { repo: null, reason: FEED_REASONS.NO_FEED });
+    const fleet = await board({ query: '?projectId=74&groupId=g-core', scope: FLEET, repo: 'Acme/Widgets', feed: false });
+    assert.deepEqual(fleet.body.feed, { repo: 'acme/widgets', reason: FEED_REASONS.NO_FEED });
+    const unnamed = await board({ query: '?projectId=74&groupId=g-core', scope: FLEET, feed: false });
+    assert.deepEqual(unnamed.body.feed, { repo: null, reason: FEED_REASONS.NO_REPO_NAMED }, 'no repository named is the first reason, feed or not');
+  });
+
+  it('a named scope that was not found says scope-unresolved and reads nothing', async () => {
+    const { body } = await board({ query: '?projectId=74', scope: UNSCOPED });
+    assert.equal(body.scopeResolved, false);
+    assert.deepEqual(body.feed, { repo: null, reason: FEED_REASONS.SCOPE_UNRESOLVED });
+    assert.deepEqual(body.dispatch, {});
+  });
+
+  it('the reason list is closed: every reason the route can answer is one of FEED_REASONS', () => {
+    assert.deepEqual(Object.values(FEED_REASONS).sort(), ['install-own', 'no-feed', 'no-repo-named', 'not-read', 'other-repo', 'repo-unreadable', 'same-repo', 'scope-unresolved']);
   });
 });

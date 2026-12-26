@@ -57,7 +57,20 @@ async function withFleet(fleet, opts, fn) {
  */
 async function tickAndSettle(world) {
   await matrix.runTicksAsync(world, 1);
+  // The Master's read starts a moment after the tick, once tmux has said it runs.
+  await matrix.advance(world, world.clockMs + matrix.MASTER_PROBE_MS);
   await matrix.advance(world, world.clockMs + matrix.READ_TIMEOUT_MS);
+}
+
+/**
+ * One async tick, up to the moment the Master's pane is being read.
+ * @param {object} world - The installed world, with no project session
+ * @returns {Promise<void>}
+ */
+async function tickIntoMasterRead(world) {
+  await matrix.runTicksAsync(world, 1);
+  await matrix.advance(world, world.clockMs + matrix.MASTER_PROBE_MS);
+  assert.deepEqual(world.pending.map((r) => r.sessionId), [matrix.MASTER_ID], 'the read of the Master is in flight');
 }
 
 /**
@@ -403,8 +416,8 @@ describe('async pane reads — judging an answer never blocks on tmux (#2086)', 
       assert.equal(nudged(world, fleet[29].record.id), 1);
       assert.equal(nudged(world, matrix.MASTER_ID), 1);
       assert.equal(world.injected.length, 2);
-      // What a tick still does: one probe of the Master's pane, as before.
-      assert.deepEqual(world.blockingTmux, new Array(3).fill({ seam: 'masterWakeRecord', phase: 'tick' }));
+      // And neither did a tick: it asks whether the Master runs without blocking (#4055).
+      assert.deepEqual(world.blockingTmux, []);
       assert.equal(world.paneReads.length >= 31, true, 'the Master and every session holding mail were read');
     });
   });
@@ -425,7 +438,7 @@ describe('async pane reads — judging an answer never blocks on tmux (#2086)', 
     const master = matrix.makeMaster();
     await withFleet([], { master }, async (world) => {
       await tickAndSettle(world);
-      await matrix.runTicksAsync(world, 1);
+      await tickIntoMasterRead(world);
       master.record = { ...master.record, medusaWake: false };
       await matrix.advance(world, world.clockMs + matrix.READ_TIMEOUT_MS);
       assert.equal(world.injected.length, 0);
@@ -506,6 +519,8 @@ describe('async pane reads — judging an answer never blocks on tmux (#2086)', 
       logger.setConsoleStream({ write: () => {} });
       await withFleet(fleet, { master, forbidBlockingOnAnswer: true }, async (world) => {
         wake._internal.readPaneAsync = (name) => tmux.readPaneAsync(name, { timeout: READ_TIMEOUT_MS });
+        // Real time runs here, not the virtual clock that would answer this.
+        wake._internal.probeMaster = async () => ({ live: true, answered: true, cause: null });
         // The monitor's own clock, so a real timeout is seen as one.
         wake._internal.clock = () => performance.now();
         const spawnedAt = performance.now();
@@ -561,7 +576,7 @@ describe('async pane reads — judging an answer never blocks on tmux (#2086)', 
     const master = matrix.makeMaster();
     await withFleet([], { master }, async (world) => {
       await tickAndSettle(world);
-      await matrix.runTicksAsync(world, 1);
+      await tickIntoMasterRead(world);
       master.gone = true;
       await matrix.advance(world, world.clockMs + matrix.READ_TIMEOUT_MS);
       assert.equal(world.injected.length, 0);
@@ -644,6 +659,19 @@ describe('async pane reads — two observations must be a tick apart (#2086)', (
       await tickAndSettle(world);
       await tickAndSettle(world);
       assert.equal(world.injected.length, 1);
+    });
+  });
+
+  it('a model hold that begins while the nudge is on its way is named as the hold, not as a failed nudge (#4240)', async () => {
+    const session = matrix.makeSession(1, 'idle-mail');
+    await withFleet([session], {}, async (world) => {
+      wake._internal.injectCommand = () => {
+        world.injected.push({ sessionId: 1, at: world.clockMs });
+        return Promise.resolve({ ok: false, error: 'held from admission', code: 'MODEL_ADMISSION_HELD', modelAdmission: 'model-unverified' });
+      };
+      for (let i = 0; i < 3; i++) await tickAndSettle(world);
+      assert.equal(nudged(world, 1), 1, 'tried once, and not again while the hold stands');
+      assert.equal(wake.peerReachability(session.status.workspaceId).reason, 'startup-model-unverified');
     });
   });
 

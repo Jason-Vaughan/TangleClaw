@@ -1,0 +1,413 @@
+/*
+ * public/v6-phone-shell.css — the phone-first Fleet View shell (#4032,
+ * Architect ruling A6823-LA-4032).
+ *
+ * The whole sheet sits inside one `@media (max-width: 760px)` block and every
+ * rule is scoped under `body.v6-shell-active`, so Classic View on a phone and
+ * every width above 760px are untouched by construction. It is linked AFTER
+ * `/style.css` in `index.html`, so at equal specificity its rules win by
+ * source order; where `style.css`'s own phone block is deeper
+ * (`body.v6-shell-active .dash-bar …`, 3 classes + 1 element), these
+ * selectors carry the same prefix or one class more.
+ *
+ * It re-presents the existing nodes in place: nothing is moved, cloned or
+ * re-ordered in the DOM (`dockChatHeader` and `dockDrawerToggle` in
+ * `v6-shell.js` keep owning `.dash-bar`'s child order; the pinned contracts
+ * in `test/v6-b1-shell-07.test.js` / `-09.test.js` stay as they are).
+ *
+ * Closed, `.dash-bar` is one 48px row: `☰` (the drawer toggle `v6-shell.js`
+ * prepends) · the docked `.v6-chat-identity` showing only the session name and
+ * a status dot · the `⋮` App Menu button `v6-phone-shell.js` appends. Open,
+ * "the bar is the sheet": the bar becomes a fixed, scrollable panel on the
+ * drawer's z layer and its own hidden children lay out as rows below row 1.
+ *
+ * z-index: only `--z-drawer-backdrop` and `--z-drawer` (test/z-index-scale),
+ * so a sheet sits on the `☰` drawer's layer and under every modal. Touch
+ * targets: every control this sheet styles keeps the 44px floor (#823).
+ */
+@media (max-width: 760px) {
+  /* ------------------------------------------------------------------ */
+  /* 1. The bar, closed: one 48px row                                     */
+  /* ------------------------------------------------------------------ */
+  body.v6-shell-active .dash-bar {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 4px;
+    row-gap: 4px;
+    box-sizing: border-box;
+    min-height: 48px;
+    padding: calc(env(safe-area-inset-top, 0px) + 2px) 8px 2px;
+  }
+  /* Brand, stats and the 11 global pills leave the bar; the App sheet
+     (section 2) brings brand and pills back as rows. The stats already
+     live in the shell's footer while the shell shows (Ruling A765). */
+  body.v6-shell-active .dash-bar > .dash-brand,
+  body.v6-shell-active .dash-bar > .dash-stats,
+  body.v6-shell-active .dash-bar > .dash-actions {
+    display: none;
+  }
+  body.v6-shell-active .dash-bar > .v6-shell-drawer-toggle {
+    order: 0;
+    flex: 0 0 44px;
+    position: relative;
+  }
+  /* The App Menu button `v6-phone-shell.js` appends last; `order` puts it
+     on the right of row 1 whatever the DOM order. */
+  body.v6-shell-active .dash-bar > .v6-phone-app-menu {
+    order: 2;
+    display: inline-flex;
+    flex: 0 0 44px;
+    position: relative;
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.3em;
+    line-height: 1;
+  }
+  /* Badges are an attribute the module keeps current (`data-v6-phone-badge`),
+     drawn by CSS so a re-rendered `☰` only needs its attribute back. */
+  body.v6-shell-active .dash-bar > .v6-shell-drawer-toggle[data-v6-phone-badge]::after,
+  body.v6-shell-active .dash-bar > .v6-phone-app-menu[data-v6-phone-badge]::after {
+    content: attr(data-v6-phone-badge);
+    position: absolute;
+    top: 1px;
+    right: 1px;
+    box-sizing: border-box;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background: var(--primary, #8bc34a);
+    color: #000;
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 16px;
+    text-align: center;
+    pointer-events: none;
+  }
+  /* The docked chat header dissolves into the bar: its identity sits on
+     row 1, its actions become sheet rows (section 2). `[hidden]` must
+     still hide it: `dockChatHeader` sets `hidden` while Admin Fleet or the
+     Advisor is open over the chat, or another tab shows. */
+  body.v6-shell-active .dash-bar > .v6-chat-header {
+    display: contents;
+  }
+  body.v6-shell-active .dash-bar > .v6-chat-header[hidden] {
+    display: none;
+  }
+  body.v6-shell-active .dash-bar .v6-chat-header > .v6-detail-title,
+  body.v6-shell-active .dash-bar .v6-chat-header > .v6-telemetry-header {
+    display: none;
+  }
+  /* The identity is the Session-sheet opener (role="button" set by the
+     module): the session name, one status dot, nothing else. */
+  body.v6-shell-active .dash-bar .v6-chat-identity {
+    order: 1;
+    display: flex;
+    flex: 1 1 0;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    min-height: 44px;
+    padding: 0 4px;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  body.v6-shell-active .dash-bar .v6-chat-identity:focus-visible {
+    outline: 2px solid #58a6ff;
+    outline-offset: -2px;
+  }
+  body.v6-shell-active .dash-bar .v6-chat-talking-to {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  body.v6-shell-active .dash-bar .v6-chat-talking-to > strong {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  /* Mode word, context pill, version and branch badges: Session sheet only. */
+  body.v6-shell-active .dash-bar .v6-chat-talking-to > .v6-chat-mode,
+  body.v6-shell-active .dash-bar .v6-chat-talking-to > .v6-chat-context-pill,
+  body.v6-shell-active .dash-bar .v6-chat-talking-to > .v6-chat-version-badge,
+  body.v6-shell-active .dash-bar .v6-chat-talking-to > .v6-chat-git-badge {
+    display: none;
+  }
+  /* The status pill becomes a dot: same `is-*` class colours its border
+     and background through `currentColor`; its text stays in the
+     accessibility tree at font-size 0 (the full label is still read). */
+  body.v6-shell-active .dash-bar .v6-chat-talking-to > .v6-chat-pill {
+    display: inline-block;
+    flex: 0 0 auto;
+    width: 10px;
+    height: 10px;
+    margin-left: 0;
+    padding: 0;
+    overflow: hidden;
+    border: 2px solid currentColor;
+    border-radius: 999px;
+    background: currentColor;
+    font-size: 0;
+    line-height: 0;
+  }
+  /* The rename pencil / form and the "» Show Fleet" button: Session sheet only. */
+  body.v6-shell-active .dash-bar .v6-chat-identity > .v6-chat-icon-btn,
+  body.v6-shell-active .dash-bar .v6-chat-identity > .v6-chat-rename,
+  body.v6-shell-active .dash-bar .v6-chat-identity > .v6-chat-show-fleet {
+    display: none;
+  }
+  body.v6-shell-active .dash-bar .v6-chat-actions {
+    display: none;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* 2. The bar, open: the bar is the sheet                               */
+  /* ------------------------------------------------------------------ */
+  body.v6-shell-active.v6-phone-menu-open .dash-bar,
+  body.v6-shell-active.v6-phone-session-open .dash-bar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    flex-wrap: wrap;
+    max-height: 88dvh;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    z-index: var(--z-drawer, 300);
+    background: var(--card-bg, #0d0d0d);
+    border-bottom: 1.5px solid var(--v6-outline, #3d444d);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  }
+  /* The bar left the flow; the page keeps its place under it. */
+  body.v6-shell-active.v6-phone-menu-open .main-scroll,
+  body.v6-shell-active.v6-phone-session-open .main-scroll {
+    padding-top: calc(env(safe-area-inset-top, 0px) + 48px);
+  }
+  /* The backdrop node is `hidden` while no sheet is open (the module keeps
+     that attribute), so no base rule is needed outside the shell scope. */
+  body.v6-shell-active.v6-phone-menu-open .v6-phone-sheet-backdrop,
+  body.v6-shell-active.v6-phone-session-open .v6-phone-sheet-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: var(--z-drawer-backdrop, 290);
+    background: rgba(0, 0, 0, 0.5);
+  }
+
+  /* App sheet: brand row (logo, wordmark, version, user, Sign out), then
+     the global pills as a two-column grid of 44px targets. */
+  body.v6-shell-active.v6-phone-menu-open .dash-bar > .dash-brand {
+    display: flex;
+    order: 3;
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-top: 4px;
+    padding: 8px 4px 4px;
+    border-top: 1px solid var(--v6-outline, #3d444d);
+  }
+  body.v6-shell-active.v6-phone-menu-open .dash-bar > .dash-brand .dash-version,
+  body.v6-shell-active.v6-phone-menu-open .dash-bar > .dash-brand .dash-auth-signout,
+  body.v6-shell-active.v6-phone-menu-open .dash-bar > .dash-brand .dash-auth-warning {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  body.v6-shell-active.v6-phone-menu-open .dash-bar > .dash-actions {
+    display: grid;
+    order: 4;
+    flex: 1 1 100%;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    padding: 4px 4px 8px;
+  }
+  body.v6-shell-active.v6-phone-menu-open .dash-bar > .dash-actions .dash-action,
+  body.v6-shell-active.v6-phone-menu-open .dash-bar > .dash-actions button {
+    min-width: 0;
+    min-height: 44px;
+    padding: 6px 10px;
+    justify-content: center;
+    font-size: 14px;
+    white-space: nowrap;
+  }
+
+  /* Session sheet: the identity keeps row 1 and lets its pills and the
+     rename control wrap below the name; the chat actions become a row. The
+     bar's items align to the top line, so `☰` and `⋮` stay beside the name
+     while the identity grows. */
+  body.v6-shell-active.v6-phone-session-open .dash-bar {
+    align-items: flex-start;
+  }
+  body.v6-shell-active.v6-phone-session-open .dash-bar .v6-chat-identity {
+    flex-wrap: wrap;
+    padding: 4px;
+  }
+  body.v6-shell-active.v6-phone-session-open .dash-bar .v6-chat-talking-to {
+    flex-wrap: wrap;
+    gap: 4px 6px;
+    white-space: normal;
+  }
+  body.v6-shell-active.v6-phone-session-open .dash-bar .v6-chat-talking-to > .v6-chat-mode,
+  body.v6-shell-active.v6-phone-session-open .dash-bar .v6-chat-talking-to > .v6-chat-context-pill,
+  body.v6-shell-active.v6-phone-session-open .dash-bar .v6-chat-talking-to > .v6-chat-version-badge,
+  body.v6-shell-active.v6-phone-session-open .dash-bar .v6-chat-talking-to > .v6-chat-git-badge {
+    display: inline-block;
+  }
+  body.v6-shell-active.v6-phone-session-open .dash-bar .v6-chat-talking-to > .v6-chat-pill {
+    width: auto;
+    height: auto;
+    padding: 1px 8px;
+    border-width: 1px;
+    background: transparent;
+    font-size: 0.8em;
+    line-height: normal;
+  }
+  body.v6-shell-active.v6-phone-session-open .dash-bar .v6-chat-identity > .v6-chat-icon-btn,
+  body.v6-shell-active.v6-phone-session-open .dash-bar .v6-chat-identity > .v6-chat-show-fleet {
+    display: inline-flex;
+  }
+  body.v6-shell-active.v6-phone-session-open .dash-bar .v6-chat-identity > .v6-chat-rename {
+    display: inline-flex;
+  }
+  body.v6-shell-active.v6-phone-session-open .dash-bar .v6-chat-header > .v6-telemetry-header {
+    display: flex;
+    order: 3;
+    flex: 1 1 100%;
+  }
+  body.v6-shell-active.v6-phone-session-open .dash-bar .v6-chat-actions {
+    display: flex;
+    order: 4;
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    max-width: none;
+    margin: 4px 0 0;
+    padding: 8px 4px;
+    border-top: 1px solid var(--v6-outline, #3d444d);
+    overflow: visible;
+  }
+  /* style.css's phone block makes every `.btn` in this row a fixed 44px
+     square; in the sheet a text button (Edit Session, the delegate picker)
+     keeps its label on one line, and only pure icon buttons stay square. */
+  body.v6-shell-active.v6-phone-session-open .dash-bar .v6-chat-actions .btn {
+    width: auto;
+    min-width: 44px;
+    height: 44px;
+    min-height: 44px;
+    padding: 0 10px;
+    white-space: nowrap;
+  }
+  body.v6-shell-active.v6-phone-session-open .dash-bar .v6-chat-actions .v6-chat-icon-btn:not(.v6-chat-toggle-under-hood) {
+    width: 44px;
+    padding: 0;
+  }
+  /* The Medusa indicator is a button without `.btn`: the floor applies to it too. */
+  body.v6-shell-active.v6-phone-session-open .dash-bar .v6-chat-actions .v6-chat-medusa-slot > button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* 3. Tab strip, gaps, resizers, footer                                 */
+  /* ------------------------------------------------------------------ */
+  body.v6-shell-active .v6-shell-root {
+    gap: 6px;
+  }
+  /* style.css's phone block auto-places the view, so it lands in the
+     root's first `auto` row (sized to its content) and the `1fr` row holds
+     only the footer: the chat stream stayed at its 120px minimum however
+     short the bar was. Explicit rows give the view the `1fr` row again. */
+  body.v6-shell-active .v6-telemetry-header {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  body.v6-shell-active .v6-shell-view {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  body.v6-shell-active .v6-shell-watermark {
+    grid-column: 1;
+    grid-row: 3;
+  }
+  body.v6-shell-active .v6-workspace-bar {
+    gap: 4px;
+    margin-bottom: 4px;
+  }
+  body.v6-shell-active .v6-workspace-mode {
+    min-height: 44px;
+    padding: 6px 10px;
+  }
+  /* The `☰` drawer already carries "＋ New Project / Fleet Wizard". */
+  body.v6-shell-active .v6-wizard-open--top {
+    display: none;
+  }
+  body.v6-shell-active .v6-chat-pane-resizer {
+    display: none;
+  }
+  body.v6-shell-active .v6-shell-watermark {
+    margin-top: 0;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* 4. Composer: one row                                                 */
+  /* ------------------------------------------------------------------ */
+  body.v6-shell-active .v6-chat-composer {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 6px;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  body.v6-shell-active .v6-chat-attachments {
+    flex: 1 1 100%;
+  }
+  body.v6-shell-active .v6-chat-input-wrap {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  /* Growth stays with the existing height machinery (#3173 clamps). */
+  body.v6-shell-active .v6-chat-input {
+    min-height: 44px;
+  }
+  body.v6-shell-active .v6-chat-composer-actions {
+    flex-direction: row;
+    flex: 0 0 auto;
+    align-items: flex-end;
+    justify-content: flex-end;
+    gap: 6px;
+  }
+  /* With Send Immediately (#3417) present the actions take a second row:
+     two bare ⚡ icons would be ambiguous. */
+  body.v6-shell-active .v6-chat-composer-actions:has(.v6-chat-send-immediately) {
+    flex: 1 1 100%;
+  }
+  /* Force is icon-only: the visible word goes, the ⚡ and `aria-label` stay. */
+  body.v6-shell-active .v6-chat-force-send {
+    width: 44px;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0;
+    font-size: 0;
+    line-height: 0;
+  }
+  body.v6-shell-active .v6-chat-force-send > [aria-hidden="true"] {
+    font-size: 16px;
+    line-height: 1;
+  }
+  body.v6-shell-active .v6-chat-send-btn {
+    min-width: 64px;
+    min-height: 44px;
+  }
+}

@@ -17,6 +17,10 @@ const {
   DEFAULT_ADVISOR_ROOT, SLUG_PATTERN, DEFAULT_MAX_FILE_BYTES, DEFAULT_LIMITS, INTERNAL_SCOPE_FIELDS, AdvisorError,
   ensureSchema, readRepoFile, resolveRepoRoot, resolveWorkspace, pinWorkspace, verifyWorkspace, createAdvisorLedger, advise
 } = require('../lib/v6/g4-external-advisor');
+// The namespace handle, for the one test that must read the live getter
+// rather than the snapshot the destructuring above took when this file loaded.
+const advisor = require('../lib/v6/g4-external-advisor');
+const tangleclawHome = require('../lib/tangleclaw-home');
 
 /**
  * Assert `fn` throws an AdvisorError with `code`.
@@ -51,12 +55,42 @@ afterEach(() => {
 const read = (rel, extra = {}) => readRepoFile({ repoRoot: repo, relativePath: rel, protectedRoots: [protectedRoot], ...extra });
 
 describe('constants', () => {
-  it('defaults the advisor root under ~/.tangleclaw/advisor and publishes its caps', () => {
-    assert.equal(DEFAULT_ADVISOR_ROOT, path.join(os.homedir(), '.tangleclaw', 'advisor'));
+  it('defaults the advisor root under TangleClaw\'s base directory and publishes its caps', () => {
+    // #3944: derived from lib/tangleclaw-home.js#baseDir(), never from the
+    // home directory directly; the destructured value and baseDir() are read
+    // under the same environment, so this holds with or without an override.
+    assert.equal(DEFAULT_ADVISOR_ROOT, path.join(tangleclawHome.baseDir(), 'advisor'));
     assert.equal(DEFAULT_MAX_FILE_BYTES, 256 * 1024);
     assert.deepEqual({ ...DEFAULT_LIMITS }, { maxRequests: 30, windowMs: 60000, dailyTokens: 200000, dailyUsd: 5 });
     assert.ok(SLUG_PATTERN.test('acme-repo') && !SLUG_PATTERN.test('Acme'));
     assert.ok(INTERNAL_SCOPE_FIELDS.includes('projectId') && INTERNAL_SCOPE_FIELDS.includes('medusaWorkspaceId'));
+  });
+});
+
+describe('#3944: the default advisor root follows TANGLECLAW_HOME, read live through the export', () => {
+  it('the getter, pinWorkspace and resolveWorkspace with no root all land under <TANGLECLAW_HOME>/advisor', () => {
+    // The override is set BEFORE any default-root create: on a main without
+    // #3946 that is the only thing keeping this test out of the real
+    // ~/.tangleclaw/advisor. Medium tier: nothing is spawned.
+    const saved = process.env.TANGLECLAW_HOME;
+    const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'v6-g4-home-')));
+    process.env.TANGLECLAW_HOME = home;
+    try {
+      const expected = path.join(home, 'advisor');
+      // The namespace read, never the destructured binding: that was a
+      // snapshot taken when this file loaded, and would not move.
+      assert.equal(advisor.DEFAULT_ADVISOR_ROOT, expected);
+      const handle = advisor.pinWorkspace({ tenantId: 'acme', repoSlug: 'widget', create: true });
+      assert.equal(handle.path, path.join(expected, 'acme', 'widget'));
+      assert.ok(handle.exists && fs.statSync(handle.path).isDirectory(), 'created under the overridden base');
+      assert.equal(advisor.resolveWorkspace({ tenantId: 'acme', repoSlug: 'widget' }), handle.path);
+      assert.equal(advisor.resolveWorkspace({ tenantId: 'acme', repoSlug: 'gadget', create: true }), path.join(expected, 'acme', 'gadget'));
+      assert.ok(fs.statSync(path.join(expected, 'acme', 'gadget')).isDirectory(), 'resolveWorkspace created under the overridden base too');
+    } finally {
+      if (saved === undefined) delete process.env.TANGLECLAW_HOME;
+      else process.env.TANGLECLAW_HOME = saved;
+      fs.rmSync(home, { recursive: true, force: true });
+    }
   });
 });
 
@@ -191,6 +225,115 @@ describe('readRepoFile — read-only, contained, scrubbed', () => {
     } finally {
       fs.openSync = realOpen;
     }
+  });
+});
+
+describe('readRepoFile — credential files are not read', () => {
+  /** Write `text` at `rel` in the test repo, creating its directories. */
+  const put = (rel, text = 'plain text\n') => {
+    fs.mkdirSync(path.dirname(path.join(repo, rel)), { recursive: true });
+    fs.writeFileSync(path.join(repo, rel), text);
+  };
+
+  const DENIED = ['.env', '.env.local', '.env.example', '.envrc', 'prod.env', 'id_rsa', 'id_ed25519', 'id_ecdsa_sk', 'id_rsa.bak', 'server.pem', 'server.key', 'store.p12',
+    'store.pfx', 'store.jks', 'app.keystore', 'login.ppk', 'vault.kdbx', '.npmrc', '.netrc', '.pypirc', '.pgpass', '.git-credentials', '.htpasswd', 'main.tfvars',
+    'main.tfvars.json', 'credentials', 'credentials.json', '.ssh/config', '.gnupg/ring.txt', '.aws/config', '.kube/config', '.docker/config.json', 'deep/er/.env',
+    '.git/config', 'sub/.git', '.secrets', '.secrets/note.txt', '.vault-token', 'kubeconfig', 'prod.kubeconfig', 'AuthKey_1.p8', 'service-account.json', 'my_service_account-prod.json', 'serviceAccount.json',
+    'secrets.yml', 'secret.yaml', 'secrets.json', 'secrets.toml', 'app-secrets.yml', 'terraform.tfstate', 'terraform.tfstate.backup', 'terraform.tfstate.1700000000.backup'];
+
+  it('refuses each name, in any case, whether the file exists or not', () => {
+    for (const rel of DENIED) {
+      for (const asked of [rel, rel.toUpperCase(), `./src/${rel}`]) throwsCode(() => read(asked), 'PATH_DENIED');
+      put(rel);
+      for (const asked of [rel, rel.toUpperCase()]) throwsCode(() => read(asked), 'PATH_DENIED');
+      fs.rmSync(path.join(repo, rel));
+    }
+  });
+
+  it('refuses letters a disk may take for the plain ones', () => {
+    for (const asked of ['.\u017fsh/config', 'server.\u212aey', '\uff0eenv']) throwsCode(() => read(asked), 'PATH_DENIED');
+  });
+
+  it('reads files whose names only resemble these', () => {
+    for (const rel of ['environment.md', 'src/env.js', 'id_rsa.pub', 'keys.md', 'credentials.md', 'docs/ssh/config', 'pem.txt', '.gitignore', '.gitmodules', '.github/a.yml', 'docs/secrets.md',
+      'src/secrets.js', 'nonsecrets.json', 'service-account.md', 'tfstate.md', 'kubeconfig.md']) {
+      put(rel);
+      assert.equal(read(rel).text, 'plain text\n', rel);
+    }
+  });
+
+  it('refuses a plainly named link to such a file, and a link to its directory', () => {
+    put('.env');
+    put('.ssh/config');
+    fs.symlinkSync(path.join(repo, '.env'), path.join(repo, 'notes.txt'));
+    fs.symlinkSync(path.join(repo, '.ssh'), path.join(repo, 'notes'));
+    throwsCode(() => read('notes.txt'), 'SYMLINK_DENIED');
+    throwsCode(() => read('notes/config'), 'SYMLINK_DENIED');
+    fs.linkSync(path.join(repo, '.env'), path.join(repo, 'copy.txt'));
+    throwsCode(() => read('copy.txt'), 'HARDLINK_DENIED');
+  });
+
+  /**
+   * Read README.md while the third look at it — the one that checks its name
+   * on disk — is answered by `answer`.
+   * @param {(real: Function, args: any[]) => any} answer
+   * @returns {object}
+   */
+  function readWithNameCheck(answer) {
+    const target = path.join(repo, 'README.md');
+    const realOpen = fs.openSync;
+    const realLstat = fs.lstatSync;
+    let opened = false;
+    fs.openSync = (...args) => { opened = true; return realOpen.apply(fs, args); };
+    fs.lstatSync = (...args) => (opened && args[1] && args[1].bigint && args[0] === target ? answer(realLstat, args) : realLstat.apply(fs, args));
+    try {
+      return read('README.md');
+    } finally {
+      fs.openSync = realOpen;
+      fs.lstatSync = realLstat;
+    }
+  }
+
+  it('refuses when the name on disk cannot be read, or leads to another file', () => {
+    let asked = 0;
+    assert.equal(readWithNameCheck((real, args) => { asked++; return real.apply(fs, args); }).text, 'hello advisor\n');
+    assert.equal(asked, 1, 'the name on disk is looked up once');
+    throwsCode(() => readWithNameCheck(() => { throw new Error('gone'); }), 'FILE_CHANGED');
+    throwsCode(() => readWithNameCheck((real) => real.call(fs, path.join(repo, 'src', 'config.js'), { bigint: true })), 'FILE_CHANGED');
+  });
+
+  it('judges the name the disk has, not only the one that was asked for', () => {
+    // A disk may open `.env` for a name that does not look like it. Here the
+    // file gets that name just before the disk is asked what it is called.
+    const target = path.join(repo, 'README.md');
+    const file = require.resolve('../lib/v6/g4-external-advisor');
+    const cached = require.cache[file];
+    const realNative = fs.realpathSync.native;
+    let asked = 0;
+    fs.realpathSync.native = (p, ...rest) => {
+      if (p !== target) return realNative(p, ...rest);
+      asked++;
+      fs.renameSync(target, path.join(repo, '.env'));
+      return realNative(path.join(repo, '.env'), ...rest);
+    };
+    delete require.cache[file];
+    try {
+      const { readRepoFile: readAgain } = require('../lib/v6/g4-external-advisor');
+      assert.throws(() => readAgain({ repoRoot: repo, relativePath: 'README.md', protectedRoots: [protectedRoot] }), (err) => err.code === 'PATH_DENIED');
+      assert.equal(asked, 1);
+    } finally {
+      fs.realpathSync.native = realNative;
+      require.cache[file] = cached;
+    }
+  });
+
+  it('a refused read spends nothing and returns only its code', () => {
+    put('.env', 'A=1\n');
+    const ledger = createAdvisorLedger(new DatabaseSync(':memory:'));
+    const result = advise({ tenantId: 't', repoSlug: 'r', repoRoot: repo, relativePath: '.env', estimate: { tokens: 1, usd: 0 } },
+      { ledger, protectedRoots: [protectedRoot], now: 1_800_000_000_000 });
+    assert.deepEqual(result, { ok: false, code: 'PATH_DENIED' });
+    assert.equal(ledger.usage('t', 1_800_000_000_000).tokens, 0);
   });
 });
 

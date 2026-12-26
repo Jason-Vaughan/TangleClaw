@@ -344,3 +344,20 @@ describe('wrap-run controller — input hygiene', () => {
     assert.equal(C.reduceWrapRun(null, { type: 'hide' }).phase, 'idle');
   });
 });
+
+describe('reopen: a stopped run found on page load (#4312)', () => {
+  const C = require('../public/wrap-run-controller');
+  const result = { ok: false, pipelineResult: { blockedAt: 'test', results: [] } };
+
+  it('holds the report at once, on screen or only named, and nothing else but idle takes it', () => {
+    const shown = C.reduceWrapRun(C.initialWrapRun(), { type: 'reopen', runId: 'r1', result, visible: true });
+    assert.deepEqual([shown.phase, shown.runId, shown.visible, shown.result, shown.unshown], ['settled', 'r1', true, result, undefined]);
+    const named = C.reduceWrapRun(C.initialWrapRun(), { type: 'reopen', runId: 'r1', result, visible: false });
+    assert.deepEqual([named.phase, named.visible, named.unshown], ['settled', false, true]);
+    const opened = C.reduceWrapRun(named, { type: 'show' });
+    assert.deepEqual([opened.visible, opened.unshown], [true, false]);
+    assert.equal(C.reduceWrapRun(shown, { type: 'reopen', runId: 'r2', result, visible: true }), shown);
+    const idle = C.initialWrapRun();
+    assert.equal(C.reduceWrapRun(idle, { type: 'reopen', runId: 'r1', result: null, visible: true }), idle);
+  });
+});

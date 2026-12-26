@@ -1297,6 +1297,48 @@ describe('API endpoints', () => {
         assert.equal(stored.lifecycleUpdatedBy, 'operator');
       });
 
+      it('keeps the Master\'s permission to create projects through a save of another setting (#4013)', async () => {
+        const audit = { lifecycleGeneration: 3, lifecycleUpdatedAt: '2026-01-01T00:00:00.000Z', lifecycleUpdatedBy: 'operator' };
+        for (const granted of [true, false]) {
+          given({ ...audit, fleetProvisioningEnabled: granted });
+          const { status } = await request(server, 'PATCH', '/api/config', { master: { autoStart: true } });
+          assert.equal(status, 200);
+          const stored = store.config.load().master;
+          assert.equal(stored.autoStart, true);
+          assert.equal(stored.fleetProvisioningEnabled, granted);
+          assert.equal(stored.lifecycleGeneration, 3, 'no new authority change is recorded');
+        }
+      });
+
+      it('a save neither grants that permission nor adds it where none was stored (#4013)', async () => {
+        given({});
+        const asked = await request(server, 'PATCH', '/api/config', { master: { fleetProvisioningEnabled: true } });
+        assert.equal(asked.status, 400);
+        assert.match(asked.data.error, /fleetProvisioningEnabled is not a settable field/);
+        const other = await request(server, 'PATCH', '/api/config', { master: { autoStart: true } });
+        assert.equal(other.status, 200);
+        assert.equal('fleetProvisioningEnabled' in store.config.load().master, false);
+      });
+
+      it('a save that takes write access away still takes that permission away (#4013)', async () => {
+        given({
+          accessLevel: 'write', apiTokenEnabled: true, apiToken: 'made-up-master-token', fleetProvisioningEnabled: true,
+          lifecycleGeneration: 3, lifecycleUpdatedAt: '2026-01-01T00:00:00.000Z', lifecycleUpdatedBy: 'operator'
+        });
+        const realApply = master.applyMasterAccessLevel;
+        master.applyMasterAccessLevel = () => ({ applied: true, home: '/stub' });
+        try {
+          const { status } = await request(server, 'PATCH', '/api/config', { master: { accessLevel: 'read-only' } });
+          assert.equal(status, 200);
+          const stored = store.config.load().master;
+          assert.equal(stored.accessLevel, 'read-only');
+          assert.equal(stored.fleetProvisioningEnabled, false);
+          assert.equal(stored.lifecycleGeneration, 4);
+        } finally {
+          master.applyMasterAccessLevel = realApply;
+        }
+      });
+
       it('keeps a mode the same save chooses for the new engine, and reports nothing', async () => {
         given(BYPASS_ON_CLAUDE);
         const { status, data } = await request(server, 'PATCH', '/api/config', {
@@ -2180,6 +2222,28 @@ describe('API endpoints', () => {
       assert.equal(stored.model, 'claude-opus-5-5');
       assert.equal(stored.effort, 'high');
       assert.deepEqual(data.warnings, []);
+    });
+
+    it('says whether a model is a new choice, for the Admin-PM and for the global default (#4265)', async () => {
+      const asked = [];
+      engineModelsForTest.checkSelectionAsync = async (_profile, id, deps = {}) => { asked.push([id, deps.newChoice]); return { ok: true }; };
+      givenMaster({ engine: 'claude' });
+      for (const model of ['m-new', 'm-new']) {
+        assert.equal((await request(server, 'PATCH', '/api/config', { master: { model } })).status, 200);
+      }
+      for (const defaultModel of ['d-new', 'd-new']) {
+        assert.equal((await request(server, 'PATCH', '/api/config', { defaultModel })).status, 200);
+      }
+      assert.deepEqual(asked, [['m-new', true], ['m-new', false], ['d-new', true], ['d-new', false]]);
+    });
+
+    it('saves another setting while the stored global default cannot be confirmed (#4265)', async () => {
+      store.config.save({ ...store.config.load(), defaultEngine: 'codex', defaultModel: 'gpt-5', defaultEffort: 'high', theme: 'dark' });
+      engineModelsForTest.checkSelectionAsync = async () => ({ ok: false, code: 'ROSTER_UNAVAILABLE', reason: 'it cannot be confirmed' });
+      const { status } = await request(server, 'PATCH', '/api/config', { theme: 'light', defaultEngine: 'codex' });
+      assert.equal(status, 200);
+      const { theme, defaultModel, defaultEffort } = store.config.load();
+      assert.deepEqual({ theme, defaultModel, defaultEffort }, { theme: 'light', defaultModel: 'gpt-5', defaultEffort: 'high' });
     });
 
     it('refuses an effort level the engine does not offer, and stores nothing', async () => {

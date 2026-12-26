@@ -9,8 +9,8 @@
  * the isolation inventory. No other refusal is set aside.
  *
  * The store is a scratch one and the override is set through its own
- * accessor. tmux and the Codex executable are stood in for: no pane and no
- * process is started.
+ * accessor. tmux, the Codex executable and its login are stood in for: no pane
+ * and no Codex is started.
  */
 
 const { describe, it, before, after, beforeEach, afterEach } = require('node:test');
@@ -29,7 +29,13 @@ const launchKickoff = require('../lib/launch-kickoff');
 const inventory = require('../lib/launch-isolation-inventory');
 const verbs = require('../lib/tc-verbs');
 const { createServer } = require('../server');
+const { standInCodexLogin } = require('./_codex-launchable');
 const { operatorHeaders, sendAs } = require('./_shared-docs-callers');
+
+require('./_tmux-guard').installTmuxGuard();
+
+// The product types without holding the thread; the stand-ins below are the blocking functions.
+require('./helpers/background-tmux').throughStandIns();
 
 const CODEX_BIN = '/opt/fake/bin/codex';
 const UNLISTED = '0.170.0';
@@ -120,6 +126,7 @@ describe('a launch under the operator\'s launch-isolation override (#2229)', () 
       if (output === null) throw new Error('spawn codex ENOENT');
       return output;
     };
+    codex._seams.execFile = (bin, args, opts, answer) => setImmediate(() => (output === null ? answer(new Error('spawn codex ENOENT')) : answer(null, output)));
     codex._internal._version.version = null;
     codex._internal._unanswered.clear();
   }
@@ -390,16 +397,36 @@ describe('a launch under the operator\'s launch-isolation override (#2229)', () 
 
   describe('the inventory and the launch route, for a launch that ran under the override', () => {
     let server;
+    let restoreLogin;
     const savedAsync = { ...tmux._async };
 
     before(async () => {
+      restoreLogin = standInCodexLogin(sessions);
       server = createServer();
       await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     });
 
     after(async () => {
+      restoreLogin();
       Object.assign(tmux._async, savedAsync);
       await new Promise((resolve) => server.close(resolve));
+    });
+
+    it('POST /api/sessions/:project still refuses a Codex that is not logged in: nothing starts, and the override is never asked', async (t) => {
+      t.after(standInCodexLogin(sessions, { authenticated: false, reason: 'Not logged in' }));
+      overrides.set({ projectId: null });
+      counter += 1;
+      const name = `ovr-${counter}`;
+      const dir = path.join(projectsDir, name);
+      fs.mkdirSync(dir, { recursive: true });
+      const project = store.projects.create({ name, path: dir, engine: 'codex' });
+      const res = await sendAs(server, 'POST', `/api/sessions/${encodeURIComponent(name)}`, { primePrompt: false }, operatorHeaders(server));
+      assert.equal(res.status, 409, JSON.stringify(res.data));
+      assert.equal(res.data.code, 'ENGINE_AUTH_REQUIRED');
+      assert.match(res.data.error, /Not logged in/);
+      assert.equal(created.length, 0, 'no tmux session was created');
+      assert.equal(store.sessions.getActive(project.id), null, 'no session row was left');
+      assert.equal(seamAsked, 0, 'the override was never asked');
     });
 
     it('POST /api/sessions/:project answers 201 with what the launch ran under, and the inventory row for it carries the mark and the words tc prints', async (t) => {

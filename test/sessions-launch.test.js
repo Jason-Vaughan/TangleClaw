@@ -696,6 +696,38 @@ describe('sessions — launchSession variants', () => {
       assert.match(r.error, /not-a-real-oneshot-model/);
     });
 
+    it('only an override that somebody picked is a new choice, in the preflight and in the launch (#4265)', async () => {
+      const config = store.config.load();
+      config.defaultEngine = 'claude';
+      config.defaultModel = 'global-model';
+      store.config.save(config);
+      const asked = [];
+      // Refused at once, so that nothing is launched: what counts is the question.
+      engineModels.checkSelection = (_profile, id, deps = {}) => { asked.push([id, deps.newChoice]); return { ok: false, code: 'STUBBED', reason: 'stubbed' }; };
+      const proj = makeProject('v4265-new-choice-proj');
+      const launch = (options) => { sessions.launchSession('v4265-new-choice-proj', options); return asked.pop(); };
+      const preflight = (options) => { sessions.preflightSessionLaunch('v4265-new-choice-proj', options); return asked.pop(); };
+      assert.deepEqual(launch({}), ['global-model', false]);
+      store.projectConfig.save(proj.path, { model: 'own-model' });
+      for (const ask of [launch, preflight]) {
+        assert.deepEqual(ask({}), ['own-model', false]);
+        assert.deepEqual(ask({ model: 'own-model' }), ['own-model', false]);
+        assert.deepEqual(ask({ model: 'other-model' }), ['other-model', true]);
+      }
+      assert.deepEqual(launch({ model: 'seat-model', autoRemapRetiredModel: true, retiredModelTier: 'minimum' }), ['seat-model', false], 'a utility seat runs on its engine\'s default');
+      const { resolveModelRetirementForLaunch } = engineModels;
+      const recent = [];
+      engineModels.checkSelection = (_profile, id, deps = {}) => { recent.push([id, deps.recentList]); return { ok: false, code: 'STUBBED', reason: 'stubbed' }; };
+      try {
+        sessions.launchSession('v4265-new-choice-proj', {});
+        engineModels.resolveModelRetirementForLaunch = () => ({ retired: true, action: 'auto-remap', replaceWith: 'next-model' });
+        sessions.launchSession('v4265-new-choice-proj', { model: 'seat-model', autoRemapRetiredModel: true });
+      } finally {
+        engineModels.resolveModelRetirementForLaunch = resolveModelRetirementForLaunch;
+      }
+      assert.deepEqual(recent, [['own-model', false], ['next-model', true]], 'only the replacement of a retired model needs a recent list');
+    });
+
     it('the global default never applies to a launch whose effective engine differs from config.defaultEngine', async () => {
       // `claude` is the only installed engine this test environment resolves
       // (`availableEngines`-style guards elsewhere in this file); a default
@@ -729,5 +761,92 @@ describe('sessions — launchSession variants', () => {
       assert.equal(r.code, 'MODEL_UNCONFIRMED', 'the ineligible project model must fall through to the global default, not be silently skipped');
       assert.match(r.error, /not-a-real-codex-default-model/);
     });
+  });
+
+  // Seen live: the engine's screen settles about 115 s after the launch in every mode and with every
+  // model, while the boot watch ends after a second or runs out after 45. The first turn has to come
+  // either way: nothing else shows which model runs, and until that is seen every other line is held.
+  describe('the first turn of a launch whose screen settles late (#4144)', () => {
+    const sessions = require('../lib/sessions');
+    const engineModels = require('../lib/engine-models');
+    const engines = require('../lib/engines');
+    const kickoff = require('../lib/launch-kickoff');
+    const reconciler = require('../lib/profile-reconciler');
+    const startupDialog = require('../lib/startup-dialog');
+    const tmux = require('../lib/tmux');
+    const fixtures = require('./_startup-dialog-fixtures');
+    const { COMPOSER, WAKE, served } = fixtures;
+    const SETTLES_AT = 115_000;
+    const replaced = [[tmux, { ...tmux }], [engines, { ...engines }], [engineModels, { ...engineModels }],
+      [kickoff._internal, { ...kickoff._internal }], [startupDialog, { ...startupDialog }], [reconciler, { ...reconciler }]];
+    let clock;
+    let typed;
+
+    beforeEach(() => {
+      clock = 0;
+      typed = [];
+      let look = 0;
+      require('./helpers/background-tmux').throughStandIns();
+      Object.assign(tmux, {
+        createSession: () => true,
+        createSessionWithTccBootstrap: () => true,
+        hasSession: () => true,
+        probeSession: () => ({ live: true, answered: true, cause: null }),
+        capturePane: () => served(clock < SETTLES_AT ? [`* starting ${look += 1}`, ...COMPOSER] : COMPOSER),
+        sendRawKey: () => true,
+        sendKeys: (name, text) => { typed.push({ at: clock, name, text }); }
+      });
+      engines.detectEngine = () => ({ available: true, path: '/usr/bin/claude' });
+      engineModels.checkSelection = () => ({ ok: true });
+      engineModels.resolveModelRetirementForLaunch = () => ({ retired: false });
+      reconciler.recheckUnobservedModel = () => ({ ok: false, observed: null });
+      Object.assign(kickoff._internal, {
+        platform: () => 'linux',
+        now: () => clock,
+        parseSqliteUtcMs: () => 0,
+        wakeProfiles: () => ({ claude: WAKE }),
+        cursorInfo: () => fixtures.cursorOf(fixtures.lastServed),
+        sleep: async (ms) => { clock += ms; }
+      });
+    });
+
+    afterEach(() => {
+      for (const [module, real] of replaced) Object.assign(module, real);
+      for (const s of store.sessions.listLiveAll()) store.sessions.kill(s.id, 'test cleanup');
+      kickoff.reset();
+    });
+
+    const BOOTS = { 'clears early': { outcome: 'clear', waitedMs: 1_100 }, 'runs out': { outcome: 'timeout', waitedMs: 45_700 } };
+    for (const launchMode of ['default', 'bypassPermissions']) {
+      for (const model of ['claude-fable-5-1', 'claude-opus-5-6']) {
+        for (const [boot, watched] of Object.entries(BOOTS)) {
+          it(`${launchMode} mode, ${model}, a boot watch that ${boot}`, { timeout: 15_000 }, async () => {
+            const name = `late-${launchMode}-${model}-${watched.outcome}`.toLowerCase();
+            const dir = path.join(sandbox.projectsDir, name);
+            fs.mkdirSync(dir, { recursive: true });
+            store.projects.create({ name, path: dir, engine: 'claude' });
+            store.projectConfig.save(dir, { engine: 'claude', silentPrime: true });
+            startupDialog.watch = async () => {
+              clock = watched.waitedMs;
+              return { ...watched, dialog: null, meaning: startupDialog.OUTCOME_MEANINGS[watched.outcome] };
+            };
+            const settled = new Promise((resolve) => {
+              const { logActivity } = kickoff._internal;
+              kickoff._internal.logActivity = (entry) => { logActivity(entry); resolve(entry); };
+            });
+
+            const { session, error } = sessions.launchSession(name, { launchMode, model });
+            assert.equal(error, null);
+            assert.equal(sessions.injectCommand(name, 'work').code, 'MODEL_ADMISSION_HELD', 'precondition: only a launch\'s own line may go in');
+            const entry = await settled;
+
+            assert.deepEqual([entry.sessionId, entry.detail], [session.id, { observed: 'sent' }]);
+            assert.equal(typed.length, 1);
+            assert.match(typed[0].text, /tc start next/);
+            assert.ok(typed[0].at >= SETTLES_AT && typed[0].at < SETTLES_AT + 35_000, `typed at ${typed[0].at} ms`);
+          });
+        }
+      }
+    }
   });
 });

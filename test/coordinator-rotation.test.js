@@ -598,6 +598,22 @@ describe('coordinator context rotation (#2032)', () => {
       assert.equal(r.replacementThreadId, NEXT);
     });
 
+    it('a rotation the operator abandons while its /clear is on the way does not clear the coordinator (#4139)', async () => {
+      await serve();
+      channel();
+      const id = (await prepare()).body.rotation.rotationId;
+      const asked = [];
+      await rotation.advance(id, { ...deps(), inject: async (_n, _command, { recheck }) => {
+        asked.push(recheck());
+        assert.equal(rotation.abandon({ caller: { kind: 'operator' }, body: { rotationId: id, reason: 'by hand' } }, deps()).status, 200);
+        asked.push(recheck());
+        return asked[1];
+      } });
+      assert.equal(asked[0], null, 'until then it is due');
+      assert.equal(asked[1].ok, false);
+      assert.equal(store.coordinatorRotations.get(id).state, 'abandoned', 'and the refusal does not reopen it');
+    });
+
     it('a new thread that appears before any admitted /clear is not waited on: it goes to the operator', async () => {
       await serve();
       channel();
@@ -1734,6 +1750,57 @@ describe('coordinator context rotation (#2032)', () => {
       assert.equal(revoked.status, 200);
       assert.equal(store.coordinatorRoles.getActiveForProject(project.id), null);
       assert.equal(rotation.revokeRole({ caller: { kind: 'operator' }, body: { projectId: project.id } }).status, 404);
+    });
+
+    describe('an active PRR reviewer cannot also be made an Architect (#3887)', () => {
+      const releaseLeases = require('../lib/release-leases');
+      const caller = { kind: 'operator' };
+      let reviewer;
+      let reviewerN = 0;
+
+      beforeEach(() => {
+        const name = `Reviewer-${++reviewerN}`;
+        reviewer = store.projects.create({ name, path: path.join(tempDir, name), engine: 'claude' });
+      });
+
+      // Reviewer grants outlive a test here (rows are never deleted), so free the role.
+      afterEach(() => { releaseLeases.revokeReviewerRole(reviewer.id); });
+
+      for (const held of ['prr-a', 'prr-b']) {
+        it(`refuses architect for the ${held} holder, naming that role and how to revoke it, and grants nothing`, () => {
+          assert.equal(releaseLeases.grantReviewerRole({ projectId: reviewer.id, role: held }).ok, true);
+          const r = rotation.grantRole({ caller, body: { projectId: reviewer.id, role: 'architect' } });
+          assert.equal(r.status, 409);
+          assert.equal(r.body.code, 'ROLE_EXCLUSIVE_PRR');
+          assert.ok(r.body.error.includes(` ${held} `), r.body.error);
+          assert.ok(r.body.error.includes(`POST /api/release-leases/reviewer-roles/${reviewer.id}/revoke`), r.body.error);
+          assert.equal(store.coordinatorRoles.getActiveForProject(reviewer.id), null);
+        });
+      }
+
+      it('grants a holder project-manager, keeps that role when architect is refused, and grants architect after revocation', () => {
+        assert.equal(releaseLeases.grantReviewerRole({ projectId: reviewer.id, role: 'prr-a' }).ok, true);
+        const pm = rotation.grantRole({ caller, body: { projectId: reviewer.id, role: 'project-manager' } });
+        assert.equal(pm.status, 201);
+        assert.equal(rotation.grantRole({ caller, body: { projectId: reviewer.id, role: 'architect' } }).status, 409);
+        assert.equal(store.coordinatorRoles.getActiveForProject(reviewer.id).roleId, pm.body.role.roleId, 'the refusal replaced nothing');
+
+        assert.equal(releaseLeases.revokeReviewerRole(reviewer.id).ok, true);
+        assert.equal(rotation.grantRole({ caller, body: { projectId: reviewer.id, role: 'architect' } }).status, 201);
+        assert.equal(store.coordinatorRoles.getActiveForProject(reviewer.id).role, 'architect');
+      });
+
+      it('looks the reviewer role up only for a valid architect grant, and grants nothing when that lookup fails', () => {
+        const deps = { activeReviewerRole: () => { throw new Error('lookup failed'); } };
+        const attempt = (body, as = caller) => rotation.grantRole({ caller: as, body: { projectId: reviewer.id, ...body } }, deps);
+        assert.equal(attempt({ role: 'architect' }, { kind: 'project' }).body.code, 'OPERATOR_ONLY');
+        assert.equal(attempt({ role: 'architect', projectId: 99999 }).body.code, 'PROJECT_NOT_FOUND');
+        assert.equal(attempt({ role: 'emperor' }).body.code, 'ROLE_INVALID');
+        assert.equal(attempt({ role: 'architect', note: 7 }).body.code, 'ROLE_NOTE_INVALID');
+        assert.throws(() => attempt({ role: 'architect' }), /lookup failed/);
+        assert.equal(store.coordinatorRoles.getActiveForProject(reviewer.id), null);
+        assert.equal(attempt({ role: 'project-manager' }).status, 201);
+      });
     });
 
     it('a role revoked or regranted while the rotation is open is authority drift: no receipt can resume it', async () => {

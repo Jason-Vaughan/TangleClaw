@@ -17,6 +17,7 @@ if (Number.isFinite(_nodeMajor) && _nodeMajor < 22) {
 
 const { createLogger, setLevel, initFileLogging } = require('./lib/logger');
 const store = require('./lib/store');
+const configWrite = require('./lib/config-write');
 const { ruleLabel } = require('./lib/rule-label');
 const rulesRefresh = require('./lib/session-rules-refresh');
 
@@ -99,12 +100,14 @@ function refreshSharedDocWatchers() {
 
 const system = require('./lib/system');
 const systemHealth = require('./lib/system-health');
+const serverPauses = require('./lib/server-pauses');
 const ptyActivity = require('./lib/pty-activity');
 const engines = require('./lib/engines');
 const engineModels = require('./lib/engine-models');
 const engineTabs = require('./lib/engine-tabs');
 const tmux = require('./lib/tmux');
 const projects = require('./lib/projects');
+const projectPrawductState = require('./lib/project-prawduct-state');
 const sessions = require('./lib/sessions');
 const launchSequence = require('./lib/launch-sequence');
 const launchRecoveryClear = require('./lib/launch-recovery-clear');
@@ -118,6 +121,7 @@ const sharedDocsAccess = require('./lib/shared-docs-access');
 const sharedDocRecord = require('./lib/shared-docs');
 const launchBindingGuard = require('./lib/launch-binding-guard');
 const coordinatorRotation = require('./lib/coordinator-rotation');
+const deployDecisions = require('./lib/deploy-decisions');
 const bridgeApi = require('./lib/bridge-api');
 const bridgeGateway = require('./lib/bridge-gateway');
 const bridgeNotify = require('./lib/bridge-notify');
@@ -131,6 +135,7 @@ const adminUtilitySeats = require('./lib/admin-utility-seats');
 const startupPrompt = require('./lib/startup-prompt');
 const startupControl = require('./lib/startup-control');
 const projectView = require('./lib/project-view');
+const projectListDelivery = require('./lib/project-list-delivery');
 const actions = require('./lib/actions');
 const porthub = require('./lib/porthub');
 const uploads = require('./lib/uploads');
@@ -141,9 +146,11 @@ const modelStatus = require('./lib/model-status');
 const updateChecker = require('./lib/update-checker');
 const updateApplier = require('./lib/update-applier');
 const serverInfo = require('./lib/server-info');
+const tangleclawHome = require('./lib/tangleclaw-home');
 const behindOrigin = require('./lib/behind-origin');
 const checkoutState = require('./lib/checkout-state');
 const checkoutFreshness = require('./lib/checkout-freshness');
+const launchWarmup = require('./lib/launch-warmup');
 const checkoutFleet = require('./lib/checkout-fleet');
 const launchIsolationInventory = require('./lib/launch-isolation-inventory');
 const bindPolicy = require('./lib/bind-policy');
@@ -152,6 +159,7 @@ const evalAudit = require('./lib/eval-audit');
 const pidfile = require('./lib/pidfile');
 const sidecar = require('./lib/sidecar');
 const openclawHtml = require('./lib/openclaw-html');
+const { watchUpstream, relayResponse } = require('./lib/http-settle');
 const tunnelMonitor = require('./lib/tunnel-monitor');
 const net = require('node:net');
 const dns = require('node:dns');
@@ -174,9 +182,12 @@ const checkWatch = require('./lib/check-watch');
 // #2885 (#2838 Slice 3): one daemon instance for this process, same factory-
 // instantiated-once-at-require pattern as activityObserver above.
 const lifecycleHandoffDaemon = require('./lib/lifecycle-handoff-daemon').createLifecycleHandoffDaemon();
+const usageWindows = require('./lib/usage-windows');
 const authIdentity = require('./lib/auth-identity');
 const authSession = require('./lib/auth-session');
 const authGate = require('./lib/auth-gate');
+const viewSession = require('./lib/view-session');
+const requestBoundary = require('./lib/request-boundary');
 const gateFallback = require('./lib/gate-fallback');
 const ingressDoor = require('./lib/ingress-door');
 const recoveryCodes = require('./lib/recovery-codes');
@@ -250,6 +261,7 @@ const transcript = require('./lib/transcript');
 const v6Crypto = require('node:crypto');
 
 const log = createLogger('server');
+const boundary = requestBoundary.createBoundary(log);
 
 // The body-size constants, the route table and the response, body and query
 // helpers live in the kernel every route module shares (#2248).
@@ -261,9 +273,10 @@ const { route, matchRoute, _routePatterns, jsonResponse, errorResponse, parseBod
 // bound once here; function declarations hoist, so the three are already
 // defined when this line runs.
 const callers = require('./lib/routes/_callers');
-callers._bind({ _gateIdentity, _isSameOriginClear, _refuseDuringFallback });
-const { _callerProjectId, _operatorProofOf, _requireOperatorWrite, _requireOperatorWriteExcludingLaunchBinding, coordinatorGateRefused, _hasDelegatedLifecycleAuthority } = callers;
+callers._bind({ _gateIdentity, _isSameOriginClear, _isSameOriginRead, _refuseDuringFallback });
+const { _callerProjectId, _operatorProofOf, _requireOperatorPageRead, _requireOperatorWrite, _requireOperatorWriteExcludingLaunchBinding, coordinatorGateRefused, _hasDelegatedLifecycleAuthority } = callers;
 const fleetProvisioner = require('./lib/fleet-provisioner');
+const fleetSuccession = require('./lib/fleet-succession');
 
 // The OpenClaw connection, tunnel and approval routes live in their own module
 // with the proxy helpers the request and upgrade dispatchers below still call;
@@ -874,6 +887,25 @@ function controlJobSubject(projectName) {
 // ── Static File Serving ──
 
 /**
+ * Read a file below `public/`. A read that fails names the file, which Node's
+ * own error does not always do (a folder in a file's place gives no path), so
+ * the log can say which one it was.
+ * @param {string} filePath - Absolute path below `PUBLIC_DIR`
+ * @param {string} [encoding] - As for `fs.readFileSync`
+ * @returns {Buffer|string}
+ * @throws {Error} With `code` and `publicFile`, the path below `public/`
+ */
+function _readPublicFile(filePath, encoding) {
+  try {
+    return fs.readFileSync(filePath, encoding);
+  } catch (err) {
+    const publicFile = path.relative(PUBLIC_DIR, filePath);
+    throw Object.assign(new Error(`public/${publicFile} could not be read (${err.code})`, { cause: err }),
+      { code: err.code, publicFile });
+  }
+}
+
+/**
  * Serve a static file from the public directory.
  * @param {http.ServerResponse} res
  * @param {string} pathname - URL path
@@ -899,7 +931,7 @@ function serveStatic(res, pathname) {
 
   const ext = path.extname(filePath).toLowerCase();
   const contentType = CONTENT_TYPES[ext] || 'application/octet-stream';
-  const content = fs.readFileSync(filePath);
+  const content = _readPublicFile(filePath);
 
   res.writeHead(200, {
     'Content-Type': contentType,
@@ -1125,8 +1157,52 @@ function logNavigation(method, pathname, startTime, document) {
 
 // ── API Route Handlers ──
 
-// GET /api/health
-route('GET', '/api/health', (_req, res) => {
+/**
+ * Whether ttyd, which serves every terminal, accepts a connection now.
+ * @param {object} config - Loaded TangleClaw config.
+ * @returns {Promise<'ok'|'unavailable'>}
+ */
+function _ttydStatus(config) {
+  return new Promise((resolve) => {
+    const socket = new net.Socket();
+    const answer = (status) => {
+      socket.destroy();
+      resolve(status);
+    };
+    socket.setTimeout(500);
+    socket.on('error', () => answer('unavailable'));
+    // When another handler blocks the event loop past the deadline, this timer
+    // runs before a connection that is already up has been read. Waiting for
+    // the loop's next pass over the network keeps a busy server from calling a
+    // working ttyd down (#3958).
+    socket.on('timeout', () => setImmediate(() => answer('unavailable')));
+    const target = caddy.ttydConnectTarget(config);
+    const onTtydUp = () => answer('ok');
+    try {
+      if (target.socketPath) {
+        socket.connect(target.socketPath, onTtydUp);
+      } else {
+        socket.connect(target.port, target.host, onTtydUp);
+      }
+    } catch (err) {
+      // The config accepts any number, and connecting to a port that cannot
+      // exist throws. Nothing listens there, so that is the answer.
+      if (err.code !== 'ERR_SOCKET_BAD_PORT') throw err;
+      answer('unavailable');
+    }
+  });
+}
+
+/** What the footer calls each service {@link _readServerHealth} judges (#3958). */
+const HEALTH_SERVICE_NAMES = Object.freeze({ database: 'database', ttyd: 'terminal', assets: 'page files' });
+
+/**
+ * This server's health, measured now: the services it is judged by, and the
+ * verdict. `GET /api/health` and the footer's Health reading (#3958) both ask
+ * here, so they cannot disagree.
+ * @returns {Promise<{status: 'ok'|'degraded', services: {database: string, ttyd: string, assets: string}}>}
+ */
+async function _readServerHealth() {
   const db = store.getDb();
   let dbStatus = 'unavailable';
   if (db) {
@@ -1139,66 +1215,30 @@ route('GET', '/api/health', (_req, res) => {
   }
 
   const assetsOk = _checkPublicAssets();
-
-  // tmux check (synchronous)
-  let tmuxStatus = 'unavailable';
-  try {
-    require('node:child_process').execSync('tmux list-sessions 2>/dev/null', { timeout: 2000 });
-    tmuxStatus = 'ok';
-  } catch {
-    try {
-      require('node:child_process').execSync('which tmux', { timeout: 1000 });
-      tmuxStatus = 'ok';
-    } catch {
-      tmuxStatus = 'unavailable';
+  const ttyd = await _ttydStatus(store.config.load());
+  const allOk = dbStatus === 'ok' && ttyd === 'ok' && assetsOk;
+  return {
+    status: allOk ? 'ok' : 'degraded',
+    services: {
+      database: dbStatus,
+      ttyd,
+      assets: assetsOk ? 'ok' : 'unavailable'
     }
-  }
+  };
+}
 
-  // ttyd check — TCP connect to configured port
-  const config = store.config.load();
-  const net = require('node:net');
-  const socket = new net.Socket();
-  socket.setTimeout(500);
-
-  return new Promise((resolve) => {
-    const respond = (ttyd) => {
-      const version = _getVersion();
-      const allOk = dbStatus === 'ok' && ttyd === 'ok' && assetsOk;
-      const status = dbStatus !== 'ok' ? 'degraded' : (allOk ? 'ok' : 'degraded');
-      const httpStatus = dbStatus !== 'ok' ? 503 : 200;
-
-      jsonResponse(res, httpStatus, {
-        status,
-        version,
-        uptime: Math.floor(process.uptime()),
-        services: {
-          database: dbStatus,
-          ttyd: ttyd,
-          tmux: tmuxStatus,
-          assets: assetsOk ? 'ok' : 'unavailable'
-        }
-      });
-      resolve();
-    };
-
-    const ttydTarget = caddy.ttydConnectTarget(config);
-    const onTtydUp = () => {
-      socket.destroy();
-      respond('ok');
-    };
-    if (ttydTarget.socketPath) {
-      socket.connect(ttydTarget.socketPath, onTtydUp);
-    } else {
-      socket.connect(ttydTarget.port, ttydTarget.host, onTtydUp);
-    }
-    socket.on('error', () => {
-      socket.destroy();
-      respond('unavailable');
-    });
-    socket.on('timeout', () => {
-      socket.destroy();
-      respond('unavailable');
-    });
+// GET /api/health
+route('GET', '/api/health', async (_req, res) => {
+  // tmux is reported here but does not count towards the verdict.
+  const [{ status, services }, tmuxStatus] = await Promise.all([
+    _readServerHealth(),
+    tmux.canRunAsync().then((ok) => (ok ? 'ok' : 'unavailable'))
+  ]);
+  jsonResponse(res, services.database === 'ok' ? 200 : 503, {
+    status,
+    version: _getVersion(),
+    uptime: Math.floor(process.uptime()),
+    services: { database: services.database, ttyd: services.ttyd, tmux: tmuxStatus, assets: services.assets }
   });
 });
 
@@ -1210,8 +1250,8 @@ route('GET', '/api/version', (_req, res) => {
 // GET /api/server-info — runtime-vs-disk diff (#199). Browser polls this
 // (or fetches on page load) to surface a banner when the running process
 // is older than the on-disk code. See `lib/server-info.js` docstring.
-route('GET', '/api/server-info', (_req, res) => {
-  const info = serverInfo.getServerInfo({ gateState: _req.tcGateState });
+route('GET', '/api/server-info', async (_req, res) => {
+  const info = serverInfo.getServerInfo({ gateState: _req.tcGateState, disk: await serverInfo.readDiskCommit() });
   const cfg = store.config.load();
   // "Logged in as <user>": the session's username, or null. The session is the
   // only source of identity (ADR 0016 OQ2) — an inbound `X-Auth-User` was
@@ -1296,7 +1336,7 @@ route('POST', '/api/dashboard/boot', (_req, res, _params, body) => {
 // #2120 — `remainingPercent` (0-100), or `usedBytes`+`capacityBytes` as a
 // pane-buffer-size estimate, are optional continuity-handoff inputs; omitted
 // entirely, the continuity signal reads `unmeasured` rather than a false `ok`.
-route('GET', '/api/master/status', (req, res) => {
+route('GET', '/api/master/status', async (req, res) => {
   const query = parseQuery(reqUrl(req).search);
   const continuityReading = {};
   const remainingPercent = Number(query.remainingPercent);
@@ -1309,7 +1349,7 @@ route('GET', '/api/master/status', (req, res) => {
     && Number.isFinite(usedBytes) && Number.isFinite(capacityBytes)) {
     continuityReading.paneBuffer = { usedBytes, capacityBytes };
   }
-  jsonResponse(res, 200, master.getMasterStatus({ continuityReading }));
+  jsonResponse(res, 200, await master.getMasterStatusAsync({ continuityReading }));
 });
 
 // POST /api/master/ensure — idempotent create-or-noop. Regenerates the
@@ -1364,15 +1404,15 @@ route('POST', '/api/master/kill', (req, res) => {
 // `iframe.contentWindow.term.paste(text + '\r')` hack sending `\r` inside
 // bracketed paste that a TUI reads as a newline, not Submit — never
 // independently verified against a live ttyd session. This reuses
-// `master.injectMasterCommand`'s own composer preflight + tmux send-keys +
+// `master.injectMasterCommandAsync`'s own composer preflight + tmux send-keys +
 // separate `Enter` delivery, the server-side pipeline `/api/sessions/:project/
 // command` already gives a project session (`lib/sessions.js#injectCommand`),
 // for a target that has no session row of its own to check admission against.
-route('POST', '/api/master/command', (req, res, _params, body) => {
+route('POST', '/api/master/command', async (req, res, _params, body) => {
   if (!operatorProjectCaller(req, res, 'type into the Project Master')) return;
   const command = body && typeof body.command === 'string' ? body.command : null;
   if (!command) return errorResponse(res, 400, 'command is required', 'BAD_REQUEST');
-  const result = master.injectMasterCommand(command, { enter: body.enter !== false });
+  const result = await master.injectMasterCommandAsync(command, { enter: body.enter !== false, queue: true });
   if (!result.ok) {
     const retryable = result.code === 'MASTER_PANE_BUSY' || result.code === 'MASTER_COMPOSER_OCCUPIED';
     const status = result.code === 'BAD_REQUEST' ? 400 : result.code === 'MASTER_NOT_RUNNING' ? 404 : retryable ? 409 : 500;
@@ -1389,8 +1429,8 @@ route('POST', '/api/master/command', (req, res, _params, body) => {
 
 // GET /api/advisor/status — is the Advisor session alive? Truth from tmux,
 // same discipline as GET /api/master/status.
-route('GET', '/api/advisor/status', (req, res) => {
-  jsonResponse(res, 200, advisor.getAdvisorStatus());
+route('GET', '/api/advisor/status', async (req, res) => {
+  jsonResponse(res, 200, await advisor.getAdvisorStatusAsync());
 });
 
 // GET /api/advisor/settings — the stored engine/model/autoStart, for the
@@ -1499,11 +1539,11 @@ route('GET', '/api/advisor/peek', (req, res) => {
 
 // POST /api/advisor/send — type one chat message into the running Advisor
 // (#3470). The one sender the native chat uses; operator-only.
-route('POST', '/api/advisor/send', (req, res, _params, body) => {
+route('POST', '/api/advisor/send', async (req, res, _params, body) => {
   if (_refuseAdvisorSelfChat(req, res)) return;
   if (!operatorProjectCaller(req, res, 'send to the Advisor')) return;
   const text = body && typeof body === 'object' ? body.text : undefined;
-  const result = advisor.sendToAdvisor(text);
+  const result = await advisor.sendToAdvisor(text);
   if (!result.ok) {
     const status = result.code === 'BAD_REQUEST' ? 400 : result.code === 'ADVISOR_NOT_RUNNING' ? 409 : 503;
     return errorResponse(res, status, result.error, result.code);
@@ -1547,7 +1587,7 @@ route('GET', '/api/master/authority', (_req, res) => {
 // disagreeing — masterAuthority.applyOperatorAuthorityChange itself refuses
 // a contradiction). The operator only: the Master cannot grant itself
 // standing fleet-mutation authority (#2132 acceptance criterion 2).
-route('POST', '/api/master/authority', (req, res, _params, body) => {
+route('POST', '/api/master/authority', async (req, res, _params, body) => {
   // PRR-B BLOCKING (on PR #2789, same class Ruling A491-W2A-R8 already
   // closed for PATCH /api/config's sibling transition): a project session
   // on an open install could forge the dashboard's shape (an Origin header,
@@ -1557,36 +1597,70 @@ route('POST', '/api/master/authority', (req, res, _params, body) => {
   // refuses any caller carrying a launch-binding header outright, first.
   const proof = _requireOperatorWriteExcludingLaunchBinding(req, res, _masterAuthorityProofOptions('change the Project Master\'s lifecycle authority'));
   if (!proof) return;
-  const config = store.config.load();
-  // `load()` shallow-spreads `DEFAULT_CONFIG` under a config that has no
-  // `master` key of its own (a fresh install, or a config.json saved before
-  // `master` ever existed on it) — so `config.master`, left untouched, can be
-  // the literal shared `DEFAULT_CONFIG.master` object. `applyOperatorAuthorityChange`
-  // mutates `config.master` in place; breaking the reference here, before that
-  // call, is what keeps a stored transition from corrupting every future
-  // config.load() for the life of this process.
-  if (config.master && typeof config.master === 'object') config.master = { ...config.master };
-  const previousAccessLevel = masterAuthority.getAuthorityState(config).accessLevel;
-  let next;
+  // Takes its turn after a settings save in progress, when it has to.
+  const arrived = store.config.load();
+  const releaseConfig = await configWrite.acquire({ maxWaitMs: masterAuthority.configWaitMs(arrived, body || {}) });
   try {
-    next = masterAuthority.applyOperatorAuthorityChange(config, {
-      accessLevel: body ? body.accessLevel : undefined,
-      toggleState: body ? body.toggleState : undefined,
-      actor: proof.actor || 'operator'
-    });
-  } catch (err) {
-    if (err.code === 'AUTHORITY_BAD_REQUEST') {
-      return errorResponse(res, 400, err.message, err.code);
+    const config = store.config.load();
+    if (masterAuthority.isOvertaken(config, body || {}, arrived)) {
+      return errorResponse(res, 409, configWrite.CHANGED_MESSAGE, 'CONFIG_CHANGED');
     }
-    throw err;
+    // `load()` shallow-spreads `DEFAULT_CONFIG` under a config that has no
+    // `master` key of its own (a fresh install, or a config.json saved before
+    // `master` ever existed on it) — so `config.master`, left untouched, can be
+    // the literal shared `DEFAULT_CONFIG.master` object. `applyOperatorAuthorityChange`
+    // mutates `config.master` in place; breaking the reference here, before that
+    // call, is what keeps a stored transition from corrupting every future
+    // config.load() for the life of this process.
+    if (config.master && typeof config.master === 'object') config.master = { ...config.master };
+    const previousAccessLevel = masterAuthority.getAuthorityState(config).accessLevel;
+    let next;
+    try {
+      next = masterAuthority.applyOperatorAuthorityChange(config, {
+        accessLevel: body ? body.accessLevel : undefined,
+        toggleState: body ? body.toggleState : undefined,
+        actor: proof.actor || 'operator'
+      });
+    } catch (err) {
+      if (err.code === 'AUTHORITY_BAD_REQUEST') {
+        return errorResponse(res, 400, err.message, err.code);
+      }
+      throw err;
+    }
+    masterAuthority.ensureApiTokenWhenEnabled(config);
+    store.config.save(config);
+    // Regenerate the Master's own file-write guard only when the level actually
+    // moved — `applyMasterAccessLevel` is a no-op when the Master has never been
+    // launched, but still touches disk and can throw when it has.
+    if (next.accessLevel !== previousAccessLevel) master.applyMasterAccessLevel(next.accessLevel);
+    jsonResponse(res, 200, next);
+  } finally {
+    releaseConfig();
   }
-  masterAuthority.ensureApiTokenWhenEnabled(config);
+});
+
+// POST /api/master/api-token/rotate — put a new Master API token in place of
+// the stored one (#3978): the remedy when the old one may have been seen.
+// Operator only, by the proof the access level beside it asks for, so it works
+// on an install with no login too, where `/api/service-token/rotate` refuses:
+// a leaked token must not stay valid for want of a login. Unlike that route it
+// never answers with the token. The Master is handed it at launch, and nobody
+// else needs it, so there is no copy to lose in a browser or a transcript.
+route('POST', '/api/master/api-token/rotate', (req, res) => {
+  const proof = _requireOperatorWriteExcludingLaunchBinding(req, res,
+    _masterAuthorityProofOptions('replace the Project Master\'s API token'));
+  if (!proof) return;
+  const config = store.config.load();
+  const replaced = masterAuthority.replaceApiToken(config);
+  if (!replaced) {
+    return errorResponse(res, 409, 'The Project Master has no API token yet, so there is nothing to replace. '
+      + 'It gets one when it is given write access.', 'MASTER_API_TOKEN_NOT_SET');
+  }
   store.config.save(config);
-  // Regenerate the Master's own file-write guard only when the level actually
-  // moved — `applyMasterAccessLevel` is a no-op when the Master has never been
-  // launched, but still touches disk and can throw when it has.
-  if (next.accessLevel !== previousAccessLevel) master.applyMasterAccessLevel(next.accessLevel);
-  jsonResponse(res, 200, next);
+  masterAuthority.recordApiTokenReplacement(config, replaced.replacedAt);
+  const restartNeeded = master.readMasterTokenState(config).apiTokenStale;
+  log.info('Project Master API token replaced', { by: proof.actor || 'operator', restartNeeded });
+  jsonResponse(res, 200, { replaced: true, replacedAt: replaced.replacedAt, restartNeeded });
 });
 
 // GET /api/master/fleet-provisioning — Admin-PM's additive
@@ -1603,31 +1677,41 @@ route('GET', '/api/master/fleet-provisioning', (_req, res) => {
 // lists, never the standing lifecycle authority `/api/master/authority`
 // governs, and never blanket operator mode — the Master cannot grant this
 // to itself, same as the lifecycle gate (#2132 acceptance criterion 2).
-route('POST', '/api/master/fleet-provisioning', (req, res, _params, body) => {
+route('POST', '/api/master/fleet-provisioning', async (req, res, _params, body) => {
   const proof = _requireOperatorWriteExcludingLaunchBinding(req, res,
     _masterAuthorityProofOptions('change Admin-PM\'s fleet-provisioning grant'));
   if (!proof) return;
   if (!body || typeof body.enabled !== 'boolean') {
     return errorResponse(res, 400, 'enabled (boolean) is required', 'BAD_REQUEST');
   }
-  const config = store.config.load();
-  // Same reference-break reasoning as `/api/master/authority` above: avoid
-  // mutating a shared `DEFAULT_CONFIG.master` object in place.
-  if (config.master && typeof config.master === 'object') config.master = { ...config.master };
-  let next;
+  // Takes its turn after a settings save in progress, when it has to.
+  const arrived = store.config.load();
+  const releaseConfig = await configWrite.acquire({ maxWaitMs: masterAuthority.configWaitMs(arrived, body || {}) });
   try {
-    next = masterAuthority.applyOperatorFleetProvisioningChange(config, {
-      enabled: body.enabled,
-      actor: proof.actor || 'operator'
-    });
-  } catch (err) {
-    if (err.code === 'AUTHORITY_BAD_REQUEST') {
-      return errorResponse(res, 400, err.message, err.code);
+    const config = store.config.load();
+    if (masterAuthority.isOvertaken(config, body || {}, arrived)) {
+      return errorResponse(res, 409, configWrite.CHANGED_MESSAGE, 'CONFIG_CHANGED');
     }
-    throw err;
+    // Same reference-break reasoning as `/api/master/authority` above: avoid
+    // mutating a shared `DEFAULT_CONFIG.master` object in place.
+    if (config.master && typeof config.master === 'object') config.master = { ...config.master };
+    let next;
+    try {
+      next = masterAuthority.applyOperatorFleetProvisioningChange(config, {
+        enabled: body.enabled,
+        actor: proof.actor || 'operator'
+      });
+    } catch (err) {
+      if (err.code === 'AUTHORITY_BAD_REQUEST') {
+        return errorResponse(res, 400, err.message, err.code);
+      }
+      throw err;
+    }
+    store.config.save(config);
+    jsonResponse(res, 200, next);
+  } finally {
+    releaseConfig();
   }
-  store.config.save(config);
-  jsonResponse(res, 200, next);
 });
 
 // POST /api/master/workspace-relocation/plan — dry-run plan for moving one
@@ -2280,6 +2364,43 @@ function _isSameOriginClear(req, what = 'A recovery clear') {
 }
 
 /**
+ * Whether a `GET` on an install with no login came from this server's own
+ * dashboard (#4134).
+ *
+ * `_isSameOriginClear` cannot answer that for a read: browsers put no `Origin`
+ * on a same-origin `GET`, so it refuses the dashboard's own. A request that does
+ * carry an `Origin` is still asked exactly that. Without one, the browser's
+ * `Sec-Fetch-Site` decides, and only `same-origin` will do. A browser sends that
+ * header to HTTPS and to localhost only, so a dashboard opened by address on
+ * plain HTTP has neither, and there the `Referer` must name this host. It is
+ * never asked once `Sec-Fetch-Site` has said something else.
+ *
+ * The allowed-host check holds for all three, for the reason given there: a name
+ * an attacker points at this machine makes `Host` agree with the rest.
+ *
+ * For a read alone. A write always carries an `Origin`, so one without it is
+ * refused, and nothing here may soften that.
+ * @param {http.IncomingMessage} req - The request
+ * @param {string} what - The read being attempted, for the refusal message.
+ * @returns {{ok: true}|{ok: false, error: string, code: string}}
+ */
+function _isSameOriginRead(req, what) {
+  const { origin, host, referer, 'sec-fetch-site': site } = req.headers;
+  if (origin !== undefined) return _isSameOriginClear(req, what);
+  const refuse = (code, error) => ({ ok: false, code, error });
+  const own = `${what} must come from this server's own dashboard`;
+  if (site !== undefined) {
+    if (site !== 'same-origin') return refuse('CROSS_SITE_FORBIDDEN', `${own}; this request reported itself as "${site}".`);
+  } else if (!referer) {
+    return refuse('CROSS_SITE_FORBIDDEN', `${own}, and this request did not say which page sent it.`);
+  } else if (!host || !_isSameOriginUpgrade(referer, host)) {
+    return refuse('CROSS_SITE_FORBIDDEN', `${own}; the page that sent it is not on "${host || 'this host'}".`);
+  }
+  if (!_hostIsAllowed(host)) return refuse('HOST_NOT_ALLOWED', 'That host is not a name this install serves.');
+  return { ok: true };
+}
+
+/**
  * Refuse a login-management request while TangleClaw's login is stood down
  * behind Caddy's gate. Every such request would act on a login that is not in
  * force, and the operator's next step is at the terminal, not here.
@@ -2465,7 +2586,8 @@ route('GET', '/api/auth/recovery-codes', (req, res) => {
 //
 // Requires the current password in the body: a session alone must not mint a
 // key that outlives a password change. Verified with the login route's
-// equal-cost `verifyAsync`, inside the same concurrency cap.
+// equal-cost `verifyAsync`, inside the same concurrency cap. A wrong password
+// is logged at warn under its own message, as a refused password change is.
 route('POST', '/api/auth/recovery-codes', async (req, res, _params, body) => {
   const session = _recoveryCodesSession(req, res);
   if (!session) return;
@@ -2478,6 +2600,7 @@ route('POST', '/api/auth/recovery-codes', async (req, res, _params, body) => {
   if (reauth.refused) return;
   const verified = reauth.value;
   if (!verified) {
+    log.warn('Refused new recovery codes: the password did not match', { username: session.username });
     return errorResponse(res, 403, 'That password did not match.', 'REAUTH_FAILED');
   }
   let codes;
@@ -2580,6 +2703,7 @@ route('POST', '/api/auth/logout-everywhere', (req, res) => {
   });
   if (!session) return;
   const ended = store.authSessions.destroyForUser(session.username);
+  store.viewAccess.endForApprover(session.userId);
   log.warn('Signed out everywhere', { username: session.username, sessionsEnded: ended });
   const secure = authSession.isSecureRequest(req);
   res.setHeader('Set-Cookie', [
@@ -2587,6 +2711,11 @@ route('POST', '/api/auth/logout-everywhere', (req, res) => {
     authSession.clearCsrfCookie({ secure })
   ]);
   jsonResponse(res, 200, { ok: true, sessionsEnded: ended });
+});
+
+// View-only access: asking for it, approving it, collecting it (#3836).
+require('./lib/routes/view-access').register({
+  requireSignedInOperator: _requireSignedInOperator, withHashSlot: _withHashSlot
 });
 
 // GET /api/auth/me — who this request is, and whether a login is required.
@@ -3485,7 +3614,7 @@ route('GET', '/api/checkouts', (req, res) => {
 // unverified / no-rules / unaware) with a `basis` saying in words what the state rests
 // on. The dashboard polls it; the Project Master queries it — the surface the
 // 2026-08-18 carrier regression lacked.
-route('GET', '/api/awareness', (req, res) => {
+route('GET', '/api/awareness', async (req, res) => {
   const perRaw = Number(reqUrl(req).searchParams.get('sessionsPerProject'));
   const projects = store.awarenessReceipts.fleetAwareness(
     Number.isInteger(perRaw) && perRaw > 0 ? { sessionsPerProject: perRaw } : {}
@@ -3501,7 +3630,7 @@ route('GET', '/api/awareness', (req, res) => {
       'not-running': 'no Master session is running — nothing launched, nothing to be aware (master only)',
       unknown: 'tmux could not answer for the Master — said so rather than guessed (master only)'
     },
-    master: master.getMasterAwareness(),
+    master: await master.getMasterAwarenessAsync(),
     projects
   });
 });
@@ -4549,6 +4678,7 @@ route('GET', '/api/engines/:id/inventory', (_req, res, params) => {
 // with whether it is actually selectable (#2188). The picker's own read, not
 // a reuse of the raw `/api/engines/:id` introspection endpoint above — that
 // endpoint's own comment says a browser caller must not read it directly.
+// `source` says where the list comes from and how old it is (#4265).
 // `display: true` reuses `engine-models.js`'s bounded read-cache, the same
 // one the project poll already opts into, so a settings/launch modal
 // re-rendering this on every keystroke of an unrelated field does not re-read
@@ -4569,13 +4699,29 @@ route('GET', '/api/engines/:id/models', async (_req, res, params) => {
   jsonResponse(res, 200, await engineModels.offeredWithAvailabilityAsync(profile, { display: true }));
 });
 
+// POST /api/engines/:id/models/refresh — the same answer after reading the CLI's
+// list again (#4265). For Antigravity that runs `agy models`; Codex and Grok keep
+// theirs in a file that only the CLI renews, so it is that file read once more. A
+// read that fails is no error here: the answer holds the last good list, and
+// `source.reason` says why there is no newer one.
+route('POST', '/api/engines/:id/models/refresh', async (_req, res, params) => {
+  if (!_isValidEngineId(params.id)) {
+    return errorResponse(res, 400, 'Invalid engine id', 'BAD_REQUEST');
+  }
+  const profile = engines.resolveProfile(params.id);
+  if (!profile) {
+    return errorResponse(res, 404, `Engine "${params.id}" not found`, 'NOT_FOUND');
+  }
+  jsonResponse(res, 200, await engineModels.refreshModels(profile));
+});
+
 // GET /api/engines/:id/effort?model=<id> — this engine's reasoning-effort
 // levels right now (#2188's effort axis). `model` is required for a
 // `perModel` engine (Codex) — its levels differ by model, read fresh from the
 // same roster `/models` above reads — and ignored otherwise. Omitted or
 // unconfirmable for a `perModel` engine, this answers an empty `levels` list
 // rather than guessing a model to check against.
-route('GET', '/api/engines/:id/effort', (req, res, params) => {
+route('GET', '/api/engines/:id/effort', async (req, res, params) => {
   if (!_isValidEngineId(params.id)) {
     return errorResponse(res, 400, 'Invalid engine id', 'BAD_REQUEST');
   }
@@ -4585,7 +4731,7 @@ route('GET', '/api/engines/:id/effort', (req, res, params) => {
   }
   const query = parseQuery(reqUrl(req).search);
   const modelId = typeof query.model === 'string' && query.model.trim() ? query.model.trim() : null;
-  jsonResponse(res, 200, engineModels.offeredEffortsWithAvailability(profile, modelId, { display: true }));
+  jsonResponse(res, 200, await engineModels.offeredEffortsWithAvailabilityAsync(profile, modelId, { display: true }));
 });
 
 // GET /api/engines/:id
@@ -4668,6 +4814,8 @@ route('POST', '/api/update/apply', (req, res, _params, body) => {
   });
   if (result.ok) {
     jsonResponse(res, 200, result);
+    // An open decision to deploy this version is settled now (#4034).
+    deployDecisions.afterUpdate(result);
     return;
   }
   jsonResponse(res, result.code === 'git-error' || result.code === 'recovery-failed' ? 500 : 409, result);
@@ -5169,8 +5317,20 @@ route('GET', '/api/projects', async (req, res) => {
   // of names and engines. What they may not read is another project's
   // workspace, so each row is shaped for the caller (#1739).
   const access = projectsReader(req);
-  jsonResponse(res, 200, {
-    projects: list.map((project) => projectView.shapeProject(access, project)),
+  // #4072: polled by every open dashboard, and megabytes for the operator of a
+  // large fleet (each whole row carries its engine's client payload), so it
+  // travels gzip-compressed when accepted, with a weak ETag, and as a bodiless
+  // 304 to a poll that already holds this exact list. The JSON a consumer
+  // parses is unchanged.
+  // #4075: each engine's client payload (86% of a whole row, identical for
+  // every project on that engine) travels once, in `engines`, keyed by id;
+  // a whole row's `engine` keeps its identity, `available` and the
+  // per-project `pluginGoverned`. `tcHydrateProjectEngines` in the browser
+  // folds the map back into each row before any reader sees it.
+  const hoisted = projectView.hoistEngines(list.map((project) => projectView.shapeProject(access, project)));
+  await projectListDelivery.sendJson(req, res, 200, {
+    projects: hoisted.projects,
+    engines: hoisted.engines,
     scan: projectView.shapeScan(access, scan)
   });
 });
@@ -5498,7 +5658,17 @@ route('POST', '/api/projects', (req, res, _params, body) => {
     return errorResponse(res, 400, 'name is required', 'BAD_REQUEST');
   }
 
-  const result = projects.createProject(body);
+  let defaultEngineId;
+  if (admission.actor === 'master') {
+    const judged = _judgeMasterCreate(body);
+    if (judged.refusal) {
+      log.warn('Admin-PM project create refused', { code: judged.code, reason: judged.refusal });
+      return errorResponse(res, 403, judged.refusal, judged.code);
+    }
+    defaultEngineId = judged.defaultEngineId;
+  }
+
+  const result = projects.createProject(body, { defaultEngineId });
   if (!result.project) {
     const code = result.errors[0] && result.errors[0].includes('already exists') ? 'CONFLICT' : 'BAD_REQUEST';
     return errorResponse(res, code === 'CONFLICT' ? 409 : 400, result.errors[0], code);
@@ -5526,7 +5696,7 @@ route('POST', '/api/projects', (req, res, _params, body) => {
 });
 
 // POST /api/projects/import — Register existing project directories
-route('POST', '/api/projects/import', (req, res, _params, body) => {
+route('POST', '/api/projects/import', async (req, res, _params, body) => {
   // Additive #3697: Admin-PM may import under its fleet-provisioning grant.
   const importAdmission = masterProvisioningOrOperatorCaller(req, res, 'import projects', 'project-import');
   if (!importAdmission.admitted) return;
@@ -5588,6 +5758,14 @@ route('POST', '/api/projects/import', (req, res, _params, body) => {
     const engineId = importDefaultEngine;
 
     try {
+      // The Operator decides folder trust, so a value the files came with is
+      // not taken over; decided before the project can be launched.
+      const trust = projects.decideFolderTrustForExistingFolder(projPath, false);
+      if (!trust.ok) {
+        warnings.push(`"${name}": ${trust.error}`);
+        continue;
+      }
+      if (trust.note) warnings.push(`"${name}": ${trust.note}`);
       const created = store.projects.create({
         name,
         path: projPath,
@@ -5617,6 +5795,8 @@ route('POST', '/api/projects/import', (req, res, _params, body) => {
       }
 
       imported.push(name);
+      const seeded = await projectPrawductState.seedPrawductStateIfNeeded(projPath); // #4165
+      warnings.push(...seeded.errors.map((reason) => `"${name}": ${reason}`));
     } catch (err) {
       warnings.push(`Failed to import "${name}": ${err.message}`);
     }
@@ -5762,10 +5942,82 @@ const MASTER_PROVISIONING_PATCH_ALLOWLIST = Object.freeze([
   'engine', 'medusaEnabled', 'medusaWake', 'tags', 'defaultLaunchMode', 'showLaunchModePicker'
 ]);
 
+/**
+ * The fields Admin-PM's fleet-provisioning grant may send when it creates a
+ * project: the same settings it may change afterwards, and what only creation
+ * needs.
+ * @type {ReadonlyArray<string>}
+ */
+const MASTER_PROVISIONING_CREATE_ALLOWLIST = Object.freeze([
+  'name', 'gitInit', 'model', ...MASTER_PROVISIONING_PATCH_ALLOWLIST
+]);
+
+/** How many refused fields a refusal names, and how much of each name it repeats. */
+const REFUSED_FIELDS_NAMED = 5;
+const REFUSED_FIELD_NAME_CHARS = 40;
+
+/**
+ * Name the refused fields of a request. The names are the caller's own text and
+ * go into the answer and the log, so they are few, short and printable.
+ * @param {string[]} fields - At least one.
+ * @returns {string} For example `"a", "b" and 3 more`.
+ */
+function _refusedFieldNames(fields) {
+  const named = fields.slice(0, REFUSED_FIELDS_NAMED)
+    .map((f) => `"${[...f.replace(/\p{C}/gu, '')].slice(0, REFUSED_FIELD_NAME_CHARS).join('')}"`);
+  const more = fields.length - named.length;
+  return named.join(', ') + (more > 0 ? ` and ${more} more` : '');
+}
+
+/**
+ * Decide what the Project Master asks for when it creates a project, before
+ * anything is validated or written. A warning that nobody would see is the
+ * Operator's to allow, and the answer says so whether or not the request sends
+ * `confirmBypassHidden`; where no confirmation is missing, that is one more
+ * field the Master may not send.
+ * @param {object} body - The create request.
+ * @returns {{refusal: (string|null), code?: string, defaultEngineId?: string}}
+ *   `defaultEngineId` as {@link module:lib/projects.hiddenLaunchModeCreationRefusal} hands it back.
+ */
+function _judgeMasterCreate(body) {
+  const { confirmBypassHidden, ...asked } = body;
+  const refused = Object.keys(body).filter((k) => !MASTER_PROVISIONING_CREATE_ALLOWLIST.includes(k));
+  const onlyConfirms = refused.length === 1 && confirmBypassHidden !== undefined && asked.defaultLaunchMode !== undefined;
+  if (refused.length === 0 || onlyConfirms) {
+    const judged = projects.hiddenLaunchModeCreationRefusal(asked);
+    if (judged.refusal) return { refusal: judged.refusal, code: 'OPERATOR_ONLY' };
+    if (refused.length === 0) return judged;
+  }
+  return {
+    refusal: `The Project Master may send only ${MASTER_PROVISIONING_CREATE_ALLOWLIST.join(', ')} when it creates a project, `
+      + `not ${_refusedFieldNames(refused)}. No project was created.`,
+    code: 'FORBIDDEN'
+  };
+}
+
+/**
+ * The refusal for a caller that changes a project it does not own, when the
+ * change needs a confirmation that only the operator can give (#4316). It is
+ * asked before the request is validated, so that such a caller is never told
+ * to send `confirmBypassHidden`, which it may not send. A request that sends it
+ * all the same gets this answer only where it names a launch mode and the
+ * confirmation is what is missing; any other is refused for its field.
+ * @param {object} project - The target's row.
+ * @param {object} body - The PATCH body.
+ * @param {ReadonlyArray<string>} allowlist - The fields this caller may change.
+ * @returns {string|null}
+ */
+function _operatorConfirmationRefusal(project, body, allowlist) {
+  const { confirmBypassHidden, ...asked } = body;
+  if (confirmBypassHidden !== undefined && asked.defaultLaunchMode === undefined) return null;
+  if (!Object.keys(asked).every((k) => allowlist.includes(k))) return null;
+  return projects.hiddenLaunchModeRefusal(project, asked);
+}
+
 route('PATCH', '/api/projects/:name', async (req, res, params, body) => {
   // A project's own session may change its settings; only the operator may
-  // change another project's, rename one (#1752), or choose its launch recovery
-  // mode (#1937, below). A rename moves the
+  // change another project's, rename one (#1752), choose its launch recovery
+  // mode (#1937, below), or decide its folder trust (#4267). A rename moves the
   // project's directory and changes the identity every live binding was
   // issued against, so it is more than that project's configuration.
   const renaming = body && typeof body === 'object' && body.name !== undefined && body.name !== params.name;
@@ -5778,6 +6030,10 @@ route('PATCH', '/api/projects/:name', async (req, res, params, body) => {
   const launchBlock = body && typeof body === 'object' ? body.launchSequence : undefined;
   const choosingRecoveryMode = Boolean(launchBlock) && typeof launchBlock === 'object'
     && Object.prototype.hasOwnProperty.call(launchBlock, 'recoveryMode');
+  // Folder trust lets the folder's own hooks, MCP servers and permission rules
+  // run. Refused on presence too, whatever else the request carries.
+  const decidingFolderTrust = Boolean(body) && typeof body === 'object'
+    && Object.prototype.hasOwnProperty.call(body, 'acceptFolderTrust');
   let admitted;
   let coordinatorReconfigure = false;
   let auditCoordinatorProjectId = null;
@@ -5798,6 +6054,8 @@ route('PATCH', '/api/projects/:name', async (req, res, params, body) => {
     admitted = operatorProjectCaller(req, res, 'rename a project');
   } else if (choosingRecoveryMode) {
     admitted = operatorProjectCaller(req, res, 'choose a project\'s launch recovery mode');
+  } else if (decidingFolderTrust) {
+    admitted = operatorProjectCaller(req, res, 'decide a project\'s folder trust');
   } else {
     // Architect Ruling A683-3455-1: a route-LOCAL policy, narrower than
     // `sharedDocsAccess.canChangeProject`'s own grants (left untouched for
@@ -5843,11 +6101,18 @@ route('PATCH', '/api/projects/:name', async (req, res, params, body) => {
     // capability-specific code for a request that could never have
     // qualified in the first place.
     const masterPatchBodyKeys = body && typeof body === 'object' && !Array.isArray(body) ? Object.keys(body) : [];
+    const masterConfirmationRefusal = access.kind === sharedDocsAccess.KINDS.MASTER && targetProject
+      && masterPatchBodyKeys.length > 0
+      ? _operatorConfirmationRefusal(targetProject, body, MASTER_PROVISIONING_PATCH_ALLOWLIST) : null;
     const masterPatchWithinAllowlist = access.kind === sharedDocsAccess.KINDS.MASTER && targetProject
       && masterPatchBodyKeys.length > 0
-      && masterPatchBodyKeys.every((k) => MASTER_PROVISIONING_PATCH_ALLOWLIST.includes(k));
+      && (Boolean(masterConfirmationRefusal)
+        || masterPatchBodyKeys.every((k) => MASTER_PROVISIONING_PATCH_ALLOWLIST.includes(k)));
     if (coordinatorOrDelegate) {
       const bodyKeys = body && typeof body === 'object' && !Array.isArray(body) ? Object.keys(body) : [];
+      const confirmationRefusal = bodyKeys.length > 0
+        ? _operatorConfirmationRefusal(targetProject, body, COORDINATOR_RECONFIGURE_ALLOWLIST) : null;
+      if (confirmationRefusal) return errorResponse(res, 403, confirmationRefusal, 'OPERATOR_ONLY');
       const withinCoordinatorAllowlist = bodyKeys.length > 0
         && bodyKeys.every((k) => COORDINATOR_RECONFIGURE_ALLOWLIST.includes(k));
       if (!withinCoordinatorAllowlist) {
@@ -5870,6 +6135,7 @@ route('PATCH', '/api/projects/:name', async (req, res, params, body) => {
         log.warn('Admin-PM fleet-provisioning PATCH refused', { project: params.name, code: verdict.code, status: verdict.status });
         return errorResponse(res, verdict.status, _masterProvisioningRefusalMessage('change a project\'s settings', verdict), verdict.code);
       }
+      if (masterConfirmationRefusal) return errorResponse(res, 403, masterConfirmationRefusal, 'OPERATOR_ONLY');
       admitted = targetProject;
       masterProvisioning = true;
       masterProvisioningGeneration = verdict.generation;
@@ -5886,6 +6152,25 @@ route('PATCH', '/api/projects/:name', async (req, res, params, body) => {
     && !_requireSignedInOperator(req, res, { action: 'choose a project\'s launch recovery mode' })) return;
   if (!body || typeof body !== 'object') {
     return errorResponse(res, 400, 'Request body must be a JSON object', 'BAD_REQUEST');
+  }
+
+  // Fleet Settings is the one place where the operator sets a fleet seat's
+  // engine, model, effort and launch mode (#4264). A session or the Master
+  // admitted above acts under its own grant, so this asks about everyone else,
+  // on every branch: a rename that also carries an engine changes the engine.
+  if (![sharedDocsAccess.KINDS.PROJECT, sharedDocsAccess.KINDS.MASTER].includes(sharedDocsAccess.resolveAccess(req).kind)) {
+    const seat = projects.getProjectRow(params.name);
+    let managed = null;
+    try {
+      managed = seat ? fleetSuccession.fleetManagedRefusal(seat, body) : null;
+    } catch (err) {
+      if (err.code !== projects.PROJECT_CONFIG_UNREADABLE) throw err;
+      return errorResponse(res, 409, err.message, projects.PROJECT_CONFIG_UNREADABLE);
+    }
+    if (managed) {
+      log.info('Refused a change to a fleet-managed seat value', { project: params.name, fields: managed.fields });
+      return errorResponse(res, 409, managed.message, 'FLEET_MANAGED', { fields: managed.fields, fleets: managed.fleets });
+    }
   }
 
   // Audit trail (#3455): the pre-update engine/model/defaultLaunchMode, read
@@ -6217,7 +6502,11 @@ function resolveMasterMedusaTarget() {
     // session-scoped on purpose (its durable setting lives in project settings).
     afterToggle: (enabled) => {
       const config = store.config.load();
-      config.master = { ...master.masterSettings(config), medusaEnabled: enabled };
+      // Over what is STORED, never over `masterSettings()`: that lists only the
+      // settings the pages show, and saving it deleted the Master's API token
+      // and everything else beside them (#4013). A new object, because `load()`
+      // can hand out the shared defaults.
+      config.master = { ...config.master, medusaEnabled: enabled };
       store.config.save(config);
     }
   };
@@ -6988,19 +7277,19 @@ medusa.setArrivalObserver(({ sessionKey, workspaceId, message }) => {
  * Register one control route.
  * @param {string} method - HTTP method
  * @param {string} pattern - Route pattern
- * @param {(req: object, params: object, body: object) => {status: number, body: object, notify: (object|null)}} fn - Handler
+ * @param {(req: object, params: object, body: object) => ({status: number, body: object, notify: (object|null)}|Promise<object>)} fn - Handler
  * @param {string|null} [gatedAction] - The coordinator epoch gate action this route is (#2032), or null
  * @param {object} [options] - The route's registration options, passed to `route`
  * @returns {void}
  */
 function controlRoute(method, pattern, fn, gatedAction = null, options) {
-  route(method, pattern, (req, res, params, body) => {
+  route(method, pattern, async (req, res, params, body) => {
     // #2032: a coordinator bound to a rotation epoch issues control only from
     // its bound replacement thread; while reconciling, only the ack.
     if (gatedAction && coordinatorGateRefused(req, res, _callerProjectId(req), gatedAction)) return;
     let out;
     try {
-      out = fn(req, params, body);
+      out = await fn(req, params, body);
     } catch (err) { // prawduct:allow prawduct/broad-except -- a control command that did not commit must never read as accepted: a ControlError keeps its own status, and anything else (the store threw) is the fail-closed 503
       if (err instanceof controlState.ControlError) {
         return errorResponse(res, err.status, err.message, err.code, err.details);
@@ -7614,10 +7903,10 @@ route('GET', '/api/groups/:id/members', (req, res, params) => {
     return errorResponse(res, 404, `Group "${params.id}" not found`, 'NOT_FOUND');
   }
   const memberIds = store.projectGroups.listMembers(params.id);
-  // Enrich with project names
+  // Enrich with project names, and whether each is archived (#4264)
   const members = memberIds.map(pid => {
     const proj = store.projects.get(pid);
-    return proj ? { id: pid, name: proj.name, path: proj.path } : { id: pid, name: null, path: null };
+    return proj ? { id: pid, name: proj.name, path: proj.path, archived: proj.archived } : { id: pid, name: null, path: null, archived: false };
   });
   jsonResponse(res, 200, { members });
 });
@@ -8246,11 +8535,15 @@ function proxyToTtyd(req, res, pathname) {
   }
 
   const proxyReq = http.request(reqOptions, (proxyRes) => {
-    res.writeHead(proxyRes.statusCode, proxyRes.headers);
-    proxyRes.pipe(res);
+    relayResponse(proxyRes, res, {
+      status: proxyRes.statusCode,
+      headers: proxyRes.headers,
+      message: 'Terminal service unavailable',
+      onCut: (reason) => log.warn('ttyd answer cut off', { reason })
+    });
   });
 
-  proxyReq.on('error', (err) => {
+  watchUpstream(proxyReq, res, (err) => {
     log.warn('ttyd proxy error', { error: err.message });
     errorResponse(res, 502, 'Terminal service unavailable', 'BAD_GATEWAY');
   });
@@ -8297,6 +8590,10 @@ function _isSameOriginUpgrade(origin, host) {
 // Nothing about the request or the session is echoed.
 const UPGRADE_UNAUTHORIZED_RESPONSE =
   'HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nContent-Length: 0\r\n\r\n';
+
+// What a view-only session's upgrade is answered with: it is known, and may not.
+const UPGRADE_VIEW_ONLY_RESPONSE =
+  'HTTP/1.1 403 Forbidden\r\nConnection: close\r\nContent-Length: 0\r\n\r\n';
 
 /**
  * Whether a request carries the markers only a browser sends.
@@ -8426,9 +8723,9 @@ function _gateIdentity(req, socket, pathname) {
 
 /**
  * Percent-decode one path segment of an upgrade target, or `null` when it is
- * not valid percent-encoding (`%E0`). `decodeURIComponent` throws on that, and
- * in the 'upgrade' listener a throw strands the socket; the callers treat
- * `null` as "no such connection", which closes it.
+ * not valid percent-encoding (`%E0`). `requestBoundary.readTarget` has refused
+ * such an address already; the callers treat `null` as "no such connection",
+ * which closes the socket.
  *
  * @param {string} segment - Raw path segment
  * @returns {string|null}
@@ -8532,23 +8829,58 @@ function _sanitizeOpenclawDirectHeaders(headers) {
  * @param {Buffer} head
  */
 function handleUpgrade(req, socket, head) {
+  // This is the server's 'upgrade' listener: a failure that left it would reach
+  // the process-level logger and leave the client's socket open. An address
+  // that cannot be read names no target this server could answer, so that
+  // socket is closed too.
+  serverPauses.during('a WebSocket upgrade', () => {
+    try {
+      _dispatchUpgrade(req, socket, head, requestBoundary.readTarget(req));
+    } catch (err) { // prawduct:allow prawduct/broad-except -- the outer edge of every upgrade: nothing above this closes the socket, so every failure must close it here
+      boundary.close(socket, err);
+    }
+  });
+}
+
+/**
+ * Wrap a step that runs after `handleUpgrade` has returned, so that a failure
+ * in it closes the client's socket as well.
+ * @param {import('net').Socket} socket - The client's socket
+ * @param {() => void} step
+ * @returns {() => void}
+ */
+function _laterInUpgrade(socket, step) {
+  return () => {
+    try {
+      step();
+    } catch (err) { // prawduct:allow prawduct/broad-except -- the same edge, for a step the outer catch has already returned from
+      boundary.close(socket, err);
+    }
+  };
+}
+
+/**
+ * Judge one upgrade and connect it to the program it asks for.
+ * @param {http.IncomingMessage} req
+ * @param {import('net').Socket} socket
+ * @param {Buffer} head
+ * @param {URL} urlObj - The address, as `requestBoundary.readTarget` read it
+ * @returns {void}
+ */
+function _dispatchUpgrade(req, socket, head, urlObj) {
+  serverPauses.rename(`${_addressKind(urlObj.pathname)} (WebSocket)`);
   // Deleted before any guard or branch, as on the HTTP path — the upgrade
   // proxies copy request headers to ttyd and the gateway, so a header left here
   // would also travel upstream.
-  _refuseInboundIdentity(req, req.url);
+  _refuseInboundIdentity(req, urlObj.pathname);
 
-  // Everything below runs inside the server's 'upgrade' listener, where a throw
-  // is caught by no request handler: it reaches the process-level logger and
-  // leaves the client's socket open. `reqUrl` throws on a Host header `new URL`
-  // cannot parse (`Host: a b`), and it runs before any guard — so a caller with
-  // no session at all controls whether it throws. Such a request names no
-  // target this server could answer, so it is closed.
-  let urlObj;
-  try {
-    urlObj = reqUrl(req);
-  } catch (err) {
-    log.warn('Refused a WebSocket upgrade with an unparseable target', { error: err.message });
-    socket.destroy();
+  // A view-only session opens no socket: every socket here is a way to type.
+  // Judged before the gate, for the reason `handleRequest` gives (#3836).
+  if (viewSession.isViewRequest(req)) {
+    const { action } = _judgeViewRequest(req, 'GET').verdict;
+    log.info('Refused a WebSocket upgrade from a view-only session', { live: action === 'allow' });
+    socket.on('error', () => socket.destroy());
+    socket.end(action === 'allow' ? UPGRADE_VIEW_ONLY_RESPONSE : UPGRADE_UNAUTHORIZED_RESPONSE, () => socket.destroy());
     return;
   }
 
@@ -8659,7 +8991,7 @@ function handleUpgrade(req, socket, head) {
       // #254 Issue B — sanitized, unconditionally, before this connection's
       // own request is built.
       const sanitizedHeaders = _sanitizeOpenclawDirectHeaders(req.headers);
-      const proxySocket = net.connect(resolved.localPort, '127.0.0.1', () => {
+      const proxySocket = net.connect(resolved.localPort, '127.0.0.1', _laterInUpgrade(socket, () => {
         const reqHeaders = _openclawWsRequestLines(
           sanitizedHeaders, targetUrl, resolved.localPort, resolved.conn.gatewayToken
         );
@@ -8671,7 +9003,7 @@ function handleUpgrade(req, socket, head) {
 
         proxySocket.pipe(socket);
         socket.pipe(proxySocket);
-      });
+      }));
 
       proxySocket.on('error', () => socket.destroy());
       socket.on('error', () => proxySocket.destroy());
@@ -8697,7 +9029,7 @@ function handleUpgrade(req, socket, head) {
       const targetUrl = '/' + subPath + (urlObj.search || '');
 
       const net = require('node:net');
-      const proxySocket = net.connect(resolved.localPort, '127.0.0.1', () => {
+      const proxySocket = net.connect(resolved.localPort, '127.0.0.1', _laterInUpgrade(socket, () => {
         const reqHeaders = _openclawWsRequestLines(
           req.headers, targetUrl, resolved.localPort, resolved.conn.gatewayToken
         );
@@ -8709,7 +9041,7 @@ function handleUpgrade(req, socket, head) {
 
         proxySocket.pipe(socket);
         socket.pipe(proxySocket);
-      });
+      }));
 
       proxySocket.on('error', () => socket.destroy());
       socket.on('error', () => proxySocket.destroy());
@@ -8726,11 +9058,10 @@ function handleUpgrade(req, socket, head) {
     return;
   }
 
-  // Guarded, because this runs inside the server's 'upgrade' listener: a throw
-  // here is not caught by any request handler, reaches the process-level
-  // `uncaughtException` logger, and leaves the client's socket open with
-  // nothing on the other end. A config that cannot be read has no ttyd target
-  // to name, so the only honest answer is to close the socket.
+  // Guarded for a log line of its own: `handleUpgrade` would close the socket
+  // as well, but could not say that the config was the cause. A config that
+  // cannot be read has no ttyd target to name, so closing is the only honest
+  // answer.
   let config;
   try {
     config = store.config.load();
@@ -8748,7 +9079,7 @@ function handleUpgrade(req, socket, head) {
   const net = require('node:net');
   // caddy mode → Unix socket; direct mode → TCP host:port. net.connect accepts
   // a socket path (string) or (port, host).
-  const onProxyConnect = () => {
+  const onProxyConnect = _laterInUpgrade(socket, () => {
     // Build the upgrade request to forward to ttyd. TangleClaw's own cookies are
     // stripped first (ADR 0016 OQ1), the same rule `proxyToTtyd` applies on
     // HTTP: ttyd has no use for them, and this socket is a shell.
@@ -8769,11 +9100,29 @@ function handleUpgrade(req, socket, head) {
     // Pipe data bidirectionally
     proxySocket.pipe(socket);
     socket.pipe(proxySocket);
-  };
+  });
 
   const proxySocket = target.socketPath
     ? net.connect(target.socketPath, onProxyConnect)
     : net.connect(target.port, target.host, onProxyConnect);
+
+  // Each socket closes with the other. Tied together before anything below can
+  // fail: a failure closes the client's socket, and this takes ttyd's with it.
+  proxySocket.on('error', () => {
+    socket.destroy();
+  });
+
+  socket.on('error', () => {
+    proxySocket.destroy();
+  });
+
+  socket.on('close', () => {
+    proxySocket.destroy();
+  });
+
+  proxySocket.on('close', () => {
+    socket.destroy();
+  });
 
   // #3332: a terminal socket sitting idle between keystrokes was seen
   // flapping disconnected/reconnected under Nagle-induced latency and a dead
@@ -8801,22 +9150,6 @@ function handleUpgrade(req, socket, head) {
   // Counts the terminal attach when ttyd accepts the upgrade, and its detach
   // on close, for release-candidate certification's PTY-use target (#1949).
   ptyActivity.trackTerminalConnection(socket, proxySocket);
-
-  proxySocket.on('error', () => {
-    socket.destroy();
-  });
-
-  socket.on('error', () => {
-    proxySocket.destroy();
-  });
-
-  socket.on('close', () => {
-    proxySocket.destroy();
-  });
-
-  proxySocket.on('close', () => {
-    socket.destroy();
-  });
 }
 
 // ── Version Helper ──
@@ -8858,18 +9191,168 @@ function _getVersion() {
   }
 }
 
+// ── View-only sessions (#3836) ──
+
+const _viewAnswers = require('./lib/view-session-answers').build({ version: _getVersion, health: _readServerHealth });
+
+/**
+ * Judge a request that carries the view-only cookie, and take every other
+ * identity off it on the way.
+ * @param {http.IncomingMessage} req
+ * @param {string} method - Upper case
+ * @returns {{gateState: string, verdict: object}} The verdict of `viewSession.judge`
+ */
+function _judgeViewRequest(req, method) {
+  const values = viewSession.cookieValues(req.headers.cookie);
+  viewSession.dropOtherIdentity(req.headers);
+  req.tcSession = null;
+  req.tcGateActive = true;
+  const gateState = authGate.resolveGateState(_gateConfig, store.authSessions, _gateIngress,
+    () => _gateFallback(req.socket));
+  const verdict = viewSession.judge({
+    values, method, loginInForce: gateState === authGate.GATE_STATES.ARMED, resolve: (token) => store.viewAccess.resolve(token)
+  });
+  return { gateState, verdict };
+}
+
+/**
+ * Answer a request that carries the view-only cookie, from start to end: one of
+ * the two pages, a file of `public/`, or a read that has a view-only answer.
+ * Everything else is refused, a path nobody serves included.
+ *
+ * @param {http.IncomingMessage} req
+ * @param {http.ServerResponse} res
+ * @param {object} asked
+ * @param {string} asked.method - Upper case
+ * @param {string} asked.pathname
+ * @param {number} asked.startTime - Epoch ms, for the log line
+ * @returns {Promise<void>}
+ */
+async function _answerViewRequest(req, res, { method, pathname, startTime }) {
+  const { gateState, verdict } = _judgeViewRequest(req, method);
+  const isApi = pathname.startsWith('/api/');
+  /**
+   * Refuse: JSON for a page's own calls, a plain sentence for a person.
+   * @param {object} refusal
+   * @returns {void}
+   */
+  const refuse = (refusal) => {
+    log.info('Refused a view-only request', {
+      method, path: pathname, code: refusal.code, gateState, ...(refusal.error ? { error: refusal.error } : {})
+    });
+    if (isApi) return errorResponse(res, refusal.status, refusal.message, refusal.code);
+    res.writeHead(refusal.status, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(refusal.message);
+  };
+  if (verdict.action !== 'allow') return refuse(verdict);
+
+  if (isApi) {
+    let body;
+    try {
+      const matched = _routeOf('GET', pathname);
+      const answer = matched && Object.hasOwn(_viewAnswers, matched.pattern) ? _viewAnswers[matched.pattern] : null;
+      if (!answer) return refuse(viewSession.refusal());
+      body = await answer(matched.params);
+    } catch (err) { // prawduct:allow prawduct/broad-except -- the boundary of this request: whatever an answer threw, the caller gets a response and no detail of it
+      log.error('A view-only answer failed', { path: pathname, error: err.message, stack: err.stack });
+      return errorResponse(res, 500, 'Internal server error', 'INTERNAL_ERROR');
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    if (body === null) errorResponse(res, 404, 'Not found', 'NOT_FOUND');
+    else jsonResponse(res, 200, body);
+  } else {
+    try {
+      const page = viewSession.pageFor(pathname);
+      if (page) _serveViewPage(res, page);
+      else if (!serveStatic(res, pathname)) return refuse(viewSession.refusal());
+    } catch (err) { // prawduct:allow prawduct/broad-except -- the boundary of this request, as above, with an answer of its own that says what to look for (#4209)
+      boundary.record(err);
+      res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end('This page cannot be shown: TangleClaw could not read one of its files. The server log says which one.');
+      return;
+    }
+  }
+  log.info(`${method} ${pathname}`, {
+    status: res.statusCode, duration: `${Date.now() - startTime}ms`, viewSession: verdict.session.requestId
+  });
+}
+
+/**
+ * Serve one of the two pages with a line at the top saying that it only looks.
+ * Written into the page by the server, so it is there whatever the scripts do.
+ * @param {http.ServerResponse} res
+ * @param {string} file - `/index.html` or `/session.html`
+ * @returns {void}
+ */
+function _serveViewPage(res, file) {
+  const html = _readPublicFile(path.join(PUBLIC_DIR, file), 'utf8').replace(/<body[^>]*>/, (body) => `${body}\n`
+    + '  <div class="view-only-banner" role="status">View only. Nothing can be changed from here.</div>');
+  res.writeHead(200, {
+    'Content-Type': 'text/html; charset=utf-8', 'Content-Length': Buffer.byteLength(html), 'Cache-Control': 'no-store'
+  });
+  res.end(html);
+}
+
 // ── Request Handler ──
 
 /**
- * Main HTTP request handler.
+ * Main HTTP request handler: the outer edge of every request.
+ *
+ * Node calls this directly and answers nothing itself when it fails. Whatever
+ * goes wrong inside, the first read of the address included, gets its answer
+ * here.
  * @param {http.IncomingMessage} req
  * @param {http.ServerResponse} res
+ * @returns {Promise<void>} Never rejects for a failed request
  */
 async function handleRequest(req, res) {
+  await serverPauses.during('a request', async () => {
+    try {
+      await _dispatchRequest(req, res, requestBoundary.readTarget(req));
+    } catch (err) { // prawduct:allow prawduct/broad-except -- the outer edge of every request: nothing above this answers, so every failure must be answered here
+      boundary.answer(req, res, err);
+    }
+  });
+}
+
+/**
+ * What a server pause is called while an address has no route (#4238): the kind
+ * of address, never the address, which can hold a project's name.
+ * @param {string} pathname
+ * @returns {string}
+ */
+function _addressKind(pathname) {
+  if (pathname.startsWith('/api/')) return 'an API request without a route';
+  if (pathname === '/terminal' || pathname.startsWith('/terminal/')) return 'the terminal proxy';
+  if (pathname.startsWith('/openclaw')) return 'the OpenClaw proxy';
+  if (pathname.startsWith('/plans/')) return 'a plan page';
+  return 'a page or file';
+}
+
+/**
+ * The route of a request, which from now on names the request's work (#4238).
+ * @param {string} method
+ * @param {string} pathname
+ * @returns {object|null} As `matchRoute` answers.
+ */
+function _routeOf(method, pathname) {
+  const matched = matchRoute(method, pathname);
+  if (matched) serverPauses.rename(`${matched.method} ${matched.pattern}`);
+  return matched;
+}
+
+/**
+ * Judge one request and hand it to the route, page or proxy that answers it.
+ * @param {http.IncomingMessage} req
+ * @param {http.ServerResponse} res
+ * @param {URL} urlObj - The address, as `requestBoundary.readTarget` read it
+ * @returns {Promise<void>}
+ */
+async function _dispatchRequest(req, res, urlObj) {
   const startTime = Date.now();
-  const urlObj = reqUrl(req);
   const pathname = urlObj.pathname;
   const method = req.method.toUpperCase();
+  serverPauses.rename(_addressKind(pathname));
 
   // #923 — HEAD answers with whatever GET would (status, headers, no body),
   // never its own 404: nothing here registers a route under `HEAD`, so a bare
@@ -8904,6 +9387,11 @@ async function handleRequest(req, res) {
   // An inbound identity header is deleted before anything reads the request —
   // identity is the session's (ADR 0016 OQ2). See `authIdentity.refuseInboundIdentity`.
   _refuseInboundIdentity(req, pathname);
+
+  // A request with the view-only cookie is judged by that rule alone and never
+  // comes back here. Ahead of the gate and all it exempts, because those let a
+  // request through on what it is not: a gate that stands down asks nobody.
+  if (viewSession.isViewRequest(req)) return _answerViewRequest(req, res, { method, pathname, startTime });
 
   // Reject state-changing requests a browser tells us came from another site.
   //
@@ -9171,7 +9659,7 @@ async function handleRequest(req, res) {
   // sharedDocsAccess-based authority check runs exactly as it would for any
   // other request.
   if (dispatchMethod === 'GET' && pathname.startsWith('/ssot/')) {
-    const matchedSsotRedirect = matchRoute('GET', pathname);
+    const matchedSsotRedirect = _routeOf('GET', pathname);
     if (matchedSsotRedirect) return matchedSsotRedirect.handler(req, res, matchedSsotRedirect.params);
   }
 
@@ -9187,7 +9675,7 @@ async function handleRequest(req, res) {
   // API routes
   if (pathname.startsWith('/api/')) {
 
-    const matched = matchRoute(dispatchMethod, pathname);
+    const matched = _routeOf(dispatchMethod, pathname);
     if (!matched) {
       log.debug('Route not found', { method, path: pathname });
       return errorResponse(res, 404, `${method} ${pathname} not found`, 'NOT_FOUND');
@@ -9359,7 +9847,7 @@ async function handleRequest(req, res) {
           `/openclaw-direct/${parts[2]}`, log);
       });
 
-      proxyReq.on('error', (err) => {
+      watchUpstream(proxyReq, res, (err) => {
         log.warn('OpenClaw direct proxy error', { error: err.message, connId });
         errorResponse(res, 502, 'OpenClaw service unavailable', 'BAD_GATEWAY');
       });
@@ -9385,9 +9873,8 @@ async function handleRequest(req, res) {
   // dashboard gates it too. No route-level gate is added because none of the
   // pages have one — the perimeter is the gate.
   if (dispatchMethod === 'GET' && pathname.startsWith('/plans/')) {
-    // Outside the `/api/` branch there is no route try/catch, so a renderer
-    // failure here (a pathological plan, a read race) would leave the
-    // response open forever. Answer with a 500 page instead.
+    // Caught here for a page of its own: a renderer failure (a pathological
+    // plan, a read race) says that the plan file itself is unchanged.
     try {
       servePlanPage(res, pathname);
     } catch (err) {
@@ -9410,13 +9897,14 @@ async function handleRequest(req, res) {
   // on its own. A missing match falls through; a hit must not become the SPA
   // shell, which is a dashboard document.
   if (dispatchMethod === 'GET' && tanglelensRoutes.isAudiencePagePath(pathname)) {
-    const matched = matchRoute(dispatchMethod, pathname);
+    const matched = _routeOf(dispatchMethod, pathname);
     if (matched) {
       try {
         await matched.handler(req, res, matched.params, null);
       } catch (err) {
         log.error('Audience question page failed', { path: pathname, error: err.message, stack: err.stack });
-        if (!res.headersSent) errorResponse(res, 500, 'Internal server error', 'INTERNAL_ERROR');
+        if (res.headersSent) throw err; // half sent: `handleRequest` cuts the connection
+        errorResponse(res, 500, 'Internal server error', 'INTERNAL_ERROR');
       }
       const duration = Date.now() - startTime;
       log.info(`${method} ${pathname}`, { status: res.statusCode, duration: `${duration}ms` });
@@ -9442,14 +9930,15 @@ async function handleRequest(req, res) {
   // Fail-closed auth-bypass parity guard (#473). Both gates — TangleClaw's and,
   // while it is emitted, Caddy's basic_auth — decide "bypass" against the
   // DECODED, path-cleaned target, while TC's router above parses the RAW target
-  // with `new URL` — so normalization variants (`//manifest.json`,
-  // `/api%2Fhealth`) are waved through unauthenticated yet miss their handler
-  // here. A real bypass path is already handled above (health via /api, the
-  // manifest file via serveStatic). Anything reaching this point whose canonical
-  // path is still a bypass path did NOT resolve to its handler, so serving the
-  // SPA shell would leak it unauthenticated (the #472 residual-risk #2 leak
-  // class). Refuse instead — never serve fallback content to a bypass-shaped
-  // request. Non-bypass GETs fall through to the SPA/wrapper routes unchanged.
+  // with `new URL` — so a normalization variant (`/api%2Fhealth`) is waved
+  // through unauthenticated yet misses its handler here. (One that starts with
+  // `//` never gets this far: `requestBoundary.readTarget` refuses it.) A real
+  // bypass path is already handled above (health via /api, the manifest file via
+  // serveStatic). Anything reaching this point whose canonical path is still a
+  // bypass path did NOT resolve to its handler, so serving the SPA shell would
+  // leak it unauthenticated (the #472 residual-risk #2 leak class). Refuse
+  // instead — never serve fallback content to a bypass-shaped request.
+  // Non-bypass GETs fall through to the SPA/wrapper routes unchanged.
   if (authGate.isGateBypassPath(req.url)) {
     log.warn('Auth-bypass path fell through without a handler — refusing (parity guard)', {
       method, path: pathname, canonical: caddy.caddyCanonicalPath(req.url)
@@ -11135,9 +11624,10 @@ route('GET', '/api/v6/conversation/adapter-tier/:adapter', (req, res, params) =>
 
 // ── B4: Telemetry Header (#2983) ──
 //
-// #3022 supplies the readings this server already holds: the live session
-// count and the running version are read directly (`observed`); health is
-// `estimated` — this request being answered is the only evidence behind it.
+// #3022 supplies the readings this server already holds, all `observed`: the
+// live session count, the running version and Health. Health is the check
+// behind `GET /api/health` (#3958) and, while every part of that works, how
+// long the server stood still in the last minute (#4035).
 // Tokens, quota window, context use and pending Medusa messages still have
 // no collector wired here (lib/usage-windows.js #2599, lib/medusa-drift.js
 // #2956, … — see lib/v6/b4-telemetry-header.js's own doc comment), so they
@@ -11146,22 +11636,27 @@ route('GET', '/api/v6/conversation/adapter-tier/:adapter', (req, res, params) =>
 // CONFIDENCE_LEVELS: any other word normalizes the metric to `unavailable`.
 
 /**
- * The B4 readings this server can supply from its own live state.
- * @returns {Record<string, {value: *, confidence: string}>}
+ * The B4 readings this server can supply from its own live state. Health says
+ * one thing, briefly, since a phone shows the footer as one row: what is down
+ * now, or else a pause that is over, or else "healthy".
+ * @returns {Promise<Record<string, {value: *, confidence: string}>>}
  */
-function _v6LiveTelemetryMetrics() {
+async function _v6LiveTelemetryMetrics() {
+  const { status, services } = await _readServerHealth();
+  const down = Object.keys(services).filter((name) => services[name] !== 'ok').map((name) => HEALTH_SERVICE_NAMES[name]);
+  const working = serverPauses.pausedText(serverPauses.read()) || 'healthy';
   return {
     activeSessions: { value: store.sessions.listLiveAll().length, confidence: 'observed' },
-    health: { value: 'healthy', confidence: 'estimated' },
+    health: { value: status === 'ok' ? working : `degraded (${down.join(', ')})`, confidence: 'observed' },
     versionDrift: { value: _getVersion(), confidence: 'observed' }
   };
 }
 
-route('GET', '/api/v6/projects/:id/telemetry', (req, res) => {
+route('GET', '/api/v6/projects/:id/telemetry', async (req, res) => {
   if (!operatorProjectCaller(req, res, 'read the telemetry header')) return;
   const query = parseQuery(reqUrl(req).search);
   const scope = b4.SCOPES.includes(query.scope) ? query.scope : 'global';
-  jsonResponse(res, 200, b4.assembleTelemetryBar(scope, _v6LiveTelemetryMetrics()));
+  jsonResponse(res, 200, b4.assembleTelemetryBar(scope, await _v6LiveTelemetryMetrics()));
 });
 
 // ── #3115: Portable Fleet Template Spec (.fleet.json) ──
@@ -12395,6 +12890,10 @@ function _v6ResolveSprintScope(req) {
  */
 function _v6DocsReleaseVersions(scope = {}) {
   try {
+    // #4330 (A-6828-W1-4330-2): a named scope that resolved no checkout has
+    // no docs/releases of its own; this install's (or the env override) is
+    // read only for a request naming nothing.
+    if (_v6ScopeCheckoutRoot(scope) === null) return [];
     const docsReleasesDir = scope.projectPath
       ? path.join(scope.projectPath, 'docs', 'releases')
       : (process.env.TANGLECLAW_DOCS_RELEASES_DIR || path.join(__dirname, 'docs', 'releases'));
@@ -12421,8 +12920,9 @@ function _v6DocsReleaseVersions(scope = {}) {
  */
 function _v6ShippedVersions(scope = {}) {
   const nativeSprintTracker = require('./lib/native-sprint-tracker');
-  const root = scope.projectPath || __dirname;
+  const root = _v6ScopeCheckoutRoot(scope);
   const versions = new Set(_v6DocsReleaseVersions(scope));
+  if (root === null) return [...versions]; // #4330: a fleet with no project path has no checkout of its own to read here
   try {
     const changelogText = fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8');
     for (const v of nativeSprintTracker.parseShippedVersionsFromChangelog(changelogText)) versions.add(v);
@@ -12470,26 +12970,27 @@ function _v6ReportVersionKey(entry) {
  * version that has ONLY a status doc (an older convention this repo used
  * before every release got full notes; `docs/releases/v5.30-status.md`
  * through roughly `v5.6x` have no matching `vX.Y.Z.md` at all), and
- * whatever report/retrospective directories the Sprint Reports Hub itself
- * links that this checkout's `docs/releases/` does not already name (a
- * retrospective spans a version RANGE and has no `docs/releases/*.md` file
- * of its own at all -- the hub is the only source for those). Sorted
+ * every report of the fleet's own `sprint-reports/` folder that this
+ * checkout's `docs/releases/` does not already name (#4310): what its hub
+ * links and what lies next to it unlinked. So the list is complete whether or
+ * not the checkout has pulled `main`. Sorted
  * newest-first by {@link _v6ReportVersionKey}. Reads `scope.projectPath`'s
  * own `docs/releases/` and `scope.sharedDir`'s own reports hub when resolved
- * (#3325), else this server's own, unchanged from before #3325.
- * @param {{projectPath?: (string|null), sharedDir?: (string|null)}} [scope]
- * @returns {Array<{id: string, version: (string|null), title: string, url: string, kind: string}>}
+ * (#3325), else this server's own only for a request naming nothing
+ * ({@link _v6ScopeCheckoutRoot}).
+ * @param {{projectId?: (number|null), groupId?: (string|null), fleetId?: (string|null), projectPath?: (string|null), sharedDir?: (string|null)}} [scope]
+ * @returns {Array<{id: string, version: (string|null), title: string, url: (string|null), kind: string}>}
  */
 function _v6ReportsCatalog(scope = {}) {
+  const { listHubReports } = require('./lib/v6/sprint-report-validator-v3');
   const docsReleasesDir = scope.projectPath
     ? path.join(scope.projectPath, 'docs', 'releases')
     : (process.env.TANGLECLAW_DOCS_RELEASES_DIR || path.join(__dirname, 'docs', 'releases'));
-  let files;
+  let files = [];
   try {
-    files = fs.readdirSync(docsReleasesDir);
-  } catch {
-    files = [];
-  }
+    // A group or fleet named without a project has no checkout, so no release notes: never this install's.
+    if (_v6ScopeCheckoutRoot(scope) !== null) files = fs.readdirSync(docsReleasesDir);
+  } catch { /* no docs/releases folder: no release notes */ }
   const out = [];
   const fullNotesVersions = new Set();
   for (const file of files) {
@@ -12521,27 +13022,20 @@ function _v6ReportsCatalog(scope = {}) {
     } catch { /* keep the bare-version fallback title */ }
     out.push({ id: version, version, title, url: `docs/releases/${file}`, kind: 'report' });
   }
-  // Hub-linked directories this checkout's own docs/releases/ does not
-  // already cover -- chiefly multi-version retrospectives, which have no
-  // docs/releases/*.md file of their own at all.
-  const hubHtml = _v6LoadReportsHubHtml(scope);
-  if (typeof hubHtml === 'string') {
-    const known = new Set(out.map((r) => r.id));
-    for (const m of hubHtml.matchAll(/<a\s+href="([^"]+)"[^>]*>([^<]*)<\/a>/gi)) {
-      const hrefMatch = /^(?:\.\/)?([^/?#]+)\/?(?:index\.html)?(?:[?#].*)?$/.exec(m[1].trim());
-      const dir = hrefMatch ? hrefMatch[1] : null;
-      if (!dir || !/^v\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?$/.test(dir) || known.has(dir)) continue;
-      known.add(dir);
-      const isRetrospective = /retrospective/i.test(dir);
-      const versionMatch = /^(v\d+\.\d+\.\d+)$/.exec(dir);
-      out.push({
-        id: dir,
-        version: versionMatch ? versionMatch[1] : null,
-        title: (m[2] && m[2].trim()) || dir,
-        url: `https://jason-vaughan.github.io/TangleClaw/reports/${dir}/`,
-        kind: isRetrospective ? 'retrospective' : 'report'
-      });
-    }
+  // #4310: the fleet's own reports that this checkout's docs/releases/ does
+  // not name -- multi-version retrospectives, which have no file there at all,
+  // and every release since the checkout last pulled `main`.
+  const known = new Set(out.map((r) => r.id));
+  const reportsHub = _v6ReportsHubUrl(scope);
+  for (const { dir, title } of listHubReports(_v6LoadReportsHubHtml(scope), _v6ReportDirs(scope))) {
+    if (known.has(dir)) continue;
+    out.push({
+      id: dir,
+      version: /^v\d+\.\d+\.\d+$/.test(dir) ? dir : null,
+      title,
+      url: reportsHub ? `${reportsHub}${dir}/` : null,
+      kind: /retrospective/i.test(dir) ? 'retrospective' : 'report'
+    });
   }
   out.sort((a, b) => {
     const ka = _v6ReportVersionKey(a);
@@ -12568,9 +13062,11 @@ function _v6ReportsCatalog(scope = {}) {
 function _v6ReleaseCommitFor(version, scope = {}) {
   if (version === 'current') return null;
   const tag = `v${String(version).replace(/^v/, '')}`;
+  const cwd = _v6ScopeCheckoutRoot(scope);
+  if (cwd === null) return null; // #4330: this checkout's tags are not that fleet's release commits
   try {
     return require('node:child_process').execFileSync('git', ['rev-list', '-n', '1', tag], {
-      cwd: scope.projectPath || __dirname, encoding: 'utf8'
+      cwd, encoding: 'utf8'
     }).trim() || null;
   } catch {
     return null;
@@ -12578,22 +13074,44 @@ function _v6ReleaseCommitFor(version, scope = {}) {
 }
 
 /**
- * Whether `scope` names a specific project that resolved no fleet group
- * (#3345, PRR-A R-Gate R1 BLOCKING): every one of this file's `scope.sharedDir
- * ? <that project/fleet's own file> : <this install's own file>` fallbacks
- * must treat this case as "no file at all," never falling through to the
- * second branch -- that branch is THIS server's own shared data, correct
- * only for a request naming no project (the bare operator dashboard,
- * unchanged pre-#3325 behavior). Without this, an ungrouped project's panel
- * shows this install's own roadmap/reports-hub content under that
- * project's name -- the exact cross-project mix-up #3345 exists to
- * prevent, caught in review for `_v6LoadRoadmapData` and generalized here
- * to its 3 siblings with the identical shape.
- * @param {{projectId?: (number|null), sharedDir?: (string|null)}} scope
+ * Whether `scope` names a project or a fleet that resolved no shared folder
+ * (#3345, PRR-A R-Gate R1 BLOCKING; widened by #4330): every one of this
+ * file's `scope.sharedDir ? <that project/fleet's own file> : <this install's
+ * own file>` fallbacks must treat this case as "no file at all," never
+ * falling through to the second branch -- that branch is THIS server's own
+ * shared data, correct only for a request naming nothing at all (the bare
+ * operator dashboard, unchanged pre-#3325 behavior). Without this, an
+ * ungrouped project's panel shows this install's own roadmap/reports-hub
+ * content under that project's name -- the exact cross-project mix-up #3345
+ * exists to prevent, caught in review for `_v6LoadRoadmapData` and
+ * generalized here to its siblings with the identical shape. #4330
+ * (Architect A-6828-W1-4330-1 c): a request naming only a group or a fleet
+ * whose group has no shared folder went through the same door, because this
+ * asked for a `projectId`; it now holds for every named scope, so the name
+ * is older than what it tests, and is kept because the catalog of #4310
+ * reads through the same functions.
+ * @param {{projectId?: (number|null), groupId?: (string|null), fleetId?: (string|null), sharedDir?: (string|null)}} scope
  * @returns {boolean}
  */
 function _v6ScopedToProjectWithNoGroup(scope) {
-  return Boolean(scope) && scope.projectId != null && !scope.sharedDir;
+  return Boolean(scope) && (scope.projectId != null || scope.groupId != null || scope.fleetId != null) && !scope.sharedDir;
+}
+
+/**
+ * The checkout whose `CHANGELOG.md`, `version.json` and git tags answer for
+ * `scope` (#4330): the named project's own path when it resolved one, this
+ * install's own checkout only for a request naming nothing, and `null` for a
+ * request that names a group or fleet but resolved no project path -- such
+ * a request used to read THIS checkout's files and tags as if they were that
+ * fleet's (the same door {@link _v6ScopedToProjectWithNoGroup} closes for the
+ * shared-folder files).
+ * @param {{projectId?: (number|null), groupId?: (string|null), fleetId?: (string|null), projectPath?: (string|null)}} [scope]
+ * @returns {string|null}
+ */
+function _v6ScopeCheckoutRoot(scope = {}) {
+  if (scope && scope.projectPath) return scope.projectPath;
+  const named = Boolean(scope) && (scope.projectId != null || scope.groupId != null || scope.fleetId != null);
+  return named ? null : __dirname;
 }
 
 /**
@@ -12667,6 +13185,41 @@ function _v6RoadmapSyncStatusPaths(scope = {}) {
 }
 
 /**
+ * The Sprint Reports Hub's `index.html` for a scope: the fleet's own under
+ * `scope.sharedDir`, else this server's, and null for a project in no group
+ * ({@link _v6ScopedToProjectWithNoGroup}), as every reader of that folder must
+ * have it.
+ * @param {{projectId?: (number|null), sharedDir?: (string|null)}} [scope]
+ * @returns {string|null}
+ */
+function _v6ReportsHubPath(scope = {}) {
+  if (_v6ScopedToProjectWithNoGroup(scope)) return null;
+  return scope.sharedDir
+    ? path.join(scope.sharedDir, 'sprint-reports', 'index.html')
+    : (process.env.TANGLECLAW_SPRINT_REPORTS_HUB_PATH || SPRINT_REPORTS_HUB_DEFAULT_PATH);
+}
+
+/**
+ * The names of the directories next to a scope's hub page that hold a page of
+ * their own (#4310). Empty when the folder cannot be read. The caller picks
+ * the report directories out of them.
+ * @param {{projectId?: (number|null), sharedDir?: (string|null)}} [scope]
+ * @returns {string[]}
+ */
+function _v6ReportDirs(scope = {}) {
+  const hubPath = _v6ReportsHubPath(scope);
+  if (!hubPath) return [];
+  const root = path.dirname(hubPath);
+  let entries;
+  try {
+    entries = fs.readdirSync(root, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  return entries.filter((e) => e.isDirectory() && fs.existsSync(path.join(root, e.name, 'index.html'))).map((e) => e.name);
+}
+
+/**
  * The Sprint Reports Hub's own `index.html` text, or null when this machine
  * cannot read it (#3166) -- same degrade-gracefully contract as
  * {@link _v6LoadRoadmapSyncStatus}, including its #3345 no-install-fallback
@@ -12678,10 +13231,8 @@ function _v6RoadmapSyncStatusPaths(scope = {}) {
  */
 function _v6LoadReportsHubHtml(scope = {}) {
   try {
-    if (_v6ScopedToProjectWithNoGroup(scope)) throw new Error('no reports-hub path for this scope');
-    const hubPath = scope.sharedDir
-      ? path.join(scope.sharedDir, 'sprint-reports', 'index.html')
-      : (process.env.TANGLECLAW_SPRINT_REPORTS_HUB_PATH || SPRINT_REPORTS_HUB_DEFAULT_PATH);
+    const hubPath = _v6ReportsHubPath(scope);
+    if (!hubPath) throw new Error('no reports-hub path for this scope');
     return fs.readFileSync(hubPath, 'utf8');
   } catch {
     return null;
@@ -12711,10 +13262,8 @@ function _v6LoadSprintReportHtml(version, scope = {}) {
   const { SPRINT_VERSION_RE } = require('./lib/native-sprint-tracker');
   if (typeof version !== 'string' || version === 'current' || !SPRINT_VERSION_RE.test(version)) return null;
   try {
-    if (_v6ScopedToProjectWithNoGroup(scope)) throw new Error('no reports-hub path for this scope');
-    const reportsHubPath = scope.sharedDir
-      ? path.join(scope.sharedDir, 'sprint-reports', 'index.html')
-      : (process.env.TANGLECLAW_SPRINT_REPORTS_HUB_PATH || SPRINT_REPORTS_HUB_DEFAULT_PATH);
+    const reportsHubPath = _v6ReportsHubPath(scope);
+    if (!reportsHubPath) throw new Error('no reports-hub path for this scope');
     const dir = `v${version.replace(/^v/, '')}`;
     return fs.readFileSync(path.join(path.dirname(reportsHubPath), dir, 'index.html'), 'utf8');
   } catch {
@@ -12834,6 +13383,35 @@ function _v6LoadLaneQueueSprintData(version, scope = {}) {
 }
 
 /**
+ * The sprint a scope's report is about when no car of the current one is on
+ * record (#4310): the one its `LANE_QUEUE.md` names, else the newest release
+ * its reports folder, its roadmap or its own checkout shows as shipped. Null
+ * when none of them names one. A request for no project or fleet at all does
+ * not read this server's own checkout: its releases are TangleClaw's, not a
+ * sprint of whoever runs it.
+ * @param {{projectId?: (number|null), projectPath?: (string|null), sharedDir?: (string|null)}} [scope]
+ * @returns {string|null} `vX.Y.Z`.
+ */
+function _v6CurrentSprintVersion(scope = {}) {
+  const nativeSprintTracker = require('./lib/native-sprint-tracker');
+  const { listHubReports } = require('./lib/v6/sprint-report-validator-v3');
+  const { newestVersion } = require('./lib/v6/sprint-report-sources');
+  let declared = null;
+  try {
+    const laneQueuePath = _v6LaneQueuePath(scope);
+    if (laneQueuePath) declared = nativeSprintTracker.declaredSprintVersion(fs.readFileSync(laneQueuePath, 'utf8'));
+  } catch { /* no lane queue for this scope -- the newest release answers */ }
+  if (declared) return declared;
+  const shipped = _v6LoadRoadmapData(scope);
+  const roadmapReleases = shipped.source === 'fallback' ? [] : shipped.data.releases;
+  return newestVersion([
+    ...listHubReports(_v6LoadReportsHubHtml(scope), _v6ReportDirs(scope)).map((r) => r.dir),
+    ...roadmapReleases.filter((r) => r && /^(?:shipped|released)$/i.test(String(r.status))).map((r) => String(r.version)),
+    ...(scope.projectPath ? _v6ShippedVersions(scope) : [])
+  ]);
+}
+
+/**
  * True when semver `a` is strictly newer than semver `b` (`vX.Y.Z` or
  * `X.Y.Z`, either side) — major, then minor, then patch; any missing or
  * non-numeric segment reads as `0` rather than throwing, since a sprint
@@ -12950,22 +13528,33 @@ function _v6SprintKaizen(scope = {}, version) {
 }
 
 /**
+ * The public address of a scope's Sprint Reports Hub: the GitHub Pages site of
+ * the repository its own roadmap names (`https://<owner>.github.io/<repo>/reports/`),
+ * or null when it names none. One fleet's reports are never linked under
+ * another's repository (#4310).
+ * @param {object} scope
+ * @returns {string|null} Ends in `/`.
+ */
+function _v6ReportsHubUrl(scope) {
+  const repo = _v6LoadRoadmapData(scope).repo;
+  const m = typeof repo === 'string' ? /^([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+)$/.exec(repo) : null;
+  return m ? `https://${m[1].toLowerCase()}.github.io/${m[2]}/reports/` : null;
+}
+
+/**
  * The Sprint Reports Hub, one version's report, and the roadmap, as links for
- * the resolved scope (#3465). The hub is the GitHub Pages site of the repo the
- * scope's own roadmap names (`https://<owner>.github.io/<repo>/reports/`, the
- * same address the reports catalog already links hub reports under), and the
- * roadmap is that repo on GitHub. All null when the scope's roadmap names no repo.
+ * the resolved scope (#3465). The hub is {@link _v6ReportsHubUrl}, the address
+ * the reports catalog links its reports under too, and the roadmap is the
+ * scope's repo on GitHub. All null when the scope's roadmap names no repo.
  * @param {object} scope
  * @param {string} [version]
  * @returns {{reportsHub: (string|null), versionReport: (string|null), roadmap: (string|null)}}
  */
 function _v6SprintReportLinks(scope, version) {
-  const repo = _v6LoadRoadmapData(scope).repo;
-  const m = typeof repo === 'string' ? /^([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+)$/.exec(repo) : null;
-  if (!m) return { reportsHub: null, versionReport: null, roadmap: null };
-  const hub = `https://${m[1].toLowerCase()}.github.io/${m[2]}/reports/`;
+  const hub = _v6ReportsHubUrl(scope);
+  if (!hub) return { reportsHub: null, versionReport: null, roadmap: null };
   const v = typeof version === 'string' && /^v?\d+\.\d+\.\d+$/.test(version) ? `v${version.replace(/^v/, '')}` : null;
-  return { reportsHub: hub, versionReport: v ? `${hub}${v}/` : null, roadmap: `https://github.com/${repo}` };
+  return { reportsHub: hub, versionReport: v ? `${hub}${v}/` : null, roadmap: `https://github.com/${_v6LoadRoadmapData(scope).repo}` };
 }
 
 /**
@@ -13034,7 +13623,6 @@ async function _v6SprintGithubActivity(scope = {}) {
   const nativeSprintTracker = require('./lib/native-sprint-tracker');
   const { createSprintWaveRouter } = require('./lib/routes/sprint-wave-routes');
   const roadmapFeed = require('./lib/roadmap-feed');
-  const tangleclawHome = require('./lib/tangleclaw-home');
   const waveRuns = () => new c3Waves.SqliteSchedulerStore(v6Db()).read().runs;
   const sprintWaveDeps = {
     // #3325: `resolveScope` is the one dep every scoped call below is fed
@@ -13063,8 +13651,10 @@ async function _v6SprintGithubActivity(scope = {}) {
       // for the current sprint and the board never disagree about which
       // source (a stale persisted run, or the newer LANE_QUEUE.md) is current.
       if (version === 'current') {
-        return _v6ChooseSprintDataSource(nativeSprintTracker.sprintDataFromWaveRuns(waveRuns(), 'current', scope),
+        const data = _v6ChooseSprintDataSource(nativeSprintTracker.sprintDataFromWaveRuns(waveRuns(), 'current', scope),
           _v6LoadLaneQueueSprintData('current', scope), true);
+        // #4310: with no car on record the report still names its sprint.
+        return data.version ? data : { ...data, version: _v6CurrentSprintVersion(scope) };
       }
       const waveRunsData = nativeSprintTracker.sprintDataFromWaveRuns(waveRuns(), version, scope);
       const waveCars = waveRunsData && Array.isArray(waveRunsData.cars) ? waveRunsData.cars : [];
@@ -13139,11 +13729,12 @@ async function _v6SprintGithubActivity(scope = {}) {
   if (_v6RoadmapSyncStatusPaths({}).some((p) => fs.existsSync(p)) || fs.existsSync(syncStatusPath) || fs.existsSync(reportsHubPath)) {
     sprintWaveDeps.getSyncStatus = (scope) => _v6LoadRoadmapSyncStatus(scope);
     sprintWaveDeps.getReportsHubHtml = (scope) => _v6LoadReportsHubHtml(scope);
-    // #3175 (Ruling A871): same mount-time guard as the two deps above --
-    // wired only when this machine can actually reach the shared
-    // `sprint-reports/` checkout a version's report would live under.
-    sprintWaveDeps.getSprintReportHtml = (version, scope) => _v6LoadSprintReportHtml(version, scope);
   }
+  // #3175 (Ruling A871), outside the guard above since #4310: a scoped fleet
+  // keeps its reports under its own shared directory, whether or not this
+  // machine has the default one. The sync verdict reads a report only beside a
+  // status source, so this alone raises no "roadmap sync degraded" anywhere.
+  sprintWaveDeps.getSprintReportHtml = (version, scope) => _v6LoadSprintReportHtml(version, scope);
   // #3737/#3749 (Arc A6815-G0-R3 ACCEPT; PRR-B Round 2/3 on PR #3751): the
   // real, repo-wide live roadmap feed -- `GET /api/roadmap-feed` already
   // runs this exact default unwired (lib/routes/sprint-wave-routes.js
@@ -13219,11 +13810,12 @@ async function _v6SprintGithubActivity(scope = {}) {
 // -- registered through this route table, like the sprint-wave router above,
 // so they get the launch-binding floor, body parsing and size limits every
 // route here gets. Each is operator-only through the router's mandatory
-// `authorizeOperator`, which is `_requireOperatorWrite` here: GET included,
-// because what it serves is the operator's governance and the router asks the
-// same proof of all three. `successionDeps` is left to lib/fleet-succession.js's
-// own defaults (the real store, the real liveness probe, and
-// lib/projects.js#updateProject for each seat).
+// `authorizeOperator`: GET included, because what it serves is the operator's
+// governance. It is `_requireOperatorPageRead` here, which is
+// `_requireOperatorWrite` for everything but a GET on an install with no login,
+// where a browser sends no Origin to check (#4134). `successionDeps` is left to
+// lib/fleet-succession.js's own defaults (the real store, the real liveness
+// probe, and lib/projects.js#updateProject for each seat).
 //
 // #3742 adds POST /api/v6/fleets/convert, whose two callers (a signed-in
 // operator, or a Fleet Coordinator's verified launch) the router tells apart
@@ -13244,7 +13836,7 @@ const FLEET_GOVERNANCE_PATTERNS = new Set([
   const fleetGovernance = createV6FleetsRouter({
     resolveCaller: (req) => sharedDocsAccess.resolveAccess(req),
     coordinatorRefused: (req, res, projectId) => coordinatorGateRefused(req, res, projectId, 'control-mutate'),
-    authorizeOperator: (req, res, action) => _requireOperatorWrite(req, res, {
+    authorizeOperator: (req, res, action) => _requireOperatorPageRead(req, res, {
       logEvent: 'Refused a fleet governance request',
       logContext: { action },
       fallbackAction: action,
@@ -13333,7 +13925,7 @@ route('GET', '/api/v6/settings/catalog', (req, res) => {
 route('GET', '/api/v6/settings/explain/:key', (req, res, params) => {
   if (!operatorProjectCaller(req, res, 'explain a setting')) return;
   try {
-    jsonResponse(res, 200, b3Settings.explainSetting(decodeURIComponent(params.key)));
+    jsonResponse(res, 200, b3Settings.explainSetting(params.key));
   } catch (err) {
     if (err && err.code === 'UNKNOWN_SETTING') return errorResponse(res, 404, `Unknown setting "${params.key}"`, 'UNKNOWN_SETTING');
     _v6RespondThrown(res, err);
@@ -13583,14 +14175,8 @@ route('POST', '/api/v6/walkthroughs/:walkthroughId/publication-gate', (req, res,
 
 route('GET', '/api/v6/glossary/:term', (req, res, params) => {
   if (!operatorProjectCaller(req, res, 'read a glossary term')) return;
-  let term;
-  try {
-    term = decodeURIComponent(params.term);
-  } catch {
-    return errorResponse(res, 400, 'term is not valid URI encoding', 'INVALID_REQUEST');
-  }
-  const entry = h2Walkthroughs.glossaryTerm(term);
-  if (!entry) return errorResponse(res, 404, `Glossary term "${term}" not found`, 'NOT_FOUND');
+  const entry = h2Walkthroughs.glossaryTerm(params.term);
+  if (!entry) return errorResponse(res, 404, `Glossary term "${params.term}" not found`, 'NOT_FOUND');
   jsonResponse(res, 200, entry);
 });
 
@@ -13695,11 +14281,15 @@ const _V6_ADVISOR_MAX_BYTES = 32 * 1024;
 const _V6_ADVISOR_READ_TOKENS = Math.ceil(_V6_ADVISOR_MAX_BYTES / 4);
 
 /**
- * The roots the advisor may never read inside, all server-owned.
+ * The roots the advisor may never read inside, all server-owned. Both
+ * TangleClaw homes are listed (#3947): the real `~/.tangleclaw`, so the
+ * operator's install stays protected even when `TANGLECLAW_HOME` moves this
+ * server's base elsewhere, and that base itself (`tangleclawHome.baseDir()`),
+ * which is where this server's own state lives.
  * @returns {string[]}
  */
 function _v6AdvisorProtectedRoots() {
-  return [serverInfo.getRepoRoot(), os.homedir(), path.join(os.homedir(), '.tangleclaw'),
+  return [serverInfo.getRepoRoot(), os.homedir(), path.join(os.homedir(), '.tangleclaw'), tangleclawHome.baseDir(),
     '/etc', '/var', '/private/etc', '/private/var', g4Advisor.DEFAULT_ADVISOR_ROOT];
 }
 
@@ -13905,6 +14495,25 @@ function _v6PinnedLookup(pinned) {
     : cb(null, pinned.address, pinned.family));
 }
 
+/**
+ * Answer for a link that gave no preview (#4041).
+ *
+ * A miss is 200 with `ok: false` and the reason: the request was served, and
+ * what failed is a page somewhere else. It used to be 502, which every browser
+ * console and every check of the server's own errors counted against this
+ * server. A refusal by the safety check stays a 4xx, whether it refused the
+ * link, an address the link's name resolves to, or a redirect.
+ * @param {http.ServerResponse} res
+ * @param {string} reason - The failed `b2.safeUnfurlFetch`'s own `reason`.
+ * @param {boolean} [cached] - Whether {@link _v6UnfurlFailureCache} answered.
+ * @returns {void}
+ */
+function _v6UnfurlNoPreview(res, reason, cached) {
+  const extra = cached ? { cached: true } : {};
+  if (b2.isUnfurlRefusal(reason)) return errorResponse(res, 400, `Refused: ${reason}`, 'UNFURL_TARGET_UNSAFE', extra);
+  jsonResponse(res, 200, { ok: false, preview: null, reason, ...extra });
+}
+
 route('GET', '/api/v6/unfurl', async (req, res) => {
   if (!operatorProjectCaller(req, res, 'unfurl a chat link preview')) return;
   const query = parseQuery(reqUrl(req).search);
@@ -13941,9 +14550,7 @@ route('GET', '/api/v6/unfurl', async (req, res) => {
   const cached = _v6UnfurlCache.get(url);
   if (cached && cached.expiresAt > Date.now()) return jsonResponse(res, 200, { ok: true, preview: cached.preview, cached: true });
   const failed = _v6UnfurlFailureCache.get(url);
-  if (failed && failed.expiresAt > Date.now()) {
-    return errorResponse(res, 502, `Could not unfurl this link: ${failed.reason}`, 'UNFURL_FETCH_FAILED', { cached: true });
-  }
+  if (failed && failed.expiresAt > Date.now()) return _v6UnfurlNoPreview(res, failed.reason, true);
 
   // #3139: delegate to `b2.safeUnfurlFetch` — this route used to reimplement
   // its own single-hop, no-video-awareness fetch (`_v6PinnedLookup`'s old
@@ -13959,7 +14566,7 @@ route('GET', '/api/v6/unfurl', async (req, res) => {
       if (_v6UnfurlFailureCache.size >= V6_UNFURL_CACHE_MAX) _v6UnfurlFailureCache.delete(_v6UnfurlFailureCache.keys().next().value);
       _v6UnfurlFailureCache.set(url, { expiresAt: Date.now() + V6_UNFURL_FAILURE_TTL_MS, reason: fetched.reason });
     }
-    return errorResponse(res, 502, `Could not unfurl this link: ${fetched.reason}`, 'UNFURL_FETCH_FAILED');
+    return _v6UnfurlNoPreview(res, fetched.reason);
   }
   _v6UnfurlFailureCache.delete(url);
 
@@ -14031,6 +14638,22 @@ function warnUnbindablePortEnv(portInUse, env, logger) {
 }
 
 /**
+ * How long an idle connection stays open (#4041). It has to outlast the time a
+ * proxy in front of this server reuses one, which for Caddy is two minutes.
+ *
+ * Node's own five seconds do not, and that lost requests. If this server stands
+ * still while a request arrives on an idle connection, the idle timer fires
+ * first once the server goes on, and closes the connection with the request
+ * still unread in it. Caddy sends a lost GET again by itself. A lost POST it
+ * answers with a 502, for an action that never reached this server.
+ *
+ * `headersTimeout` and `requestTimeout`, which cut off a client that never
+ * finishes its request, stay at Node's values: they do not count while a
+ * connection is idle, so neither has to be longer than this.
+ */
+const IDLE_CONNECTION_TIMEOUT_MS = 5 * 60 * 1000;
+
+/**
  * Create and configure the HTTP/HTTPS server (does not start listening).
  * @param {object} [options]
  * @param {boolean} [options.httpsEnabled] - Use HTTPS
@@ -14063,6 +14686,7 @@ function createServer(options = {}) {
     }
     server = http.createServer(handleRequest);
   }
+  server.keepAliveTimeout = IDLE_CONNECTION_TIMEOUT_MS;
   server.on('upgrade', handleUpgrade);
   return server;
 }
@@ -14070,6 +14694,10 @@ function createServer(options = {}) {
 // ── Main ──
 
 if (require.main === module) {
+  // Every job that goes on by itself is started under a name, which its timers
+  // keep: a server pause is logged with what ran during it (#4238).
+  const { during } = serverPauses;
+
   // Configure log level from env or config
   const envLogLevel = process.env.TANGLECLAW_LOG_LEVEL;
   if (envLogLevel) {
@@ -14312,7 +14940,7 @@ if (require.main === module) {
   // port keeps it free so a rollback to direct mode rebinds cleanly, rather than
   // racing another project for it. (Critic warning, ADR 0003.)
   porthub.bootstrap({ ttydPort: config.ttydPort || 3100, serverPort: port });
-  porthub.startExpirationTimer();
+  during('port leases', () => { porthub.startExpirationTimer(); });
 
   // AUTH-1 (#395): in 'caddy' ingress mode Caddy terminates TLS and is the only
   // front door, so TC drops to plain HTTP (Caddy reaches it over the loopback).
@@ -14329,7 +14957,7 @@ if (require.main === module) {
   });
 
   // Start model status monitor
-  modelStatus.startMonitor(store.engines.list(), config.modelStatusIntervalMs || 120000);
+  during('model status', () => { modelStatus.startMonitor(store.engines.list(), config.modelStatusIntervalMs || 120000); });
 
   // Start update checker (first check 60s after startup, then on an interval).
   // A rejected `updateCheckIntervalMs` is logged rather than silently swallowed —
@@ -14338,20 +14966,22 @@ if (require.main === module) {
   if (checkInterval.warning) {
     log.warn(`Ignoring updateCheckIntervalMs: ${checkInterval.warning}`, { usingMs: checkInterval.intervalMs });
   }
-  updateChecker.startChecker(checkInterval.intervalMs);
+  during('update check', () => { updateChecker.startChecker(checkInterval.intervalMs); });
 
   // Start the Medusa upstream & local Hub drift check (#2956): same
   // "background check, cached, operator can refresh on demand" shape as
   // the TangleClaw update checker just above.
-  medusaDrift.start();
+  during('Medusa version check', () => { medusaDrift.start(); });
 
   // Start eval audit heartbeat watchdog
-  evalAudit.startWatchdog((level, sessionId, project, message) => {
-    log.warn('Eval audit watchdog alert', { level, sessionId, project, message });
+  during('eval audit watchdog', () => {
+    evalAudit.startWatchdog((level, sessionId, project, message) => {
+      log.warn('Eval audit watchdog alert', { level, sessionId, project, message });
+    });
   });
 
   // Start sidecar polling for active OpenClaw sessions
-  sidecar.syncPolling();
+  during('OpenClaw polling', () => { sidecar.syncPolling(); });
 
   // Refresh the master's identity file on every boot, regardless of autoStart.
   // It embeds the TangleClaw API base URL, and only ensureMasterSession used to
@@ -14363,7 +14993,7 @@ if (require.main === module) {
   try {
     // `fleetState` starts the async state pass that fills FLEET.md in; it is
     // fire-and-forget inside, so boot never waits on the fleet's git reads.
-    const refreshed = master.refreshMasterIdentity({ skipIfAbsent: true, fleetState: true });
+    const refreshed = during('Master identity', () => master.refreshMasterIdentity({ skipIfAbsent: true, fleetState: true }));
     if (refreshed.refreshed) log.debug('Master identity refreshed', { home: refreshed.home });
   } catch (err) {
     log.warn('Master identity refresh failed', { error: err.message });
@@ -14375,13 +15005,13 @@ if (require.main === module) {
   // launch and revoke that launch's credential mid-handoff. Before `listen`, so
   // no request or gateway pass can create a Master first. Never fatal — the
   // brain icon's on-demand ensure remains the fallback path.
-  master.bootMaster();
+  during('Master at start', () => { master.bootMaster(); });
 
   // The Advisor at boot (#2819, Architect Ruling A2819 R1): auto-start it if
   // the operator turned that on (advisor.autoStart). Same never-fatal
   // reasoning as the Master's own boot call — the Morpheus toggle's
   // on-demand launch remains the fallback path.
-  advisor.bootAdvisor();
+  during('Advisor at start', () => { advisor.bootAdvisor(); });
 
   // Drift detector (#595): TangleClaw's own CLAUDE.md is hand-maintained because
   // the Prawduct plugin governs this repo. Compare it against data/global-rules.md
@@ -14447,7 +15077,7 @@ if (require.main === module) {
   }
 
   // Start document lock expiry timer (every 5 minutes)
-  const _lockExpiryInterval = setInterval(() => {
+  const _lockExpiryInterval = during('document locks', () => setInterval(() => {
     try {
       store.documentLocks.expireStale();
     } catch (err) {
@@ -14458,7 +15088,7 @@ if (require.main === module) {
     const drafts = require('./lib/draft-store').pruneDrafts();
     if (drafts.deleted.length > 0) log.info('Expired kept drafts', { attempts: drafts.deleted.length });
     if (drafts.errors.length > 0) log.warn('Draft retention sweep could not finish', { errors: drafts.errors.length });
-  }, 5 * 60 * 1000);
+  }, 5 * 60 * 1000));
 
   // Describe the socket that exists, not the one the config asked for.
   const protocol = serverProtocol(server);
@@ -14651,25 +15281,31 @@ if (require.main === module) {
       bootTailnet.drift);
     }
     // Start ttyd zombie-child watcher (#94). macOS-only; no-op elsewhere.
-    ttydWatcher.start();
+    during('terminal watcher', () => { ttydWatcher.start(); });
     // First ttyd health reading (#345), so the dashboard's first poll after a
     // restart finds a measurement. Fire-and-forget; the route never awaits one.
-    systemHealth.warm();
+    during('health reading', () => { systemHealth.warm(); });
+    // Measure from here on how long the server stands still (#4035), for the
+    // health route and the footer.
+    serverPauses.start();
+    // Read ahead what the first launch would otherwise hold the server to read
+    // (#4150). Fire-and-forget, a few files at a time.
+    during('launch warm-up', () => { launchWarmup.readSessionFiles(); });
     // Start OpenClaw tunnel liveness monitor (#294) — auto-recreates tunnels
     // that die out from under an open Web UI so they self-heal without a
     // manual re-launch.
-    tunnelMonitor.start();
+    during('tunnel monitor', () => { tunnelMonitor.start(); });
     // Start the engine-error monitor (#261): reads each live tmux pane's tail
     // for the engine's own API errors. It reads nothing as a wrap request (#2027).
-    engineErrorMonitor.start();
+    during('engine error monitor', () => { engineErrorMonitor.start(); });
     // Start the Medusa wake-nudge monitor (MED-2K9P v2 T2) — idle-gated inbox
     // watcher that types a fixed nudge into an opted-in (`medusaWake`) session
     // when fresh inbound mail is waiting and the pane is at a bare prompt.
-    medusaWake.start();
+    during('wake monitor', () => { medusaWake.start(); });
     // Start the bounded fleet activity observer (#1912, ADR 0020 §5): one
     // asynchronous capture per live session per 10 s tick, within a 3 s budget,
     // so the fleet read can report engine activity without capturing a pane.
-    activityObserver.start();
+    during('activity observer', () => { activityObserver.start(); });
     // Start the Admin Fleet utility-seat automatic recovery monitor (#3443,
     // #3467, Architect Ruling A683-3443-3467-2): reuses the SAME observer
     // just started above, never a second instance. Idempotent and
@@ -14677,7 +15313,7 @@ if (require.main === module) {
     // same start/stop shape as lib/medusa-wake.js); a failure here is logged,
     // never allowed to crash server startup.
     try {
-      adminUtilitySeats.startUtilitySeatMonitor({ observer: activityObserver });
+      during('utility seats', () => { adminUtilitySeats.startUtilitySeatMonitor({ observer: activityObserver }); });
     } catch (err) {
       log.warn('Admin Fleet utility-seat monitor failed to start; automatic model-retirement recovery is unavailable for these seats', { error: err.message });
     }
@@ -14685,7 +15321,7 @@ if (require.main === module) {
     // durable exchange state that re-arms a wake through the monitor's gates
     // on a durable trigger: a nudge provably not accepted, or the session
     // recorded as ready again after it.
-    medusaWatchdog.start();
+    during('delivery watchdog', () => { medusaWatchdog.start(); });
     // Start every registered startupControl adapter (#1825): each probes its
     // engine's version once, so capability resolution never spawns on a
     // request path, recovers the channels and in-flight fires a restart
@@ -14694,38 +15330,41 @@ if (require.main === module) {
     // is logged like a live fire.
     for (const [name, adapter] of Object.entries(startupControl.ADAPTERS)) {
       if (typeof adapter.start !== 'function') continue;
-      Promise.resolve(adapter.start({ applyTransition: (fireId, patch) => startupPrompt.applyFireTransition(fireId, patch) }))
+      Promise.resolve(during('startup control', () => adapter.start({ applyTransition: (fireId, patch) => startupPrompt.applyFireTransition(fireId, patch) })))
         .catch((err) => log.warn('startupControl adapter failed to start', { adapter: name, error: err.message }));
     }
     // Start the unready-launch monitor (Train 21, #1583) — records the launches
     // that have not attested READY inside their window and nudges each one once,
     // behind the same idle gate the wake monitor uses. It records and reminds;
     // it gates nothing.
-    launchUnready.start();
-    sessions.startLaunchBlockerSweep();
+    during('unready launches', () => { launchUnready.start(); });
+    during('launch blockers', () => { sessions.startLaunchBlockerSweep(); });
     // Start the engine health probe loop (#109): classifies each project's
     // active engine as HEALTHY/DEGRADED/CRASHED on a timer, same start-only-
     // when-live convention as the sweep above — never during a test's
     // `createServer()`, which never enters this block.
-    require('./lib/routes/engine-health-routes').startEngineHealthProbeLoop();
+    during('engine health', () => { require('./lib/routes/engine-health-routes').startEngineHealthProbeLoop(); });
     // Start the workload nudge monitor (#2262): types one line into a session
     // whose workload report expired, for projects that turned it on. It reads
     // engine activity from the observer above and types only into a pane seen
     // at rest.
-    workloadNudge.start({ observer: activityObserver });
+    during('workload reminders', () => { workloadNudge.start({ observer: activityObserver }); });
     // Start the check watch monitor (#2323): reads each open watch's check
     // from GitHub about once a minute, records its result, and sends the
     // watch's project a switchboard message. Its own listener is started by
     // its passes, only while there is a watch to send for, and stopped by
     // `stop()`. It types into nothing.
-    checkWatch.start();
+    during('check watch', () => { checkWatch.start(); });
     // Start the lifecycle handoff daemon (#2885, #2838 Slice 3): sweeps every
     // open handoff on a timer and advances the three steps that need no
     // caller identity (checkpointed -> wrap_initiated -> terminal_confirmed
     // -> replacement_launched); the real replacement session's own
     // reconcile-startup/takeover calls, mounted above in lib/routes/
     // sessions.js, drive everything past that.
-    lifecycleHandoffDaemon.start();
+    during('lifecycle handoffs', () => { lifecycleHandoffDaemon.start(); });
+    // Read the usage windows from now on (#4044), so that the first dashboard
+    // finds them. The transcript logs are read in a process of their own.
+    during('usage windows', () => { usageWindows.startUsageWarmer(); });
     // Arm the scheduled scorecard-cache refresh (#2883). Opt-in and inert
     // by default (scheduleScorecardRefresh's own contract): no config field
     // exists for this yet (lib/store.js is out of this car's envelope), so
@@ -14735,10 +15374,10 @@ if (require.main === module) {
     // other factory/timer this file owns) so this process can still exit
     // on nothing else pending.
     if (process.env.TANGLECLAW_SCORECARD_SCHEDULE_ENABLED === 'true') {
-      const scheduled = scorecardWiring.scheduleScorecardRefresh({
+      const scheduled = during('scorecard refresh', () => scorecardWiring.scheduleScorecardRefresh({
         repoDir: serverInfo.getRepoRoot(), baseDir: store._getBasePath(), enabled: true,
         onError: (err) => log.warn('Scheduled scorecard refresh failed', { error: err && err.message })
-      });
+      }));
       if (scheduled.scheduled) {
         if (scheduled.timer && scheduled.timer.unref) scheduled.timer.unref();
         scorecardRefreshTimer = scheduled.timer;
@@ -14748,31 +15387,34 @@ if (require.main === module) {
     // Re-sync Medusa listeners for live sessions (TC#550, MED-2K9P v2 T4) —
     // listeners are in-memory, so without this a server restart silently
     // deregistered every running session from the switchboard.
-    sessions.resyncMedusaListeners();
+    during('Medusa listeners', () => { sessions.resyncMedusaListeners(); });
     // Resume the server's side of any coordinator rotation a restart
     // interrupted (#2032); each step is a compare-and-set, so a pass that had
     // already landed is not repeated.
-    coordinatorRotation.recover();
+    during('coordinator rotation', () => { coordinatorRotation.recover(); });
     // Start the decider-reachability/governed-refresh monitor (#2351, #2353):
     // every project with an active coordinator role gets a recurring check
     // for an unreachable appointed decider and a governed refresh falling
     // due. It records a durable decision-routing alert; it never forces a
     // rotation itself.
-    coordinatorRotation.startRefreshMonitor();
+    during('coordinator rotation', () => { coordinatorRotation.startRefreshMonitor(); });
+    // Close the deploy decisions settled by the commit this server started on
+    // (#4034): whoever installed it did not have to answer them.
+    during('deploy decisions', () => { deployDecisions.atServerStart(); });
     // The Master's half of that re-sync (#996): a Master left running across
     // a TangleClaw restart would otherwise drop off the switchboard until its
     // next ensure. Probes tmux and starts nothing when tmux does not answer.
-    master.resyncMasterMedusa();
+    during('Master listener', () => { master.resyncMasterMedusa(); });
     // The gateway listens exactly while the bridge is enabled, and its pass
     // carries on any route a restart interrupted. Both do nothing while it is off.
     try {
-      bridgeGateway.syncListener();
+      during('operator bridge', () => { bridgeGateway.syncListener(); });
     } catch (err) {
       log.warn('Operator bridge listener could not be started', { error: err.message });
     }
-    setInterval(() => {
+    during('operator bridge', () => setInterval(() => {
       bridgeGateway.tick().catch((err) => log.warn('Operator bridge pass failed', { error: err.message }));
-    }, BRIDGE_TICK_MS).unref();
+    }, BRIDGE_TICK_MS)).unref();
     // Resolve the operator's login PATH once, here, so no request ever pays for
     // it. launchd hands this service `/usr/bin:/bin:/usr/sbin:/sbin`, which
     // contains none of the places an engine CLI actually installs (#346) — and
@@ -14780,8 +15422,8 @@ if (require.main === module) {
     // profile, which is unbounded work that must not happen on the event loop
     // inside a route. Fire-and-forget: detection falls back to this process's
     // own PATH until it lands, which is exactly what it did before.
-    refreshSharedDocWatchers();
-    engines.refreshDetectionPath().catch((err) => {
+    during('shared documents', () => { refreshSharedDocWatchers(); });
+    during('engine search path', () => engines.refreshDetectionPath()).catch((err) => {
       log.warn('Could not resolve the login PATH at boot; engine detection will see only '
         + 'the PATH launchd gave this service', { error: err && err.message });
     });
@@ -14817,11 +15459,13 @@ if (require.main === module) {
     medusaWatchdog.stop();
     launchUnready.stop();
     sessions.stopLaunchBlockerSweep();
+    sessions.stopWaitingLaunches('TangleClaw is shutting down');
     require('./lib/routes/engine-health-routes').stopEngineHealthProbeLoop();
     workloadNudge.stop();
     coordinatorRotation.stopRefreshMonitor();
     checkWatch.stop();
     lifecycleHandoffDaemon.stop();
+    usageWindows.stopUsageWarmer();
     if (scorecardRefreshTimer) clearInterval(scorecardRefreshTimer);
     // Each startupControl adapter's reaper timer (#1825): the timers are unref'd,
     // so this is bookkeeping symmetry with `start`, not what lets the process exit.
@@ -14837,7 +15481,11 @@ if (require.main === module) {
     // Shared-doc notices already on their way are given a bounded moment to
     // settle, so a planned restart does not leave them `interrupted`; one that
     // outlasts it is swept at the next boot, as a crash would leave it.
-    sharedDocRecord.drain(SHUTDOWN_NOTICE_DRAIN_MS).finally(() => {
+    // So is text being typed into a pane: whoever sent it still has to record it.
+    // Settled twice, because a send that was still looking at its pane the first
+    // time may have started to type since.
+    const settled = () => Promise.race([tmux.settleSends(), new Promise((resolve) => { setTimeout(resolve, SHUTDOWN_NOTICE_DRAIN_MS); })]);
+    Promise.allSettled([sharedDocRecord.drain(SHUTDOWN_NOTICE_DRAIN_MS), settled()]).then(settled).finally(() => {
       store.close();
       process.exit(0);
     });
@@ -14890,11 +15538,14 @@ if (require.main === module) {
   // for the parent harness dying without running its cleanup -- a SIGKILL'd
   // harness never reaches its `finally`, so this child is reparented to PID
   // 1 and would otherwise run forever against a since-removed TANGLECLAW_HOME.
+  // #3928: nor does anything else then stop the scratch tmux server, so a dead
+  // harness (this process has another parent) also starts the cleanup. A home
+  // that is gone while the harness lives is the harness's own to clean up after.
   const scratchParentPid = process.env.TANGLECLAW_SCRATCH_PARENT_PID
     ? Number(process.env.TANGLECLAW_SCRATCH_PARENT_PID)
     : null;
   if (Number.isSafeInteger(scratchParentPid) && scratchParentPid > 0) {
-    setInterval(() => {
+    const watchdog = setInterval(() => {
       let parentAlive = true;
       try {
         process.kill(scratchParentPid, 0);
@@ -14903,11 +15554,14 @@ if (require.main === module) {
       }
       const homeGone = Boolean(process.env.TANGLECLAW_HOME) && !fs.existsSync(process.env.TANGLECLAW_HOME);
       if (process.ppid === 1 || !parentAlive || homeGone) {
-        process.exit(1);
+        if (process.ppid === scratchParentPid) process.exit(1);
+        clearInterval(watchdog);
+        require('./lib/scratch-reaper').start(() => process.exit(1));
       }
-    }, 1000).unref();
+    }, 1000);
+    watchdog.unref();
   }
 }
 
 
-module.exports = { _routePatterns, createServer, _recoveryGateProbeFor, _operatorProofOf, serverProtocol, _setInstallPriorUse, warnUnbindablePortEnv, handleRequest, handleUpgrade, route, matchRoute, jsonResponse, errorResponse, parseBody, parseQuery, reqUrl, MAX_BODY_SIZE, MESSAGE_BODY_LIMIT_BYTES, _setRestartScheduler, _setCutoverSpawner, _recoveryFailures, _openclawProxyHeaders, _openclawWsRequestLines, _hostIsAllowed, _servedHostsOrEmpty, _sharedDocWatchers: sharedDocWatchers, _sharedDocDebounceTimers: docDebounceTimers, _activityObserver: activityObserver, _exchangeCaller: exchangeCaller, _checkPublicAssets, _setPublicDir, _resetTailscaleOriginCacheForTest, _sanitizeOpenclawDirectHeaders, OPENCLAW_DIRECT_CF_HEADERS, _v6PinnedLookup, _v6LaneQueuePath, _v6LoadLaneQueueSprintData, _v6IsNewerSemver, _v6ChooseSprintDataSource, _v6ScopedToProjectWithNoGroup, _v6InferProjectGroup, _v6GroupEvidence, _v6ReadRoadmapCached, _v6RoadmapCache, _v6RoadmapCacheStats, _v6RoadmapSyncStatusPaths, _v6LoadRoadmapData, _v6LoadRoadmapSyncStatus, _v6SprintKaizen, _v6SprintKaizenScopeIds, _v6SprintReportLinks, _v6CharterReadCaller };
+module.exports = { _routePatterns, createServer, _recoveryGateProbeFor, _operatorProofOf, serverProtocol, _setInstallPriorUse, warnUnbindablePortEnv, handleRequest, handleUpgrade, route, matchRoute, jsonResponse, errorResponse, parseBody, parseQuery, reqUrl, MAX_BODY_SIZE, MESSAGE_BODY_LIMIT_BYTES, _setRestartScheduler, _setCutoverSpawner, _recoveryFailures, _openclawProxyHeaders, _openclawWsRequestLines, _hostIsAllowed, _servedHostsOrEmpty, _sharedDocWatchers: sharedDocWatchers, _sharedDocDebounceTimers: docDebounceTimers, _activityObserver: activityObserver, _exchangeCaller: exchangeCaller, _checkPublicAssets, _setPublicDir, _resetTailscaleOriginCacheForTest, _sanitizeOpenclawDirectHeaders, OPENCLAW_DIRECT_CF_HEADERS, _v6PinnedLookup, _v6LaneQueuePath, _v6LoadLaneQueueSprintData, _v6IsNewerSemver, _v6ChooseSprintDataSource, _v6ScopedToProjectWithNoGroup, _v6ScopeCheckoutRoot, _v6DocsReleaseVersions, _v6InferProjectGroup, _v6GroupEvidence, _v6ReadRoadmapCached, _v6RoadmapCache, _v6RoadmapCacheStats, _v6RoadmapSyncStatusPaths, _v6LoadRoadmapData, _v6LoadRoadmapSyncStatus, _v6SprintKaizen, _v6SprintKaizenScopeIds, _v6SprintReportLinks, _v6ReportsCatalog, _v6CurrentSprintVersion, _v6CharterReadCaller };

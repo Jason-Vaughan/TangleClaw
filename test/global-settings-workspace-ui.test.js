@@ -27,6 +27,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { liftDeclaration } = require('./helpers/lift');
+require('../public/api-helper.js'); // the lifted pickers call its helpers
 
 const UI_PATH = path.join(__dirname, '..', 'public', 'ui.js');
 const UI_SRC = fs.readFileSync(UI_PATH, 'utf8');
@@ -169,11 +170,15 @@ describe('openGlobalSettings() re-bucketing and the new storage field (#3319)', 
       'gsServiceTokenEnabled', 'gsBindAllInterfaces',
       'gsOperatorBridgeSection', 'gsBridgeStepUpSection', 'gsBridgeSettingsSection',
       'gsIsolationOverrideSection', 'gsEngineSettingsContainer', 'gsRestartBtn',
-      'gsRecoveryCodesSection'
+      'gsRecoveryCodesSection', 'gsViewAccessSection'
     ];
     for (const id of existingIds) {
       assert.match(fn, new RegExp(`id="${id}"`), `must still render #${id}`);
     }
+  });
+
+  it('draws the view-only access panel into its section (#3836)', () => {
+    assert.match(fn, /tcCreateViewAccessPanel\(\{ rootId: 'gsViewAccessSection'/);
   });
 
   it('renders the Tailscale mode setting inside the "security" category (via its own helper call)', () => {
@@ -313,11 +318,12 @@ describe('saveGlobalSettings() does not erase defaultModel/defaultEffort before 
    * including the model/effort selects (simulating the picker having
    * finished loading), and capture the PATCH body `apiMutate` received.
    * @param {boolean} pickerLoaded
+   * @param {object} [stored] - The settings as stored.
    * @returns {Promise<object>} The patch body.
    */
-  async function runSave(pickerLoaded) {
+  async function runSave(pickerLoaded, stored = {}) {
     const src = fs.readFileSync(UI_PATH, 'utf8');
-    const fn = liftDeclaration(src, 'async function saveGlobalSettings(');
+    const fn = `${liftDeclaration(src, 'function _changedModelAndEffort(')}\n${liftDeclaration(src, 'async function saveGlobalSettings(')}`;
     const nodes = {
       gsPortScannerInterval: makeEl({ value: '60' }),
       gsStorageWarningThresholdPct: makeEl({ value: '85' }),
@@ -340,7 +346,7 @@ describe('saveGlobalSettings() does not erase defaultModel/defaultEffort before 
     const sandbox = {
       document: { getElementById: (id) => (Object.prototype.hasOwnProperty.call(nodes, id) ? nodes[id] : null) },
       apiMutate: async (url, method, patch) => { sentPatch = patch; return { config: {}, warnings: [] }; },
-      state: { config: {} },
+      state: { config: stored },
       applyTheme: () => {},
       showToast: () => {},
       closeGlobalSettings: () => {}
@@ -361,6 +367,27 @@ describe('saveGlobalSettings() does not erase defaultModel/defaultEffort before 
     const patch = await runSave(true);
     assert.equal(patch.defaultModel, 'claude-opus-5-5');
     assert.equal(patch.defaultEffort, 'high');
+  });
+
+  it('saves another setting without the stored model, so a model that cannot be confirmed does not block it (#4265)', async () => {
+    const patch = await runSave(true, { defaultModel: 'claude-opus-5-5', defaultEffort: 'high' });
+    assert.deepEqual(Object.keys(patch).filter((key) => /^default(Model|Effort)$/.test(key)), []);
+    assert.equal(patch.theme, 'dark');
+    assert.deepEqual(await runSave(true, { defaultModel: 'claude-opus-5-5', defaultEffort: 'low' }).then(({ defaultModel, defaultEffort }) => ({ defaultModel, defaultEffort })),
+      { defaultModel: undefined, defaultEffort: 'high' });
+  });
+});
+
+describe('the Global Project Defaults card shows the stored model for its own engine only (#4265)', () => {
+  it('keeps it out of the picker of another engine', () => {
+    const src = fs.readFileSync(UI_PATH, 'utf8');
+    const engine = { value: 'codex', addEventListener(type, fn) { this.change = fn; } };
+    const drawn = [];
+    const load = new Function('document', 'state', 'buildEngineOptions', '_renderModelEffortPicker', `${liftDeclaration(src, 'function _loadGlobalDefaultsCard(')}\nreturn _loadGlobalDefaultsCard;`)(
+      { getElementById: (id) => (id === 'gsDefaultEngine' ? engine : {}) }, { config: { defaultEngine: 'codex', defaultModel: 'gpt-5', defaultEffort: 'high' }, engines: [] }, () => '', (...args) => drawn.push(args.slice(2)));
+    load();
+    for (const other of ['claude', 'codex']) { engine.value = other; engine.change(); }
+    assert.deepEqual(drawn, [['codex', 'gpt-5', 'high'], ['claude', null, null], ['codex', 'gpt-5', 'high']]);
   });
 });
 

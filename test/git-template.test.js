@@ -19,6 +19,7 @@ const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
 const gitTemplate = require('../lib/git-template');
+const tangleclawHome = require('../lib/tangleclaw-home');
 
 const SHIPPED_SOURCE = fs.readFileSync(
   path.join(__dirname, '..', 'data', 'hooks', 'strip-ai-coauthors.sh'),
@@ -359,5 +360,51 @@ describe('git init picks up the installed hook', () => {
     } finally {
       rmrf(freshRepo);
     }
+  });
+});
+
+describe('#3943: without GIT_CONFIG_GLOBAL, a test run\'s `git config --global` lands in the test home, never in ~/.gitconfig', () => {
+  const REPO_ROOT = path.join(__dirname, '..');
+
+  it('(6) install and uninstall in a child with a throwaway HOME touch only <test base>/test-gitconfig and leave ~/.gitconfig absent', () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-3943-gitconfig-home-'));
+    try {
+      const childEnv = { ...process.env, HOME: home };
+      delete childEnv.GIT_CONFIG_GLOBAL;
+      delete childEnv[tangleclawHome.HOME_ENV];
+      assert.ok(childEnv.NODE_TEST_CONTEXT, 'this file runs under node --test, which sets NODE_TEST_CONTEXT');
+      // The child prints its own evidence: its test base goes with it at exit.
+      const script = 'const gt = require("./lib/git-template"); const home = require("./lib/tangleclaw-home");'
+        + 'const fs = require("node:fs"); const path = require("node:path");'
+        + 'const result = gt.installGlobalTemplate(); const base = home.baseDir(); const file = path.join(base, "test-gitconfig");'
+        + 'const read = () => (fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null);'
+        + 'const gitconfig = read(); const undone = gt.uninstallGlobalTemplate();'
+        + 'process.stdout.write("\\n@@" + JSON.stringify({ base, result, gitconfig, undone, afterUninstall: read() }));';
+      const out = execFileSync(process.execPath, ['-e', script], { cwd: REPO_ROOT, env: childEnv, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+      const got = JSON.parse(out.slice(out.lastIndexOf('@@') + 2));
+      assert.equal(fs.existsSync(path.join(home, '.gitconfig')), false, 'init.templateDir reached ~/.gitconfig');
+      assert.ok(got.base.startsWith(fs.realpathSync(os.tmpdir()) + path.sep), `${got.base} is not a test base under the system temp dir`);
+      assert.ok(!got.base.startsWith(home + path.sep), 'the test base must not be under the throwaway HOME either');
+      assert.match(got.gitconfig || '', /templatedir\s*=/i, `test-gitconfig holds no templatedir: ${JSON.stringify(got)}`);
+      assert.ok(got.gitconfig.includes(path.join(got.base, 'git-template')), 'templatedir names the test base\'s template directory');
+      // Uninstall has to undo it in that same file. Aimed at ~/.gitconfig, its `--unset` would delete the
+      // operator's own setting; here there is none, and git's "no such key" reads as success, so only the
+      // file shows where the call went.
+      assert.equal(got.undone.templateDirAction, 'unset');
+      assert.equal(typeof got.afterUninstall, 'string', 'test-gitconfig is still there after the uninstall');
+      assert.doesNotMatch(got.afterUninstall, /templatedir/i, `--unset did not reach test-gitconfig: ${JSON.stringify(got)}`);
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it('(7) with GIT_CONFIG_GLOBAL set, the env passes through untouched: every other suite in this file is that proof', () => {
+    // beforeEach pointed GIT_CONFIG_GLOBAL at the sandbox file; the redirect
+    // must stay out of the way, so the sandbox takes the write and no
+    // test-gitconfig appears in this process's test base.
+    const redirectFile = path.join(tangleclawHome.baseDir(), 'test-gitconfig');
+    const r = gitTemplate.installGlobalTemplate();
+    assert.equal(readSandboxedTemplateDir(), templateDir, `the sandbox file took the write (${JSON.stringify(r)})`);
+    assert.equal(fs.existsSync(redirectFile), false, 'the redirect file must not appear while GIT_CONFIG_GLOBAL is set');
   });
 });

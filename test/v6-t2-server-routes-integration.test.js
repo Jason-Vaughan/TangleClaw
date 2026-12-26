@@ -3,11 +3,13 @@
 const { describe, it, before, after, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const net = require('node:net');
 const path = require('node:path');
 const os = require('node:os');
 const { DatabaseSync } = require('node:sqlite');
 const store = require('../lib/store');
-const { handleRequest, _v6PinnedLookup } = require('../server');
+const caddy = require('../lib/caddy');
+const { handleRequest, _v6PinnedLookup, _setPublicDir } = require('../server');
 const { bindProject } = require('./_shared-docs-callers');
 const { _reportFreshness } = require('../lib/native-sprint-tracker');
 const serverInfo = require('../lib/server-info');
@@ -333,6 +335,21 @@ describe('v6 Train 2 server routes (#2982, #2983, #2984, #2985, #1151, #2986, #2
   });
 
   describe('B4: Telemetry Header routes (#2983)', () => {
+    // Health connects to ttyd, the terminal server (#3958), so every test here
+    // says whether one is listening instead of inheriting the host's.
+    const NO_TERMINAL_PORT = 1; // nothing listens there, and a listener would need root
+    let terminal;
+    const useTerminalPort = (ttydPort) => store.config.save(Object.assign(store.config.load(), { ttydPort }));
+    const health = async () => json(await get('/api/v6/projects/1/telemetry')).metrics.health;
+
+    beforeEach(async () => {
+      terminal = net.createServer((socket) => socket.destroy());
+      await new Promise((resolve) => terminal.listen(0, '127.0.0.1', resolve));
+      useTerminalPort(terminal.address().port);
+    });
+
+    afterEach(() => new Promise((resolve) => terminal.close(resolve)));
+
     it('assembles a telemetry bar from the live readings the server holds, leaving uncollected metrics unavailable (#3022)', async () => {
       const projectId = await seedProject('b4-route-project');
       const res = await get(`/api/v6/projects/${projectId}/telemetry`);
@@ -346,7 +363,7 @@ describe('v6 Train 2 server routes (#2982, #2983, #2984, #2985, #1151, #2986, #2
       assert.equal(bar.metrics.versionDrift.confidence, 'observed');
       assert.equal(typeof bar.metrics.versionDrift.value, 'string');
       assert.ok(bar.metrics.versionDrift.value.length > 0);
-      assert.deepEqual(bar.metrics.health, { value: 'healthy', confidence: 'estimated' });
+      assert.deepEqual(bar.metrics.health, { value: 'healthy', confidence: 'observed' }); // #3958: measured, no longer assumed
       for (const key of ['tokens', 'quotaWindow', 'contextUtilization', 'pendingMedusaMessages']) {
         assert.deepEqual(bar.metrics[key], { value: null, confidence: 'unavailable' }, key);
       }
@@ -358,6 +375,86 @@ describe('v6 Train 2 server routes (#2982, #2983, #2984, #2985, #1151, #2986, #2
       await seedSession(projectId);
       const after = json(await get(`/api/v6/projects/${projectId}/telemetry`)).metrics.activeSessions.value;
       assert.equal(after, before + 1);
+    });
+
+    it('says the server is degraded, and what is down, when the terminal server does not answer (#3958)', async () => {
+      useTerminalPort(NO_TERMINAL_PORT);
+      assert.deepEqual(await health(), { value: 'degraded (terminal)', confidence: 'observed' });
+    });
+
+    it('gives the verdict GET /api/health gives, measured again on every read (#3958)', async () => {
+      const seen = [];
+      for (const port of [terminal.address().port, NO_TERMINAL_PORT, terminal.address().port]) {
+        useTerminalPort(port);
+        seen.push([json(await get('/api/health')).status, (await health()).value]);
+      }
+      assert.deepEqual(seen, [['ok', 'healthy'], ['degraded', 'degraded (terminal)'], ['ok', 'healthy']]);
+    });
+
+    it('finds the terminal server on its socket when TangleClaw runs behind Caddy (#3958)', async () => {
+      store.config.save(Object.assign(store.config.load(), { ingressMode: 'caddy' }));
+      assert.equal((await health()).value, 'degraded (terminal)', 'the port is ignored, and nothing listens on the socket');
+      const { socketPath } = caddy.ttydConnectTarget({ ingressMode: 'caddy' });
+      fs.mkdirSync(path.dirname(socketPath), { recursive: true });
+      const onSocket = net.createServer((socket) => socket.destroy());
+      await new Promise((resolve, reject) => onSocket.once('error', reject).listen(socketPath, resolve));
+      try {
+        assert.equal((await health()).value, 'healthy');
+      } finally {
+        await new Promise((resolve) => onSocket.close(resolve));
+      }
+    });
+
+    it('names every part that is down, the page files included (#3958)', async () => {
+      const broken = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-v6-t2-no-page-files-'));
+      _setPublicDir(broken);
+      try {
+        assert.equal((await health()).value, 'degraded (page files)');
+        useTerminalPort(NO_TERMINAL_PORT);
+        assert.equal((await health()).value, 'degraded (terminal, page files)');
+      } finally {
+        _setPublicDir(null);
+        fs.rmSync(broken, { recursive: true, force: true });
+      }
+    });
+
+    it('keeps every reading when the terminal port is one that cannot exist (#3958)', async () => {
+      useTerminalPort(70000);
+      const { metrics } = json(await get('/api/v6/projects/1/telemetry'));
+      assert.deepEqual(metrics.health, { value: 'degraded (terminal)', confidence: 'observed' });
+      assert.equal(metrics.activeSessions.confidence, 'observed');
+      assert.equal(json(await get('/api/health')).services.ttyd, 'unavailable');
+    });
+
+    it('gives up on a terminal server that never answers (#3958)', async () => {
+      const connect = net.Socket.prototype.connect;
+      net.Socket.prototype.connect = function neverAnswered() { return this; };
+      try {
+        assert.equal((await health()).value, 'degraded (terminal)');
+      } finally {
+        net.Socket.prototype.connect = connect;
+      }
+    });
+
+    it('does not call a working terminal server down because this server stalled (#3958)', async () => {
+      const connect = net.Socket.prototype.connect;
+      let stalls = 0;
+      net.Socket.prototype.connect = function connectThenStall(...args) {
+        // Two ticks later the connection is under way. Block the event loop past
+        // the check's deadline there, as a slow synchronous handler does.
+        process.nextTick(() => process.nextTick(() => {
+          stalls += 1;
+          for (const until = Date.now() + 700; Date.now() < until;);
+        }));
+        return connect.apply(this, args);
+      };
+      try {
+        await new Promise((resolve) => setImmediate(resolve));
+        assert.deepEqual(await health(), { value: 'healthy', confidence: 'observed' });
+        assert.equal(stalls, 1, 'the check connected once, and the stall fell inside it');
+      } finally {
+        net.Socket.prototype.connect = connect;
+      }
     });
   });
 
@@ -640,6 +737,7 @@ describe('v6 Train 2 server routes (#2982, #2983, #2984, #2985, #1151, #2986, #2
           // response, which this stub omitted before that wiring existed.
           headers,
           resume() {},
+          destroy() {},
           on(event, fn) {
             if (event === 'data') chunks.forEach((c) => fn(c));
             if (event === 'end') fn();
@@ -700,9 +798,27 @@ describe('v6 Train 2 server routes (#2982, #2983, #2984, #2985, #1151, #2986, #2
     it('refuses a public-looking hostname whose DNS answer rebinds to a private address — the fetch-time check the literal-host check cannot see', async () => {
       dns.promises.lookup = async () => [{ address: '127.0.0.1', family: 4 }];
       const res = await get('/api/v6/unfurl?url=https%3A%2F%2Ftotally-public-looking.example%2Fpage');
-      assert.equal(res.statusCode, 502, res.body);
-      assert.equal(json(res).code, 'UNFURL_FETCH_FAILED');
+      assert.equal(res.statusCode, 400, res.body);
+      assert.equal(json(res).code, 'UNFURL_TARGET_UNSAFE', 'the same refusal as for an address written into the link (#4041)');
       assert.match(json(res).error, /RESOLVED_LOOPBACK/);
+    });
+
+    it('#4041: refuses a redirect to a private address as unsafe, from the cache too', async () => {
+      dns.promises.lookup = async () => [{ address: '93.184.216.34', family: 4 }];
+      let requestCalls = 0;
+      stubRequest(https, { statusCode: 302, headers: { location: 'http://169.254.169.254/latest/meta-data' } });
+      const stubbed = https.request;
+      https.request = (opts, cb) => { requestCalls += 1; return stubbed(opts, cb); };
+      http.request = () => { throw new Error('the refused target must never be fetched'); };
+      const url = 'https://redirects-inward-4041.example/page';
+      for (const cached of [undefined, true]) {
+        const res = await get(`/api/v6/unfurl?url=${encodeURIComponent(url)}`);
+        assert.equal(res.statusCode, 400, res.body);
+        assert.equal(json(res).code, 'UNFURL_TARGET_UNSAFE');
+        assert.match(json(res).error, /LINK_LOCAL/);
+        assert.equal(json(res).cached, cached);
+      }
+      assert.equal(requestCalls, 1);
     });
 
     it('fetches, parses Open Graph tags, and caches the result for the next identical request', async () => {
@@ -726,12 +842,36 @@ describe('v6 Train 2 server routes (#2982, #2983, #2984, #2985, #1151, #2986, #2
       assert.equal(requestCalls, 1, 'the second request answered from cache, never re-fetched');
     });
 
-    it('answers 502 when the fetch itself errors (no og: tags to parse either way)', async () => {
-      dns.promises.lookup = async () => [{ address: '93.184.216.34', family: 4 }];
-      https.request = (_opts, _cb) => ({ on(event, fn) { if (event === 'error') fn(new Error('boom')); }, end() {}, destroy() {} });
-      const res = await get(`/api/v6/unfurl?url=${encodeURIComponent('https://some-other-public-host.example/')}`);
-      assert.equal(res.statusCode, 502, res.body);
-      assert.equal(json(res).code, 'UNFURL_FETCH_FAILED');
+    // #4041: what failed here is a page somewhere else, and this server served
+    // its own request. A 502 said otherwise, in every browser console.
+    describe('#4041: a link that gives no preview is an answer, not an error of this server', () => {
+      /** A request that stays silent until its own time limit fires, the way Node reports one. */
+      const silent = () => {
+        const req = new (require('node:events').EventEmitter)();
+        req.destroy = () => process.nextTick(() => req.emit('error', new Error('socket hang up')));
+        req.end = () => process.nextTick(() => req.emit('timeout'));
+        return req;
+      };
+      const misses = [
+        ['the connection fails', 'FETCH_ERROR', () => { https.request = () => ({ on(event, fn) { if (event === 'error') fn(new Error('ECONNRESET')); }, end() {}, destroy() {} }); }],
+        ['the page never answers', 'TIMEOUT', () => { https.request = silent; }],
+        ['the name does not resolve', 'DNS_LOOKUP_FAILED', () => { dns.promises.lookup = async () => { throw new Error('ENOTFOUND'); }; }],
+        ['the page answers with an error', 'HTTP_503', () => stubRequest(https, { statusCode: 503 })],
+        ['the target is not a page', 'NOT_HTML', () => stubRequest(https, { headers: { 'content-type': 'application/pdf' }, body: '%PDF-1.7' })]
+      ];
+      for (const [what, reason, arrange] of misses) {
+        it(`answers 200 with no preview and the reason when ${what}`, async () => {
+          dns.promises.lookup = async () => [{ address: '93.184.216.34', family: 4 }];
+          arrange();
+          const url = `https://no-preview-4041.example/${reason}`;
+          const first = await get(`/api/v6/unfurl?url=${encodeURIComponent(url)}`);
+          assert.equal(first.statusCode, 200, first.body);
+          assert.deepEqual(json(first), { ok: false, preview: null, reason });
+          const second = await get(`/api/v6/unfurl?url=${encodeURIComponent(url)}`);
+          assert.equal(second.statusCode, 200, second.body);
+          assert.deepEqual(json(second), { ok: false, preview: null, reason, cached: true });
+        });
+      }
     });
 
     it('#3657: skips internal /plans and /api links and API endpoints with no DNS lookup or fetch at all', async () => {
@@ -762,13 +902,12 @@ describe('v6 Train 2 server routes (#2982, #2983, #2984, #2985, #1151, #2986, #2
       };
       const url = 'https://failing-host-3657.example/page';
       const first = await get(`/api/v6/unfurl?url=${encodeURIComponent(url)}`);
-      assert.equal(first.statusCode, 502, first.body);
-      assert.match(json(first).error, /FETCH_ERROR/);
+      assert.equal(first.statusCode, 200, first.body);
+      assert.equal(json(first).reason, 'FETCH_ERROR');
       assert.equal(json(first).cached, undefined);
       const second = await get(`/api/v6/unfurl?url=${encodeURIComponent(url)}`);
-      assert.equal(second.statusCode, 502, second.body);
-      assert.equal(json(second).code, 'UNFURL_FETCH_FAILED');
-      assert.match(json(second).error, /FETCH_ERROR/);
+      assert.equal(second.statusCode, 200, second.body);
+      assert.equal(json(second).reason, 'FETCH_ERROR');
       assert.equal(json(second).cached, true);
       assert.equal(requestCalls, 1, 'the second request never reached the network');
     });
@@ -779,7 +918,7 @@ describe('v6 Train 2 server routes (#2982, #2983, #2984, #2985, #1151, #2986, #2
       const url = 'https://rebinding-host-3657.example/page';
       for (let i = 0; i < 2; i += 1) {
         const res = await get(`/api/v6/unfurl?url=${encodeURIComponent(url)}`);
-        assert.equal(res.statusCode, 502, res.body);
+        assert.equal(res.statusCode, 400, res.body);
         assert.match(json(res).error, /RESOLVED_LOOPBACK/);
         assert.equal(json(res).cached, undefined);
       }
@@ -1323,6 +1462,12 @@ describe('v6 Train 2 server routes (#2982, #2983, #2984, #2985, #1151, #2986, #2
       assert.equal(body.roadmapSource, 'fallback', 'must not read this install\'s own real roadmap2-data.json');
       assert.deepEqual(body.snapshot.releases, { active: [], planned: [], shipped: [] },
         'must not inherit this install\'s own ~86 real releases');
+      // #4330: a named scope whose roadmap names no repository takes no live
+      // feed, and the answer says so; no `gh-<N>` car of this install's own
+      // repository may stand on this project's board.
+      assert.deepEqual(body.feed, { repo: null, reason: 'no-repo-named' });
+      assert.deepEqual(Object.keys(body.dispatch).filter((id) => /^gh-\d+$/.test(id)), [],
+        'must not show this install\'s own GitHub issues as the unrelated project\'s cars');
     });
   });
 

@@ -34,6 +34,8 @@ const tmux = require('../lib/tmux');
 const enginesModule = require('../lib/engines');
 const { handleRequest } = require('../server');
 
+require('./_tmux-guard').installTmuxGuard();
+
 const PASSWORD = 'correct-horse-battery';
 const HOST = 'localhost:3102';
 const SENTINEL = 'SENTINEL-7f3a9c';

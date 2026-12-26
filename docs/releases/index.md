@@ -1,6 +1,24 @@
 # Release notes
 
+Known issue in v6.8.27 and v6.8.28: with Codex's standard settings, a Codex 0.180.0 session in the launch mode Interactive cannot reach TangleClaw from a folder that Codex trusts. It gets its start text by itself, but Codex's sandbox gives it no network access, so its launch does not become ready. Sessions in the launch mode Bypass are not affected ([#4344](https://github.com/Jason-Vaughan/TangleClaw/issues/4344)).
+
 ## Current release
+
+- [v6.8.28 — A Fleet's Board and Reports Show Only Its Own Work, a Stopped Wrap Stays Visible, and Shorter Pauses When Codex Starts](v6.8.28.md)
+
+- [v6.8.27 — Codex 0.180.0 Starts by Itself in Trusted Folders, a Faster First Project List, and Clear Answers About Launch Modes](v6.8.27.md)
+
+- [v6.8.26 — Codex 0.180.0 and Grok 1.0.116 Start by Themselves, Model Lists From the Installed Engines, and Named Pauses](v6.8.26.md)
+
+- [v6.8.25 — A Password for Every Stop in the Sidebar, Corrected Usage Totals, and Clear Answers for Unreadable Pages](v6.8.25.md)
+
+- [v6.8.24 — A Server That Types Without Stopping, Launches That Always Begin, and Phone Layouts](v6.8.24.md)
+
+- [v6.8.23 — A Server That Keeps Answering, a Phone-First Fleet View, and Decisions That Reach People](v6.8.23.md)
+
+- [v6.8.22 — Hands-Off Release Finish, Safer Test Runs, TangleLens and Phone Fixes](v6.8.22.md)
+
+- [v6.8.21 — Waiting-Decision Notices, Reviewer Role Grants, Steadier Layout, and Required Medium Tests](v6.8.21.md)
 
 - [v6.8.20 — Fleet Conversion API, Release Leases, Codex Wake Recovery, and Folder Trust](v6.8.20.md)
 

@@ -71,7 +71,7 @@ The important distinction is: **new or unattested launch = `tc start next`; alre
 | `tc docs` | Lists shared documents available through this pane's project groups, with this project's notice setting for each. The other `tc docs` forms are under [Shared documents](#shared-documents). |
 | `tc rules` | Lists this project's durable session rules and their review state. |
 | `tc learnings` | Lists the project's recorded cross-session learnings. |
-| `tc usage windows` | Multi-provider usage & quota window telemetry: rolling 5-hour/weekly/monthly token windows per provider/model parsed from each engine's own local transcript log, the weekly reset schedule, and a recommended Builder model-tier policy. |
+| `tc usage windows [--sprint-start <time>]` | Multi-provider usage & quota window telemetry: rolling 5-hour/weekly/monthly token windows per provider/model parsed from each engine's own local transcript log, the weekly reset schedule, and a recommended Builder model-tier policy. A model with no use since the earliest window began is not listed. While the server is still reading the logs, the answer is a partial one and says so. `--sprint-start` sets where the sprint window begins, at most 180 days back; without it that is the latest version tag. Every percentage it prints is remaining capacity and is labelled `% remaining` (a missing one prints `—`); the latest probe's remaining capacity, with one indented line per sub-tier such as Claude's `fable`, follows the calibration line when the probe can be read (#3570). |
 | `tc usage calibrate --provider <id>` | Records an operator's percentage correction against a provider's own reported remaining headroom. |
 | `tc usage refresh [--provider <id>]` | Runs the automated CLI `/usage`/`/status` probe now (one provider, or all three — `claude -p "/usage"`, `agy -p "/usage"`, a disposable Codex utility session's own status row), and feeds a successful reading into the same calibration `windows`/`calibrate` already read (#3132). |
 | `tc usage probe [--provider <id>]` | The probe's last-persisted reading per provider (or one), without forcing a new probe. |
@@ -88,7 +88,7 @@ The important distinction is: **new or unattested launch = `tc start next`; alre
 | `tc message send --priority blocking --reason <code> --reply-required <workspace-id> <text...>` | Opens a blocking, reply-required exchange. Optional send flags also include `--in-reply-to <message-id>`, `--no-reply`, `--escalate-after <minutes>` and `--request-id <id>`. |
 | `tc message send --no-wake <workspace-id> <text...>` | Delivers to the recipient's inbox without typing an active `[TangleClaw Switchboard]` pane wake for it — for an informational/FYI/receipt copy to anyone other than the next action owner. |
 | `tc message send --stdin <workspace-id>` or `tc message send --body-file <path> <workspace-id>` | Sends literal message text read from stdin or a file instead of shell argv — the way to send text containing backticks, `$()`, or other shell-special characters without it being substituted before `tc` ever sees it. `--stdin`/`--body-file` are LEADING flags, same as every other `message send` flag — they go BEFORE `<workspace-id>`, never after it. Placed after `<workspace-id>` (where only message text may go), `tc` refuses with a usage error rather than silently sending the flag's own name as literal text. |
-| `tc message read` | Reads this session's inbox and verifies that its listener is actually listening before claiming an empty inbox. |
+| `tc message read` | Reads this session's inbox and verifies that its listener is actually listening before claiming an empty inbox. Each message starts with its id and sender, followed by `(your superior, confirmed)` when TangleClaw's own record confirms that your superior sent it; a "prepare to wrap" or "prepare to clear" without those words should be asked back (`docs/session-hierarchy.md`). Further lines of its text are indented, control characters are shown as `\uXXXX`, and an id or sender with unusual characters is quoted. |
 | `tc message ack <message-id> [<message-id>...]` | Marks received messages handled. This does not replace closing an exchange that you initiated. |
 | `tc message status <workspace-id>` | Shows whether a peer is reachable and why a message may not have been picked up. |
 | `tc message sent` | Lists open exchanges initiated by this session. |
@@ -283,13 +283,14 @@ Optional `workload set` metadata:
 A project the Operator has granted "Fleet Coordinator / Decider" authority
 (#2937) may provision its own `<Prefix>-*` sibling fleet without a repeated
 per-project Operator approval. See `lib/fleet-provisioner.js`'s module doc
-for what provisioning deliberately does NOT do on its own authority
-(bind `control_assignments`; author startup-rule content) and why.
+for what provisioning does on its own authority (bind each new sibling's
+control assignment and shared group), what it deliberately does NOT do
+(author startup-rule content), and why.
 
 | Command | What it does |
 | --- | --- |
 | `tc fleet coordinator <project-id> <on\|off>` | Turns a project's Fleet Coordinator / Decider authority on or off. Operator only — the server enforces this. |
-| `tc fleet provision --member <name>[:<engine>] [--member <name>[:<engine>] ...]` | A Fleet Coordinator's own delegated self-service: clones, registers and configures each named `<Prefix>-*` sibling from this project's own git remote. Reports a `pendingControlBinds` list — those still need an Operator-run control-assignment bind; this never happens automatically. |
+| `tc fleet provision --member <name>[:<engine>] [--member <name>[:<engine>] ...]` | A Fleet Coordinator's own delegated self-service: clones, registers and configures each named `<Prefix>-*` sibling from this project's own git remote, then binds its control assignment and adds it to the `<Prefix>-Shared` group. That group must exist with this project in it, and only the Operator can create it: without it the call is refused (409 `SHARED_GROUP_UNRESOLVED`) before anything is created, also for siblings that already exist. A 4xx answer is something you or the Operator can clear; a 5xx is a failure. |
 | `tc fleet lifecycle status [--project <id>]` | The effective governed fleet-lifecycle policy (#3604), per-setting provenance (`default`/configured/`invalid`-and-fallen-back) and warnings, the current overdue-refresh fence verdict, and the active coordinator role, for one project. Defaults to the pane's own `TANGLECLAW_PROJECT_ID`; `--project <id>` reads another project's (operator only — the server enforces this). |
 | `tc fleet lifecycle audit` | The same status, read-only, for every existing project at once — an audit view for existing fleets adopting the default-enforced lifecycle policy, never a bulk migration or auto-clear of them. Operator only. |
 | `tc fleet lifecycle defer --key <idempotency-key> --reason "<why>" [--duration-ms <n>] [--evidence-ref <ref>]` | An explicit, policy-bounded, audited deferral of an open overdue-refresh dispatch fence (#3604's one escape valve) for the pane's own project. `rotate`/`resume` (`tc rotation`) stays the live fence-lift path for actually completing a rotation; this never starts, advances or completes one. Refuses (409) when nothing is due, when the caller holds no live `architect`/`project-manager` coordinator role, or when `--duration-ms` exceeds the resolved policy's cap. A reused `--key` with the SAME request replays idempotently; with a genuinely different one, 409s. |
@@ -324,8 +325,10 @@ This is an explicit recovery path, not a sweeper. Diagnosis changes nothing and 
 | --- | --- |
 | `tc decision ask --prompt "<text>" --choice <c> [--choice <c> ...] --gate <gate> --authority <human\|architect\|pm\|role-based\|autonomous-within-lease> --ttl <ms>` | Records a durable decision this lane is blocked on, bound to a prompt digest. `--recommendation`, `--head` and `--reversible` are optional; `--request-id` makes a retry idempotent. |
 | `tc decision list [--state waiting_decision\|answered\|expired\|superseded]` | Lists this session's decision requests, newest first. |
-| `tc decision show <decision-id>` | Shows one decision request, its choices, prompt digest and (once answered) its answer and rationale. |
+| `tc decision show <decision-id>` | Shows one decision request, its choices, prompt digest and (once answered) its answer and rationale, or why it was closed without one. |
 | `tc decision answer <decision-id> --answer "<text>" --digest <prompt-digest>` | Answers a decision bound to its exact prompt digest. The Operator alone may answer, for every authority class including `autonomous-within-lease` — no self-answer path exists today. `--rationale` records why, for the audit trail. |
+
+**A deploy decision closes by itself once its commit is installed (#4034).** Raise it with `--gate deploy --head <commit>`. The Operator may update from the dashboard instead of answering, so when TangleClaw installs that commit, or a version that newly brings it in, the request becomes `superseded` with the reason recorded and no answer. `tc decision show` prints the reason, and a later answer is refused (409 `DECISION_REQUEST_CLOSED`). A request that names no commit, or a commit of another repository, stays open until it is answered or its deadline passes.
 
 ## Managed coordinator rotation
 

@@ -250,11 +250,41 @@ function setConnected(connected) {
 
 // ── Data Loading ──
 
+/**
+ * Write the server's version into the header as the page opens.
+ * @returns {Promise<void>}
+ */
 async function loadVersion() {
   const data = await api('/api/version');
   if (data) {
     document.getElementById('version').textContent = `v${data.version}`;
+    noteServerVersion(data.version);
   }
+}
+
+// The version the server had when this page first asked, which is the version
+// of the code the page runs (#4242).
+let _pageVersion = null;
+
+/**
+ * Show the Reload banner while the server runs another version than the one
+ * this page was loaded with (#4242). The header follows the server, so an old
+ * page would otherwise name the new version and look up to date. The page
+ * never reloads by itself: something may be typed in it.
+ * @param {string|null|undefined} version - What the server answers now.
+ * @returns {void}
+ */
+function noteServerVersion(version) {
+  if (typeof version !== 'string' || !version) return;
+  if (!_pageVersion) _pageVersion = version;
+  const banner = document.getElementById('reloadPageBanner');
+  if (!banner) return;
+  if (version === _pageVersion) { banner.classList.add('hidden'); return; }
+  const text = `TangleClaw is now v${version}, but this page still runs v${_pageVersion}. Reload it to update.`;
+  const textEl = document.getElementById('reloadPageBannerText');
+  if (textEl.textContent !== text) textEl.textContent = text;
+  document.getElementById('reloadPageBtn').onclick = () => window.location.reload();
+  banner.classList.remove('hidden');
 }
 
 /**
@@ -310,7 +340,7 @@ async function loadServerInfo(opts) {
   // not drive — a terminal `apply-update.js`, `launchctl kickstart`, a launchd
   // respawn — left the header naming a version the server had stopped running,
   // with no signal that would ever correct it.
-  renderRunningVersion(data.runningVersion);
+  renderRunningVersion(data.runningVersion, data.startedAt);
 
   // #227: the clone is behind origin/main. Rendered before the stale-server
   // branches below because those `return` — and a checkout that is both
@@ -362,11 +392,17 @@ async function loadServerInfo(opts) {
  * older server that predates the field should read as "unchanged", not as
  * "version unknown".
  *
+ * So does an answer from before the restart this page has already seen: a poll
+ * may take the one another tab got up to 90 seconds ago.
+ *
  * @param {string|null|undefined} version - `runningVersion` from /api/server-info
+ * @param {string|null} [startedAt] - When the process that answered started.
  * @returns {void}
  */
-function renderRunningVersion(version) {
+function renderRunningVersion(version, startedAt) {
   if (typeof version !== 'string' || !version) return;
+  if (startedAt && state.serverStartedAt && startedAt < state.serverStartedAt) return;
+  noteServerVersion(version);
   _lastRenderedVersion = version;
   const el = document.getElementById('version');
   if (!el || _versionLabelHeld) return; // a check result is occupying the label
@@ -1777,6 +1813,8 @@ async function loadUpdateStatus(opts) {
 async function loadSystemHealth() {
   const data = await api('/api/system/health');
   if (!data) return;
+  // #3973: the Fleet View hides this panel, so its footer names what has fired.
+  window.dispatchEvent(new CustomEvent('tc-system-health', { detail: data }));
   const panel = document.getElementById('systemHealthPanel');
   if (!panel || typeof window.tcRenderHealthPanel !== 'function') return;
   window.tcRenderHealthPanel(panel, data, { omit: ['stale-server'] });
@@ -1883,7 +1921,8 @@ async function loadStartupPrompt() {
   const projectsAlreadyLoaded = Array.isArray(state.projects) && state.projects.length > 0;
   const [prompt, projectsData] = await Promise.all([
     api('/api/startup-prompt'),
-    projectsAlreadyLoaded ? { projects: state.projects } : api('/api/projects')
+    // #4075: fold the hoisted `engines` map back into the rows (api-helper.js).
+    projectsAlreadyLoaded ? { projects: state.projects } : api('/api/projects').then((body) => (typeof tcHydrateProjectEngines === 'function' ? tcHydrateProjectEngines(body) : body))
   ]);
   if (!prompt) return;
   state.startupPrompt = prompt;
@@ -2229,7 +2268,12 @@ async function loadProjects() {
     }
   });
 
-  const data = await projectsPromise;
+  // #4075: the server sends each engine's client payload once, in `engines`;
+  // fold it back into the rows before anything reads them. A bare `typeof`
+  // so a harness that lifts this function without api-helper.js gets the
+  // body back as it was instead of a ReferenceError.
+  const fetched0 = await projectsPromise;
+  const data = typeof tcHydrateProjectEngines === 'function' ? tcHydrateProjectEngines(fetched0) : fetched0;
   if (!data) {
     // A failed fetch used to return here with zero visible sign of it — the
     // project list simply stayed whatever it last was, indistinguishable from
@@ -2556,6 +2600,7 @@ function confirmContinuityLaunch() {
 }
 
 function proceedWithLaunchModeCheck(name, project, continuityMode) {
+  if (project && project.settingsUnread) return launchUnreadProject(name, continuityMode);
   if (project && project.showLaunchModePicker === false) {
     return doLaunchProject(name, null, continuityMode);
   }
@@ -2568,6 +2613,20 @@ function proceedWithLaunchModeCheck(name, project, continuityMode) {
   }
 
   doLaunchProject(name, null, continuityMode);
+}
+
+/**
+ * Launch a project whose settings the dashboard's list does not hold (#4300):
+ * read the project first, so that the picker starts from what is stored. If it
+ * cannot be read, the launch names no mode and the server uses the stored one.
+ * @param {string} name - Project name
+ * @param {string|null} continuityMode - Continuity choice to carry into launch
+ * @returns {Promise<void>}
+ */
+async function launchUnreadProject(name, continuityMode) {
+  const row = await api(`/api/projects/${encodeURIComponent(name)}`);
+  if (row && !row.settingsUnread) proceedWithLaunchModeCheck(name, row, continuityMode);
+  else doLaunchProject(name, null, continuityMode);
 }
 
 /**
@@ -3044,10 +3103,41 @@ let wrapTarget = null;
  */
 let wrapInFlight = false;
 
-function openWrapModal(name) {
+/**
+ * What a wrap asked for from the v6 view brings with it (#3847, #4182), or
+ * null for one from a Classic card. With it the dialog closes as soon as the
+ * run has started, so one lane's wrap does not cover the whole fleet until it
+ * is done.
+ * @typedef {object} WrapHooks
+ * @property {(runId: string) => void} onStarted
+ * @property {(failure: string|null) => void} [onSettled] - Without it nobody waits for the run here.
+ * @property {() => void} [onUnanswered] - No answer to the start came in time.
+ * @property {(signal: AbortSignal) => Promise<{ok: boolean, message?: string}>} [check]
+ *   Asked right before the wrap is sent; nothing is sent unless it says ok.
+ * @property {boolean} [auto] - Sent as `options.auto`, the one-click mode (#3282).
+ * @property {boolean} [relaunch] - The lane is started again afterwards, so this wrap always ends its session.
+ */
+
+/** @type {WrapHooks|null} */
+let wrapHooks = null;
+
+/**
+ * Open the Wrap confirmation.
+ * @param {string} name - Project name.
+ * @param {WrapHooks} [hooks] - From the v6 view (#3847).
+ */
+function openWrapModal(name, hooks) {
+  // A wrap still being started holds the dialog; it must not change lanes under it.
+  if (wrapInFlight) return;
   wrapTarget = name;
+  wrapHooks = hooks || null;
+  const relaunch = Boolean(hooks && hooks.relaunch);
   document.getElementById('wrapText').innerHTML =
-    `Wrap the session for <strong>${esc(name)}</strong>? This runs every wrap step, then ends the session unless you keep it running.`;
+    `Wrap the session for <strong>${esc(name)}</strong>? This runs every wrap step, then ${relaunch
+      ? 'ends the session and starts a new one. Keep this page open until then.'
+      : 'ends the session unless you keep it running.'}`;
+  resetConfirmButtons('wrap', relaunch ? 'Wrap & Relaunch' : 'Wrap');
+  document.getElementById('wrapKeepRunningGroup').classList.toggle('hidden', relaunch);
   document.getElementById('wrapError').classList.add('hidden');
   document.getElementById('wrapPassword').value = '';
   showWrapStranded(null);
@@ -3055,7 +3145,10 @@ function openWrapModal(name) {
   // session open. #1708: reset to the project's setting, which is what a wrap
   // started anywhere else inherits.
   const wrapProject = (state.projects || []).find((p) => p.name === name);
-  document.getElementById('wrapKeepRunning').checked = Boolean(wrapProject && wrapProject.wrapKeepSessionRunning === true);
+  const keepEl = document.getElementById('wrapKeepRunning');
+  keepEl.checked = Boolean(wrapProject && wrapProject.wrapKeepSessionRunning === true);
+  // The box cannot show a setting that was not read (#4300).
+  keepEl._tcUnread = Boolean(wrapProject && wrapProject.settingsUnread);
   const pwGroup = document.getElementById('wrapPasswordGroup');
   if (state.config && state.config.deleteProtected) {
     pwGroup.classList.remove('hidden');
@@ -3063,6 +3156,7 @@ function openWrapModal(name) {
     pwGroup.classList.add('hidden');
   }
   document.getElementById('wrapModal').classList.add('open');
+  if (wrapHooks) focusConfirmDialog(document.getElementById('wrapModal'));
 }
 
 /**
@@ -3097,6 +3191,20 @@ function showWrapStranded(items) {
 }
 
 /**
+ * Focus what a wrap refused over stranded wraps needs next (#4241): the tick
+ * that confirms them, or, for one the v6 view asked for, the password first,
+ * because that is emptied on every refusal (#4182).
+ * @param {boolean} emptyPassword
+ * @returns {void}
+ */
+function focusStrandedChoice(emptyPassword) {
+  const password = document.getElementById('wrapPassword');
+  if (emptyPassword) password.value = '';
+  const asked = !document.getElementById('wrapPasswordGroup').classList.contains('hidden');
+  (emptyPassword && asked ? password : document.getElementById('wrapStrandedConfirm')).focus();
+}
+
+/**
  * Enable Wrap only when nothing is waiting on the operator: no wrap in flight,
  * and any listed stranded wraps confirmed.
  */
@@ -3116,7 +3224,27 @@ function syncWrapConfirmButton() {
 function closeWrapModal(force) {
   if (wrapInFlight && force !== true) return;
   document.getElementById('wrapModal').classList.remove('open');
+  document.getElementById('wrapPassword').value = '';
+  if (wrapHooks) returnConfirmFocus(document.getElementById('wrapModal'));
   wrapTarget = null;
+  wrapHooks = null;
+}
+
+/**
+ * Start a wrap the v6 view asked for (#4182): once its lane has been checked,
+ * and with the operator's proof the view's own requests carry.
+ * @param {string} name - Project name.
+ * @param {object} body
+ * @param {WrapHooks} hooks
+ * @param {AbortSignal} signal
+ * @returns {Promise<{data: object|null, refusal: string|null}>} `data` is the server's answer.
+ */
+async function startCheckedWrap(name, body, hooks, signal) {
+  const headers = await tcOperatorProofHeaders(api);
+  const checked = hooks.check ? await hooks.check(signal) : { ok: true };
+  if (!checked.ok) return { data: null, refusal: checked.message || 'The lane could not be checked. Nothing was sent.' };
+  const data = await api(`/api/sessions/${encodeURIComponent(name)}/wrap`, { method: 'POST', headers, body: JSON.stringify(body), signal });
+  return { data, refusal: null };
 }
 
 /**
@@ -3126,7 +3254,9 @@ function closeWrapModal(force) {
  * (or Cancel / backdrop) is a no-op until the request resolves — preventing
  * a double-click from firing two concurrent wraps. All state is restored in
  * `finally` so a failed or hung wrap re-enables cleanly. No timers — the
- * state tracks the request lifecycle (no timer-driven UI lifecycle).
+ * state tracks the request lifecycle (no timer-driven UI lifecycle), except
+ * that a wrap the v6 view asked for stops waiting for a start that is never
+ * answered (#4182), and says that nothing is known.
  */
 async function confirmWrap() {
   if (!wrapTarget) return;
@@ -3147,7 +3277,13 @@ async function confirmWrap() {
   }
   // #1558 / #1708 — the dialog's answer, sent either way: the operator saw the
   // box, pre-ticked from the project setting, so an untick is a choice too.
-  options.keepSessionRunning = document.getElementById('wrapKeepRunning').checked;
+  // A wrap that is followed by a relaunch (#4182) always ends its session. A box
+  // that could not show the setting and is still unticked is no choice (#4300):
+  // the server then uses the project's own setting.
+  const keepEl = document.getElementById('wrapKeepRunning');
+  if (wrapHooks && wrapHooks.relaunch) options.keepSessionRunning = false;
+  else if (keepEl.checked || !keepEl._tcUnread) options.keepSessionRunning = keepEl.checked;
+  if (wrapHooks && wrapHooks.auto) options.auto = true;
   if (Object.keys(options).length > 0) body.options = options;
 
   const confirmBtn = document.getElementById('wrapConfirmBtn');
@@ -3157,21 +3293,48 @@ async function confirmWrap() {
   confirmBtn.disabled = true;
   cancelBtn.disabled = true;
   confirmBtn.textContent = 'Wrapping…';
+  document.getElementById('wrapError').classList.add('hidden');
+  holdConfirmFocus(document.getElementById('wrapModal'));
+  // Said last, in `finally`: until then the buttons are off and cannot take the focus.
+  let refusal = null;
+  let unanswered = false;
+  let strandedAgain = false;
 
   try {
     const target = wrapTarget;
-    const data = await apiMutate(`/api/sessions/${encodeURIComponent(target)}/wrap`, 'POST', body);
+    const hooks = wrapHooks;
+    const answer = hooks
+      ? await answerInTime((signal) => startCheckedWrap(target, body, hooks, signal))
+      : { data: await apiMutate(`/api/sessions/${encodeURIComponent(target)}/wrap`, 'POST', body), refusal: null };
+    if (answer === NO_ANSWER) {
+      unanswered = true;
+      return;
+    }
+    if (answer.refusal) {
+      refusal = answer.refusal;
+      return;
+    }
+    const data = answer.data;
     if (!data) {
       // #1540: stranded wraps hold the wrap until the operator confirms. The
       // list replaces any earlier one, and Wrap waits for the new tick.
       if (api.lastErrorCode === 'STRANDED_WRAPS' && api.lastBody && Array.isArray(api.lastBody.items)) {
         showWrapStranded(api.lastBody.items);
+        strandedAgain = true;
         return;
       }
       // Failure — surface the server's reason inline and let `finally`
       // re-enable so the operator can fix and retry without reopening.
-      document.getElementById('wrapError').textContent = api.lastError || 'Wrap failed.';
-      document.getElementById('wrapError').classList.remove('hidden');
+      refusal = api.lastError || 'Wrap failed.';
+      return;
+    }
+    if (hooks) {
+      if (hooks.onSettled) {
+        let stop = null;
+        awaitDashboardWrapFailure(target, data.runId, (s) => { stop = s; }).then((failure) => hooks.onSettled(failure, stop));
+      }
+      closeWrapModal(true);
+      hooks.onStarted(data.runId);
       return;
     }
     // The POST answers 202 as soon as the run starts. The modal stays on
@@ -3179,8 +3342,7 @@ async function confirmWrap() {
     // wrap that failed outright still shows its reason here.
     const failure = typeof data.runId === 'string' ? await awaitDashboardWrapFailure(target, data.runId) : null;
     if (failure) {
-      document.getElementById('wrapError').textContent = failure;
-      document.getElementById('wrapError').classList.remove('hidden');
+      refusal = failure;
       await loadProjects();
       return;
     }
@@ -3194,6 +3356,13 @@ async function confirmWrap() {
     // A refused wrap re-enables Wrap, except while listed stranded wraps
     // still wait for the operator's confirmation.
     syncWrapConfirmButton();
+    if (refusal) showStopRefusal('wrap', refusal);
+    if (strandedAgain) focusStrandedChoice(Boolean(wrapHooks));
+    if (unanswered) {
+      const hooks = wrapHooks;
+      showNoAnswer('wrap', `No answer came. The wrap may or may not have started.${hooks.relaunch ? ' The lane will not be started again.' : ''} Check the lane before you try again.`);
+      if (hooks.onUnanswered) hooks.onUnanswered();
+    }
   }
 }
 
@@ -3214,9 +3383,11 @@ const DASHBOARD_WRAP_POLL_MS = 4000;
  *
  * @param {string} name - Project name
  * @param {string} runId - The run the POST started
+ * @param {(stop: {runId: string, step: string|null, failed: boolean}) => void} [noteStop] - Told
+ *   when the run stopped and waits for an answer (#4312), which null alone does not say.
  * @returns {Promise<string|null>} A reason to show, or null to close the modal
  */
-async function awaitDashboardWrapFailure(name, runId) {
+async function awaitDashboardWrapFailure(name, runId, noteStop) {
   const url = `/api/sessions/${encodeURIComponent(name)}/wrap/status`;
   for (;;) {
     let status = null;
@@ -3228,6 +3399,7 @@ async function awaitDashboardWrapFailure(name, runId) {
     }
     if (status && status.runId === runId && status.running !== true) {
       const result = status.result;
+      if (noteStop && status.wrapBlocked) noteStop(status.wrapBlocked);
       if (result && result.pipelineResult) return null;
       if (result) return result.error || 'Wrap failed.';
       if (status.stale === true) {
@@ -3496,6 +3668,7 @@ async function init() {
   wireVersionCheck();
   await loadProjects();
   consumeLaunchQueryParam();
+  consumeFleetSettingsQueryParam();
   // Opening the dashboard is a real measurement, not a cache read. A release
   // published since the server's last periodic check was previously invisible
   // until that timer next fired — a whole interval of a page that had been

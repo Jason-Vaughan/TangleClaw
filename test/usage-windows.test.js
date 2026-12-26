@@ -13,7 +13,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { setLevel } = require('../lib/logger');
+const { setLevel, setConsoleStream } = require('../lib/logger');
 
 setLevel('error');
 
@@ -237,6 +237,58 @@ describe('lib/usage-windows — parseClaudeTranscripts', () => {
   it('answers with no records for a directory that does not exist', () => {
     const records = uw.parseClaudeTranscripts('/nonexistent/path/for/this/test');
     assert.deepEqual(records, []);
+  });
+
+  it('skips a synthetic assistant line (model "<synthetic>", Claude Code\'s own authoring) while the real turns around it still count (#4074)', () => {
+    withTmpDir((dir) => {
+      const projectDir = path.join(dir, 'some-project-slug');
+      fs.mkdirSync(projectDir);
+      // The synthetic line as Claude Code writes it (verified against this
+      // machine's own transcripts): type assistant, a timestamp, a text
+      // content block, an all-zero usage block -- everything the parser
+      // would otherwise accept as a turn.
+      const synthetic = JSON.stringify({
+        type: 'assistant',
+        timestamp: '2026-10-28T12:00:02.000Z',
+        message: { model: '<synthetic>', stop_reason: 'stop_sequence', content: [{ type: 'text', text: 'API Error: Request timed out.' }], usage: { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } }
+      });
+      const lines = [
+        JSON.stringify({
+          type: 'assistant',
+          timestamp: '2026-10-28T12:00:01.000Z',
+          message: { model: 'claude-sonnet-5', usage: { input_tokens: 10, output_tokens: 20, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } }
+        }),
+        synthetic,
+        JSON.stringify({
+          type: 'assistant',
+          timestamp: '2026-10-28T12:00:03.000Z',
+          message: { model: 'claude-opus-5', usage: { input_tokens: 1, output_tokens: 2, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } }
+        })
+      ];
+      fs.writeFileSync(path.join(projectDir, 'abc.jsonl'), lines.join('\n') + '\n');
+      const records = uw.parseClaudeTranscripts(dir);
+      assert.deepEqual(records.map((r) => r.model), ['claude-sonnet-5', 'claude-opus-5'], 'the synthetic line is not a record; the real turns on either side are');
+      assert.equal(records.some((r) => r.model === '<synthetic>'), false);
+      assert.equal(records[0].inputTokens + records[1].inputTokens, 11, 'the real turns\' tokens are untouched');
+    });
+  });
+
+  it('never lists "<synthetic>" as a Claude model in the composed windows (#4074)', () => {
+    withTmpDir((dir) => {
+      const projectDir = path.join(dir, 'claude', 'p');
+      fs.mkdirSync(projectDir, { recursive: true });
+      const nowMs = uw.pacificWallClockToUtcMs(2026, 10, 28, 12, 0);
+      fs.writeFileSync(path.join(projectDir, 'a.jsonl'), [
+        JSON.stringify({ type: 'assistant', timestamp: new Date(nowMs - 60000).toISOString(), message: { model: 'claude-sonnet-5', usage: { input_tokens: 10, output_tokens: 20, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } } }),
+        JSON.stringify({ type: 'assistant', timestamp: new Date(nowMs - 30000).toISOString(), message: { model: '<synthetic>', usage: { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 } } })
+      ].join('\n') + '\n');
+      const result = uw.getUsageWindows({
+        claudeProjectsDir: projectDir, codexSessionsDir: path.join(dir, 'no-codex-here'), antigravityBrainDir: path.join(dir, 'no-antigravity-here'),
+        nowMs, sprintStartMs: null
+      });
+      assert.deepEqual(Object.keys(result.byProviderModel.claude), ['claude-sonnet-5']);
+      assert.equal(result.byProviderModel.claude['claude-sonnet-5'].fiveHour.totalTokens, 30);
+    });
   });
 });
 
@@ -735,62 +787,18 @@ describe('lib/usage-windows — getUsageWindows composition', () => {
   });
 });
 
-describe('lib/usage-windows — bound-cache & pre-warm (#2766)', () => {
-  afterEach(() => {
-    uw._resetUsageWindowsCacheForTests();
-  });
-
-  it('a warm call never re-scans: the second call for the same key returns the cached result without touching the parsers again', () => {
-    uw._resetUsageWindowsCacheForTests();
-    let scans = 0;
-    const deps = { readdir: () => { scans += 1; return []; } };
-    const cold = uw.getUsageWindows({ deps });
-    assert.equal(scans, 4, 'the cold call scans all four providers\' directories once each');
-    const warm = uw.getUsageWindows({ deps });
-    assert.equal(scans, 4, 'the warm call must not scan again — this is the budget #2766 asks for, not a slower-but-still-bounded scan');
-    assert.equal(warm, cold, 'the exact cached object is served, not a fresh recomputation that merely looks equal');
-  });
-
-  it('a call naming any real-data override (claudeProjectsDir, nowMs, a store, ...) always recomputes fresh, uncached — the caching exists only for the zero-override production shape', () => {
-    uw._resetUsageWindowsCacheForTests();
+// What the server caches, and how it reads in the background: test/usage-windows-serving.test.js.
+describe('lib/usage-windows — getUsageWindows caches nothing (#2766)', () => {
+  it('a call naming any real-data override (claudeProjectsDir, nowMs, a store, ...) always recomputes fresh', () => {
     let scans = 0;
     const deps = { readdir: () => { scans += 1; return []; } };
     uw.getUsageWindows({ deps, nowMs: Date.now() });
     uw.getUsageWindows({ deps, nowMs: Date.now() });
-    assert.equal(scans, 8, 'a call that supplies nowMs must bypass the cache every time, exactly like before #2766');
-  });
-
-  it('a stale entry (older than USAGE_WINDOWS_CACHE_TTL_MS) is recomputed rather than served indefinitely', () => {
-    uw._resetUsageWindowsCacheForTests();
-    let scans = 0;
-    const deps = { readdir: () => { scans += 1; return []; } };
-    uw.getUsageWindows({ deps });
-    assert.equal(scans, 4);
-    const entry = uw._usageWindowsCacheForTests().get('claude');
-    entry.computedAtMs -= (uw.USAGE_WINDOWS_CACHE_TTL_MS + 1);
-    uw.getUsageWindows({ deps });
-    assert.equal(scans, 8, 'past the TTL, the next call must pay for a fresh scan rather than keep serving stale data forever');
-  });
-
-  it('different policyProvider values each get their own cache entry, so one does not shadow the other', () => {
-    uw._resetUsageWindowsCacheForTests();
-    let scans = 0;
-    const deps = { readdir: () => { scans += 1; return []; } };
-    uw.getUsageWindows({ deps, policyProvider: 'claude' });
-    assert.equal(scans, 4);
-    uw.getUsageWindows({ deps, policyProvider: 'codex' });
-    assert.equal(scans, 8, 'a different provider key is a cache miss, not a hit against claude\'s entry');
-    uw.getUsageWindows({ deps, policyProvider: 'claude' });
-    uw.getUsageWindows({ deps, policyProvider: 'codex' });
-    assert.equal(scans, 8, 'both keys are now warm');
+    assert.equal(scans, 8, 'a call that supplies nowMs reads again every time');
   });
 });
 
 describe('lib/usage-windows — scan budget and per-file cache (#2766 BLOCKING 1/2, PRR-B Round 1)', () => {
-  afterEach(() => {
-    uw._resetUsageWindowsCacheForTests();
-  });
-
   /**
    * A fake directory listing of `count` files, none of them real — every
    * call here supplies its own `readFile`/`stat`, so nothing under this
@@ -850,29 +858,6 @@ describe('lib/usage-windows — scan budget and per-file cache (#2766 BLOCKING 1
     assert.ok(records.length < 10, 'at least one file must never even have been stat-ed once the deadline passed');
   });
 
-  it('a slow stat pass still converges to complete: true across successive retries — the stat cache lets each one skip what an earlier one already paid for, rather than re-stat-ing from file 0 every time (#2766 BLOCKING 2, PRR-B Round 3)', () => {
-    // Without a stat cache this loops forever: every retry re-stats from
-    // the start of the list and hits the SAME deadline at the SAME point,
-    // never reaching the files that would make the pass complete — exactly
-    // what PRR-B's round 3 named. `antigravity` contributes nothing here
-    // (`fakeEntries` isn't shaped as conversation directories), so this is
-    // really just claude + codex, 10 fake files each, sharing one budget.
-    const deps = {
-      readdir: () => fakeEntries(10),
-      stat: () => { sleepSync(200); return { mtimeMs: 1000, size: 1 }; },
-      readFile: () => ''
-    };
-    let result;
-    let calls = 0;
-    const CEILING = 10;
-    for (; calls < CEILING; calls++) {
-      result = uw.getUsageWindows({ deps });
-      if (result.complete) break;
-    }
-    assert.equal(result.complete, true, `must converge to complete within a bounded number of retries (gave up after ${calls + 1})`);
-    assert.ok(calls + 1 < CEILING, `should converge comfortably before the ${CEILING}-call ceiling (took ${calls + 1} calls)`);
-  });
-
   it('an unchanged file (same mtimeMs and size) is never re-read on a second pass — the cache that makes a repeat scan cheap', () => {
     let reads = 0;
     const fileRecordCache = new Map();
@@ -905,86 +890,10 @@ describe('lib/usage-windows — scan budget and per-file cache (#2766 BLOCKING 1
     assert.equal(reads, 2, 'a changed file must be re-read, not served from the stale cache entry');
   });
 
-  it('getUsageWindows itself stays bounded on a cold call with a lot of slow-to-read history, and honestly reports complete: false — not just the parser in isolation (#2766 BLOCKING 1/2, PRR-B Round 1/2)', () => {
-    // The actual BLOCKING 1 finding: the cold path through the cache
-    // wrapper, not merely `_scanFiles` on its own, has to honor the
-    // budget — this is what a real first `tc usage windows` call after
-    // server start goes through. BLOCKING 2: that same call must say so,
-    // not look like an ordinary complete snapshot.
-    const deps = {
-      readdir: () => fakeEntries(20),
-      stat: () => ({ mtimeMs: 1000, size: 1 }),
-      readFile: () => { sleepSync(300); return ''; }
-    };
-    const started = Date.now();
-    const result = uw.getUsageWindows({ deps });
-    const elapsed = Date.now() - started;
-    // 20 files * 0.3s * 3 providers would be 18s unbounded; each provider's
-    // own scan is bounded by the SAME shared budget
-    // (`USAGE_WINDOWS_SCAN_BUDGET_MS`), so the whole cold call must land
-    // nowhere near that, comfortably inside `tc usage windows`'s CLI timeout.
-    assert.ok(elapsed < uw.USAGE_WINDOWS_SCAN_BUDGET_MS * 3 + 1000,
-      `a cold call must stay bounded by the scan budget per provider, not by how much slow history exists (took ${elapsed}ms)`);
-    assert.equal(result.complete, false, 'the scan did not finish within budget, and the result must say so');
-  });
-
-  it('a forced-stale recompute (what the background warmer also does, on the identical code path) is bounded the same way', () => {
-    // The warmer's own `setInterval` tick calls the exact same
-    // `_computeUsageWindows({ policyProvider, deps: _boundedScanDeps() })`
-    // expression as this recompute does — proving THIS path is bounded is
-    // proving the warmer's 20s tick is too, since there is only one such
-    // expression in the module, not two.
-    const deps = {
-      readdir: () => fakeEntries(20),
-      stat: () => ({ mtimeMs: 1000, size: 1 }),
-      readFile: () => { sleepSync(300); return ''; }
-    };
-    uw.getUsageWindows({ deps }); // first cold call, populates the cache entry
-    const entry = uw._usageWindowsCacheForTests().get('claude');
-    entry.computedAtMs -= (uw.USAGE_WINDOWS_CACHE_TTL_MS + 1); // force the next call to recompute
-    const started = Date.now();
-    uw.getUsageWindows({ deps });
-    const elapsed = Date.now() - started;
-    assert.ok(elapsed < uw.USAGE_WINDOWS_SCAN_BUDGET_MS * 3 + 1000,
-      `a forced recompute must stay bounded exactly like the cold call (took ${elapsed}ms)`);
-  });
-
   it('an ordinary, unbounded-by-nothing-blocking pass reports complete: true', () => {
     const deps = { readdir: () => [], stat: () => ({ mtimeMs: 1, size: 1 }), readFile: () => '' };
     const result = uw.getUsageWindows({ deps });
     assert.equal(result.complete, true);
-  });
-
-  it('an incomplete cached entry is not trusted for the TTL — the next call retries immediately rather than serving a known-partial answer for 30s', () => {
-    let readdirCalls = 0;
-    const deps = {
-      readdir: () => { readdirCalls += 1; return fakeEntries(20); },
-      stat: () => ({ mtimeMs: 1000, size: 1 }),
-      readFile: () => { sleepSync(300); return ''; }
-    };
-    const first = uw.getUsageWindows({ deps });
-    assert.equal(first.complete, false, 'fixture precondition: the first pass must truncate');
-    const callsAfterFirst = readdirCalls;
-    uw.getUsageWindows({ deps }); // immediately again, well within the 30s TTL
-    assert.ok(readdirCalls > callsAfterFirst,
-      'an incomplete entry must not be served as a cache hit — the next call must retry rather than wait out the TTL');
-  });
-
-  it('a truncated refresh never replaces an existing COMPLETE cached entry with a worse, undercounting one (#2766 BLOCKING 2, PRR-B Round 2)', () => {
-    const fastDeps = { readdir: () => [], stat: () => ({ mtimeMs: 1, size: 1 }), readFile: () => '' };
-    const complete = uw.getUsageWindows({ deps: fastDeps });
-    assert.equal(complete.complete, true, 'fixture precondition: the first pass must complete');
-    const entry = uw._usageWindowsCacheForTests().get('claude');
-    entry.computedAtMs -= (uw.USAGE_WINDOWS_CACHE_TTL_MS + 1); // force the next call to attempt a refresh
-    const slowDeps = {
-      readdir: () => fakeEntries(20),
-      stat: () => ({ mtimeMs: 1000, size: 1 }),
-      readFile: () => { sleepSync(300); return ''; }
-    };
-    const served = uw.getUsageWindows({ deps: slowDeps });
-    assert.equal(served, complete, 'the stale-but-complete snapshot must still be served, not a fresher but truncated one');
-    assert.equal(uw._usageWindowsCacheForTests().get('claude').result, complete,
-      'the cache entry itself must not have been overwritten with the truncated attempt either');
   });
 });
 
@@ -1427,10 +1336,6 @@ describe('lib/routes/sessions — GET /api/usage/sessions (#2787)', () => {
 });
 
 describe('lib/usage-windows — three engines (#3085, Ruling A753)', () => {
-  afterEach(() => {
-    uw._resetUsageWindowsCacheForTests();
-  });
-
   /** Nothing to read anywhere: every provider's tree is empty. */
   const EMPTY = { readdir: () => [], stat: () => ({ mtimeMs: 1, size: 1 }), readFile: () => '' };
 
@@ -1725,10 +1630,6 @@ describe('usage_calibration v84 -> v85: Grok becomes a calibrated provider (#337
 });
 
 describe('lib/usage-windows — large transcript history does not overflow the call stack (#3109)', () => {
-  afterEach(() => {
-    uw._resetUsageWindowsCacheForTests();
-  });
-
   const RECORD_COUNT = 120000;
 
   /**
@@ -1797,9 +1698,24 @@ function fakeProbeStore() {
 }
 
 describe('lib/usage-windows — #3132 automated CLI usage probe', () => {
+  // A probe creates the folder it starts its CLI in, under the TangleClaw
+  // home, even when the CLI itself is stubbed. Point the home at a temp
+  // directory so no test here writes to this machine's real one (#3931).
+  let probeHome;
+  let savedTangleclawHome;
+
+  beforeEach(() => {
+    savedTangleclawHome = process.env.TANGLECLAW_HOME;
+    probeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-usage-probe-unit-'));
+    process.env.TANGLECLAW_HOME = probeHome;
+  });
+
   afterEach(() => {
     uw._stopUsageProbeSchedulerForTests();
     uw._resetInFlightProbesForTests();
+    if (savedTangleclawHome === undefined) delete process.env.TANGLECLAW_HOME;
+    else process.env.TANGLECLAW_HOME = savedTangleclawHome;
+    fs.rmSync(probeHome, { recursive: true, force: true });
   });
 
   describe('_parseClaudeUsageCli (fixtures: `claude -p "/usage"`, verified live 2026-11-16)', () => {
@@ -1826,6 +1742,42 @@ describe('lib/usage-windows — #3132 automated CLI usage probe', () => {
       assert.equal(parsed.weeklyResetAt, new Date(Date.UTC(2026, 10, 19, 13, 0)).toISOString());
     });
 
+    it('reads the reset time past the "day N of N" part, as Claude Code 2.1.358 prints it (#3936)', () => {
+      const text = [
+        'You are currently using your subscription to power your Claude Code usage',
+        '',
+        'Current week (all models): 40% used · day 3 of 7 · resets Dec 28 at 5am (America/Los_Angeles)',
+        'Current week (Fable): 2% used · resets Dec 28 at 5am (America/Los_Angeles)',
+        ''
+      ].join('\n');
+      const parsed = uw._parseClaudeUsageCli(text, Date.UTC(2026, 11, 24, 12, 0));
+      assert.equal(parsed.weeklyRemainingPct, 60); // 100 - 40
+      assert.equal(parsed.weeklyResetAt, new Date(Date.UTC(2026, 11, 28, 13, 0)).toISOString()); // 5am PST = UTC-8
+      assert.equal(parsed.subTiers.fable.weeklyResetAt, parsed.weeklyResetAt);
+    });
+
+    it('skips any other parts before the reset time, on each of the three lines (#3936)', () => {
+      const read = (label, parts) => uw._parseClaudeUsageCli(
+        `${label}: 40% used · ${parts}resets Dec 28 at 5am (America/Los_Angeles)`, Date.UTC(2026, 11, 24, 12, 0));
+      const resetAt = new Date(Date.UTC(2026, 11, 28, 13, 0)).toISOString();
+      for (const parts of ['', 'day 3 of 7 · ', 'day 3 of 7 · on track · ']) {
+        assert.equal(read('Current week (all models)', parts).weeklyResetAt, resetAt, parts);
+        assert.equal(read('Current week (Fable)', parts).subTiers.fable.weeklyResetAt, resetAt, parts);
+        assert.equal(read('Current session (5h)', parts).fiveHourResetAt, resetAt, parts);
+      }
+    });
+
+    it('never takes the next line\'s reset time for a line that has none (#3936)', () => {
+      const text = [
+        'Current week (all models): 40% used · day 3 of 7',
+        'Current week (Fable): 2% used · resets Dec 28 at 5am (America/Los_Angeles)'
+      ].join('\n');
+      const parsed = uw._parseClaudeUsageCli(text, Date.UTC(2026, 11, 24, 12, 0));
+      assert.equal(parsed.weeklyRemainingPct, 60);
+      assert.equal(parsed.weeklyResetAt, null);
+      assert.notEqual(parsed.subTiers.fable.weeklyResetAt, null);
+    });
+
     it('returns null when neither line is present (a CLI revision that changed the wording)', () => {
       assert.equal(uw._parseClaudeUsageCli('nothing recognizable here', Date.now()), null);
     });
@@ -1850,7 +1802,30 @@ describe('lib/usage-windows — #3132 automated CLI usage probe', () => {
       assert.equal(parsed.weeklyRemainingPct, 90);
     });
 
+    it('reads a date written with a comma, as Claude Code 2.1.283 prints it on Windows (#3990)', () => {
+      const text = [
+        'Current session: 4% used · resets Sep 26, 12:10pm (America/Los_Angeles)',
+        'Current week (all models): 64% used · resets Sep 28, 11am (America/Los_Angeles)',
+        'Current week (Fable): 88% used · resets Sep 28, 11am (America/Los_Angeles)'
+      ].join('\n');
+      const parsed = uw._parseClaudeUsageCli(text, Date.UTC(2026, 8, 26, 8, 0));
+      assert.equal(parsed.fiveHourResetAt, new Date(Date.UTC(2026, 8, 26, 19, 10)).toISOString()); // 12:10pm PDT = UTC-7
+      assert.equal(parsed.weeklyResetAt, new Date(Date.UTC(2026, 8, 28, 18, 0)).toISOString()); // 11am PDT
+      assert.equal(parsed.subTiers.fable.weeklyResetAt, parsed.weeklyResetAt);
+    });
+
     describe('5-hour session line (#3174/Car V654-W1-B)', () => {
+      it('parses "Current session: NN% used · resets ...", the label Claude Code prints (#3990)', () => {
+        const text = 'Current session: 42% used · resets Nov 17 at 2:30pm (America/Los_Angeles)';
+        const parsed = uw._parseClaudeUsageCli(text, Date.UTC(2026, 10, 16, 12, 0));
+        assert.equal(parsed.fiveHourRemainingPct, 58); // 100 - 42
+        assert.equal(parsed.fiveHourResetAt, new Date(Date.UTC(2026, 10, 17, 22, 30)).toISOString()); // 2:30pm PST = UTC-8
+      });
+
+      it('does not take one model\'s session line for the 5-hour limit (#3990)', () => {
+        assert.equal(uw._parseClaudeUsageCli('Current session (Fable): 42% used', Date.now()), null);
+      });
+
       it('parses "Current session (5h): NN% used · resets ..."', () => {
         const text = [
           'Current week (all models): 82% used · resets Nov 19 at 4:59am (America/Los_Angeles)',
@@ -1949,6 +1924,27 @@ describe('lib/usage-windows — #3132 automated CLI usage probe', () => {
       });
     });
 
+    it('keeps a limit with no reset time, as agy 1.6.4 prints one at 100% (#3991)', () => {
+      const parsed = uw._parseAntigravityUsageCli([
+        'Gemini Models\tWeekly Limit Remaining\t100%\t',
+        'Gemini Models\tFive Hour Limit Remaining\t88%\t2026-12-24T10:45:57Z',
+        'Claude and GPT models\tWeekly Limit Remaining\t100%\t',
+        'Claude and GPT models\tFive Hour Limit Remaining\t100%\t',
+        ''
+      ].join('\n'));
+      assert.deepEqual(parsed, {
+        weeklyRemainingPct: 100,
+        weeklyResetAt: null,
+        fiveHourRemainingPct: 88,
+        fiveHourResetAt: '2026-12-24T10:45:57.000Z',
+        subTiers: {
+          'claude-and-gpt-models': {
+            weeklyRemainingPct: 100, weeklyResetAt: null, fiveHourRemainingPct: 100, fiveHourResetAt: null
+          }
+        }
+      });
+    });
+
     it('returns null on unrecognized output (no tab-separated rows at all)', () => {
       assert.equal(uw._parseAntigravityUsageCli('I am a prose response, not a table.'), null);
     });
@@ -1987,11 +1983,11 @@ describe('lib/usage-windows — #3132 automated CLI usage probe', () => {
   });
 
   describe('refreshUsageProbe — claude/antigravity (cli-print probers)', () => {
-    it('runs claude via "-p /usage", parses the result, and persists it', async () => {
+    it('runs claude via "-p /usage" with no transcript saved, parses the result, and persists it', async () => {
       const probeStore = fakeProbeStore();
       const execFileAsync = (cmd, args) => {
         assert.equal(cmd, 'claude');
-        assert.deepEqual(args, ['-p', '/usage']);
+        assert.deepEqual(args, ['-p', '/usage', '--no-session-persistence']);
         return Promise.resolve('Current week (all models): 70% used');
       };
       const result = await uw.refreshUsageProbe('claude', { probeStore, execFileAsync });
@@ -2032,6 +2028,175 @@ describe('lib/usage-windows — #3132 automated CLI usage probe', () => {
 
     it('rejects an unknown provider', async () => {
       await assert.rejects(() => uw.refreshUsageProbe('bogus', {}), /unknown provider/);
+    });
+  });
+
+  // These run a real program in place of claude: the code that starts it is
+  // what the other tests replace.
+  describe('refreshUsageProbe — the program it starts (#3937)', () => {
+    let binDir;
+    let savedPath;
+
+    beforeEach(() => {
+      savedPath = process.env.PATH;
+      binDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-usage-probe-bin-'));
+      process.env.PATH = `${binDir}${path.delimiter}${savedPath}`;
+    });
+
+    afterEach(() => {
+      process.env.PATH = savedPath;
+      fs.rmSync(binDir, { recursive: true, force: true });
+    });
+
+    /**
+     * Run the Claude usage check with a shell script as `claude`.
+     * @param {string} script
+     * @param {object} [deps]
+     * @returns {Promise<object>}
+     */
+    function checkWith(script, deps = {}) {
+      fs.writeFileSync(path.join(binDir, 'claude'), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+      return uw.refreshUsageProbe('claude', { probeStore: fakeProbeStore(), ...deps });
+    }
+
+    it('closes its input, so a program that reads to the end of it is not kept waiting', async () => {
+      const result = await checkWith("while read -r line; do :; done; echo 'Current week (all models): 70% used'");
+      assert.equal(result.error, null);
+      assert.equal(result.weeklyRemainingPct, 30);
+    });
+
+    it('still reports what a failing program wrote to its error output', async () => {
+      const result = await checkWith("echo 'not signed in' >&2; exit 3");
+      assert.equal(result.status, 'not-configured');
+      assert.match(result.error, /not signed in/);
+    });
+
+    it('still stops a program that is not done at the time limit', async () => {
+      const result = await checkWith('exec sleep 60', { timeoutMs: 200 });
+      assert.equal(result.status, 'not-configured');
+    });
+  });
+
+  // #3931: started without a folder of its own, claude opened a session in
+  // whatever checkout this process runs in, ran that checkout's SessionStart
+  // hooks and saved a transcript of it.
+  describe('refreshUsageProbe — where claude and antigravity start (#3931)', () => {
+    const READING = {
+      claude: 'Current week (all models): 70% used',
+      antigravity: 'Gemini Models\tWeekly Limit Remaining\t50%\t2026-12-01T00:00:00Z'
+    };
+
+    /**
+     * An `execFileAsync` that records every run and answers each with the next
+     * reply, repeating the last one: an Error rejects, a string is the stdout.
+     * @param {...(string|Error)} replies
+     * @returns {{runs: object[], execFileAsync: function(string, string[], object): Promise<string>}}
+     */
+    function recordingExec(...replies) {
+      const runs = [];
+      const execFileAsync = (cmd, args, { cwd }) => {
+        runs.push({ cmd, args, cwd, folderExists: typeof cwd === 'string' && fs.existsSync(cwd) });
+        const reply = replies[Math.min(runs.length, replies.length) - 1];
+        return reply instanceof Error ? Promise.reject(reply) : Promise.resolve(reply);
+      };
+      return { runs, execFileAsync };
+    }
+
+    /**
+     * The error Node reports for a claude run that exits 1. Its message
+     * repeats the whole command line, `--no-session-persistence` included.
+     * @param {string} stderr
+     * @returns {Error}
+     */
+    function claudeExit(stderr) {
+      return Object.assign(new Error(`Command failed: claude -p /usage --no-session-persistence\n${stderr}\n`), { code: 1, stderr: `${stderr}\n` });
+    }
+
+    for (const provider of ['claude', 'antigravity']) {
+      it(`starts ${provider} in its own folder under the TangleClaw home, never the current directory`, async () => {
+        const { runs, execFileAsync } = recordingExec(READING[provider]);
+        const result = await uw.refreshUsageProbe(provider, { probeStore: fakeProbeStore(), execFileAsync });
+        assert.equal(result.status, 'configured');
+        assert.equal(runs.length, 1);
+        assert.equal(runs[0].cwd, path.join(probeHome, 'usage-probe', provider));
+        assert.notEqual(runs[0].cwd, process.cwd());
+        assert.ok(runs[0].folderExists, 'the folder is there before the CLI starts');
+      });
+
+      it(`starts ${provider} in deps.workdir when one is given`, async () => {
+        const workdir = path.join(probeHome, 'elsewhere');
+        const { runs, execFileAsync } = recordingExec(READING[provider]);
+        await uw.refreshUsageProbe(provider, { probeStore: fakeProbeStore(), execFileAsync, workdir });
+        assert.deepEqual(runs.map((r) => r.cwd), [workdir]);
+      });
+
+      it(`never starts ${provider} in a folder that is not an absolute path`, async () => {
+        for (const workdir of ['usage-probe', '.', 42]) {
+          const { runs, execFileAsync } = recordingExec(READING[provider]);
+          const result = await uw.refreshUsageProbe(provider, { probeStore: fakeProbeStore(), execFileAsync, workdir });
+          assert.equal(runs.length, 0, `nothing starts for ${JSON.stringify(workdir)}`);
+          assert.equal(result.status, 'not-configured');
+          assert.match(result.error, /must be an absolute path/);
+        }
+      });
+
+      it(`reports a folder it cannot create for ${provider} instead of throwing or starting elsewhere`, async () => {
+        const notAFolder = path.join(probeHome, 'a-file');
+        fs.writeFileSync(notAFolder, '');
+        process.env.TANGLECLAW_HOME = notAFolder;
+        const { runs, execFileAsync } = recordingExec(READING[provider]);
+        const result = await uw.refreshUsageProbe(provider, { probeStore: fakeProbeStore(), execFileAsync });
+        assert.equal(runs.length, 0);
+        assert.equal(result.status, 'not-configured');
+        assert.match(result.error, /ENOTDIR|EEXIST/);
+      });
+    }
+
+    it('runs a claude too old for --no-session-persistence once more without it, and logs that at debug only', async () => {
+      const { runs, execFileAsync } = recordingExec(claudeExit("error: unknown option '--no-session-persistence'"), READING.claude);
+      const lines = [];
+      setConsoleStream({ write: (line) => lines.push(line) });
+      setLevel('debug');
+      let result;
+      try {
+        result = await uw.refreshUsageProbe('claude', { probeStore: fakeProbeStore(), execFileAsync });
+      } finally {
+        setLevel('error');
+        setConsoleStream(null);
+      }
+      assert.equal(result.weeklyRemainingPct, 30);
+      assert.deepEqual(runs.map((r) => r.args), [['-p', '/usage', '--no-session-persistence'], ['-p', '/usage']]);
+      assert.equal(runs[1].cwd, runs[0].cwd, 'the second run stays in the same folder');
+      const own = lines.filter((line) => line.includes('[usage-windows]'));
+      assert.equal(own.length, 1);
+      assert.match(own[0], /\[DEBUG\].*--no-session-persistence/);
+    });
+
+    it('never starts a third run when the second one fails too', async () => {
+      const { runs, execFileAsync } = recordingExec(claudeExit("error: unknown option '--no-session-persistence'"));
+      const result = await uw.refreshUsageProbe('claude', { probeStore: fakeProbeStore(), execFileAsync });
+      assert.equal(runs.length, 2);
+      assert.equal(result.status, 'not-configured');
+    });
+
+    it('starts claude only once for any other failure, though each one repeats the command line', async () => {
+      const failures = [
+        claudeExit("error: unknown option '-p'"),
+        claudeExit('Not logged in'),
+        Object.assign(claudeExit(''), { code: null, killed: true, signal: 'SIGTERM' })
+      ];
+      for (const failure of failures) {
+        const { runs, execFileAsync } = recordingExec(failure);
+        const result = await uw.refreshUsageProbe('claude', { probeStore: fakeProbeStore(), execFileAsync });
+        assert.equal(runs.length, 1, failure.message);
+        assert.equal(result.error, failure.message);
+      }
+    });
+
+    it('never starts antigravity a second time, whatever it says', async () => {
+      const { runs, execFileAsync } = recordingExec(claudeExit("error: unknown option '--no-session-persistence'"));
+      await uw.refreshUsageProbe('antigravity', { probeStore: fakeProbeStore(), execFileAsync });
+      assert.equal(runs.length, 1);
     });
   });
 
@@ -2260,7 +2425,7 @@ describe('lib/usage-windows — #3132 automated CLI usage probe', () => {
 
   describe('refreshUsageProbe — grok (disposable utility-session prober, #3381)', () => {
     /**
-     * Same shape as the codex `fakeTmux` above, plus `sendKeys` (grok's
+     * Same shape as the codex `fakeTmux` above, plus `sendKeysAsync` (grok's
      * probe sends `/usage` as text, not a raw key) and `createdCommand`
      * recorded directly so a test can assert the launch flags without
      * reaching into `calls.created.options`.
@@ -2276,7 +2441,7 @@ describe('lib/usage-windows — #3132 automated CLI usage probe', () => {
         createSession: (name, options) => { calls.created = { name, options }; },
         killSession: (name) => { calls.killed.push(name); },
         sendRawKey: (name, key) => { calls.rawKeys.push(key); },
-        sendKeys: (name, text) => { calls.sentKeys.push(text); },
+        sendKeysAsync: async (name, text) => { calls.sentKeys.push(text); },
         readPaneAsync: () => {
           const lines = paneSequence[Math.min(reads, paneSequence.length - 1)].split('\n');
           reads += 1;
@@ -2460,7 +2625,7 @@ describe('lib/usage-windows — #3132 automated CLI usage probe', () => {
         createSession: () => {},
         killSession: () => {},
         sendRawKey: () => {},
-        sendKeys: () => {},
+        sendKeysAsync: async () => {},
         // Grok and Codex each run their own disposable utility session
         // (#3373/#3381) and share this one mock — keyed by session name so
         // both get a pane shaped for their own parser.
@@ -2683,10 +2848,10 @@ describe('HTTP routes — GET /api/usage/probe, POST /api/usage/refresh, POST /a
   });
 
   beforeEach(async () => {
-    // Isolates _defaultProbeStore's flat file AND the Codex utility
-    // session's fixed work directory from this machine's REAL TangleClaw
-    // home — a route test must never read or write the operator's own
-    // real probe history.
+    // Isolates _defaultProbeStore's flat file AND the fixed folder every
+    // provider's CLI starts in from this machine's REAL TangleClaw home — a
+    // route test must never read or write the operator's own real probe
+    // history.
     probeHomeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-usage-probe-home-'));
     process.env.TANGLECLAW_HOME = probeHomeDir;
     server = createServer();
@@ -2759,6 +2924,10 @@ describe('HTTP routes — GET /api/usage/probe, POST /api/usage/refresh, POST /a
     // route's own job is the plumbing, already proven not to crash either way.
     assert.ok(uw.USAGE_PROBE_STATUSES.includes(res.body.usage.claude.status));
     assert.equal(res.body.interval, uw.DEFAULT_USAGE_PROBE_INTERVAL);
+    // #3931: where a real `claude` starts on a machine that has one. Without
+    // it this test opened a session in the checkout running the tests, whose
+    // SessionStart hooks reset the notes of any session at work there.
+    assert.ok(fs.existsSync(path.join(probeHomeDir, 'usage-probe', 'claude')), 'claude starts in its own folder under the temp home');
   });
 
   it('POST /api/usage/probe/interval persists a valid interval, readable back from GET /api/usage/probe', async () => {

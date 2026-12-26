@@ -20,6 +20,7 @@ const store = require('../lib/store');
 const bridgeStore = require('../lib/bridge-store');
 const handoff = require('../lib/bridge-handoff');
 const gateway = require('../lib/bridge-gateway');
+const { baseDir } = require('../lib/tangleclaw-home');
 const { pinMasterLiveness } = require('./_master-liveness');
 const { bindProject } = require('./_shared-docs-callers');
 const { install: installHub } = require('./_bridge-hub');
@@ -363,7 +364,7 @@ describe('bridge candidates (#2031)', () => {
     const session = liveSession();
     const receiptSeq = reports(session);
     const run = (args, env) => new Promise((resolve) => {
-      const base = { PATH: process.env.PATH, HOME: process.env.HOME, TANGLECLAW_API: origin };
+      const base = { PATH: process.env.PATH, HOME: process.env.HOME, TANGLECLAW_HOME: baseDir(), TANGLECLAW_API: origin };
       execFile(TC_BIN, args, { env: { ...base, ...env }, encoding: 'utf8' }, (err, stdout, stderr) => resolve({ code: err ? err.code : 0, stdout, stderr }));
     });
     const pane = { TANGLECLAW_PROJECT_ID: String(session.project.id), TANGLECLAW_LAUNCH_ID: session.launchId };
@@ -574,7 +575,7 @@ describe('bridge candidates (#2031)', () => {
     const statusCli = (session, candidateId) => new Promise((resolve) => {
       const args = candidateId ? ['candidate', 'status', candidateId] : ['candidate', 'status'];
       const env = {
-        PATH: process.env.PATH, HOME: process.env.HOME, TANGLECLAW_API: origin,
+        PATH: process.env.PATH, HOME: process.env.HOME, TANGLECLAW_HOME: baseDir(), TANGLECLAW_API: origin,
         TANGLECLAW_PROJECT_ID: String(session.project.id), TANGLECLAW_LAUNCH_ID: session.launchId
       };
       execFile(TC_BIN, args, { env, encoding: 'utf8' }, (err, stdout, stderr) => resolve({ code: err ? err.code : 0, stdout, stderr }));

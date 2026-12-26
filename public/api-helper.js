@@ -433,11 +433,72 @@
    * The default slow-request presentation: one status banner, created on
    * first need, styled inline (it must look right on both the dashboard and
    * the session page, which load different stylesheets) and removed on relief.
+   * It sits just under the page's top bar, clear of the footer readings and
+   * the composer (#3846), or under the v6 workspace tabs where the page shows
+   * them (#3891), and follows them while it is up. Clicks pass through to
+   * whatever is beneath it.
    * @param {Document} doc
    * @returns {{onPressure: Function, onRelief: Function}}
    */
   function tcRequestPressureBanner(doc) {
     const ID = 'tcRequestPressureBanner';
+    const GAP_PX = 8;
+    // The dashboard's top bar, or the one the session and OpenClaw pages share.
+    const TOP_BAR = '.dash-bar, #banner';
+    const V6_TABS = '.v6-workspace-bar';
+    // The pane that holds the tabs and scrolls them.
+    const V6_PANE = '.v6-shell-view';
+    // Changes size when a panel or notice above it moves the tabs, and when
+    // the operator switches to or from Classic.
+    const V6_PAGE = '#v6ShellRoot';
+    const ON_SCROLL = { capture: true, passive: true };
+    let barWatch = null;
+    let watched = [];
+    let follow = null;
+
+    /**
+     * Put the banner just under the top bar, or under the v6 workspace tabs
+     * when those are lower and there is room for it there. The tabs scroll
+     * away with their pane, and once they are above the top bar it is the top
+     * bar that counts. A page with neither showing gets the banner at the top
+     * of the window.
+     * @param {HTMLElement} el
+     * @returns {void}
+     */
+    function place(el) {
+      // Looked up every time: a v6 redraw replaces the tabs with a new element.
+      const [topBar, tabs, page] = [TOP_BAR, V6_TABS, V6_PAGE]
+        .map((sel) => (typeof doc.querySelector === 'function' ? doc.querySelector(sel) : null));
+      const bottom = (part) => (part ? part.getBoundingClientRect().bottom : 0);
+      const underTopBar = Math.max(0, bottom(topBar));
+      // A tall panel above the tabs can push them so low that the banner would
+      // land on the footer or off the screen. It stays under the top bar then.
+      const room = tabs ? Math.min(bottom(tabs.closest(V6_PANE)), doc.defaultView.innerHeight) - bottom(tabs) : 0;
+      const below = room >= GAP_PX + el.offsetHeight ? Math.max(underTopBar, bottom(tabs)) : underTopBar;
+      // Measured from the body because the phone keyboard shifts the body
+      // (#1570), and a shifted body is what `position: fixed` counts from.
+      const origin = below > 0 && typeof doc.body.getBoundingClientRect === 'function' ? doc.body.getBoundingClientRect().top : 0;
+      el.style.top = below > 0
+        ? `${Math.round(below - origin) + GAP_PX}px`
+        : `calc(env(safe-area-inset-top, 0px) + ${GAP_PX}px)`;
+      watch([topBar, tabs, page].filter(Boolean));
+    }
+
+    /**
+     * Watch these for a size change, and stop watching any that a redraw
+     * replaced: leaving the page counts as a size change, which is how the
+     * redraw is noticed. Only the difference is touched, because watching the
+     * top bar again from inside the observer's own callback is a page error.
+     * @param {Element[]} parts
+     * @returns {void}
+     */
+    function watch(parts) {
+      if (!barWatch) return;
+      for (const part of watched) if (!parts.includes(part)) barWatch.unobserve(part);
+      for (const part of parts) if (!watched.includes(part)) barWatch.observe(part, { box: 'border-box' });
+      watched = parts;
+    }
+
     return {
       onPressure(info) {
         if (!doc || !doc.body) return;
@@ -447,16 +508,29 @@
           el.id = ID;
           el.setAttribute('role', 'status');
           el.setAttribute('aria-live', 'polite');
-          el.style.cssText = 'position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:9999;'
-            + 'max-width:calc(100vw - 32px);padding:8px 14px;border-radius:8px;font-size:13px;'
+          el.style.cssText = 'position:fixed;left:50%;transform:translateX(-50%);z-index:9999;pointer-events:none;'
+            + 'box-sizing:border-box;width:max-content;max-width:calc(100vw - 32px);padding:8px 14px;border-radius:8px;font-size:13px;'
             + 'background:var(--amber, #e0a100);color:#1a1a1a;box-shadow:0 2px 8px rgba(0,0,0,.35);';
           doc.body.appendChild(el);
+          const Observer = doc.defaultView && doc.defaultView.ResizeObserver;
+          follow = () => place(el);
+          if (typeof Observer === 'function') barWatch = new Observer(follow);
+          // A ResizeObserver never reports a scroll, and the pane that scrolls
+          // is inside the page, so this listens on the way down (capture).
+          if (typeof doc.addEventListener === 'function') doc.addEventListener('scroll', follow, ON_SCROLL);
         }
         const n = info && info.slow ? info.slow : 1;
         el.textContent = `The server is slow to answer: ${n} request${n === 1 ? '' : 's'} waiting over `
           + `${Math.round(TC_REQUEST_PRESSURE_MS / 1000)}s. This page will update when it answers.`;
+        // Once it has its words, so its height is known.
+        place(el);
       },
       onRelief() {
+        if (barWatch) barWatch.disconnect();
+        if (follow && typeof doc.removeEventListener === 'function') doc.removeEventListener('scroll', follow, ON_SCROLL);
+        barWatch = null;
+        follow = null;
+        watched = [];
         const el = doc && doc.getElementById(ID);
         if (el && el.parentNode) el.parentNode.removeChild(el);
       }
@@ -1310,6 +1384,11 @@
    * are left to the browser (the single-touch guard runs before
    * preventDefault, so pinch-zoom is unaffected).
    *
+   * A terminal wider than its frame (the Classic page on a phone, #3858) is
+   * also panned sideways. Each drag then does one or the other, decided by its
+   * first few pixels: a sideways drag that also sent wheel events would put
+   * tmux into its history.
+   *
    * Idempotent per iframe document (each reload is a fresh document).
    *
    * @param {Window} win - The PARENT window (feature-detects touch support).
@@ -1334,14 +1413,19 @@
     style.textContent = '.xterm, .xterm-screen, .xterm-viewport { touch-action: none; }';
     doc.head.appendChild(style);
 
+    let lastTouchX = 0;
     let lastTouchY = 0;
     let scrollAccum = 0;
+    let axis = null; // which way this drag goes, once a wide terminal has to know
+    const AXIS_SLOP = 8; // px a finger moves before that is decided
     const LINE_HEIGHT = 18; // approximate xterm line height in px
 
     target.addEventListener('touchstart', (e) => {
       if (e.touches.length !== 1) return;
+      lastTouchX = e.touches[0].clientX;
       lastTouchY = e.touches[0].clientY;
       scrollAccum = 0;
+      axis = null;
     }, { passive: true });
 
     // NON-passive: preventDefault() keeps the browser's native pan from
@@ -1351,7 +1435,20 @@
       if (e.touches.length !== 1) return;
       e.preventDefault();
       const touch = e.touches[0];
+      const deltaX = lastTouchX - touch.clientX; // positive = pan right
       const deltaY = lastTouchY - touch.clientY; // positive = scroll down
+      const page = doc.body; // ttyd's page scrolls its body, not the document
+      if (page && page.scrollWidth > page.clientWidth) {
+        if (!axis) {
+          if (Math.max(Math.abs(deltaX), Math.abs(deltaY)) < AXIS_SLOP) return;
+          axis = Math.abs(deltaX) > Math.abs(deltaY) ? 'x' : 'y';
+        }
+        if (axis === 'x') {
+          page.scrollLeft += deltaX;
+          lastTouchX = touch.clientX;
+          return;
+        }
+      }
       lastTouchY = touch.clientY;
 
       // Emit synthetic wheel events in line-sized batches. Constructed in
@@ -1375,6 +1472,32 @@
       }
     }, { passive: false });
     return true;
+  }
+
+  /**
+   * Let a sideways trackpad swipe, or the wheel with Shift held, move a terminal
+   * that is wider than its frame (#4119). tmux's mouse mode makes xterm cancel
+   * every wheel event, so the browser never moves the page by itself. This
+   * listens ahead of xterm, and leaves it every other wheel event.
+   *
+   * Idempotent per iframe document (each reload is a fresh document).
+   *
+   * @param {Document} doc - The terminal iframe's document (same-origin).
+   * @returns {void}
+   */
+  function tcWireTerminalWheelPan(doc) {
+    if (doc.tcWheelPanWired) return;
+    doc.tcWheelPanWired = true;
+    doc.addEventListener('wheel', (e) => {
+      const page = doc.body; // ttyd's page scrolls its body, not the document
+      const turned = e.shiftKey && !e.deltaX; // macOS turns Shift + wheel sideways itself
+      const across = turned ? e.deltaY : e.deltaX;
+      const along = turned ? 0 : e.deltaY;
+      if (Math.abs(across) <= Math.abs(along) || page.scrollWidth <= page.clientWidth) return;
+      e.preventDefault();
+      e.stopPropagation();
+      page.scrollLeft += across;
+    }, { capture: true, passive: false });
   }
 
   /**
@@ -1936,21 +2059,23 @@
    * @param {() => string} getTheme - Returns the operator theme key at wire
    *   time ('dark', 'light', 'high-contrast'); read lazily so config loaded
    *   after the call still wins.
+   * @param {() => void} [onReady] - Called after each load, once the terminal
+   *   exists and is wired (#3858).
    * @returns {boolean} true when the frame is wired (its listener registered now or earlier).
    */
-  function tcWireTerminalFrame(win, frame, getTheme) {
+  function tcWireTerminalFrame(win, frame, getTheme, onReady) {
     if (!win || !frame) return false;
     // #3729: every load of the frame — the first, and each later one a
     // reattach re-navigates it to — is a fresh window, so the whole stack
     // (theme, copy/paste, touch scroll, leave-alert guard) is applied anew
     // on each. One listener per frame however many times a surface re-wires
     // it; the most recent call's window and theme getter are the ones used.
-    frame._tcTerminalWiring = { win, getTheme };
+    frame._tcTerminalWiring = { win, getTheme, onReady };
     if (frame._tcTerminalWired) return true;
     frame._tcTerminalWired = true;
     frame.addEventListener('load', () => {
       const wiring = frame._tcTerminalWiring;
-      tcRunTerminalReadiness(wiring.win, frame, wiring.getTheme);
+      tcRunTerminalReadiness(wiring.win, frame, wiring.getTheme, wiring.onReady);
     });
     return true;
   }
@@ -1965,8 +2090,9 @@
    * @param {Window} win - The PARENT window (touch/platform detection + timers).
    * @param {HTMLIFrameElement} frame - The terminal iframe.
    * @param {() => string} getTheme - Returns the operator theme key, read now.
+   * @param {() => void} [onReady] - Called once the terminal is wired.
    */
-  function tcRunTerminalReadiness(win, frame, getTheme) {
+  function tcRunTerminalReadiness(win, frame, getTheme, onReady) {
     let attempts = 0;
     const tryApply = () => {
       let iframeWin;
@@ -1980,10 +2106,12 @@
           tcEnableLocalSelectionOverride(term, doc);
           if (doc) {
             tcWireTerminalTouchScroll(win, term, doc);
+            tcWireTerminalWheelPan(doc);
             tcWireTerminalDragCopy(win, term, doc);
             tcWireWindowsTerminalPaste(win, term, doc);
           }
           tcSuppressFrameLeaveAlert(iframeWin); // once more at the confirmed-ready point
+          if (onReady) onReady();
           return;
         }
       } catch (_) { /* not ready or cross-origin (webui) — retry below */ }
@@ -2542,6 +2670,128 @@
   }
 
   /**
+   * What the server says about one model, whether a picker offers it or not (#4265).
+   * @param {object|null} answer - From `GET /api/engines/:id/models`.
+   * @param {string} id
+   * @returns {object|undefined}
+   */
+  function _modelRow(answer, id) {
+    return [...((answer && answer.models) || []), ...((answer && answer.leftOut) || [])].find((m) => m.id === id);
+  }
+
+  /**
+   * `<option>` HTML for a model picker (#4265): what can be chosen, then what
+   * cannot, with the current choice always among them. A stored model that the
+   * CLI no longer offers stays selected and is marked, because a control that
+   * showed "(engine default)" instead would clear it on the next save.
+   *
+   * @param {object} answer - From `GET /api/engines/:id/models`.
+   * @param {string|null} selectedId - The stored model, if any.
+   * @param {function} esc - The page's HTML escaper.
+   * @param {string|null} [none] - What to call "no model"; null leaves that choice out.
+   * @returns {string} `<option>` markup, "no model" first.
+   */
+  function tcBuildModelOptions(answer, selectedId, esc, none = '(engine default)') {
+    const rows = answer && Array.isArray(answer.models) ? answer.models : [];
+    const option = (m) => {
+      const selected = m.id === selectedId;
+      const attributes = `${selected ? ' selected' : ''}${!m.available && !selected ? ' disabled' : ''}${m.reason ? ` title="${esc(m.reason)}"` : ''}`;
+      let note = '';
+      if (!m.available) note = selected ? ' (not offered now)' : ' (unavailable)';
+      return `<option value="${esc(m.id)}"${attributes}>${esc(m.label)}${note}</option>`;
+    };
+    const missing = selectedId && !rows.some((m) => m.id === selectedId) ? [_modelRow(answer, selectedId) || { id: selectedId, label: selectedId, available: false }] : [];
+    return `${none === null ? '' : `<option value="">${esc(none)}</option>`}${[...rows, ...missing].map(option).join('')}`;
+  }
+
+  /**
+   * Where a list of models comes from, in one or two sentences (#4265).
+   *
+   * @param {object} answer - From `GET /api/engines/:id/models`.
+   * @returns {string} Plain text, empty when the engine has no list.
+   */
+  function tcModelSourceText(answer) {
+    const source = answer && answer.source;
+    if (!source) return '';
+    if (source.updated === 'release') return 'This list comes with TangleClaw.';
+    if (source.kind !== 'cli') return `${source.reason[0].toUpperCase()}${source.reason.slice(1)}. These models come with TangleClaw and are not confirmed.`;
+    const version = source.cliVersion ? ` ${source.cliVersion}` : '';
+    const text = `Read from ${source.engine}${version}, list of ${new Date(source.readAt).toLocaleString()}.`;
+    if (source.reason) return `${text} Not renewed since: ${source.reason}.`;
+    return source.updated === 'cli-start' ? `${text} ${source.engine} renews it when it starts.` : text;
+  }
+
+  /**
+   * Why the model a picker shows is not offered now, and whether what is stored
+   * goes on working (#4265).
+   *
+   * @param {object} answer - From `GET /api/engines/:id/models`.
+   * @param {string} chosenId - The picker's value.
+   * @returns {string} Plain text, empty when it is offered or when none is chosen.
+   *   When the whole list is unconfirmed, the source line says so already.
+   */
+  function tcModelNotOfferedText(answer, chosenId) {
+    const row = _modelRow(answer, chosenId);
+    if (!chosenId || (row && row.available)) return '';
+    const stays = row && row.stays ? ' What already uses it goes on with it.' : '';
+    if (answer.source.kind === 'bundled' && answer.source.updated !== 'release') return stays && `${row.label} cannot be confirmed now.${stays}`;
+    return `${row ? row.label : chosenId} is not offered now. ${row && row.reason ? row.reason : 'It is not in this list.'}${stays}`;
+  }
+
+  /**
+   * Fill the place under a model picker (#4265): why the chosen model is not
+   * offered now, where the list comes from, and a button that reads it again.
+   * A newer list keeps what is chosen, and nothing is saved.
+   *
+   * @param {HTMLSelectElement|null} select - The picker.
+   * @param {HTMLElement|null} slot - The empty place under it.
+   * @param {object} answer - From `GET /api/engines/:id/models`.
+   * @param {object} opts
+   * @param {function(object): string} opts.options - The picker's `<option>` markup for a newer answer.
+   * @param {function(): Promise<object|null>} opts.read - Has the list read again; null when that failed.
+   * @param {function(): string} [opts.chosen] - The chosen model id, where the picker also has choices that are no model.
+   * @param {function} [opts.onNew] - Called once a newer list is shown.
+   * @returns {void}
+   */
+  function tcShowModelSource(select, slot, answer, opts) {
+    if (!select || !slot || !answer || !answer.source) return;
+    let shown = answer;
+    const line = (tag, className) => slot.appendChild(Object.assign(slot.ownerDocument.createElement(tag), { className }));
+    slot.textContent = '';
+    const why = line('div', 'form-hint form-hint--caveat');
+    const from = line('div', 'form-hint');
+    from.setAttribute('role', 'status');
+    const paint = (failure) => {
+      why.textContent = tcModelNotOfferedText(shown, opts.chosen ? opts.chosen() : select.value);
+      why.hidden = !why.textContent;
+      from.textContent = `${tcModelSourceText(shown)}${failure}`;
+    };
+    paint('');
+    select.addEventListener('change', () => paint(''));
+    if (answer.source.updated === 'release') return;
+    const button = line('button', 'btn btn-small');
+    button.type = 'button';
+    button.textContent = 'Refresh';
+    button.setAttribute('aria-label', `Refresh the model list of ${answer.source.engine}`);
+    let reading = false;
+    button.addEventListener('click', async () => {
+      // Not `disabled`: that would take the keyboard focus away from the button.
+      if (reading) return;
+      reading = true;
+      from.textContent = 'Reading the list…';
+      const newer = await opts.read();
+      reading = false;
+      if (select.isConnected === false) return; // closed, or another engine was picked meanwhile
+      if (newer && newer.source) {
+        shown = newer;
+        select.innerHTML = opts.options(newer);
+      }
+      paint(newer ? '' : ' It could not be read again just now.');
+      if (newer && opts.onNew) opts.onNew();
+    });
+  }
+
+  /**
    * `<option>` HTML for the Global Settings "Engine Settings" selector
    * (#2747) — deliberately NOT `tcBuildEngineOptions`. That picker excludes
    * `pickerHidden` profiles (OpenClaw, #459) because a project cannot be
@@ -2984,7 +3234,8 @@
    *
    * @param {object|null} scan - The `scan` block from `GET /api/projects`.
    * @returns {{known: false, why: string, remedy: string|null, kind: 'warn'|'info',
-   *   listed: number|null}|null} Null when the list is complete.
+   *   pending: boolean, listed: number|null}|null} Null when the list is complete. `pending`:
+   *   the first walk since the server started has not ended yet (#4319).
    */
   function tcScanNotice(scan) {
     if (!scan || scan.complete !== false) return null;
@@ -2997,9 +3248,12 @@
     // Spread rather than re-listing the fields: a field added to the shared
     // record must reach this source too, and copying `known`/`why`/`remedy` by
     // hand is exactly how it would silently not.
+    // A walk that has not ended yet (#4319) is no more a fault than one that
+    // was cut off: the folders are on their way, and nothing needs fixing.
     return {
       ...tcDegradedRead(false, why, tcSentence(scan.hint) || TC_CODE_REMEDY[code] || null),
-      kind: code === 'SCAN_TRUNCATED' ? 'info' : 'warn',
+      kind: code === 'SCAN_TRUNCATED' || code === 'SCAN_PENDING' ? 'info' : 'warn',
+      pending: code === 'SCAN_PENDING',
       listed: Number.isFinite(scan.listed) ? scan.listed : null
     };
   }
@@ -3438,6 +3692,7 @@
       group.innerHTML = `
       <label class="form-label" for="masterModelSelect">Model</label>
       <select id="masterModelSelect" class="form-select" data-action="master-model"><option value="">(loading…)</option></select>
+      <div id="masterModelSelectSource"></div>
       <div id="masterEffortBody"></div>
       <div class="form-hint">Admin-PM's own model/effort pin. Applies the next time the master session starts.</div>`;
       loadMasterModelOptions(engineId, engineUnchanged ? shown.model : null, engineUnchanged ? shown.effort : null);
@@ -3448,11 +3703,14 @@
       const sel = document.getElementById('masterModelSelect');
       if (!sel) return;
       const models = await api(`/api/engines/${encodeURIComponent(engineId)}/models`);
-      const rows = models && Array.isArray(models.models) ? models.models : [];
-      sel.innerHTML = '<option value="">(engine default)</option>'
-        + rows.map((m) => `<option value="${esc(m.id)}"${m.id === currentModel ? ' selected' : ''}${m.available ? '' : ' disabled'}>${esc(m.label)}${m.available ? '' : ' (unavailable)'}</option>`).join('');
+      sel.innerHTML = tcBuildModelOptions(models, currentModel, esc);
       const loadEffort = () => loadMasterEffortOptions(engineId, sel.value, sel.value === currentModel ? currentEffort : null);
       sel.addEventListener('change', () => { sel.dataset.send = '1'; loadEffort(); });
+      tcShowModelSource(sel, document.getElementById('masterModelSelectSource'), models, {
+        options: (answer) => tcBuildModelOptions(answer, sel.value, esc),
+        read: () => apiMutate(`/api/engines/${encodeURIComponent(engineId)}/models/refresh`, 'POST', {}),
+        onNew: () => { if (!document.getElementById('masterEffortSelect')) loadEffort(); }
+      });
       loadEffort();
     }
 
@@ -3987,9 +4245,13 @@
   global.tcScanNotice = tcScanNotice;
   global.tcUnreadableNotice = tcUnreadableNotice;
   global.tcBuildEngineOptions = tcBuildEngineOptions;
+  global.tcBuildModelOptions = tcBuildModelOptions;
+  global.tcModelSourceText = tcModelSourceText;
+  global.tcShowModelSource = tcShowModelSource;
   global.tcResolvePickerEngine = tcResolvePickerEngine;
   global.tcEnableLocalSelectionOverride = tcEnableLocalSelectionOverride;
   global.tcWireTerminalTouchScroll = tcWireTerminalTouchScroll;
+  global.tcWireTerminalWheelPan = tcWireTerminalWheelPan;
   global.tcWireTerminalDragCopy = tcWireTerminalDragCopy;
   global.tcWireWindowsTerminalPaste = tcWireWindowsTerminalPaste;
   global.tcWireTerminalFrame = tcWireTerminalFrame;
@@ -4163,9 +4425,11 @@
    * session banner's static markup uses, so `shared-controls.css` styles both.
    * Hidden until a status answers, exactly as the banner's is.
    * @param {ReturnType<typeof tcMedusaIds>} ids - The host's id set.
+   * @param {string} [loops] - `tcMedusaLoopsControlMarkup`'s output. It goes
+   *   inside, as on the banner: the loops panel hangs from this control.
    * @returns {string} HTML.
    */
-  function tcMedusaControlMarkup(ids) {
+  function tcMedusaControlMarkup(ids, loops = '') {
     return `<span class="medusa-control is-off" id="${ids.control}" hidden>`
       + `<button class="medusa-heads" id="${ids.heads}" type="button" aria-pressed="false"`
       + ` aria-label="Medusa session comms: off. Click to enable.">`
@@ -4175,6 +4439,7 @@
       + '<img class="medusa-head medusa-head--out" src="/medusa-head-right.webp" alt="" width="24" height="29">'
       + '</span><span class="medusa-warn" aria-hidden="true">!</span></button>'
       + `<button class="medusa-badge" id="${ids.badge}" type="button" hidden aria-label="Open Medusa inbox">0</button>`
+      + loops
       + `<span class="medusa-peers group-popover" id="${ids.peers}" role="tooltip" hidden></span>`
       + `<div class="medusa-panel group-popover" id="${ids.panel}" role="dialog" aria-label="Medusa inbox" hidden></div>`
       + `<span class="sr-only" id="${ids.live}" aria-live="polite"></span>`
@@ -5191,18 +5456,20 @@
    */
 
   /**
-   * The Master bar's loop affordances (#1083) — `public/medusa-loops-ui.js`'s
-   * markup, guarded: that file loads right after this one on every real page,
-   * but a test that lifts `api-helper.js` alone (`test/_api-helper-globals.js`)
-   * never loads it, and this function must not throw there.
+   * The Master bar's Medusa control with its loop affordances (#1083) —
+   * `public/medusa-loops-ui.js`'s markup, guarded: that file loads right after
+   * this one on every real page, but a test that lifts `api-helper.js` alone
+   * (`test/_api-helper-globals.js`) never loads it, and this function must not
+   * throw there.
    * @param {ReturnType<typeof tcMedusaIds>} ids - The host's id set.
-   * @returns {string} HTML, or '' when the loops component is not loaded.
+   * @returns {string} HTML, without loops when that component is not loaded.
    */
-  function _masterMedusaLoopsMarkup(ids) {
+  function _masterMedusaMarkup(ids) {
     if (typeof global.tcMedusaLoopsControlMarkup !== 'function' || typeof global.tcMedusaLoopModalMarkup !== 'function') {
-      return '';
+      return tcMedusaControlMarkup(ids);
     }
-    return global.tcMedusaLoopsControlMarkup(ids, 'the Master') + global.tcMedusaLoopModalMarkup(ids, 'a Master loop');
+    return tcMedusaControlMarkup(ids, global.tcMedusaLoopsControlMarkup(ids, 'the Master'))
+      + global.tcMedusaLoopModalMarkup(ids, 'a Master loop');
   }
 
   function tcMasterControlBarMarkup(p) {
@@ -5229,7 +5496,7 @@
       <span class="master-dot" id="${p}Dot" aria-hidden="true"></span>
       <span class="master-status-text" id="${p}StatusText"></span>
       <span class="master-bar-model" id="${p}Model" hidden></span>
-      ${tcMedusaControlMarkup(tcMedusaIds(p))}${_masterMedusaLoopsMarkup(tcMedusaIds(p))}
+      ${_masterMedusaMarkup(tcMedusaIds(p))}
       <button class="btn btn-small hidden" id="${p}RetryBtn">Retry</button>
       <span class="master-bar-spacer"></span>
       <span class="master-bar-enforcement" id="${p}Enforce" hidden></span>
@@ -5237,6 +5504,8 @@
             aria-label="Master access level">${TC_MASTER_ACCESS_SEGMENTS.map((seg) =>
     `<button type="button" class="master-access-seg" id="${p}${seg.suffix}" aria-pressed="false">${seg.label}</button>`).join('')}<span class="master-access-other" id="${p}AccessOther" hidden></span>
       </span>
+      <button type="button" class="banner-btn master-token-btn hidden" id="${p}TokenBtn"
+              title="Give the Project Master a new API token. The old one stops working at once.">Replace token</button>
       <button type="button" class="banner-btn" id="${p}PasteBtn"
               aria-label="Paste into Master terminal" title="Paste clipboard text into the Master terminal">Paste</button>
       <button type="button" class="banner-btn" id="${p}FullscreenBtn" aria-pressed="false"
@@ -5255,7 +5524,8 @@
       <button type="button" class="banner-btn btn-kill" id="${p}KillBtn"
               title="Stop the Master session. Its memory/ files survive; the conversation does not.">Kill</button>
       <span class="master-bar-error" id="${p}Error" role="status" hidden></span>
-      <span class="master-bar-warn" id="${p}Warn" role="status" hidden></span>`;
+      <span class="master-bar-warn" id="${p}Warn" role="status" hidden></span>
+      <span class="master-bar-warn" id="${p}TokenNote" role="status" hidden></span>`;
   }
 
   /** The safe-filename grammar `lib/secure-clipboard.js#SAFE_FILENAME_RE` admits — mirrored here so a name this helper produces is guaranteed to clear it. */
@@ -5748,6 +6018,10 @@
     // could not be read must stay inert.
     let access = null;
     let busy = false;
+    // True after a "Replace token" that worked on THIS bar, until the next press
+    // (#3978). It speaks only where the server's status has nothing to say: the
+    // token was replaced and there is no running Master to restart.
+    let tokenReplaced = false;
 
     const el = (suffix) => doc.getElementById(p + suffix);
 
@@ -5772,7 +6046,7 @@
       subject: 'the Master',
       hooks: {
         onRender: (st) => { if (medusaLoops) medusaLoops.onControlRender(st); },
-        onOpenInbox: () => { if (medusaLoops) medusaLoops.closeModal(); }
+        onOpenInbox: () => { if (medusaLoops) { medusaLoops.closeModal(); medusaLoops.closePanel(); } }
       }
     });
 
@@ -5781,7 +6055,7 @@
     // read the SAME `loops`/`loopsError`/`outbound`/`messageLimitBytes` fields
     // `setMedusa`'s `applyStatus()` call already keeps current on every status
     // payload — no new fetch, no new field. Guarded the same way
-    // `_masterMedusaLoopsMarkup` is: a test that lifts this file alone never
+    // `_masterMedusaMarkup` is: a test that lifts this file alone never
     // loads the sibling.
     //
     // Toast: the Master bar has no toast surface of its own, only the standing
@@ -5847,6 +6121,8 @@
         const seg = el(spec.suffix);
         if (seg) seg.addEventListener('click', () => flip(spec.level));
       }
+      const tokenBtn = el('TokenBtn');
+      if (tokenBtn) tokenBtn.addEventListener('click', replaceToken);
       const launch = el('LaunchBtn');
       if (launch && deps.onRetry) launch.addEventListener('click', deps.onRetry);
       const kill = el('KillBtn');
@@ -6048,6 +6324,7 @@
 
       const level = settings ? settings.accessLevel : null;
       access = settings || null;
+      paintToken(settings);
 
       for (const spec of TC_MASTER_ACCESS_SEGMENTS) {
         const btn = el(spec.suffix);
@@ -6145,6 +6422,113 @@
           : 'A change here applies the next time the master session starts.');
       } else {
         setWarning('');
+      }
+    }
+
+    /**
+     * Paint "Replace token" and the notice that goes with it (#3978), from the
+     * same status payload as the toggle beside it.
+     *
+     * The button is there only while the server says there is a token to
+     * replace. A status that could not be read changes neither what is shown nor
+     * what is said, since it says nothing about the token; it only makes the
+     * button inert.
+     *
+     * @param {object|null} settings - As `setAccess`.
+     * @returns {void}
+     */
+    function paintToken(settings) {
+      const btn = el('TokenBtn');
+      if (btn) {
+        if (settings) btn.classList.toggle('hidden', settings.apiTokenReplaceable !== true);
+        btn.disabled = !settings || busy;
+      }
+      if (settings) paintTokenNote(settings.apiTokenStale, settings.apiTokenReplacedAt);
+    }
+
+    /**
+     * Say what a replaced token still asks of the operator.
+     *
+     * The condition is the server's, not the press's: a Master that was running
+     * does not get the new token until it is restarted, and that is still true
+     * after a reload and on the other surface. It ends with the restart. A line
+     * of its own, because it is true beside any of the conditions `setWarning`
+     * ranks and must not be hidden behind one of them.
+     *
+     * @param {boolean|null|undefined} restart - Whether the running Master has to
+     *   be restarted to get the current token; `null` when nobody could tell.
+     * @param {string|null} [replacedAt] - When the token was replaced.
+     * @returns {void}
+     */
+    function paintTokenNote(restart, replacedAt) {
+      const note = el('TokenNote');
+      if (!note) return;
+      const when = replacedAt ? ` (${_tcShortDate(replacedAt)})` : '';
+      let text = '';
+      if (restart === true) {
+        text = `Restart needed: the API token was replaced${when} after the running Master started, so it does not `
+          + 'have the new one. Until you restart it, it cannot start, stop or wrap sessions.';
+      } else if (restart === null) {
+        text = `The API token was replaced${when}, and tmux did not answer, so it is not known whether the running `
+          + 'Master has the new one. If it was already running then, restart it.';
+      } else if (tokenReplaced) {
+        text = 'Token replaced. The old one no longer works.';
+      }
+      note.textContent = text;
+      note.hidden = !text;
+    }
+
+    /**
+     * Put a new API token in place of the Master's stored one (#3978).
+     *
+     * For a token that may have been seen. The new one is never shown, here or
+     * anywhere: the Master is handed it when it starts, so a page that displayed
+     * it would only make another copy to lose.
+     *
+     * Confirmed first, because it takes something away from the running Master:
+     * its own calls are refused from this moment until it is restarted.
+     *
+     * The status is read back after a refusal too. An answer that was lost on the
+     * way looks like one, and only the status can say that the token is replaced.
+     *
+     * @returns {Promise<void>}
+     */
+    async function replaceToken() {
+      if (busy || !deps.api) return;
+      busy = true;
+      setBusy(true);
+      try {
+        setError('');
+        const ask = deps.confirm || global.confirm;
+        // NO CONFIRMATION MEANS NO REPLACEMENT, the fail-closed shape the write
+        // grant and Kill use, for the reason stated there.
+        if (typeof ask !== 'function') {
+          setError('The token was not replaced: this page cannot show the confirmation that requires.');
+          return;
+        }
+        if (!ask('Replace the Project Master’s API token?\n\n'
+          + 'The old token stops working at once. A Project Master that is running does not get the new one until '
+          + 'you restart it, and until then it cannot start, stop or wrap sessions.\n\n'
+          + 'Its access level does not change. The new token is never shown: the Project Master is given it '
+          + 'when it starts with write access.')) return;
+
+        const answer = await deps.api('/api/master/api-token/rotate', {
+          method: 'POST',
+          headers: await tcOperatorProofHeaders(deps.api),
+          body: '{}'
+        });
+        if (answer) {
+          tokenReplaced = true;
+          // From the answer first, so the notice is up even if the status that
+          // is read back next does not come.
+          paintTokenNote(answer.restartNeeded, answer.replacedAt);
+        } else {
+          setError(deps.api.lastError || 'The token could not be replaced.');
+        }
+        await loadAccess();
+      } finally {
+        busy = false;
+        setBusy(false);
       }
     }
 
@@ -6277,6 +6661,7 @@
      * @returns {void}
      */
     function setBusy(on) {
+      if (on) tokenReplaced = false;
       const group = el('Access');
       if (group) group.classList.toggle('is-busy', on);
       for (const spec of TC_MASTER_ACCESS_SEGMENTS) {
@@ -6292,6 +6677,8 @@
       if (kill) kill.disabled = on;
       const launch = el('LaunchBtn');
       if (launch) launch.disabled = on;
+      const token = el('TokenBtn');
+      if (token) token.disabled = on || !access;
     }
 
     /**
@@ -7173,6 +7560,39 @@
   }
 
   /**
+   * Fold `GET /api/projects`'s hoisted `engines` map back into each row's
+   * `engine` (#4075), so every reader of a row -- `tcSettingDisposition`, the
+   * generated-config row, `tcResolveEngineProfile`'s per-project fallback for
+   * a connection-backed OpenClaw engine the roster omits -- sees the same
+   * enriched engine it always did. The server sends each engine's client
+   * payload once (86% of every whole row before) and the row keeps only its
+   * identity, `available` and `pluginGoverned`; the row's own fields win over
+   * the map's, so `pluginGoverned`, a fact about the directory and not the
+   * engine, is never overwritten by a shared value.
+   *
+   * Idempotent and total: a body with no `engines` (an older server, a public
+   * caller's projection, a row whose engine is absent from the map) comes
+   * back as it was, and the body itself is returned so a call site can wrap
+   * its fetch in place.
+   *
+   * @param {object|null|undefined} body - The parsed `GET /api/projects` body.
+   * @returns {object|null|undefined} The same body, its rows hydrated.
+   */
+  function tcHydrateProjectEngines(body) {
+    if (!body || typeof body !== 'object' || !Array.isArray(body.projects)) return body;
+    const map = body.engines && typeof body.engines === 'object' ? body.engines : null;
+    if (!map) return body;
+    for (const row of body.projects) {
+      const engine = row && row.engine;
+      if (!engine || typeof engine !== 'object' || typeof engine.id !== 'string') continue;
+      const shared = Object.prototype.hasOwnProperty.call(map, engine.id) ? map[engine.id] : null;
+      if (!shared || typeof shared !== 'object') continue;
+      row.engine = { ...shared, ...engine };
+    }
+    return body;
+  }
+
+  /**
    * The shipped defaults the disposition compares a stored value against.
    *
    * Restated from `lib/project-config.js` (`DEFAULT_PROJECT_CONFIG`) for the
@@ -7314,6 +7734,27 @@
     if (engineId !== storedEngine) return selectedMode;
     const storedMode = (project && project.defaultLaunchMode) || 'default';
     return selectedMode !== storedMode ? selectedMode : undefined;
+  }
+
+  /**
+   * The fleets that decide a project's engine, model, effort and launch mode
+   * (#4264): the ones it is a seat of that have saved fleet settings. Empty for
+   * every other project, which sets those itself.
+   * @param {object|null} project - A project as `GET /api/projects` answers it.
+   * @returns {Array<{id: string, name: string}>}
+   */
+  function tcManagingFleets(project) {
+    return project && Array.isArray(project.groups) ? project.groups.filter((g) => g && g.governed === true) : [];
+  }
+
+  /**
+   * Names for a sentence: `"A"`, `"A" and "B"`, `"A", "B" and "C"`.
+   * @param {Array<{id: string, name: string}>} fleets
+   * @returns {string} Plain text.
+   */
+  function tcFleetNames(fleets) {
+    const names = fleets.map((f) => `"${f.name || f.id}"`);
+    return names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
   }
 
   /**
@@ -7833,10 +8274,13 @@
   global.tcStrandedItemsMarkup = tcStrandedItemsMarkup;
   global.tcHonoredLaunchModes = tcHonoredLaunchModes;
   global.tcResolveEngineProfile = tcResolveEngineProfile;
+  global.tcHydrateProjectEngines = tcHydrateProjectEngines;
   global.tcSettingDisposition = tcSettingDisposition;
   global.tcProvenancePatch = tcProvenancePatch;
   global.tcLaunchModeForEngine = tcLaunchModeForEngine;
   global.tcLaunchModePatch = tcLaunchModePatch;
+  global.tcManagingFleets = tcManagingFleets;
+  global.tcFleetNames = tcFleetNames;
   global.tcMasterEngineModes = tcMasterEngineModes;
   global.tcMasterLaunchModeView = tcMasterLaunchModeView;
   global.tcProvenancePreview = tcProvenancePreview;

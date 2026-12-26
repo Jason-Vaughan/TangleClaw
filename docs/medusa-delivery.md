@@ -255,6 +255,50 @@ same time, and returns. Each answer is judged when it arrives:
 - **Judging an answer asks tmux nothing**, so a wedged tmux server cannot hold
   the server through it.
 
+**Typing does not hold the server either (#4129).** A nudge is a dozen or more
+tmux commands and a pause of half a second between the pasted line and its
+Enter. The commands run in the background and the pause is a timer, so the
+server answers requests while any number of sessions are being woken. What the
+held server used to guarantee is asked for instead:
+
+- **What may be typed is decided again** on a fresh reading of the pane, right
+  before the first keystroke and right before the paste. A HOLD, a wrap, a
+  startup dialog or the end of the session in between refuses the line. Both
+  looks judge a pane at the same depth, so output that has scrolled away
+  cannot refuse at the second look what the first one allowed (#4168).
+- **One such line per pane.** A second one is refused, and nothing of it is
+  typed. Text somebody asked for, such as from the command bar, waits for the
+  line under way and follows it. A single key that TangleClaw sends itself goes
+  first: a line not yet pasted is given up and tried again later, and one
+  already pasted gets its Enter before the key.
+- **A session being typed into is not looked at**, and its verdict is recorded
+  when the outcome is known. Requested looks take turns, one per session, with
+  the server free to answer in between.
+- **A server that stops** sends the Enter a pasted line still waits for.
+
+The check whether a line was taken reads the pane in the background too. Only
+the recovery of a lost Enter still holds the server, for a few tmux commands.
+
+**Nor does anything else TangleClaw types (#4139):** the command bar, the
+Project Master's and the Advisor's, a launch's paste and kickoff, the unready,
+workload, pause and recovery nudges, the wrap's prompts and its hand-back, and
+the `/clear` and `/model` of a rotation or a reconciliation. The guards above
+hold for them, and two more:
+
+- **Text that was asked for goes in, in the order it was asked for.** It waits
+  for its turn in the pane, and starts over when a key takes the pane before its
+  paste, still ahead of what was asked for after it. A key from the command bar waits the same way. A nudge does not wait:
+  its monitor looks at the pane again later.
+- **What the sender decided is asked again** together with the rest. A session
+  that has begun to read gets no kickoff, one that has attested or reported gets
+  no nudge, a lane that took up work is not cleared, and text for a session that
+  has ended is not typed into the next one in the same pane.
+
+A server that stops types nothing that still waits, and gives whoever sent the
+last line up to 5 seconds to record it. What still holds the server for a tmux
+command or two is a single key, and the look a kickoff or a nudge takes at a
+pane before it decides to type.
+
 **Something happening asks for a look (#2086).** The monitor does not wait
 for its timer when one of these is recorded for a session: mail arrives, its
 listener returns to `listening`, its project's wrap finishes, or its
@@ -279,6 +323,27 @@ in [medusa-wake-measurements.md](medusa-wake-measurements.md).
 with no trigger stays unconfirmed and escalates by age instead. Re-arms back
 off (2, 4, then 8 minutes) up to 3 times. The count and the next eligible time
 are stored, so duplicate ticks and restarts re-arm nothing twice.
+
+**An answered decision is announced by the same monitor (#3830).** When a
+decision a session recorded with `tc decision ask` is answered, the monitor
+types one line naming the decision and the command that shows the answer. Like
+mail, it needs the project's `medusaWake` setting on and a listening listener,
+and it passes every gate a nudge passes.
+
+- **A HOLD or STOP withholds it**, and so does a control record that cannot be
+  read. The answer waits through restarts and is announced once the lane is
+  released, however long that took. The decision's deadline limits how long it
+  can be answered, not how long the answer stands.
+- **It is typed once.** The attempt is recorded before anything is typed, and
+  the line is typed again only on proof that it was never submitted.
+- **Only the launch that asked is told.** An answer for a launch that has ended
+  or been replaced is dropped.
+- **Answers from before announcing worked are not announced (#4033).** v6.8.20
+  to v6.8.22 withheld every answer. The first start of a later version records
+  its time in `decision_resume_floor`, once per database, and announces no
+  answer given before it. The log names only those the monitor had already
+  seen. An answer given after its last look before that start is dropped
+  without a log line. If a session still needs one of them, tell it yourself.
 
 ## What a held wake means
 
@@ -494,7 +559,23 @@ never used.
   the mitigation.
 - **Cross-host exchanges are not supervised.** Normal mail to them is
   untracked, and protected priorities are refused.
-- **Nothing prunes these tables yet.** Retention is #1879.
+- **Some genuine senders cannot be confirmed.** `GET <base>/medusa/messages`
+  marks a message `fromConfiguredSuperior` only when a send on this host's own
+  record confirms it (`docs/session-hierarchy.md`). Broadcasts and loop rounds make
+  no exchange, so they read `false`. So does, for example, a message
+  - whose Hub answer was lost (`send_unknown`): its exchange never learned the
+    Hub id;
+  - whose send could not be bound to its Hub id after the Hub took it;
+  - still in the inbox after its exchange was removed as history;
+  - sent from another host;
+  - sent to a workspace's name instead of its id: the exchange keeps the name;
+  - sent by the operator from the superior's page while no login is in force.
+
+  `false` means "not confirmed by our record", never "forged": the
+  reader should ask the sender back.
+- **Finished exchanges are kept for a limited time**, by age and by count per
+  project (`EXCHANGE_RETENTION` in `lib/medusa-exchanges.js`). An exchange that
+  is still open is never removed.
 - **Retraction** is modelled (the `retracted` state and its guarded
   transition) but has no route yet; that is #1873.
 
@@ -544,6 +625,10 @@ v49 only adds tables. A v48 server ignores them and the rows survive: a
 rollback does not clear open exchanges, and a re-upgrade resumes supervising
 them. Setting `medusaWatchdog.enabled: false` stops re-arms and escalation
 without a rollback.
+
+v6.8.20 to v6.8.22 can read the answered-decision tables of a later version,
+and announce nothing. Upgrading again drops nothing more: an answer given in
+between is announced if the launch that asked is still running.
 
 ## Shared-document revisions and notices
 
@@ -618,6 +703,9 @@ told `gap: true`.
 `test/medusa-exchanges.test.js`, `test/api-medusa-exchanges.test.js`,
 `test/medusa-watchdog.test.js`, `test/medusa-escalation.test.js`,
 `test/medusa-watchdog-e2e.test.js`, `test/store-medusa-exchange-migration.test.js`.
+Answered decisions: `lib/medusa-wake.js` (when to announce one),
+`lib/interactive-decision-routing.js` (`decision_resume_edges`, `decision_resume_floor`); test
+`test/medusa-wake.test.js`.
 Shared-document revisions and notices: `lib/shared-docs.js`, `lib/store.js` (`sharedDocEvents`, v67;
 `sharedDocNoticePrefs`, `sharedDocDeliveries`, v68), `server.js` (`POST /api/shared-docs/:id/attest`,
 `/notify`, `GET /api/shared-docs/:id/events`, the `notices` routes, the boot sweep), `lib/tc-verbs.js`

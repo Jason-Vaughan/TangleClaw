@@ -14,6 +14,8 @@ const { handleRequest, handleUpgrade, createServer } = require('../server');
 const authGate = require('../lib/auth-gate');
 const { bindProject } = require('./_shared-docs-callers');
 
+require('./_tmux-guard').installTmuxGuard();
+
 // The gate and its three routes driven through the REAL request handler.
 //
 // The module-level tests (`auth-gate.test.js`) prove the rule; these prove the
@@ -613,10 +615,13 @@ describe('TangleClaw\'s own front door, end to end (#1418)', () => {
     // The canonicaliser reads `//login` and `//manifest.json` as exempt paths,
     // but `new URL` routes both to `/` — the dashboard shell. An exemption the
     // router does not agree with must not be granted.
-    for (const spelling of ['//login', '//manifest.json', '//api/health', '/api/auth/%6Cogin']) {
+    // An address that starts with `//` is refused before the gate is asked.
+    for (const [spelling, status] of [
+      ['//login', 400], ['//manifest.json', 400], ['//api/health', 400], ['/api/auth/%6Cogin', 401]
+    ]) {
       it(`does not serve the dashboard for an exempt path's router-disagreeing spelling ${spelling}`, async () => {
         const res = await send('GET', spelling);
-        assert.equal(res.statusCode, 401, `${spelling} must be challenged`);
+        assert.equal(res.statusCode, status, `${spelling} must be refused`);
         assert.doesNotMatch(res.body, /id="app"|<script src="app\.js"/,
           'the dashboard shell must not be served');
       });
@@ -1587,9 +1592,10 @@ describe('TangleClaw\'s own front door, end to end (#1418)', () => {
       assert.equal(res.statusCode, 401);
     });
 
-    it('is gated on a normalisation variant too', async () => {
+    it('refuses a normalisation variant before it reaches the gate or the proxy', async () => {
       const res = await send('GET', '//openclaw-direct/c1/chat');
-      assert.equal(res.statusCode, 401);
+      assert.equal(res.statusCode, 400);
+      assert.doesNotMatch(res.body, /OpenClaw/, 'the proxy never saw it');
     });
 
     it('reaches the proxy for a live session', async () => {

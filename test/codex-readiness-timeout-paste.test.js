@@ -22,6 +22,9 @@ const store = require('../lib/store');
 const tmux = require('../lib/tmux');
 const { CODEX_VISIBLE_PANES } = require('./_codex-visible-pane-fixtures');
 
+// The product types without holding the thread; the stand-ins below are the blocking functions.
+require('./helpers/background-tmux').throughStandIns();
+
 const CODEX_PROFILE = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'data', 'engines', 'codex.json'), 'utf8'));
 const GUARDED_DIALOG_WARNING = 'Engine is waiting at a guarded dialog that TangleClaw does not answer';
 // The gate's shipped timing, written out rather than read back from the

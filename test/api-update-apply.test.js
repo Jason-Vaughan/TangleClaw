@@ -12,6 +12,8 @@ setLevel('error');
 const server = require('../server');
 const applier = require('../lib/update-applier');
 const store = require('../lib/store');
+const decisionRouting = require('../lib/decision-routing');
+const { bindProject } = require('./_shared-docs-callers');
 
 // The route asks the control gate before applying (#1861), and a gate that
 // cannot read control state fails closed. A running server always has its
@@ -77,6 +79,45 @@ describe('POST /api/update/apply (UB #228/#229)', () => {
     assert.equal(body.toRef, 'v9.9.9');
     assert.equal(body.fromSha, 'old');
     assert.equal(body.toSha, 'new');
+  });
+
+  it('closes the open request to deploy the version it installed, and only when the update succeeded (#4034)', async () => {
+    const [from, to] = ['a'.repeat(40), 'b'.repeat(40)];
+    const dir = path.join(storeDir, 'asking-lane');
+    fs.mkdirSync(dir);
+    const project = store.projects.create({ name: 'asking-lane', path: dir, engine: 'claude' });
+    const binding = bindProject(project);
+    const { request } = decisionRouting.createDecisionRequest({
+      idemKey: 'deploy-9.9.9', projectId: project.id, sessionId: binding.sessionId,
+      launchId: binding.launchId, headSha: to, prompt: 'Deploy v9.9.9?', choices: ['yes', 'no'],
+      requiredAuthority: 'human', gate: 'deploy', ttlMs: 60 * 60 * 1000
+    });
+    /** Let the pass the route left running finish. @returns {Promise<object>} The request after it. */
+    const settled = async () => {
+      await new Promise((resolve) => setImmediate(resolve));
+      return decisionRouting.getDecisionRequest(request.decisionId);
+    };
+
+    let head = from;
+    let fetchFails = true;
+    applier._internal.checkForUpdate = () => ({ updateAvailable: true, latestVersion: '9.9.9' });
+    applier._internal.git = (args) => {
+      const key = args.join(' ');
+      if (key === 'rev-parse HEAD') return `${head}\n`;
+      if (key === 'rev-parse --abbrev-ref HEAD') return 'main\n';
+      if (key === 'fetch --tags origin' && fetchFails) throw new Error('network down');
+      if (key === 'ls-remote --tags origin') return 'sha\trefs/tags/v9.9.9\n';
+      if (key === 'checkout --no-overwrite-ignore v9.9.9') head = to;
+      return '';
+    };
+    assert.equal(callRoute().status, 500);
+    assert.equal((await settled()).state, 'waiting_decision');
+
+    fetchFails = false;
+    assert.equal(callRoute().status, 200);
+    const closed = await settled();
+    assert.deepEqual([closed.state, closed.answer], ['superseded', null]);
+    assert.match(closed.auditRationale, /^TangleClaw v9\.9\.9 \(bbbbbbbbb\) was installed\./);
   });
 
   it('the route discard gate is a strict boolean — a truthy string changes nothing (#711)', () => {

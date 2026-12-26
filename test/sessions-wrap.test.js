@@ -13,6 +13,9 @@ const store = require('../lib/store');
 const { liftBody } = require('./helpers/lift');
 const { installSessionsSandbox } = require('./helpers/store-sandbox');
 
+// The product types without holding the thread; the stand-ins below are the blocking functions.
+require('./helpers/background-tmux').throughStandIns();
+
 describe('sessions — wrap lifecycle', () => {
   const sandbox = installSessionsSandbox(undefined, {"seedPrimeTestProject":true});
 
@@ -723,6 +726,8 @@ describe('sessions — wrap lifecycle', () => {
       let pipelineCalls = 0;
       let releaseGate;
       const gate = new Promise((resolve) => { releaseGate = resolve; });
+      let pipelineStarted;
+      const started = new Promise((resolve) => { pipelineStarted = resolve; });
       wrapPipelineMod.runWrapPipeline = async (projectName, options) => {
         pipelineCalls += 1;
         // Report progress like the real runner would, then hold the
@@ -730,6 +735,7 @@ describe('sessions — wrap lifecycle', () => {
         if (options && typeof options.onStepEvent === 'function') {
           options.onStepEvent({ type: 'step-start', stepId: 'changelog-update', kind: 'ai-content' });
         }
+        pipelineStarted();
         await gate;
         return { ok: true, blockedAt: null, results: [], commitSha: null, summary: null, error: null };
       };
@@ -737,8 +743,9 @@ describe('sessions — wrap lifecycle', () => {
       try {
         // Kept running (#1558), so the same session can wrap again below.
         const first = sessions.triggerWrap('prime-test', { keepSessionRunning: true });
-        // Let the first trigger claim the registry slot before racing it.
-        await new Promise((resolve) => setImmediate(resolve));
+        assert.equal(sessions.getWrapRunStatus('prime-test').running, true, 'the slot is claimed at once');
+        // The runner starts after the local git exclude is refreshed (#4312).
+        await started;
 
         const status = sessions.getWrapRunStatus('prime-test');
         assert.equal(status.running, true, 'registry reports the run while in flight');

@@ -22,9 +22,12 @@
   <div id="toast" class="toast" role="alert" aria-live="assertive"></div>
 
   <!-- Banner -->
-  <header class="banner" id="banner">
+  <!-- On a phone (#3858) this is one bar: only what carries `data-keep` stays
+       in it, and ☰ opens the rest over the terminal.
+       A new control is therefore in the menu unless it says otherwise. -->
+  <header class="banner" id="banner" data-phone-menu>
     <div class="banner-row">
-      <a href="/" class="banner-back" aria-label="Back to projects">&larr;</a>
+      <a href="/" class="banner-back" data-keep aria-label="Back to projects">&larr;</a>
       <!-- The update beacon anchors on the serpent (#931), exactly as it does
            on the dashboard: the wrapper exists only to give the dot and the
            toast something positioned to hang off, and update-beacon.js builds
@@ -34,7 +37,7 @@
         <img class="banner-logo" src="/logo-banner.png" alt="" width="29" height="29">
       </span>
       <span class="banner-sep" aria-hidden="true">|</span>
-      <span class="banner-name" id="bannerName">--</span>
+      <span class="banner-name" id="bannerName" data-keep>--</span>
       <!-- Banner pills answer "what is this" on hover (data-tooltip, the
            category label) and "what does it say" on click (#104). The status
            dot sits inside a wrapper because the dot's breathing animation is
@@ -46,7 +49,7 @@
            for the full line. No action lives here. -->
       <span class="banner-checkout" id="bannerCheckout" data-tooltip="Checkout vs origin/main"
             data-pill-detail="" role="button" tabindex="0" hidden><span class="banner-checkout-text" id="bannerCheckoutText"></span></span>
-      <span class="status-pill" id="statusPill" data-tooltip="Session status"
+      <span class="status-pill" id="statusPill" data-keep data-tooltip="Session status"
             data-pill-detail="Connected" role="button" tabindex="0"
             aria-label="Session status: Connected">
         <span class="status-dot" id="statusDot"></span>
@@ -74,8 +77,13 @@
            starts at the shell's default route and session.js points it at this
            session's own conversation once the project row loads. It leads the
            actions so the Wrap/Kill pair stays last (#1478). -->
-      <a class="banner-btn v6-view-toggle" id="sessionV6Link" href="/#/projects/default"
+      <a class="banner-btn v6-view-toggle" id="sessionV6Link" data-keep href="/#/projects/default"
          title="Switch to Fleet Shell (v6)" aria-label="Switch to Fleet Shell (v6)">Fleet Shell (v6)</a>
+      <!-- #3858, #4119: the terminal's text size; session.js shows this where not all columns fit. -->
+      <button class="banner-btn" id="terminalTextBtn" data-keep type="button" aria-pressed="false"
+              aria-label="Smaller terminal text" title="Smaller terminal text" hidden>Aa</button>
+      <button class="banner-btn banner-menu-btn" id="bannerMenuBtn" data-keep type="button"
+              aria-label="Session menu" aria-expanded="false" aria-controls="banner">&#9776;</button>
       <!-- Project action buttons (#139 Chunk 11b) render here. Populated by
            `renderProjectActions` in session.js after loadProject. -->
       <span id="projectActions" class="project-actions"></span>
@@ -124,8 +132,9 @@
         <button class="medusa-loops-chip" id="permissionRequestsChip" type="button" hidden
                 aria-label="Open pending permission requests" aria-haspopup="dialog" aria-expanded="false"></button>
         <div class="medusa-panel group-popover" id="permissionRequestsPanel" role="dialog" aria-label="Pending permission requests" hidden></div>
-        <span class="sr-only" id="medusaLive" aria-live="polite"></span>
       </span>
+      <!-- Outside the control, so a closed phone menu does not silence it (#3858). -->
+      <span class="sr-only" id="medusaLive" data-keep aria-live="polite"></span>
       <!-- #438: a drag in the terminal is copied by the TUI on the HOST (pbcopy
            plus a tmux buffer) and never reaches this device; desktop gets the
            #431 Option-drag gesture, but a phone has no Option key. This reads
@@ -410,7 +419,7 @@
         <div class="form-group">
           <label class="form-label" for="settingsEngine">Engine</label>
           <select class="form-select" id="settingsEngine"></select>
-          <div class="form-hint">Takes effect on next session</div>
+          <div class="form-hint" id="settingsEngineHint">Takes effect on next session</div>
         </div>
         <div class="form-group" id="mouseGroup">
           <label class="form-label">tmux Mouse</label>
@@ -689,6 +698,15 @@
       <div class="wrap-drawer-skiproll hidden" id="wrapDrawerSkipRoll"></div>
       <ul class="wrap-step-list" id="wrapStepList" aria-label="Pipeline steps"></ul>
       <div class="wrap-drawer-decision hidden" id="wrapDrawerDecision"></div>
+      <!-- #4312: the way out of a stopped wrap without wrapping. session.js shows
+           it for a blocked or failed run only, and puts the password field in
+           while one is needed. -->
+      <section class="wrap-drawer-setaside hidden" id="wrapDrawerSetAside" aria-label="This wrap stopped">
+        <p class="wrap-drawer-setaside-text">The session is still running. If this was a Wrap &amp; Relaunch, the session is not started again by itself, also not after Retry.</p>
+        <div id="wrapDrawerPasswordSlot"></div>
+        <p class="wrap-drawer-setaside-text" id="wrapDrawerSetAsideNote">Or go on without wrapping: the &ldquo;wrap blocked&rdquo; mark goes away on every device. Nothing is committed, deleted or undone, so changes this wrap already made stay in the folder.</p>
+        <button type="button" class="btn" id="wrapDrawerSetAsideBtn" aria-describedby="wrapDrawerSetAsideNote">Keep working without a wrap</button>
+      </section>
     </div>
     <div class="wrap-drawer-actions">
       <button class="btn" id="wrapDrawerCopyBtn">Copy report</button>

@@ -25,6 +25,7 @@ const bridgeReach = require('../lib/bridge-reach');
 const { operatorHeaders } = require('./_shared-docs-callers');
 const { install } = require('./_bridge-hub');
 const { execFile } = require('node:child_process');
+const { baseDir } = require('../lib/tangleclaw-home');
 
 const TC_BIN = path.join(__dirname, '..', 'bin', 'tc');
 /** A tracked file's text. */
@@ -207,7 +208,7 @@ function asOperator(method, apiPath, request = {}) {
  */
 function tc(args, over = {}) {
   const env = {
-    PATH: process.env.PATH, HOME: process.env.HOME, TANGLECLAW_API: origin, TANGLECLAW_ROLE: 'master',
+    PATH: process.env.PATH, HOME: process.env.HOME, TANGLECLAW_HOME: baseDir(), TANGLECLAW_API: origin, TANGLECLAW_ROLE: 'master',
     [handoff.CREDENTIAL_ENV]: masterCredential, ...over
   };
   return new Promise((resolve) => {
@@ -1727,6 +1728,32 @@ describe('bridge API: the round trip (#2031)', () => {
         await gateway.tick();
         assert.equal(sentTo(manual.workspaceId).length, 1);
         assert.equal(launchOf(c.routeId).state, 'dispatched');
+      } finally { restore(); }
+    });
+
+    it('a launch that finds another one starting the project keeps its place, and waits on the session that comes (#4150)', async () => {
+      try {
+        const c = await consented();
+        launched = [];
+        launchBehaviour = () => ({ session: null, error: 'A launch is already in flight', code: 'LAUNCH_IN_FLIGHT' });
+        await gateway.tick();
+        await gateway.tick();
+        assert.equal(launched.length, 2, 'asked again in each pass');
+        assert.deepEqual([launchOf(c.routeId).state, launchOf(c.routeId).failureCode], ['queued', null]);
+        assert.deepEqual(about(await claimAll(), c.routeId).filter((i) => i.kind === 'failure'), [], 'and nobody is told of a failure');
+        const other = hub.anotherSession(c.project);
+        db().prepare("UPDATE launch_sequences SET applicability = 'applicable' WHERE session_id = ?").run(other.sessionId);
+        await gateway.tick();
+        assert.equal(launched.length, 2, 'the session that came is taken');
+        assert.deepEqual([launchOf(c.routeId).state, launchOf(c.routeId).sessionId, launchOf(c.routeId).startedSession], ['waiting-ready', other.sessionId, false]);
+
+        const d = await consented();
+        await gateway.tick();
+        assert.equal(launchOf(d.routeId).state, 'queued');
+        bridgeStore.settings.set('enabled', 'false');
+        await gateway.tick();
+        bridgeStore.settings.set('enabled', 'true');
+        assert.equal(launchOf(d.routeId).state, 'abandoned', 'it waits no longer than any queued launch');
       } finally { restore(); }
     });
 

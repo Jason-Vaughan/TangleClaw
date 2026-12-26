@@ -31,7 +31,9 @@ const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 const loadApiHelperGlobals = require('./_api-helper-globals');
+const { makeDocument, withIdParsingInnerHTML } = require('./_mini-dom');
 
 const CSS = fs.readFileSync(path.join(__dirname, '..', 'public', 'style.css'), 'utf8');
 
@@ -209,5 +211,105 @@ describe('Car V671-W1-B: the Grok popover card titles itself "Grok Build" (#3381
   it('tcV6RenderEngineUsageCardMarkup titles a grok card "Grok Build", not the bare provider key', () => {
     const html = G.tcV6RenderEngineUsageCardMarkup('grok', { status: 'configured', weeklyRemainingPct: 72 }, null, {});
     assert.match(html, /<h4 class="v6-usage-card-title">Grok Build<\/h4>/);
+  });
+});
+
+describe('#4173: the usage breakdown stays on the screen in a wide window', () => {
+  it('is placed from the footer, whose right edge is the window\'s, and not from its meter', () => {
+    assert.match(ruleBodyFor('.v6-shell-watermark.has-status'), /position:\s*relative;/);
+    // Any position on the slot or the status row's neighbours would make that
+    // the breakdown's frame again, wherever the meter happens to end.
+    const slotRules = [...CSS.matchAll(/\.v6-usage-slot\s*\{([^}]*)\}/g)].map((m) => m[1]);
+    slotRules.forEach((body) => assert.doesNotMatch(body, /position:/));
+  });
+
+  it('has a fixed width and is never taller than the measured room, after the base rule and only above a phone\'s width', () => {
+    const base = CSS.indexOf('\n.v6-usage-popover {');
+    const wide = /@media \(min-width: 761px\) \{\s*\.v6-usage-popover \{\s*width: 880px;\s*max-height: min\(88vh, 880px, var\(--v6-usage-room, 88vh\)\);\s*\}\s*\}/.exec(CSS);
+    assert.ok(wide && wide.index > base && base > 0);
+  });
+
+  /**
+   * A mounted shell on the overview whose footer and page area report fixed edges.
+   * @param {{rootTop: number, footerTop: number}} edges - Read at each measurement, so a test can move them.
+   * @returns {object} The document, the shell, the resize callbacks and the elements they watch.
+   */
+  function mountMeasured(edges) {
+    const sandbox = { console };
+    sandbox.window = sandbox;
+    sandbox.globalThis = sandbox;
+    vm.createContext(sandbox);
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'public', 'v6-shell.js'), 'utf8'), sandbox);
+    const { doc } = makeDocument([]);
+    const root = doc.createElement('div');
+    withIdParsingInnerHTML(root, doc);
+    doc.body.appendChild(root);
+    root.getBoundingClientRect = () => ({ top: edges.rootTop });
+    const find = doc.getElementById.bind(doc);
+    doc.getElementById = (id) => {
+      const el = find(id);
+      if (el && id === 'v6ShellFooter') el.getBoundingClientRect = () => ({ top: edges.footerTop });
+      if (el && id === 'v6EngineUsagePopover' && !el.room) {
+        el.room = [];
+        el.style = { setProperty: (name, value) => { if (name === '--v6-usage-room') el.room.push(value); } };
+      }
+      return el;
+    };
+    const watched = [];
+    /** Records what is watched, and lets a test report a resize. */
+    class FakeResizeObserver {
+      constructor(fn) { this.fn = fn; }
+
+      observe(el) { watched.push({ el, fn: this.fn, observer: this }); }
+
+      disconnect() { this.gone = true; }
+    }
+    const win = { location: { hash: '#/overview' }, addEventListener() {}, removeEventListener() {}, ResizeObserver: FakeResizeObserver };
+    const shell = sandbox.tcCreateV6Shell(doc, { root, window: win });
+    shell.setUsage({ windows: { windows: {} }, sessions: { sessions: [] } });
+    withIdParsingInnerHTML(doc.getElementById('v6EngineUsageSlot'), doc);
+    shell.setUsage({ windows: { windows: {} }, sessions: { sessions: [] } });
+    return { doc, root, shell, watched };
+  }
+
+  it('measures the room from the page area\'s top to the footer, when it opens and when the page area changes size', () => {
+    const edges = { rootTop: 37, footerTop: 543 };
+    const m = mountMeasured(edges);
+    const watching = () => m.watched.filter((w) => w.el === m.root);
+    assert.equal(watching().length, 0, 'nothing is watched while the breakdown is closed');
+    assert.deepEqual(m.doc.getElementById('v6EngineUsagePopover').room, [], 'a closed breakdown is not measured');
+
+    m.doc.getElementById('v6EngineUsageMeter').dispatch('click');
+    const mine = watching();
+    assert.equal(mine.length, 1, 'the page area is watched once');
+    const open = m.doc.getElementById('v6EngineUsagePopover');
+    assert.equal(open.room.at(-1), '492px');
+
+    edges.rootTop = 127; // a banner appears above the page
+    mine[0].fn();
+    assert.equal(open.room.at(-1), '402px');
+
+    edges.rootTop = 540; // no room at all: keep the last usable height
+    mine[0].fn();
+    assert.equal(open.room.at(-1), '402px');
+
+    m.doc.getElementById('v6EngineUsageMeter').dispatch('click');
+    assert.equal(mine[0].observer.gone, true, 'closing it stops watching');
+    m.doc.getElementById('v6EngineUsageMeter').dispatch('click');
+    assert.equal(watching().length, 2);
+    m.shell.setTelemetry({ k: 1 });
+    assert.equal(watching().length, 2, 'a redraw keeps the one it has');
+    m.shell.destroy();
+    assert.equal(watching()[1].observer.gone, true, 'a shell that is gone stops watching');
+  });
+
+  it('measures again after a full redraw, which makes a new breakdown', () => {
+    const m = mountMeasured({ rootTop: 37, footerTop: 543 });
+    m.doc.getElementById('v6EngineUsageMeter').dispatch('click');
+    const before = m.doc.getElementById('v6EngineUsagePopover');
+    m.shell.setTelemetry({ k: 1 });
+    const after = m.doc.getElementById('v6EngineUsagePopover');
+    assert.notEqual(after, before);
+    assert.equal(after.room.at(-1), '492px');
   });
 });

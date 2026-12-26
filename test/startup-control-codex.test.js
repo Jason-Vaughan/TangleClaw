@@ -29,6 +29,7 @@ const store = require('../lib/store');
 const codex = require('../lib/startup-control-codex');
 const { FakeAppServer } = require('./helpers/ws-test-server');
 
+const CODEX_CONTROL = require('../data/engines/codex.json').capabilities.startupControl;
 const PROJECT_PATH = '/private/tmp/tc-b2-project';
 const THREAD = '01a0d0ce-f772-7493-8737-33579a9f8ef1';
 const TURN = '019a1c00-0000-7000-8000-000000000001';
@@ -108,18 +109,36 @@ describe('Codex startupControl adapter', () => {
   }
 
   /**
-   * An open channel row pointing at the fake server (or at a dead path).
+   * What a launch records for a version it admitted by a compatibility
+   * receipt: the executable it started, its digest and the receipt itself.
+   * @param {string} version - The version launched.
+   * @returns {object} Adapter state fields.
+   */
+  function admittedByReceipt(version) {
+    const binding = { canonicalExecutablePath: '/opt/codex/bin/codex', executableSha256: 'c'.repeat(64) };
+    return {
+      ...binding,
+      compatibilityReceipt: { kind: 'digest-bound compatibility receipt', status: 'pass', engineId: 'codex', ...binding, reportedVersion: version, probeSchemaVersion: 1 }
+    };
+  }
+
+  /**
+   * An open channel row pointing at the fake server (or at a dead path). A
+   * version the profile does not list carries the receipt its launch needed.
    * @param {object} [stateOver] - Adapter state overrides.
    * @param {object} [rowOver] - Row overrides.
    * @returns {object}
    */
   function channel(stateOver = {}, rowOver = {}) {
     // LAUNCH_PANE (below) is what a launch records: its pane and the tmux server that issued it.
+    const version = 'engineVersion' in stateOver ? stateOver.engineVersion : '0.156.1';
+    const listed = CODEX_CONTROL.verifiedVersions.includes(version);
     return store.startupControlChannels.open({
       sessionId: session.id, sequenceId: 100, engineId: 'codex', adapter: 'codex',
       adapterState: {
         pid: 4242, birth: 'Wed Sep 23 18:00:04 2026', socketPath: '/x/requested.sock',
-        resolvedSocketPath: server ? server.sockPath : '/x/nothing.sock', engineVersion: '0.156.1', threadId: null, serverVersion: null, ...stateOver
+        resolvedSocketPath: server ? server.sockPath : '/x/nothing.sock', engineVersion: '0.156.1', threadId: null, serverVersion: null,
+        ...(version && !listed ? admittedByReceipt(version) : {}), ...stateOver
       },
       ...rowOver
     });
@@ -253,7 +272,7 @@ describe('Codex startupControl adapter', () => {
       assert.match(settled.reason, /did not answer/);
     });
 
-    it('a server version other than the installed one, or than the channel\'s recorded one, is a version mismatch', async () => {
+    it('a server version other than the one the channel was launched on is a version mismatch', async () => {
       await serve({ initialize: () => ({ userAgent: 'tangleclaw/0.157.0 (x)' }) });
       channel();
       let r = await fireAndSettle(pendingFire());
@@ -406,6 +425,120 @@ describe('Codex startupControl adapter', () => {
         assert.match(settled.dispatchNote, /Sent without a trust entry in Codex's config/);
       });
 
+      it('a status row that is not known holds the fire, names the row without the account\'s shares, and says how to get past it (#4317)', async () => {
+        await serve(NO_ENTRY);
+        channel(LAUNCH_PANE);
+        const row = '  GPT-6-Astra medium · Ready · Some new word · Context 100% left · weekly 42% left';
+        const settled = await fireWith(pendingFire(), { absentOn: ['0.156.1'], witness: async () => ({ shown: false, dialog: null, why: 'rows', row }) }).settled;
+        assert.deepEqual([settled.outcome, settled.reasonCode], ['blocked', 'pane_not_ready']);
+        assert.ok(settled.reason.includes('(GPT-6-Astra medium · Ready · Some new word · Context …% left · weekly …% left)'), settled.reason);
+        assert.match(settled.reason, /trust_level = "trusted", then press Fire startup prompt\.$/);
+        assert.doesNotMatch(settled.reason, /Fire again once it is/);
+        assert.equal(server.calls('turn/start').length, 0);
+      });
+
+      describe('sendBlocker: the same answer without a fire (#4317)', () => {
+        const ask = (trustException, over = {}) => codex.sendBlocker({ session, project, sequenceId: 100, trustException, ...over }, { reconnectPauseMs: 10 });
+        const trust = (level) => ({ 'config/read': () => ({ config: { projects: { [PROJECT_PATH]: { trust_level: level } } } }) });
+
+        it('names what a fire would be refused for, and nothing when it would be sent; it never starts a turn', async () => {
+          const cases = [
+            [trust('trusted'), null], [trust('untrusted'), 'trust_required'],
+            [{ 'account/read': () => ({ account: null, requiresOpenaiAuth: true }) }, 'auth_required']
+          ];
+          for (const [over, reasonCode] of cases) {
+            await serve(over);
+            store.getDb().prepare('DELETE FROM startup_control_channels').run();
+            channel(LAUNCH_PANE);
+            const found = await ask({ absentOn: ['0.156.1'], witness: SHOWN });
+            assert.equal(found && found.reasonCode, reasonCode);
+            if (found) assert.equal(typeof found.reason, 'string');
+            const settled = reasonCode && (await fireWith(pendingFire(), { absentOn: ['0.156.1'], witness: SHOWN }).settled);
+            if (settled) assert.deepEqual([settled.reasonCode, settled.reason], [found.reasonCode, found.reason], 'word for word what the fire says');
+            assert.equal(server.calls('turn/start').length, 0);
+            server.close();
+            server = null;
+          }
+        });
+
+        it('a folder with no entry asks the pane, as a fire does', async () => {
+          await serve(NO_ENTRY);
+          channel(LAUNCH_PANE);
+          assert.equal(await ask({ absentOn: ['0.156.1'], witness: SHOWN }), null);
+          assert.equal((await ask({ absentOn: ['0.156.1'], witness: async () => ({ shown: false, dialog: null, why: 'typed text' }) })).reasonCode, 'pane_not_ready');
+          assert.equal((await ask({ absentOn: [], witness: SHOWN })).reasonCode, 'trust_required');
+        });
+
+        it('what the operator does about a refusal is said in full, in any folder, and stays whole in the launch panel', async () => {
+          const { _waitingText } = require('../lib/launch-bootstrap');
+          const realProfile = codex._seams.wakeProfile;
+          const NOT_SHOWN = { shown: false, dialog: null, why: 'the composer holds typed text' };
+          const MEASURED = { absentOn: ['0.156.1'] };
+          const dialogs = require('../data/engines/codex.json').launch.guardedDialogs;
+          assert.ok(dialogs.length >= 3);
+          // Name, whether the folder is marked untrusted or has no entry, what the pane is asked with, where the way out begins.
+          const cases = [
+            ['marked untrusted', true, { ...MEASURED, witness: SHOWN }, 'To change that, set trust_level'],
+            ['a version on which no prompt is established', false, { absentOn: [], witness: SHOWN }, 'To grant trust, add this folder'],
+            ['no way to look at the pane', false, MEASURED, 'To grant trust, add this folder'],
+            ['no pane on record', false, { ...MEASURED, witness: SHOWN, state: {} }, 'To grant trust, add this folder'],
+            ['no starting patterns', false, { ...MEASURED, witness: SHOWN, profile: () => undefined }, 'This does not clear by itself: restore those two fields'],
+            ['a witness that fails', false, { ...MEASURED, witness: async () => { throw new Error('tmux'); } }, 'Fire again once the pane shows'],
+            ['typed text', false, { ...MEASURED, witness: async () => NOT_SHOWN }, 'Fire again once it is.'],
+            ['a pane of another launch', false, { ...MEASURED, witness: async () => ({ ...NOT_SHOWN, lasting: true }) }, 'This does not clear by itself: relaunch the session.'],
+            ['an unknown status row', false, { ...MEASURED, witness: async () => ({ ...NOT_SHOWN, row: 'w'.repeat(300) }) }, 'If the composer is empty: Add this folder'],
+            ...dialogs.map((d) => [`the ${d.id} dialog`, false, { ...MEASURED, witness: async () => ({ shown: false, dialog: d }) }, d.humanAction])
+          ];
+          const folders = [PROJECT_PATH, `/private/tmp/${'a-long-folder/'.repeat(9)}project`, `/private/tmp/${'a-very-long-folder/'.repeat(24)}project`];
+          assert.deepEqual(folders.map((f) => f.length), [26, 146, 476]);
+          try {
+            for (const [name, untrusted, { state = LAUNCH_PANE, profile = realProfile, ...exception }, begins] of cases) {
+              const said = new Set();
+              for (const folder of folders) {
+                const thread = { id: THREAD, cwd: folder, status: { type: 'idle' }, path: '/x/rollout.jsonl' };
+                await serve({ ...(untrusted ? { 'config/read': () => ({ config: { projects: { [folder]: { trust_level: 'untrusted' } } } }) } : NO_ENTRY), 'thread/read': () => ({ thread }) });
+                store.getDb().prepare('DELETE FROM startup_control_channels').run();
+                channel(state);
+                codex._seams.wakeProfile = profile;
+                const { reason } = await ask(exception, { project: { ...project, path: folder } });
+                server.close();
+                server = null;
+                assert.ok(reason.includes(begins), `${name}, ${folder.length}: ${reason}`);
+                assert.match(reason, /\.$/, `${name}, ${folder.length}: ends with a whole sentence`);
+                const wayOut = reason.slice(reason.indexOf(begins));
+                said.add(wayOut);
+                for (const gaveUp of [false, true]) {
+                  const text = _waitingText(reason, null, gaveUp);
+                  assert.ok(text.length <= 500, `${name}, ${folder.length}`);
+                  assert.ok(text.includes(` ${wayOut} It `), `${name}, ${folder.length}: ${text}`);
+                }
+              }
+              assert.equal(said.size, 1, `${name}: the same way out, however long the folder's path is`);
+            }
+          } finally {
+            codex._seams.wakeProfile = realProfile;
+          }
+        });
+
+        it('a session with no channel, or a channel of another launch, is a blocker too', async () => {
+          assert.equal((await ask()).reasonCode, 'channel_unavailable');
+          await serve();
+          channel(LAUNCH_PANE);
+          assert.equal((await ask(undefined, { sequenceId: 101 })).reasonCode, 'engine_not_ready');
+        });
+
+        it('a channel that cannot be opened is a blocker, named as the fire names it', async () => {
+          await serve();
+          channel(LAUNCH_PANE);
+          server.close();
+          server = null;
+          const found = await ask();
+          const settled = await fireWith(pendingFire()).settled;
+          assert.equal(typeof found.reasonCode, 'string');
+          assert.deepEqual([found.reasonCode, found.reason], [settled.reasonCode, settled.reason]);
+        });
+      });
+
       it('a pane id recorded without the tmux server that issued it is no record: the id alone can name another pane after a tmux restart', async () => {
         for (const state of [{ paneId: '%7' }, { paneId: '%7', paneServer: '' }, { paneServer: '4242.1790431343' }]) {
           await serve(NO_ENTRY);
@@ -460,8 +593,10 @@ describe('Codex startupControl adapter', () => {
       it('an engine profile under another id that names this adapter: the fire reads that profile\'s patterns, the ones the wake reads for the session', async () => {
         const wakeTable = require('../lib/medusa-wake').ENGINE_WAKE_PROFILES;
         const variant = { ...wakeTable.codex, headerRe: /\bengine:\s+\S/, startingRe: /\bengine:\s+warming\b/ };
-        const realProfile = codex._seams.wakeProfile;
+        const { wakeProfile: realProfile, admitsRunning } = codex._seams;
         const asked = [];
+        // No profile file has this id: the bundled one decides which versions it may run.
+        codex._seams.admitsRunning = (row, version) => admitsRunning({ ...row, engineId: 'codex' }, version);
         // What the wake's table would hold for a profile `codex-variant`.
         codex._seams.wakeProfile = (engineId) => { asked.push(engineId); return engineId === 'codex-variant' ? variant : wakeTable[engineId]; };
         try {
@@ -476,7 +611,7 @@ describe('Codex startupControl adapter', () => {
           assert.equal(witnessed[0].startingRe, variant.startingRe);
           assert.notEqual(witnessed[0].startingRe, wakeTable.codex.startingRe, 'not the patterns of the profile that happens to be called codex');
         } finally {
-          codex._seams.wakeProfile = realProfile;
+          Object.assign(codex._seams, { wakeProfile: realProfile, admitsRunning });
         }
       });
 
@@ -905,7 +1040,7 @@ describe('Codex startupControl adapter', () => {
           channel(LAUNCH_PANE);
           const tmuxLog = [];
           const shipped = codexProfile.capabilities.startupControl.remoteTrustPrompt.absentOn;
-          assert.deepEqual(shipped, ['0.156.1', '0.178.0']);
+          assert.deepEqual(shipped, ['0.156.1', '0.178.0', '0.180.0']);
           const settled = await fireWith(pendingFire(), { absentOn: shipped, witness: witnessOver('composer', tmuxLog) }).settled;
           assert.equal(settled.outcome, 'applied');
           assert.deepEqual(tmuxLog, ['pin-pane', 'read-visible-pane %7', 'read-visible-pane %7'], 'the witness read the pane, twice');
@@ -1146,6 +1281,22 @@ describe('Codex startupControl adapter', () => {
         assert.deepEqual(screen.log, ['read', 'read'], 'the pane was read twice by the witness and nothing was sent to it');
         assert.equal(server.calls('turn/start').length, 0, 'the gate sends nothing');
         assert.equal(server.calls('account/read').length + server.calls('account/rateLimits/read').length + server.calls('config/read').length, 0, 'and reads only the launch\'s thread');
+      });
+
+      it('a status row that is not known is named, with the step that works for this folder (#4317)', async () => {
+        const row = '  GPT-6-Astra medium · Ready · Some new word · Context 9% left · weekly 42% left';
+        const BY_HAND = 'Press Fire startup prompt once the pane shows an empty composer.';
+        const TRUST = 'Add this folder under [projects] in Codex\'s config.toml with trust_level = "trusted", then press Fire startup prompt.';
+        for (const [projects, remedy] of [[{ [PROJECT_PATH]: { trust_level: 'trusted' } }, BY_HAND], [{}, TRUST], [{ [PROJECT_PATH]: { trust_level: 'untrusted' } }, TRUST]]) {
+          await serve({ 'config/read': () => ({ config: { projects } }) });
+          store.getDb().prepare('DELETE FROM startup_control_channels').run();
+          channel(LAUNCH_PANE);
+          const { answer } = await gate({ witness: async () => ({ shown: false, dialog: null, why: 'rows', row }) });
+          assert.deepEqual([answer.ready, answer.unavailable, answer.remedy], [false, false, remedy]);
+          assert.equal(answer.observation, 'the pane was not seen at an empty composer: Codex draws a status row there that TangleClaw does not know at rest (GPT-6-Astra medium · Ready · Some new word · Context …% left · weekly …% left)');
+          server.close();
+          server = null;
+        }
       });
 
       it('ready on every measured composer at rest, and on a custom status line that never says Ready', async () => {
@@ -2058,7 +2209,7 @@ describe('Codex startupControl adapter', () => {
       assert.deepEqual(await observe(), { state: 'unknown', reasonCode: 'threads-unreadable' });
     });
 
-    it('a version other than the recorded or installed one is unknown', async () => {
+    it('a version other than the recorded one is unknown', async () => {
       await serve({ initialize: () => ({ userAgent: 'tangleclaw/0.157.0 (x)' }) });
       channel({ threadId: THREAD });
       assert.deepEqual(await observe(), { state: 'unknown', reasonCode: 'version-mismatch' });
@@ -2072,6 +2223,118 @@ describe('Codex startupControl adapter', () => {
     it('an unreachable app-server is unknown', async () => {
       channel({ threadId: THREAD, resolvedSocketPath: path.join(os.tmpdir(), 'tcb2-absent.sock') });
       assert.deepEqual(await observe(), { state: 'unknown', reasonCode: 'channel-unreachable' });
+    });
+
+    // #4274. Codex was upgraded on the host while sessions ran on the version
+    // before it. What is installed says what the next launch would start.
+    describe('a session that keeps running after Codex was upgraded', () => {
+      const UNADMITTED = '0.155.0';
+      const row = () => store.startupControlChannels.getOpenBySession(session.id);
+      const userAgent = (version) => ({ initialize: () => ({ userAgent: `tangleclaw/${version} (Mac OS 26; arm64)` }) });
+
+      /** The three paths that send a turn, each answering only: was it let through, or why not. */
+      const SENDERS = {
+        fire: async () => {
+          const { settled } = await fireAndSettle(pendingFire('pending', { sequenceId: 100 }));
+          return settled.outcome === 'blocked' ? settled.reasonCode.replace('_', '-') : 'sent';
+        },
+        rotation: async () => {
+          const seen = await codex.rotationThreads(row(), project, ours);
+          return seen.blocker || (seen.threads.length === 1 ? 'sent' : 'no thread');
+        },
+        're-entry turn': async () => {
+          const sent = await codex.deliverTurn(row(), project, { threadId: THREAD, text: () => 'resume', clientId: 'd'.repeat(64) }, ours);
+          return sent.blocker || sent.status;
+        }
+      };
+
+      /**
+       * Serve one running version and ask every sender about it.
+       * @param {string} running - What the app-server reports.
+       * @param {string|null} installed - What the host has installed now.
+       * @param {object} [state] - Channel state beside the version.
+       * @returns {Promise<{answers: Object<string, string>, turns: number}>}
+       */
+      async function askAll(running, installed, state = {}) {
+        const answers = {};
+        let turns = 0;
+        for (const [name, ask] of Object.entries(SENDERS)) {
+          if (server) server.close();
+          store.getDb().prepare('DELETE FROM startup_control_channels').run();
+          store.getDb().prepare('DELETE FROM startup_prompt_fires').run();
+          await serve({ ...userAgent(running), 'turn/start': startAndFinish('completed') });
+          codex._internal._version.version = installed;
+          channel({ threadId: THREAD, engineVersion: running, ...state });
+          answers[name] = await ask();
+          turns += server.calls('turn/start').length;
+        }
+        return { answers, turns };
+      }
+
+      it('is observed by the version it runs: another one installed, or none, does not make it unknown', async () => {
+        await serve();
+        channel({ threadId: THREAD });
+        for (const installed of ['0.999.0', null]) {
+          codex._internal._version.version = installed;
+          assert.deepEqual(await observe(), { state: 'idle', reasonCode: 'thread-idle' }, String(installed));
+        }
+      });
+
+      it('gets its turns while its own version is admitted, whatever is installed now', async () => {
+        for (const installed of [UNADMITTED, '0.999.0', null]) {
+          const { answers, turns } = await askAll('0.156.1', installed);
+          assert.deepEqual(answers, { fire: 'sent', rotation: 'sent', 're-entry turn': 'sent' }, String(installed));
+          assert.equal(turns, 2, 'the fire and the re-entry turn; reading the threads sends nothing');
+        }
+      });
+
+      it('gets no turn on a version nobody admitted, although an admitted one is installed now', async () => {
+        const { answers, turns } = await askAll(UNADMITTED, '0.156.1', { compatibilityReceipt: null });
+        assert.deepEqual(answers, { fire: 'version-unverified', rotation: 'version-unverified', 're-entry turn': 'version-unverified' });
+        assert.equal(turns, 0);
+      });
+
+      it('is admitted by the receipt its own launch recorded, and by no other', async () => {
+        assert.deepEqual((await askAll('0.162.0', '0.999.0')).answers, { fire: 'sent', rotation: 'sent', 're-entry turn': 'sent' });
+        const good = admittedByReceipt('0.162.0');
+        const wrong = {
+          'a receipt for another version': { compatibilityReceipt: { ...good.compatibilityReceipt, reportedVersion: '0.161.0' } },
+          'a receipt for another executable': { executableSha256: 'e'.repeat(64) },
+          'a receipt that is not a pass': { compatibilityReceipt: { ...good.compatibilityReceipt, status: 'fail' } },
+          'a receipt of another probe': { compatibilityReceipt: { ...good.compatibilityReceipt, probeSchemaVersion: 2 } },
+          'an executable that was never recorded': { canonicalExecutablePath: undefined, compatibilityReceipt: { ...good.compatibilityReceipt, canonicalExecutablePath: undefined } }
+        };
+        for (const [name, state] of Object.entries(wrong)) {
+          const { answers, turns } = await askAll('0.162.0', '0.156.1', state);
+          assert.deepEqual([answers, turns], [{ fire: 'version-unverified', rotation: 'version-unverified', 're-entry turn': 'version-unverified' }, 0], name);
+        }
+      });
+
+      it('gets no turn, and is not observed, when its launch recorded no version', async () => {
+        const { answers, turns } = await askAll('0.156.1', '0.156.1', { engineVersion: undefined });
+        assert.deepEqual([answers, turns], [{ fire: 'version-mismatch', rotation: 'version-unread', 're-entry turn': 'version-unread' }, 0]);
+        assert.deepEqual(await observe(), { state: 'unknown', reasonCode: 'version-unread' });
+      });
+
+      it('says a mismatch only of two known versions that differ: one the server does not report may still come', async () => {
+        await serve({ initialize: () => ({}) });
+        channel({ threadId: THREAD });
+        assert.deepEqual(await observe(), { state: 'unknown', reasonCode: 'version-unread' });
+      });
+
+      it('may still be read by the wake monitor on an unadmitted version: a read sends nothing', async () => {
+        await serve(userAgent(UNADMITTED));
+        channel({ threadId: THREAD, engineVersion: UNADMITTED, compatibilityReceipt: null });
+        assert.equal((await observe()).state, 'idle');
+        assert.equal((await codex.rotationThreads(row(), project, ours, { forReading: true })).threads.length, 1);
+        assert.deepEqual(await codex.rotationThreads(row(), project, ours), { blocker: 'version-unverified' });
+      });
+
+      it('a refused fire says what runs and what to do', async () => {
+        await serve(userAgent('0.157.0'));
+        channel({ threadId: THREAD });
+        assert.match((await fireAndSettle(pendingFire())).settled.reason, /reports version 0\.157\.0 and the channel was started on 0\.156\.1\. Relaunch the session/);
+      });
     });
   });
 
@@ -3618,7 +3881,7 @@ describe('Codex startupControl adapter', () => {
               screen = screenOf(fx.panes.idleDefaultLayout);
               ({ answer } = await gate(screen));
               assert.equal(answer.ready, false);
-              assert.match(answer.observation, /something other than a status row is drawn below the composer/);
+              assert.match(answer.observation, new RegExp(`^Codex ${version.replace(/\./g, '\\.')} draws rows below its input line that TangleClaw has not measured$`));
               assert.equal(screen.asked[0].maxStatusRows, 1);
               server.close();
 
@@ -4459,7 +4722,7 @@ describe('Codex startupControl adapter', () => {
       });
 
       it('0.178.0 accepts only its measured model-bound status structure (#3766)', () => {
-        const pattern = codex._internal._statusRowPattern('gpt-5.6-sol', '0.178.0');
+        const pattern = codex._internal._statusRowPattern('gpt-5.6-sol', codexProfile.capabilities.wake.restRows['0.178.0']);
         assert.ok(pattern.test('  GPT-5.6-Sol medium · Ready · never · Context 100% left · weekly 86% left'));
         for (const row of [
           '  Choose a model · continue',
@@ -4468,7 +4731,7 @@ describe('Codex startupControl adapter', () => {
           '  GPT-6.2-Sol medium · Ready · never · Context 100% left · weekly 86% left',
           '  GPT-5.6-Sol medium · Working · never · Context 100% left · weekly 86% left'
         ]) assert.equal(pattern.test(row), false, row);
-        assert.equal(codex._internal._statusRowPattern(null, '0.178.0').test('  anything · goes'), false,
+        assert.equal(codex._internal._statusRowPattern(null, codexProfile.capabilities.wake.restRows['0.178.0']).test('  anything · goes'), false,
           'without the thread model the measured row cannot be proved');
       });
 
@@ -4480,7 +4743,7 @@ describe('Codex startupControl adapter', () => {
         assert.ok(rest(conn('0.161.0'), row('0.161.0')).footerRe instanceof RegExp);
         const v178 = rest(conn('0.178.0'), row('0.178.0'));
         assert.equal(v178.version, '0.178.0');
-        assert.equal(v178.footerRe.source, '^  ← for agents · \\? for shortcuts$');
+        assert.equal(v178.footerRe.source, '^  ← for agents · \\? for shortcuts(?: {2,}⚠ [1-9]\\d* warnings? · f2 to view)?$');
         assert.equal(v178.borderRe.source, '^─+$');
         assert.equal(rest(conn('0.156.1'), row('0.156.1')).footerRe, null);
         assert.deepEqual(rest(conn('0.162.0'), row('0.161.0')), { unproved: true, recorded: '0.161.0', reported: '0.162.0' });
@@ -4510,11 +4773,11 @@ describe('Codex startupControl adapter', () => {
         }
       });
 
-      it('0.178.0 alone carries the measured composer-border rule into the pane witness (#3766)', async () => {
+      it('only the version that declares a composer border carries it into the pane witness (#3766)', async () => {
         const rest = codex._internal._restScreen;
         const realProfile = codex._seams.wakeProfile;
         const entry = { footerRe: /^  ← for agents · \? for shortcuts$/ };
-        codex._seams.wakeProfile = () => ({ restRows: { '0.178.0': entry, '0.178.1': entry } });
+        codex._seams.wakeProfile = () => ({ restRows: { '0.178.0': { ...entry, borderRe: /^─+$/ }, '0.178.1': entry } });
         try {
           const conn = (version) => ({ initResult: { userAgent: `tangleclaw/${version} (x)` } });
           const row = (version) => ({ engineId: 'codex', adapterState: { engineVersion: version } });
@@ -4529,7 +4792,7 @@ describe('Codex startupControl adapter', () => {
       it('declaring a version\'s rows around a turn admits nothing by itself: 0.161.0/0.162.0 stay unlisted (#2059); 0.178.0 is listed only via its own #3776 compat-probe evidence', () => {
         // #2059's post-turn guard is what a later admission needs; it is not one.
         const profile = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'data', 'engines', 'codex.json'), 'utf8'));
-        assert.deepEqual(profile.capabilities.startupControl.verifiedVersions, ['0.156.1', '0.174.0', '0.175.0', '0.178.0']);
+        assert.deepEqual(profile.capabilities.startupControl.verifiedVersions, ['0.156.1', '0.174.0', '0.175.0', '0.178.0', '0.180.0']);
         for (const unlisted of ['0.161.0', '0.162.0']) {
           assert.ok(!profile.capabilities.startupControl.verifiedVersions.includes(unlisted), unlisted);
         }

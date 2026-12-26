@@ -125,7 +125,7 @@ describe('fetchScorecardFacts / produceScorecardDocument', () => {
   afterEach(() => { producer._internal.exec = original; });
 
   /**
-   * A fake `gh` covering every call this module makes: `repo view`, search
+   * A fake `gh` covering every call this module makes: the repo's name, search
    * counts (keyed by exact query string), and the milestones list.
    */
   function fakeGh({ slug, counts, milestoneLines = [] }) {
@@ -133,7 +133,7 @@ describe('fetchScorecardFacts / produceScorecardDocument', () => {
     const exec = async (file, args) => {
       calls.push(args);
       assert.equal(file, 'gh');
-      if (args[0] === 'repo' && args[1] === 'view') {
+      if (args[0] === 'api' && args[1] === 'repos/{owner}/{repo}') {
         return { exitCode: 0, stdout: `${slug}\n`, stderr: '', error: null };
       }
       if (args[0] === 'api' && args[1] === 'search/issues') {
@@ -243,10 +243,10 @@ describe('fetchScorecardFacts / produceScorecardDocument', () => {
     assert.equal(facts.days.length, 2);
   });
 
-  it('is unavailable, never a guess, when gh repo view fails', async () => {
+  it('is unavailable, never a guess, when the repo name read fails', async () => {
     producer._internal.exec = async (file, args) => {
-      if (args[0] === 'repo') return { exitCode: 1, stdout: '', stderr: '', error: null, errorCode: 'ENOENT', timedOut: false };
-      throw new Error('should not reach a search call once repo view fails');
+      if (args[1] === 'repos/{owner}/{repo}') return { exitCode: 1, stdout: '', stderr: '', error: null, errorCode: 'ENOENT', timedOut: false };
+      throw new Error('should not reach a search call once that read fails');
     };
     const result = await producer.produceScorecardDocument('/repo', { now: Date.now() });
     assert.equal(result.available, false);
@@ -256,7 +256,7 @@ describe('fetchScorecardFacts / produceScorecardDocument', () => {
   it('is unavailable when a single search query fails, rather than silently zeroing that figure', async () => {
     const slug = 'Jason-Vaughan/TangleClaw';
     producer._internal.exec = async (file, args) => {
-      if (args[0] === 'repo' && args[1] === 'view') return { exitCode: 0, stdout: `${slug}\n`, stderr: '', error: null };
+      if (args[0] === 'api' && args[1] === 'repos/{owner}/{repo}') return { exitCode: 0, stdout: `${slug}\n`, stderr: '', error: null };
       if (args[0] === 'api' && args[1] === 'search/issues') return { exitCode: 1, stdout: '', stderr: 'API rate limit exceeded', error: 'boom', errorCode: null, timedOut: false };
       return { exitCode: 0, stdout: '', stderr: '', error: null };
     };

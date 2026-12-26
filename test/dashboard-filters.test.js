@@ -169,6 +169,12 @@ describe('dashboard filter persistence (#2122)', () => {
       'the restore must run before loadProjects() -> collectTags()/collectEngines() runs');
   });
 
+  it('init() opens the Fleet Settings that the address asks for, once the projects are read (#4264)', () => {
+    const body = liftDeclaration(LANDING_SRC, 'async function init()');
+    const asked = body.indexOf('consumeFleetSettingsQueryParam();');
+    assert.ok(asked > body.indexOf('await loadProjects();'));
+  });
+
   it('the engineFilter change handler in ui.js persists the selection', () => {
     const idx = UI_SRC.indexOf("document.getElementById('engineFilter')");
     assert.ok(idx > -1, 'ui.js must still wire the engineFilter element');

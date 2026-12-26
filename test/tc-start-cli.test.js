@@ -24,6 +24,7 @@ const store = require('../lib/store');
 const tcVerbs = require('../lib/tc-verbs');
 const launchSequence = require('../lib/launch-sequence');
 const { createServer } = require('../server');
+const { baseDir } = require('../lib/tangleclaw-home');
 
 const TC_BIN = path.join(__dirname, '..', 'bin', 'tc');
 
@@ -36,7 +37,7 @@ const TC_BIN = path.join(__dirname, '..', 'bin', 'tc');
  */
 function runTc(args, env) {
   return new Promise((resolve) => {
-    execFile(TC_BIN, args, { env, encoding: 'utf8' }, (err, stdout, stderr) => {
+    execFile(TC_BIN, args, { env: { TANGLECLAW_HOME: baseDir(), ...env }, encoding: 'utf8' }, (err, stdout, stderr) => {
       resolve({ code: err ? err.code : 0, stdout, stderr });
     });
   });

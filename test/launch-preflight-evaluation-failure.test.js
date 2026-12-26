@@ -40,6 +40,8 @@ const lockfile = require('../lib/handoff-lockfile');
 const tmux = require('../lib/tmux');
 const enginesModule = require('../lib/engines');
 
+require('./_tmux-guard').installTmuxGuard();
+
 describe('a preflight that could not be evaluated (#1650)', () => {
   let tmpDir;
   let projectsDir;

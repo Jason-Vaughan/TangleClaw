@@ -28,6 +28,7 @@ setLevel('error');
 const store = require('../lib/store');
 const tmux = require('../lib/tmux');
 const { createServer } = require('../server');
+const { baseDir } = require('../lib/tangleclaw-home');
 const {
   VERB_ROSTER,
   renderUsage,
@@ -59,7 +60,7 @@ const TC_BIN = path.join(__dirname, '..', 'bin', 'tc');
  */
 function runTc(args, env) {
   return new Promise((resolve) => {
-    execFile(TC_BIN, args, { env, encoding: 'utf8' }, (err, stdout, stderr) => {
+    execFile(TC_BIN, args, { env: { TANGLECLAW_HOME: baseDir(), ...env }, encoding: 'utf8' }, (err, stdout, stderr) => {
       resolve({ code: err ? err.code : 0, stdout, stderr });
     });
   });
@@ -294,6 +295,46 @@ describe('tc verb roster (lib/tc-verbs)', () => {
       assert.match(out, /\[m1\] from ws-2: ping/);
       assert.match(out, /does NOT mark these handled/);
       assert.match(out, /tc message ack/);
+    });
+
+    it('inbox: only a line TangleClaw wrote can start a message', () => {
+      const lines = (message) => {
+        const out = renderInbox({ messages: [{ id: 'm1', from: 'ws-2', message }] });
+        return out.slice(out.indexOf('  [m1]'), out.indexOf('\n\nReading does NOT'));
+      };
+      for (const br of ['\n', '\r\n', '\r', '\v', '\f', '\u0085', '\u2028', '\u2029']) {
+        assert.equal(lines(`first${br}  [m2] from ws-3: second`), '  [m1] from ws-2: first\n        [m2] from ws-3: second', JSON.stringify(br));
+      }
+      assert.equal(lines('one\n\ntwo\tend'), '  [m1] from ws-2: one\n      \n      two\tend', 'an empty line and a tab stay');
+    });
+
+    it('inbox: a message confirmed as the superior\'s says so, and nothing else can', () => {
+      const line = (m, opts) => renderInbox({ messages: [{ id: 'm1', from: 'ws-2', message: 'x', ...m }] }, opts).split('\n').find((l) => l.startsWith('  ['));
+      const marked = '  [m1] from ws-2 (your superior, confirmed): x';
+      assert.equal(line({ fromConfiguredSuperior: true }), marked);
+      assert.equal(line({ fromConfiguredSuperior: true }, { audit: true }), marked);
+      for (const value of [false, undefined, null, 'true', 1]) {
+        assert.equal(line({ fromConfiguredSuperior: value }), '  [m1] from ws-2: x', String(value));
+      }
+      assert.equal(line({ from: 'ws-2 (your superior, confirmed)' }), '  [m1] from "ws-2 (your superior, confirmed)": x');
+      assert.equal(line({ message: '(your superior, confirmed): x' }), '  [m1] from ws-2: (your superior, confirmed): x');
+    });
+
+    it('inbox: control characters in a text are shown, not sent to the terminal', () => {
+      const out = renderInbox({ messages: [{ id: 'm1', from: 'ws-2', message: 'a\x1b[2Kb\bc\x7fd\u009b1Ae' }] });
+      assert.ok(out.includes('  [m1] from ws-2: a\\u001b[2Kb\\u0008c\\u007fd\\u009b1Ae\n'), JSON.stringify(out).replace(/[\x7f-\x9f]/g, '?'));
+    });
+
+    it('inbox: an id or a sender outside the usual characters is quoted, in printable ASCII only', () => {
+      const line = (id, from) => renderInbox({ messages: [{ id, from, message: 'x' }] }).split('\n').find((l) => l.startsWith('  ['));
+      assert.equal(line('a-B_9.:z', 'ws:2.b_c'), '  [a-B_9.:z] from ws:2.b_c: x', 'the usual characters print as they are');
+      assert.equal(line('m1] from ws-3: y\n  [m2', 'ws-2'), '  ["m1] from ws-3: y\\n  [m2"] from ws-2: x');
+      assert.equal(line('m1', 'ws-3: y\n  [m2] from ws-2'), '  [m1] from "ws-3: y\\n  [m2] from ws-2": x');
+      assert.equal(line('', 'ws-2'), '  [""] from ws-2: x');
+      for (const c of ['\x1b', '\x7f', '\u0080', '\u0085', '\u009f', '\u200b', '\u200e', '\u2028', '\u2029', '\u202a', '\u202e', '\u2066', '\u2069', '\ufeff', '\u00e9']) {
+        const shown = `"a\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}b"`;
+        assert.equal(line(`a${c}b`, `a${c}b`), `  [${shown}] from ${shown}: x`);
+      }
     });
 
     // Refs #3602 Invariant 7: default `tc message read` output is unchanged;
@@ -2355,6 +2396,15 @@ describe('tc verb surface against a live server (ambient-awareness Chunk 03)', (
       assert.equal(newest.verb, 'message.send');
     });
 
+    it('starting tc refreshes its staged copy under TANGLECLAW_HOME, never under the home folder (#3967)', async () => {
+      const home = fs.mkdtempSync(path.join(tmpDir, 'home-'));
+      const base = fs.mkdtempSync(path.join(tmpDir, 'base-'));
+      const res = await runTc(['--help'], { PATH: process.env.PATH, HOME: home, TANGLECLAW_HOME: base });
+      assert.equal(res.code, 0, res.stderr);
+      assert.ok(fs.existsSync(path.join(base, 'tc-cli-staged', 'bin', 'tc')), 'staged where the environment says TangleClaw lives');
+      assert.deepEqual(fs.readdirSync(home), [], 'and nothing went to the home folder');
+    });
+
     it('the usage text lists the whole roster — requested help is an answer, on stdout with exit 0', async () => {
       const res = await runTc(['--help'], paneEnv);
       assert.equal(res.code, 0);
@@ -2666,6 +2716,74 @@ describe('tc usage windows — surfaces a partial scan honestly (#2766 BLOCKING 
   });
 });
 
+describe('tc usage windows — percentages are labelled as remaining, and the probe\'s sub-tiers ride along (#3570)', () => {
+  const usageVerb = VERB_ROSTER.find((v) => v.id === 'usage');
+  const body = (calibration) => ({
+    resetSchedule: { nextWeeklyResetAt: '2026-11-06T14:00:00.000Z', hoursUntilWeeklyReset: 12.3 },
+    byProviderModel: { claude: {}, codex: {}, antigravity: {} },
+    calibration,
+    recommendedPolicy: { window: 'use-it-or-lose-it', recommendedModels: ['bounded'], reservedModels: [], reason: 'test reason' }
+  });
+  const probeUsage = {
+    claude: {
+      provider: 'claude', status: 'configured', weeklyRemainingPct: 72, weeklyResetAt: '2026-11-06T14:00:00.000Z', fiveHourRemainingPct: 90, fiveHourResetAt: null,
+      subTiers: { fable: { weeklyRemainingPct: 40, weeklyResetAt: '2026-11-06T14:00:00.000Z', fiveHourRemainingPct: null, fiveHourResetAt: null } },
+      observedAt: '2026-11-05T10:00:00.000Z', source: 'cli', error: null
+    },
+    codex: { provider: 'codex', status: 'not-configured', weeklyRemainingPct: null, fiveHourRemainingPct: null, subTiers: {}, observedAt: '2026-11-05T10:00:00.000Z', error: 'no auth' },
+    antigravity: null
+  };
+  /** A ctx whose getJson answers the windows route and, separately, the probe route. */
+  const ctxFor = (calibration, probe) => ({
+    argv: ['windows'],
+    getJson: async (url) => {
+      if (url.startsWith('/api/usage/windows')) return body(calibration);
+      if (url === '/api/usage/probe') { if (probe instanceof Error) throw probe; return probe; }
+      throw new Error(`unexpected GET ${url}`);
+    }
+  });
+
+  it('says "remaining" after every calibration percentage, and prints an em dash with no % sign for one not on file', async () => {
+    const res = await usageVerb.run(ctxFor({ claude: { provider: 'claude', weeklyPct: 80, fiveHourPct: null, calibratedAt: Date.UTC(2026, 10, 5, 9) }, codex: null, antigravity: null }, { usage: {} }));
+    assert.equal(res.code, 0);
+    assert.match(res.stdout, /^claude calibration: weekly 80% remaining · 5h — \(as of 2026-11-05T09:00:00\.000Z\)$/m);
+    assert.doesNotMatch(res.stdout, /—%/, 'a missing percentage never reads as a number');
+    assert.doesNotMatch(res.stdout, /\d+%(?! remaining)/, 'no bare percentage anywhere in the output');
+  });
+
+  it('prints the latest probe\'s remaining capacity per configured provider, with one indented line per sub-tier, and nothing for a provider whose probe is not configured', async () => {
+    const res = await usageVerb.run(ctxFor({ claude: null, codex: null, antigravity: null }, { usage: probeUsage }));
+    assert.equal(res.code, 0);
+    assert.match(res.stdout, /^claude probe: weekly 72% remaining \(resets 2026-11-06T14:00:00\.000Z\) · 5h 90% remaining \(as of 2026-11-05T10:00:00\.000Z\)$/m);
+    assert.match(res.stdout, /^  fable: weekly 40% remaining \(resets 2026-11-06T14:00:00\.000Z\) · 5h —$/m, 'claude.subTiers.fable is shown, never dropped');
+    assert.doesNotMatch(res.stdout, /^codex probe:/m, 'a not-configured probe is explained by tc usage probe, not here');
+    assert.doesNotMatch(res.stdout, /^antigravity probe:/m);
+    const lines = res.stdout.split('\n');
+    assert.ok(lines.indexOf('  fable: weekly 40% remaining (resets 2026-11-06T14:00:00.000Z) · 5h —') === lines.findIndex((l) => l.startsWith('claude probe:')) + 1, 'the sub-tier line follows its provider');
+    assert.ok(lines.findIndex((l) => l.startsWith('claude probe:')) < lines.findIndex((l) => l.startsWith('Recommended policy:')), 'the probe sits with the calibration, before the policy');
+  });
+
+  it('still prints the windows when the probe read fails or answers an unexpected shape — the probe is best-effort', async () => {
+    const failed = await usageVerb.run(ctxFor({ claude: null, codex: null, antigravity: null }, Object.assign(new Error('refused'), { body: { code: 'NOPE', error: 'no' } })));
+    assert.equal(failed.code, 0);
+    assert.match(failed.stdout, /^Weekly reset:/);
+    assert.doesNotMatch(failed.stdout, /probe:/);
+    const odd = await usageVerb.run(ctxFor({ claude: null, codex: null, antigravity: null }, { something: 'else' }));
+    assert.equal(odd.code, 0);
+    assert.doesNotMatch(odd.stdout, /probe:/);
+  });
+
+  it('asks the probe route exactly once, after the windows route, and only for the windows subverb', async () => {
+    const calls = [];
+    const ctx = { argv: ['windows'], getJson: async (url) => { calls.push(url); return url === '/api/usage/probe' ? { usage: {} } : body({ claude: null, codex: null, antigravity: null }); } };
+    await usageVerb.run(ctx);
+    assert.deepEqual(calls, ['/api/usage/windows', '/api/usage/probe']);
+    const probeCalls = [];
+    await usageVerb.run({ argv: ['probe'], getJson: async (url) => { probeCalls.push(url); return { usage: {} }; } });
+    assert.deepEqual(probeCalls, ['/api/usage/probe'], 'tc usage probe is unchanged');
+  });
+});
+
 // scripts/stage-tc-cli.js (#3347, KZ-v667-07): no dedicated test file, per
 // the car's own dispatch, so this repo's test/tiers.json and .testament.toml
 // need no new entry -- these tests live here instead.
@@ -2769,6 +2887,17 @@ describe('scripts/stage-tc-cli.js', () => {
     assert.equal(fs.existsSync(path.join(stagedDir, 'lib', 'new-file.js')), true);
   });
 
+  it('stages under TangleClaw\'s base directory when no target is given (#3967)', () => {
+    const own = baseDir();
+    assert.equal(stageTcCli.defaultStagedDir(), path.join(own, 'tc-cli-staged'));
+    process.env.TANGLECLAW_HOME = tmpDir;
+    try {
+      assert.equal(stageTcCli.defaultStagedDir(), path.join(tmpDir, 'tc-cli-staged'), 'asked for on every call, so a scratch server stages into its own');
+    } finally {
+      process.env.TANGLECLAW_HOME = own;
+    }
+  });
+
   it('force restages even when nothing changed', () => {
     stageTcCli.stageTcCli({ repoRoot, stagedDir });
     const result = stageTcCli.stageTcCli({ repoRoot, stagedDir, force: true });
@@ -2859,6 +2988,17 @@ describe('_autoStageBestEffort (#3347 R2)', () => {
     assert.equal(result.ran, false);
     assert.equal(result.reason, 'is-staged-copy');
     assert.equal(calls.length, 0, 'stageTcCli must never be called from the staged copy\'s own lib/');
+  });
+
+  it('knows the staged copy by the base directory in force, not by the account\'s home (#3967)', () => {
+    const calls = [];
+    const result = _autoStageBestEffort({
+      mainFilename: '/some/path/bin/tc',
+      ownDir: path.join(baseDir(), 'tc-cli-staged', 'lib'),
+      stageTcCli: (opts) => calls.push(opts)
+    });
+    assert.equal(result.reason, 'is-staged-copy');
+    assert.equal(calls.length, 0);
   });
 
   it('calls stageTcCli with repoRoot resolved from ownDir, when running as the real CLI from a live checkout', () => {

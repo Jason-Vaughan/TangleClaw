@@ -9,8 +9,11 @@ const http = require('node:http');
 const { execFileSync } = require('node:child_process');
 const { setLevel } = require('../lib/logger');
 const engineHealth = require('../lib/engine-health');
+const tmux = require('../lib/tmux');
 const { uniqueSessionName } = require('./_tmux-session-names');
 const { createTmuxSandbox } = require('./helpers/tmux-sandbox');
+
+require('./_tmux-guard').installTmuxGuard();
 
 // #3130's own fix (test/tmux.test.js) never reached this file: `lib/tmux.js`'s
 // default-socket calls strip `TMUX` from their own child env so they target
@@ -250,6 +253,75 @@ describe('probeTmuxEngine — against a real tmux session (#109)', () => {
     const result = probeTmuxEngine(uniqueSessionName('tc-engine-health-never-existed'));
     assert.equal(result.answered, true);
     assert.equal(result.live, false);
+  });
+});
+
+describe('probeTmuxEngineAsync — one time limit for the whole probe (#4166)', () => {
+  const savedExec = tmux._async.execFile;
+  afterEach(() => { tmux._async.execFile = savedExec; });
+
+  /**
+   * Probe a session of a modelled tmux, on a clock that only the test moves.
+   * @param {object} t - The test, for its mock timers
+   * @param {(args: string[]) => {ms: number, out: string}} answer - What tmux prints for a command, and after how long
+   * @returns {Promise<{result: object, took: number, limits: number[]}>} The probe's answer, the milliseconds it took, and the time each tmux command was given
+   */
+  async function probe(t, answer) {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+    const limits = [];
+    tmux._async.execFile = (bin, args, { timeout }, done) => {
+      limits.push(timeout);
+      const { ms, out } = answer(args);
+      if (ms < timeout) setTimeout(done, ms, null, out, '');
+      else setTimeout(done, timeout, Object.assign(new Error('killed'), { killed: true, signal: 'SIGKILL' }), '', '');
+    };
+    const began = Date.now();
+    let result = null;
+    let took = null;
+    const probing = engineHealth.probeTmuxEngineAsync('modelled', { timeout: 5000 }).then((r) => { result = r; took = Date.now() - began; });
+    for (let i = 0; i < 400 && !result; i += 1) {
+      await new Promise((resolve) => { setImmediate(resolve); });
+      if (!result) t.mock.timers.tick(50);
+    }
+    assert.ok(result, 'the probe answers at all');
+    await probing;
+    return { result, took, limits };
+  }
+
+  /** Whether a command asks for the window's width, whatever else it asks with it. */
+  const asksWidth = (args) => args.some((a) => a.startsWith('#{window_width}'));
+
+  /** What a wide, ordinary pane answers. */
+  const pane = (args) => {
+    if (asksWidth(args)) return '200 latest';
+    if (args.includes('capture-pane')) return 'last line';
+    return args.includes('display-message') ? '0,node' : '';
+  };
+
+  it('a tmux that answers gives the lines', async (t) => {
+    const { result, took } = await probe(t, (args) => ({ ms: 50, out: pane(args) }));
+    assert.deepEqual(result, { answered: true, live: true, cause: null, lines: ['last line'] });
+    assert.ok(took < 5000);
+  });
+
+  it('a slow tmux does not get the limit once for each question', async (t) => {
+    const { result, took, limits } = await probe(t, (args) => ({ ms: 3000, out: pane(args) }));
+    assert.deepEqual(result, { answered: true, live: true, cause: null, lines: null });
+    assert.equal(took, 5000);
+    assert.deepEqual(limits, [5000, 2000], 'the capture is given only the time that is left');
+  });
+
+  it('nor when the capture itself outlasts its time, widening a narrow window', async (t) => {
+    const slow = (args) => asksWidth(args) || args.includes('resize-window');
+    const { result, took } = await probe(t, (args) => ({ ms: slow(args) ? 4000 : 50, out: asksWidth(args) ? '40 latest' : pane(args) }));
+    assert.deepEqual(result, { answered: true, live: true, cause: null, lines: null });
+    assert.equal(took, 5000);
+  });
+
+  it('a tmux that says nothing is unanswered when the limit is up', async (t) => {
+    const { result, took } = await probe(t, () => ({ ms: 60000, out: '' }));
+    assert.deepEqual(result, { answered: false, live: false, cause: 'read-timed-out', lines: null });
+    assert.equal(took, 5000);
   });
 });
 
@@ -689,20 +761,18 @@ describe('engine-health-routes — HTTP surface (#109)', () => {
         'POST', '/api/sessions/eh-already-crashed-restart/engine-failover',
         { action: 'restart', userConfirmed: true }, writeHeaders()
       );
-      // Same deterministic relaunch-failure limitation as the plain
-      // "restart" test above (no real engine CLI in this unit suite) — the
-      // fix under test is that this reaches the relaunch attempt at all,
-      // never a 404 on the already-crashed row.
+      // The tmux guard stops the relaunch, as in the plain "restart" test
+      // below — the fix under test is that this reaches the relaunch attempt
+      // at all, never a 404 on the already-crashed row.
       assert.notEqual(status, 404);
     });
 
     it('"restart" kills the session, then reports the relaunch failure rather than silently losing the kill', async () => {
       // A real relaunch spawns a real engine CLI in a real tmux pane — not
-      // something this unit suite does (no test file in this repo launches a
-      // real engine through the HTTP route either). `bindProject`'s minimal
-      // fixture project has no real checkout a launch can actually start
-      // against, so `launchSession` fails closed deterministically. What
-      // this proves is the thing this route actually adds: the kill already
+      // something this unit suite does. The tmux guard at the top of this
+      // file stops it where an engine is installed, and `launchSession` stops
+      // sooner where none is, so the relaunch always fails here. What this
+      // proves is the thing this route actually adds: the kill already
       // happened and is reported, not silently swallowed by the relaunch's
       // own failure.
       const project = makeProject('eh-restart');
@@ -712,10 +782,8 @@ describe('engine-health-routes — HTTP surface (#109)', () => {
         { action: 'restart', userConfirmed: true }, writeHeaders()
       );
       assert.equal(store.sessions.get(bound.sessionId).status, 'killed', 'the kill half must have happened regardless of the relaunch outcome');
-      if (status !== 200) {
-        assert.equal(status, 500);
-        assert.equal(data.killedFirst, true);
-      }
+      assert.equal(status, 500);
+      assert.equal(data.killedFirst, true);
     });
   });
 });

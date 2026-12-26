@@ -17,7 +17,7 @@ const { describe, it, before } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { liftBody, liftDeclaration } = require('./helpers/lift');
+const { liftBody, liftDeclaration, stopDialogSource } = require('./helpers/lift');
 const { makeDocument } = require('./_mini-dom');
 
 describe('UI-3B8N dashboard wrap trigger is single-flight', () => {
@@ -35,7 +35,7 @@ describe('UI-3B8N dashboard wrap trigger is single-flight', () => {
    * @param {{apiMutateResult?: object|null, apiLastErrorCode?: string, apiLastBody?: object, apiLastError?: string, failure?: string|null}} [opts]
    */
   function harness({ apiMutateResult = { runId: 'r1' }, apiLastErrorCode, apiLastBody, apiLastError, failure = null } = {}) {
-    const { doc, ids } = makeDocument(['wrapModal', 'wrapConfirmBtn', 'wrapCancelBtn', 'wrapPassword', 'wrapKeepRunning', 'wrapError']);
+    const { doc, ids } = makeDocument(['wrapModal', 'wrapConfirmBtn', 'wrapCancelBtn', 'wrapPassword', 'wrapPasswordGroup', 'wrapStrandedConfirm', 'wrapKeepRunning', 'wrapError']);
     ids.wrapModal.classList.add('open');
     ids.wrapConfirmBtn.textContent = 'Wrap';
     const mutateCalls = [];
@@ -58,7 +58,7 @@ describe('UI-3B8N dashboard wrap trigger is single-flight', () => {
       showWrapStranded: (items) => strandedCalls.push(items)
     };
     const names = Object.keys(sandbox);
-    const src = 'let wrapInFlight = false;\n'
+    const src = 'let wrapInFlight = false;\nlet wrapHooks = null;\n' + stopDialogSource()
       + [liftDeclaration(landing, 'function syncWrapConfirmButton('), liftDeclaration(landing, 'function closeWrapModal('),
         liftDeclaration(landing, 'async function confirmWrap(')].join('\n');
     const fns = new Function(...names, `${src}\nreturn { confirmWrap, closeWrapModal, syncWrapConfirmButton, get wrapInFlight() { return wrapInFlight; } };`)(...names.map((k) => sandbox[k]));
@@ -105,6 +105,16 @@ describe('UI-3B8N dashboard wrap trigger is single-flight', () => {
     assert.equal(loadProjectsCalls.length, 1, 'the project list still refreshes so the card reflects the failed wrap');
   });
 
+  it('a box that could not show the setting is a choice only when it is ticked (#4300)', async () => {
+    for (const [unread, checked, sent] of [[true, false, undefined], [true, true, true], [false, false, false], [false, true, true]]) {
+      const { fns, ids, mutateCalls } = harness();
+      ids.wrapKeepRunning._tcUnread = unread;
+      ids.wrapKeepRunning.checked = checked;
+      await fns.confirmWrap();
+      assert.equal((mutateCalls[0][2].options || {}).keepSessionRunning, sent, `${unread} ${checked}`);
+    }
+  });
+
   it('a POST refusal surfaces the server reason inline and re-enables, without closing', async () => {
     const { fns, ids } = harness({ apiMutateResult: null, apiLastError: 'tmux busy' });
     await fns.confirmWrap();
@@ -131,7 +141,7 @@ describe('UI-3B8N dashboard wrap trigger is single-flight', () => {
 describe('dashboard wrap waits for the run it started and names a failure (POST answers 202)', () => {
   const vm = require('node:vm');
   const landing = fs.readFileSync(path.join(__dirname, '..', 'public', 'landing.js'), 'utf8');
-  const decl = 'async function awaitDashboardWrapFailure(name, runId)';
+  const decl = 'async function awaitDashboardWrapFailure(name, runId, noteStop)';
   const fnSrc = `${decl} ${liftBody(landing, decl)}`;
 
   /**
@@ -153,8 +163,9 @@ describe('dashboard wrap waits for the run it started and names a failure (POST 
       }
     });
     vm.runInContext(`${fnSrc}\nthis.f = awaitDashboardWrapFailure;`, ctx);
-    const answer = await ctx.f('demo', 'r1');
-    return { answer, polls };
+    const stops = [];
+    const answer = await ctx.f('demo', 'r1', (stop) => stops.push(stop));
+    return { answer, polls, stops };
   }
 
   it('the confirm handler waits on the run the 202 names before closing', () => {
@@ -170,6 +181,14 @@ describe('dashboard wrap waits for the run it started and names a failure (POST 
     ]);
     assert.equal(out.answer, null, 'a blocked report lives on the session page; the modal closes');
     assert.equal(out.polls, 3);
+  });
+
+  it('tells a caller that asks about a run that stopped and waits for an answer (#4312)', async () => {
+    const stop = { runId: 'r1', step: 'test', since: 5, failed: false };
+    const out = await drive([{ runId: 'r1', running: false, wrapBlocked: stop, result: { ok: false, pipelineResult: { blockedAt: 'test' } } }]);
+    assert.deepEqual([out.answer, out.stops], [null, [stop]]);
+    const done = await drive([{ runId: 'r1', running: false, wrapBlocked: null, result: { ok: true, pipelineResult: {} } }]);
+    assert.deepEqual([done.answer, done.stops], [null, []]);
   });
 
   it('names the error of a run that failed without a report', async () => {

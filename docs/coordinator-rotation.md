@@ -29,6 +29,9 @@ Only a project the operator has granted a **coordinator role** may prepare a rot
 `POST /api/coordinator-roles {projectId, role: "architect" | "project-manager", note?}`.
 - **One active role per project.** Granting again replaces the active role and bumps its
   **authority version**.
+- **Never an Architect and a PRR reviewer.** Granting `architect` to a project that holds an active
+  `prr-a` or `prr-b` reviewer role is refused with `409 ROLE_EXCLUSIVE_PRR`. Revoke the reviewer role
+  first: `POST /api/release-leases/reviewer-roles/<projectId>/revoke`.
 - **Revoking:** `POST /api/coordinator-roles/revoke {projectId}` ends it.
 - **Listing:** `GET /api/coordinator-roles`.
 - All three are operator-only. The `role` named in a checkpoint is not authority.

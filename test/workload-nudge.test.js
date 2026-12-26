@@ -97,7 +97,7 @@ describe('workload nudge monitor (#2262)', () => {
 
   const facts = (l) => store.workloadNudgeFacts.listForReceipt(l.receipt.receipt_id);
   /** One tick, 31 minutes after T0 unless told otherwise; returns this lane's verdict. */
-  const verdict = (l, atMs = T0 + 31 * MIN) => nudge.tick(atMs)[l.sessionId];
+  const verdict = async (l, atMs = T0 + 31 * MIN) => (await nudge.tick(atMs))[l.sessionId];
 
   before(() => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-workload-nudge-'));
@@ -160,40 +160,40 @@ describe('workload nudge monitor (#2262)', () => {
   });
 
   describe('a lane that is not nudged, and why', () => {
-    it('monitor-off: a project with no setting is never typed into, whatever its receipts say', () => {
+    it('monitor-off: a project with no setting is never typed into, whatever its receipts say', async () => {
       const l = lane(undefined);
       l.receipt = reports(l, T0);
-      assert.equal(verdict(l), 'monitor-off');
-      assert.equal(verdict(l, T0 + 600 * MIN), 'monitor-off');
+      assert.equal(await verdict(l), 'monitor-off');
+      assert.equal(await verdict(l, T0 + 600 * MIN), 'monitor-off');
       assert.deepEqual(typed, []);
       assert.deepEqual(facts(l), []);
     });
 
-    it('monitor-off: enabled must be exactly true', () => {
+    it('monitor-off: enabled must be exactly true', async () => {
       for (const enabled of [false, 'true', 1, null]) {
         const l = lane({ enabled });
         l.receipt = reports(l, T0);
-        assert.equal(verdict(l), 'monitor-off', `enabled: ${JSON.stringify(enabled)}`);
+        assert.equal(await verdict(l), 'monitor-off', `enabled: ${JSON.stringify(enabled)}`);
       }
       assert.deepEqual(typed, []);
     });
 
-    it('no-project: the session names a project that is gone', () => {
+    it('no-project: the session names a project that is gone', async () => {
       const l = expiredLane();
       nudge._internal.getProject = () => null;
-      assert.equal(verdict(l), 'no-project');
+      assert.equal(await verdict(l), 'no-project');
       assert.deepEqual(typed, []);
     });
 
-    it('session-not-active: a session that is no longer active', () => {
+    it('session-not-active: a session that is no longer active', async () => {
       const l = expiredLane();
       const list = nudge._internal.listSessions;
       nudge._internal.listSessions = () => list().map((s) => ({ ...s, status: 'wrapped' }));
-      assert.equal(verdict(l), 'session-not-active');
+      assert.equal(await verdict(l), 'session-not-active');
       assert.deepEqual(typed, []);
     });
 
-    it('unsupported-lane: a lane the composition calls a Project Master lane', () => {
+    it('unsupported-lane: a lane the composition calls a Project Master lane', async () => {
       const l = expiredLane();
       const real = nudge._internal.laneContext;
       nudge._internal.laneContext = (...args) => {
@@ -201,42 +201,42 @@ describe('workload nudge monitor (#2262)', () => {
         ctx.lane.composed = { availability: 'UNKNOWN', clearance: 'unknown', reasons: ['unsupported-master-lane'] };
         return ctx;
       };
-      assert.equal(verdict(l), 'unsupported-lane');
+      assert.equal(await verdict(l), 'unsupported-lane');
       assert.deepEqual(typed, []);
     });
 
-    it('no-receipt: a session that never reported in this launch', () => {
+    it('no-receipt: a session that never reported in this launch', async () => {
       const l = lane({ enabled: true });
-      assert.equal(verdict(l), 'no-receipt');
+      assert.equal(await verdict(l), 'no-receipt');
       assert.deepEqual(typed, []);
     });
 
-    it('receipt-current: a report inside its expiry', () => {
+    it('receipt-current: a report inside its expiry', async () => {
       const l = expiredLane();
-      assert.equal(verdict(l, T0 + 29 * MIN), 'receipt-current');
+      assert.equal(await verdict(l, T0 + 29 * MIN), 'receipt-current');
       assert.deepEqual(typed, []);
     });
 
-    it('receipt-current: a waiting report lasts 120 minutes, not 30', () => {
+    it('receipt-current: a waiting report lasts 120 minutes, not 30', async () => {
       const l = lane({ enabled: true });
       l.receipt = reports(l, T0, 'waiting-external');
-      assert.equal(verdict(l, T0 + 119 * MIN), 'receipt-current');
-      assert.equal(verdict(l, T0 + 121 * MIN), 'nudged');
+      assert.equal(await verdict(l, T0 + 119 * MIN), 'receipt-current');
+      assert.equal(await verdict(l, T0 + 121 * MIN), 'nudged');
     });
 
-    it('stale-not-expired: a report a wrap superseded is not an expiry', () => {
+    it('stale-not-expired: a report a wrap superseded is not an expiry', async () => {
       const l = expiredLane();
       const observer = { get: () => ({ activity: 'at-rest', reason: 'at-rest' }) };
       nudge._internal.laneContext = (session, projectName, nowMs) => workloadFleet.laneContext(session, {
         observer, projectName, nowMs,
         wrap: { wrapRun: () => ({ sessionId: l.sessionId, startedAt: T0 + MIN }) }
       });
-      assert.equal(verdict(l), 'stale-not-expired');
+      assert.equal(await verdict(l), 'stale-not-expired');
       assert.deepEqual(typed, []);
       assert.deepEqual(facts(l), []);
     });
 
-    it('stale-not-expired: a control event or another launch is not an expiry either', () => {
+    it('stale-not-expired: a control event or another launch is not an expiry either', async () => {
       const l = expiredLane();
       const real = nudge._internal.laneContext;
       for (const staleReason of ['control-hold', 'other-launch', 'session-ended', 'malformed']) {
@@ -245,111 +245,111 @@ describe('workload nudge monitor (#2262)', () => {
           ctx.lane.workload.staleReason = staleReason;
           return ctx;
         };
-        assert.equal(verdict(l), 'stale-not-expired', staleReason);
+        assert.equal(await verdict(l), 'stale-not-expired', staleReason);
       }
       assert.deepEqual(typed, []);
     });
 
-    it('idle-safe-to-clear: a complete receipt is never nudged or escalated, however long it sits expired (#3149)', () => {
+    it('idle-safe-to-clear: a complete receipt is never nudged or escalated, however long it sits expired (#3149)', async () => {
       const l = lane({ enabled: true });
       // complete/waiting-external/blocked all expire after 120 minutes, not 30.
       l.receipt = reports(l, T0, 'complete', 'safe-to-clear');
-      assert.equal(verdict(l, T0 + 121 * MIN), 'idle-safe-to-clear');
-      assert.equal(verdict(l, T0 + 600 * MIN), 'idle-safe-to-clear', 'never ages into a nudge no matter how long it is expired');
+      assert.equal(await verdict(l, T0 + 121 * MIN), 'idle-safe-to-clear');
+      assert.equal(await verdict(l, T0 + 600 * MIN), 'idle-safe-to-clear', 'never ages into a nudge no matter how long it is expired');
       assert.deepEqual(typed, []);
       assert.deepEqual(facts(l), []);
       assert.deepEqual(sent, []);
     });
 
-    it('idle-safe-to-clear: state alone is enough, even with clearance do-not-clear (#3149)', () => {
+    it('idle-safe-to-clear: state alone is enough, even with clearance do-not-clear (#3149)', async () => {
       const l = lane({ enabled: true });
       l.receipt = reports(l, T0, 'complete', 'do-not-clear');
-      assert.equal(verdict(l, T0 + 121 * MIN), 'idle-safe-to-clear');
+      assert.equal(await verdict(l, T0 + 121 * MIN), 'idle-safe-to-clear');
       assert.deepEqual(typed, []);
     });
 
-    it('idle-safe-to-clear: clearance alone is enough on a waiting-external report, not just complete (#3149)', () => {
+    it('idle-safe-to-clear: clearance alone is enough on a waiting-external report, not just complete (#3149)', async () => {
       const l = lane({ enabled: true });
       l.receipt = reports(l, T0, 'waiting-external', 'safe-to-clear');
-      assert.equal(verdict(l, T0 + 121 * MIN), 'idle-safe-to-clear');
+      assert.equal(await verdict(l, T0 + 121 * MIN), 'idle-safe-to-clear');
       assert.deepEqual(typed, []);
     });
 
-    it('idle-safe-to-clear: re-reporting the same complete/safe-to-clear state mints a new receipt that never re-arms a nudge (#3149)', () => {
+    it('idle-safe-to-clear: re-reporting the same complete/safe-to-clear state mints a new receipt that never re-arms a nudge (#3149)', async () => {
       const l = lane({ enabled: true });
       l.receipt = reports(l, T0, 'complete', 'safe-to-clear');
-      assert.equal(verdict(l, T0 + 121 * MIN), 'idle-safe-to-clear');
+      assert.equal(await verdict(l, T0 + 121 * MIN), 'idle-safe-to-clear');
       // The session answers a nudge-era reminder (or any other poke) by
       // re-reporting the identical state -- a fresh receipt, new seq --
       // which is exactly what re-armed the real 2-hour token-burn loop
       // (#3149) before this guard existed.
       l.receipt = reports(l, T0 + 130 * MIN, 'complete', 'safe-to-clear');
-      assert.equal(verdict(l, T0 + 130 * MIN + 121 * MIN), 'idle-safe-to-clear');
+      assert.equal(await verdict(l, T0 + 130 * MIN + 121 * MIN), 'idle-safe-to-clear');
       assert.deepEqual(typed, []);
       assert.deepEqual(sent, [], 'never escalated either');
     });
 
-    it('not idle-safe-to-clear: a blocked, do-not-clear receipt is still nudged normally once expired (#3149)', () => {
+    it('not idle-safe-to-clear: a blocked, do-not-clear receipt is still nudged normally once expired (#3149)', async () => {
       const l = lane({ enabled: true });
       l.receipt = reports(l, T0, 'blocked', 'do-not-clear');
-      assert.equal(verdict(l, T0 + 121 * MIN), 'nudged');
+      assert.equal(await verdict(l, T0 + 121 * MIN), 'nudged');
     });
 
-    it('no-pane: a web UI session, and a session with no tmux pane', () => {
+    it('no-pane: a web UI session, and a session with no tmux pane', async () => {
       const web = expiredLane();
       const list = nudge._internal.listSessions;
       nudge._internal.listSessions = () => list().map((s) => (s.id === web.sessionId ? { ...s, sessionMode: 'webui' } : s));
       const bare = expiredLane();
       paneless.add(bare.sessionId);
-      const verdicts = nudge.tick(T0 + 31 * MIN);
+      const verdicts = await nudge.tick(T0 + 31 * MIN);
       assert.equal(verdicts[web.sessionId], 'no-pane');
       assert.equal(verdicts[bare.sessionId], 'no-pane');
       assert.deepEqual(typed, []);
     });
 
-    it('unprofiled-engine: an engine with no probed pane signature', () => {
+    it('unprofiled-engine: an engine with no probed pane signature', async () => {
       const l = expiredLane();
       nudge._internal.wakeProfiles = () => ({});
-      assert.equal(verdict(l), 'unprofiled-engine');
+      assert.equal(await verdict(l), 'unprofiled-engine');
       assert.deepEqual(typed, []);
     });
 
-    it('wrap-running: nothing is typed while a wrap runs in the session', () => {
+    it('wrap-running: nothing is typed while a wrap runs in the session', async () => {
       const l = expiredLane();
       wrapRunning.add(l.project.name);
-      assert.equal(verdict(l), 'wrap-running');
+      assert.equal(await verdict(l), 'wrap-running');
       assert.deepEqual(typed, []);
       wrapRunning.clear();
-      assert.equal(verdict(l), 'nudged', 'and it is nudged once the wrap is over');
+      assert.equal(await verdict(l), 'nudged', 'and it is nudged once the wrap is over');
     });
 
     for (const [activity, code] of [['busy', 'engine-busy'], ['not-at-rest', 'engine-not-at-rest'], ['unknown', 'engine-unknown']]) {
-      it(`${code}: nothing is typed while the engine is observed ${activity}`, () => {
+      it(`${code}: nothing is typed while the engine is observed ${activity}`, async () => {
         const l = expiredLane();
         engineBySession.set(l.sessionId, { activity, reason: 'test' });
-        assert.equal(verdict(l), code);
+        assert.equal(await verdict(l), code);
         assert.deepEqual(typed, []);
         assert.deepEqual(facts(l), []);
       });
     }
 
-    it('engine-unknown: a monitor with no observer types into nothing', () => {
+    it('engine-unknown: a monitor with no observer types into nothing', async () => {
       const l = expiredLane();
       nudge._internal.laneContext = realInternal.laneContext;
-      assert.equal(verdict(l), 'engine-unknown');
+      assert.equal(await verdict(l), 'engine-unknown');
       assert.deepEqual(typed, []);
     });
 
-    it('lane-held: the pane writer refused a held lane, and nothing is recorded', () => {
+    it('lane-held: the pane writer refused a held lane, and nothing is recorded', async () => {
       const l = expiredLane();
       injectResult = { ok: false, error: 'CONTROL_HELD: held', controlRefusal: { code: 'CONTROL_HELD' } };
-      assert.equal(verdict(l), 'lane-held');
+      assert.equal(await verdict(l), 'lane-held');
       assert.deepEqual(facts(l), []);
       injectResult = { ok: true, error: null };
-      assert.equal(verdict(l), 'nudged', 'and it is nudged once the hold is released');
+      assert.equal(await verdict(l), 'nudged', 'and it is nudged once the hold is released');
     });
 
-    it('refresh-fenced: a lane whose project is fenced for an overdue governed refresh is not typed into (#3604)', () => {
+    it('refresh-fenced: a lane whose project is fenced for an overdue governed refresh is not typed into (#3604)', async () => {
       const l = expiredLane();
       const composed = nudge._internal.laneContext;
       nudge._internal.laneContext = (...args) => {
@@ -357,40 +357,42 @@ describe('workload nudge monitor (#2262)', () => {
         return { ...ctx, lane: { ...ctx.lane, refreshFenced: true } };
       };
       try {
-        assert.equal(verdict(l), 'refresh-fenced');
+        assert.equal(await verdict(l), 'refresh-fenced');
         assert.deepEqual(typed, []);
         assert.deepEqual(facts(l), []);
       } finally {
         nudge._internal.laneContext = composed;
       }
-      assert.equal(verdict(l), 'nudged', 'and it is nudged once the fence lifts');
+      assert.equal(await verdict(l), 'nudged', 'and it is nudged once the fence lifts');
     });
 
-    it('startup-dialog: the pane writer refused a pane showing a startup dialog, and nothing is recorded', () => {
+    it('startup-dialog: the pane writer refused a pane showing a startup dialog, and nothing is recorded', async () => {
       const l = expiredLane();
       injectResult = { ok: false, error: 'a startup dialog is up', startupDialog: { code: 'trust', label: 'Trust', meaning: 'm' } };
-      assert.equal(verdict(l), 'startup-dialog');
+      assert.equal(await verdict(l), 'startup-dialog');
       assert.deepEqual(facts(l), []);
     });
 
-    it('send-failed: a pane that could not be typed into is tried again, and nothing is recorded', () => {
+    it('send-failed: a pane that could not be typed into is tried again, and nothing is recorded', async () => {
       const l = expiredLane();
       injectResult = { ok: false, error: 'tmux session "x" not found' };
-      assert.equal(verdict(l), 'send-failed');
+      assert.equal(await verdict(l), 'send-failed');
       assert.deepEqual(facts(l), []);
       injectResult = { ok: true, error: null };
-      assert.equal(verdict(l), 'nudged');
+      assert.equal(await verdict(l), 'nudged');
       assert.equal(facts(l).length, 1);
     });
   });
 
   describe('the nudge', () => {
-    it('nudged: one line into the session that expired, and one fact', () => {
+    it('nudged: one line into the session that expired, and one fact', async () => {
       const l = expiredLane();
-      assert.equal(verdict(l), 'nudged');
+      assert.equal(await verdict(l), 'nudged');
       assert.equal(typed.length, 1);
       assert.equal(typed[0].projectName, l.project.name);
-      assert.deepEqual(typed[0].options, { sessionId: l.sessionId }, 'addressed to the session that was judged');
+      const { recheck, ...options } = typed[0].options;
+      assert.equal(recheck(), null, 'and still owed when the text goes in');
+      assert.deepEqual(options, { sessionId: l.sessionId }, 'addressed to the session that was judged');
       const recorded = facts(l);
       assert.equal(recorded.length, 1);
       const f = recorded[0];
@@ -406,48 +408,48 @@ describe('workload nudge monitor (#2262)', () => {
       assert.deepEqual(JSON.parse(f.detail_json), { receiptSeq: l.receipt.seq, silentSeconds: 31 * 60 });
     });
 
-    it('an observer reading longer than the record allows is cut, never refused', () => {
+    it('an observer reading longer than the record allows is cut, never refused', async () => {
       const l = expiredLane();
       engineBySession.set(l.sessionId, { activity: 'at-rest', reason: 'r'.repeat(200) });
-      assert.equal(verdict(l), 'nudged');
+      assert.equal(await verdict(l), 'nudged');
       assert.equal(facts(l)[0].engine_reason.length, 64);
     });
 
-    it('already-nudged: a second tick types nothing', () => {
+    it('already-nudged: a second tick types nothing', async () => {
       const l = expiredLane();
-      assert.equal(verdict(l), 'nudged');
-      assert.equal(verdict(l, T0 + 32 * MIN), 'already-nudged');
+      assert.equal(await verdict(l), 'nudged');
+      assert.equal(await verdict(l, T0 + 32 * MIN), 'already-nudged');
       // Hours later the silence has been escalated (this lane names no
       // coordinator), and the pane has still had its one line.
-      assert.equal(verdict(l, T0 + 300 * MIN), 'escalated-operator');
-      assert.equal(verdict(l, T0 + 301 * MIN), 'already-escalated');
+      assert.equal(await verdict(l, T0 + 300 * MIN), 'escalated-operator');
+      assert.equal(await verdict(l, T0 + 301 * MIN), 'already-escalated');
       assert.equal(typed.length, 1);
       assert.deepEqual(facts(l).map((f) => f.kind), ['nudged', 'escalated']);
     });
 
-    it('already-nudged: a restart, which forgets everything in memory, types nothing', () => {
+    it('already-nudged: a restart, which forgets everything in memory, types nothing', async () => {
       const l = expiredLane();
-      assert.equal(verdict(l), 'nudged');
+      assert.equal(await verdict(l), 'nudged');
       nudge.stop();
-      assert.equal(verdict(l, T0 + 40 * MIN), 'already-nudged');
+      assert.equal(await verdict(l, T0 + 40 * MIN), 'already-nudged');
       assert.equal(typed.length, 1);
     });
 
-    it('answered: a fresh report is left alone, and its own expiry is nudged once', () => {
+    it('answered: a fresh report is left alone, and its own expiry is nudged once', async () => {
       const l = expiredLane();
-      assert.equal(verdict(l), 'nudged');
+      assert.equal(await verdict(l), 'nudged');
       const second = reports(l, T0 + 35 * MIN);
-      assert.equal(verdict(l, T0 + 36 * MIN), 'receipt-current');
-      assert.equal(verdict(l, T0 + 64 * MIN), 'receipt-current');
+      assert.equal(await verdict(l, T0 + 36 * MIN), 'receipt-current');
+      assert.equal(await verdict(l, T0 + 64 * MIN), 'receipt-current');
       assert.equal(typed.length, 1);
-      assert.equal(verdict(l, T0 + 66 * MIN), 'nudged');
-      assert.equal(verdict(l, T0 + 67 * MIN), 'already-nudged');
+      assert.equal(await verdict(l, T0 + 66 * MIN), 'nudged');
+      assert.equal(await verdict(l, T0 + 67 * MIN), 'already-nudged');
       assert.equal(typed.length, 2);
       assert.equal(facts(l).length, 1, 'the first receipt keeps its one fact');
       assert.equal(store.workloadNudgeFacts.listForReceipt(second.receipt_id).length, 1);
     });
 
-    it('one lane throwing does not stop the pass', () => {
+    it('one lane throwing does not stop the pass', async () => {
       const broken = expiredLane();
       const fine = expiredLane();
       const real = nudge._internal.laneContext;
@@ -455,14 +457,14 @@ describe('workload nudge monitor (#2262)', () => {
         if (session.id === broken.sessionId) throw new Error('store read failed');
         return real(session, ...rest);
       };
-      const verdicts = nudge.tick(T0 + 31 * MIN);
+      const verdicts = await nudge.tick(T0 + 31 * MIN);
       assert.equal(verdicts[broken.sessionId], 'check-failed');
       assert.equal(verdicts[fine.sessionId], 'nudged');
     });
   });
 
   describe('a nudge is never typed twice for one expiry when its record cannot be written', () => {
-    it('remembers the nudge, does not type again, and writes the fact when the store takes it', () => {
+    it('remembers the nudge, does not type again, and writes the fact when the store takes it', async () => {
       const l = expiredLane();
       let refuse = true;
       const attempts = [];
@@ -471,41 +473,41 @@ describe('workload nudge monitor (#2262)', () => {
         if (refuse) throw new Error('database is locked');
         return realInternal.recordFact(row);
       };
-      assert.equal(verdict(l), 'nudged-unrecorded');
+      assert.equal(await verdict(l), 'nudged-unrecorded');
       assert.equal(typed.length, 1);
       assert.deepEqual(facts(l), []);
 
-      assert.equal(verdict(l, T0 + 32 * MIN), 'nudged-unrecorded', 'the write is retried, the pane is not');
-      assert.equal(verdict(l, T0 + 33 * MIN), 'nudged-unrecorded');
+      assert.equal(await verdict(l, T0 + 32 * MIN), 'nudged-unrecorded', 'the write is retried, the pane is not');
+      assert.equal(await verdict(l, T0 + 33 * MIN), 'nudged-unrecorded');
       assert.equal(typed.length, 1, 'never typed into a second time');
       assert.equal(attempts.length, 3);
 
       refuse = false;
-      assert.equal(verdict(l, T0 + 34 * MIN), 'already-nudged');
+      assert.equal(await verdict(l, T0 + 34 * MIN), 'already-nudged');
       assert.equal(typed.length, 1);
       const recorded = facts(l);
       assert.equal(recorded.length, 1);
       assert.equal(recorded[0].created_at, new Date(T0 + 31 * MIN).toISOString(), 'recorded with the time it was typed');
-      assert.equal(verdict(l, T0 + 35 * MIN), 'already-nudged');
+      assert.equal(await verdict(l, T0 + 35 * MIN), 'already-nudged');
       assert.equal(attempts.length, 4, 'and the write is not attempted again once it landed');
     });
 
-    it('still writes the fact when the session reported again before the store took it', () => {
+    it('still writes the fact when the session reported again before the store took it', async () => {
       const l = expiredLane();
       let refuse = true;
       nudge._internal.recordFact = (row) => {
         if (refuse) throw new Error('database is locked');
         return realInternal.recordFact(row);
       };
-      assert.equal(verdict(l), 'nudged-unrecorded');
+      assert.equal(await verdict(l), 'nudged-unrecorded');
       reports(l, T0 + 32 * MIN);
       refuse = false;
-      assert.equal(verdict(l, T0 + 33 * MIN), 'receipt-current');
+      assert.equal(await verdict(l, T0 + 33 * MIN), 'receipt-current');
       assert.equal(facts(l).length, 1, 'the nudge that was typed is on record');
       assert.equal(typed.length, 1);
     });
 
-    it('a fact another process already wrote is not an error and not a second line', () => {
+    it('a fact another process already wrote is not an error and not a second line', async () => {
       const l = expiredLane();
       const listFacts = nudge._internal.listFacts;
       // The other process records between this one's read and its send.
@@ -521,33 +523,33 @@ describe('workload nudge monitor (#2262)', () => {
         }
         return seen;
       };
-      assert.equal(verdict(l), 'nudged');
+      assert.equal(await verdict(l), 'nudged');
       assert.equal(facts(l).length, 1);
-      assert.equal(verdict(l, T0 + 32 * MIN), 'already-nudged');
+      assert.equal(await verdict(l, T0 + 32 * MIN), 'already-nudged');
       assert.equal(typed.length, 1);
     });
   });
 
   describe('the line', () => {
-    it('the default is one line with no newline, and says how to report', () => {
+    it('the default is one line with no newline, and says how to report', async () => {
       assert.equal(/[\r\n]/.test(nudge.DEFAULT_NUDGE_TEXT), false);
       assert.match(nudge.DEFAULT_NUDGE_TEXT, /tc workload set/);
       assert.ok(nudge.DEFAULT_NUDGE_TEXT.length <= 2000);
       const l = expiredLane();
-      verdict(l);
+      await verdict(l);
       assert.equal(typed[0].command, nudge.DEFAULT_NUDGE_TEXT);
     });
 
-    it('a project text replaces the default whole', () => {
+    it('a project text replaces the default whole', async () => {
       const l = expiredLane({ text: 'Report your workload now, please.' });
-      verdict(l);
+      await verdict(l);
       assert.equal(typed[0].command, 'Report your workload now, please.');
     });
 
-    it('a text over the limit, or one with a newline, never reaches the pane: the default is typed', () => {
+    it('a text over the limit, or one with a newline, never reaches the pane: the default is typed', async () => {
       for (const text of ['x'.repeat(2001), 'two\nlines']) {
         const l = expiredLane({ text });
-        assert.equal(verdict(l), 'nudged');
+        assert.equal(await verdict(l), 'nudged');
         assert.equal(typed.at(-1).command, nudge.DEFAULT_NUDGE_TEXT);
       }
     });
@@ -559,13 +561,13 @@ describe('workload nudge monitor (#2262)', () => {
      * @param {Function} fn - What to run
      * @returns {string}
      */
-    const captureLogs = (fn) => {
+    const captureLogs = async (fn) => {
       const lines = [];
       const level = getLevel();
       setConsoleStream({ write: (text) => lines.push(text) });
       setLevel('debug');
       try {
-        fn();
+        await fn();
       } finally {
         setConsoleStream(null);
         setLevel(level);
@@ -573,7 +575,7 @@ describe('workload nudge monitor (#2262)', () => {
       return lines.join('\n');
     };
 
-    it('names the project and session, and never the nudge line or the receipt summary', () => {
+    it('names the project and session, and never the nudge line or the receipt summary', async () => {
       const secret = 'A project line nobody should find in a log.';
       const ok = expiredLane({ text: secret });
       const failing = expiredLane({ text: secret });
@@ -586,9 +588,9 @@ describe('workload nudge monitor (#2262)', () => {
         if (row.session_id === unwritten.sessionId) throw new Error('database is locked');
         return realInternal.recordFact(row);
       };
-      const logged = captureLogs(() => {
-        nudge.tick(T0 + 31 * MIN);
-        nudge.tick(T0 + 32 * MIN);
+      const logged = await captureLogs(async () => {
+        await nudge.tick(T0 + 31 * MIN);
+        await nudge.tick(T0 + 32 * MIN);
       });
       assert.match(logged, new RegExp(ok.project.name));
       assert.match(logged, /Nudged a session whose workload report expired/);
@@ -599,7 +601,7 @@ describe('workload nudge monitor (#2262)', () => {
       assert.equal(logged.includes(SUMMARY), false, 'a receipt summary is not logged');
     });
 
-    it('says which gate held a lane, once per change, and nothing for a project that never turned it on', () => {
+    it('says which gate held a lane, once per change, and nothing for a project that never turned it on', async () => {
       const held = expiredLane();
       engineBySession.set(held.sessionId, { activity: 'not-at-rest', reason: 'no-prompt' });
       const web = expiredLane();
@@ -607,10 +609,10 @@ describe('workload nudge monitor (#2262)', () => {
       const off = lane(undefined);
       const lineFor = (logged, l) => logged.split('\n')
         .filter((line) => line.includes('Workload nudge verdict for a session') && line.includes(`session=${l.sessionId} `));
-      const waiting = captureLogs(() => {
-        nudge.tick(T0 + 31 * MIN);
-        nudge.tick(T0 + 32 * MIN);
-        nudge.tick(T0 + 33 * MIN);
+      const waiting = await captureLogs(async () => {
+        await nudge.tick(T0 + 31 * MIN);
+        await nudge.tick(T0 + 32 * MIN);
+        await nudge.tick(T0 + 33 * MIN);
       });
       assert.equal(lineFor(waiting, held).length, 1, 'three ticks at one gate are one line');
       assert.match(lineFor(waiting, held)[0], /verdict=engine-not-at-rest/);
@@ -619,19 +621,19 @@ describe('workload nudge monitor (#2262)', () => {
       assert.deepEqual(lineFor(waiting, off), []);
 
       engineBySession.set(held.sessionId, { activity: 'at-rest', reason: 'at-rest' });
-      const moved = captureLogs(() => {
-        nudge.tick(T0 + 34 * MIN);
-        nudge.tick(T0 + 35 * MIN);
+      const moved = await captureLogs(async () => {
+        await nudge.tick(T0 + 34 * MIN);
+        await nudge.tick(T0 + 35 * MIN);
       });
       assert.deepEqual(lineFor(moved, held).map((line) => /verdict=([a-z-]+)/.exec(line)[1]), ['nudged', 'already-nudged']);
     });
 
-    it('logs a config that falls back once per session, describing the bad value without quoting it', () => {
+    it('logs a config that falls back once per session, describing the bad value without quoting it', async () => {
       const bad = 'line one\nline two of a bad text';
       const l = expiredLane({ text: bad, escalateAfterMinutes: 9999 });
-      const logged = captureLogs(() => {
-        nudge.tick(T0 + 31 * MIN);
-        nudge.tick(T0 + 32 * MIN);
+      const logged = await captureLogs(async () => {
+        await nudge.tick(T0 + 31 * MIN);
+        await nudge.tick(T0 + 32 * MIN);
       });
       assert.equal(logged.split('Project config falls back for the workload nudge').length - 1, 1);
       assert.match(logged, /workloadNudge\.text/);
@@ -664,12 +666,12 @@ describe('workload nudge monitor (#2262)', () => {
 
     it('is not due until the set time after the nudge, then is one message to the coordinator workspace', async () => {
       const { l, c } = coordinated();
-      assert.equal(verdict(l), 'nudged');
-      assert.equal(verdict(l, T0 + 40 * MIN), 'already-nudged', 'nine minutes after the nudge');
+      assert.equal(await verdict(l), 'nudged');
+      assert.equal(await verdict(l, T0 + 40 * MIN), 'already-nudged', 'nine minutes after the nudge');
       await nudge.settled();
       assert.deepEqual(sent, []);
 
-      assert.equal(verdict(l, T0 + 41 * MIN), 'escalation-sending');
+      assert.equal(await verdict(l, T0 + 41 * MIN), 'escalation-sending');
       await nudge.settled();
       assert.equal(sent.length, 1);
       assert.equal(sent[0].to, `ws-${c.project.name}`);
@@ -684,12 +686,12 @@ describe('workload nudge monitor (#2262)', () => {
 
     it('a second tick sends nothing, and neither does a restart', async () => {
       const { l } = coordinated();
-      verdict(l);
-      verdict(l, T0 + 41 * MIN);
+      await verdict(l);
+      await verdict(l, T0 + 41 * MIN);
       await nudge.settled();
-      assert.equal(verdict(l, T0 + 42 * MIN), 'already-escalated');
+      assert.equal(await verdict(l, T0 + 42 * MIN), 'already-escalated');
       nudge.stop();
-      assert.equal(verdict(l, T0 + 300 * MIN), 'already-escalated');
+      assert.equal(await verdict(l, T0 + 300 * MIN), 'already-escalated');
       await nudge.settled();
       assert.equal(sent.length, 1);
       assert.equal(typed.length, 1);
@@ -697,24 +699,24 @@ describe('workload nudge monitor (#2262)', () => {
 
     it('waits the minutes the project set', async () => {
       const { l } = coordinated({ escalateAfterMinutes: 2 });
-      verdict(l);
-      assert.equal(verdict(l, T0 + 32 * MIN), 'already-nudged');
-      assert.equal(verdict(l, T0 + 33 * MIN), 'escalation-sending');
+      await verdict(l);
+      assert.equal(await verdict(l, T0 + 32 * MIN), 'already-nudged');
+      assert.equal(await verdict(l, T0 + 33 * MIN), 'escalation-sending');
       await nudge.settled();
       assert.equal(sent.length, 1);
     });
 
     it('a fresh report before the deadline means no escalation for that expiry, ever', async () => {
       const { l } = coordinated();
-      verdict(l);
+      await verdict(l);
       reports(l, T0 + 35 * MIN);
-      for (const minute of [41, 50, 64]) assert.equal(verdict(l, T0 + minute * MIN), 'receipt-current');
+      for (const minute of [41, 50, 64]) assert.equal(await verdict(l, T0 + minute * MIN), 'receipt-current');
       await nudge.settled();
       assert.deepEqual(sent, []);
       // The answer's own expiry is a new silence, with its own nudge and its own deadline.
-      assert.equal(verdict(l, T0 + 66 * MIN), 'nudged');
-      assert.equal(verdict(l, T0 + 75 * MIN), 'already-nudged');
-      assert.equal(verdict(l, T0 + 76 * MIN), 'escalation-sending');
+      assert.equal(await verdict(l, T0 + 66 * MIN), 'nudged');
+      assert.equal(await verdict(l, T0 + 75 * MIN), 'already-nudged');
+      assert.equal(await verdict(l, T0 + 76 * MIN), 'escalation-sending');
       await nudge.settled();
       assert.equal(sent.length, 1);
       assert.deepEqual(kinds(l), ['nudged/-'], 'the first receipt was answered and is never escalated');
@@ -724,8 +726,8 @@ describe('workload nudge monitor (#2262)', () => {
       const { l, c } = coordinated();
       const decoy = lane(undefined);
       workspaces.set(decoy.project.id, 'ws-decoy');
-      verdict(l);
-      verdict(l, T0 + 41 * MIN);
+      await verdict(l);
+      await verdict(l, T0 + 41 * MIN);
       await nudge.settled();
       assert.deepEqual(sent.map((m) => m.to), [`ws-${c.project.name}`]);
     });
@@ -733,8 +735,8 @@ describe('workload nudge monitor (#2262)', () => {
     it('a coordinator with no live session: recorded as unreachable, and escalated on the operator route', async () => {
       const { l, c } = coordinated();
       workspaces.delete(c.project.id);
-      verdict(l);
-      assert.equal(verdict(l, T0 + 41 * MIN), 'escalated-operator');
+      await verdict(l);
+      assert.equal(await verdict(l, T0 + 41 * MIN), 'escalated-operator');
       await nudge.settled();
       assert.deepEqual(sent, []);
       assert.deepEqual(kinds(l), ['nudged/-', 'escalation-undeliverable/coordinator', 'escalated/operator']);
@@ -745,15 +747,15 @@ describe('workload nudge monitor (#2262)', () => {
       assert.equal(operator.target_project_id, null);
       // The coordinator coming back does not reopen an escalation already made.
       workspaces.set(c.project.id, 'ws-late');
-      assert.equal(verdict(l, T0 + 42 * MIN), 'already-escalated');
+      assert.equal(await verdict(l, T0 + 42 * MIN), 'already-escalated');
       await nudge.settled();
       assert.deepEqual(sent, []);
     });
 
     it('a coordinator name that matches no project is recorded, never dropped', async () => {
       const l = expiredLane({ coordinatorProject: 'no-such-project-anywhere' });
-      verdict(l);
-      assert.equal(verdict(l, T0 + 41 * MIN), 'escalated-operator');
+      await verdict(l);
+      assert.equal(await verdict(l, T0 + 41 * MIN), 'escalated-operator');
       assert.deepEqual(kinds(l), ['nudged/-', 'escalation-undeliverable/coordinator', 'escalated/operator']);
       const unreachable = facts(l)[1];
       assert.equal(unreachable.code, 'coordinator-unknown-project');
@@ -770,8 +772,8 @@ describe('workload nudge monitor (#2262)', () => {
       store.projectConfig.save(selfNamed.project.path, cfg);
       selfNamed.receipt = reports(selfNamed, T0);
       workspaces.set(selfNamed.project.id, 'ws-self');
-      nudge.tick(T0 + 31 * MIN);
-      const verdicts = nudge.tick(T0 + 41 * MIN);
+      await nudge.tick(T0 + 31 * MIN);
+      const verdicts = await nudge.tick(T0 + 41 * MIN);
       await nudge.settled();
       assert.equal(verdicts[nobody.sessionId], 'escalated-operator');
       assert.equal(verdicts[selfNamed.sessionId], 'escalated-operator');
@@ -784,29 +786,29 @@ describe('workload nudge monitor (#2262)', () => {
 
     it('a send that throws is not counted as sent, and the next tick tries again', async () => {
       const { l } = coordinated();
-      verdict(l);
+      await verdict(l);
       sendMessage = async () => { throw new Error('Message bridge unreachable'); };
-      assert.equal(verdict(l, T0 + 41 * MIN), 'escalation-sending');
+      assert.equal(await verdict(l, T0 + 41 * MIN), 'escalation-sending');
       await nudge.settled();
       assert.deepEqual(kinds(l), ['nudged/-'], 'nothing says the coordinator was told');
       sendMessage = null;
-      assert.equal(verdict(l, T0 + 42 * MIN), 'escalation-sending');
+      assert.equal(await verdict(l, T0 + 42 * MIN), 'escalation-sending');
       await nudge.settled();
       assert.equal(sent.length, 2, 'both attempts reached the send');
       assert.deepEqual(kinds(l), ['nudged/-', 'escalated/coordinator']);
-      assert.equal(verdict(l, T0 + 43 * MIN), 'already-escalated');
+      assert.equal(await verdict(l, T0 + 43 * MIN), 'already-escalated');
     });
 
     it('a Hub that never takes the message: after the last attempt the coordinator is recorded as unreachable', async () => {
       const { l, c } = coordinated();
-      verdict(l);
+      await verdict(l);
       sendMessage = async () => { throw new Error('Message bridge unreachable'); };
       for (let attempt = 0; attempt < nudge.MAX_SEND_ATTEMPTS; attempt += 1) {
-        assert.equal(verdict(l, T0 + (41 + attempt) * MIN), 'escalation-sending', `attempt ${attempt + 1}`);
+        assert.equal(await verdict(l, T0 + (41 + attempt) * MIN), 'escalation-sending', `attempt ${attempt + 1}`);
         await nudge.settled();
       }
       assert.equal(sent.length, nudge.MAX_SEND_ATTEMPTS);
-      assert.equal(verdict(l, T0 + 50 * MIN), 'escalated-operator');
+      assert.equal(await verdict(l, T0 + 50 * MIN), 'escalated-operator');
       await nudge.settled();
       assert.equal(sent.length, nudge.MAX_SEND_ATTEMPTS, 'no further attempt');
       assert.deepEqual(kinds(l), ['nudged/-', 'escalation-undeliverable/coordinator', 'escalated/operator']);
@@ -816,13 +818,13 @@ describe('workload nudge monitor (#2262)', () => {
 
     it('a send the Hub has not answered is not sent again by the next tick', async () => {
       const { l } = coordinated();
-      verdict(l);
+      await verdict(l);
       let answer;
       sendMessage = () => new Promise((resolve) => { answer = resolve; });
-      assert.equal(verdict(l, T0 + 41 * MIN), 'escalation-sending');
+      assert.equal(await verdict(l, T0 + 41 * MIN), 'escalation-sending');
       await new Promise((resolve) => setImmediate(resolve));
-      assert.equal(verdict(l, T0 + 42 * MIN), 'escalation-sending');
-      assert.equal(verdict(l, T0 + 43 * MIN), 'escalation-sending');
+      assert.equal(await verdict(l, T0 + 42 * MIN), 'escalation-sending');
+      assert.equal(await verdict(l, T0 + 43 * MIN), 'escalation-sending');
       await new Promise((resolve) => setImmediate(resolve));
       assert.equal(sent.length, 1);
       answer({ status: 'queued', id: 'm1' });
@@ -833,21 +835,21 @@ describe('workload nudge monitor (#2262)', () => {
 
     it('a message accepted whose record cannot be written is never sent twice', async () => {
       const { l } = coordinated();
-      verdict(l);
+      await verdict(l);
       let refuse = true;
       nudge._internal.recordFact = (row) => {
         if (refuse && row.kind === 'escalated') throw new Error('database is locked');
         return realInternal.recordFact(row);
       };
-      assert.equal(verdict(l, T0 + 41 * MIN), 'escalation-sending');
+      assert.equal(await verdict(l, T0 + 41 * MIN), 'escalation-sending');
       await nudge.settled();
       assert.deepEqual(kinds(l), ['nudged/-']);
-      assert.equal(verdict(l, T0 + 42 * MIN), 'escalated-unrecorded');
-      assert.equal(verdict(l, T0 + 43 * MIN), 'escalated-unrecorded');
+      assert.equal(await verdict(l, T0 + 42 * MIN), 'escalated-unrecorded');
+      assert.equal(await verdict(l, T0 + 43 * MIN), 'escalated-unrecorded');
       await nudge.settled();
       assert.equal(sent.length, 1);
       refuse = false;
-      assert.equal(verdict(l, T0 + 44 * MIN), 'already-escalated');
+      assert.equal(await verdict(l, T0 + 44 * MIN), 'already-escalated');
       assert.deepEqual(kinds(l), ['nudged/-', 'escalated/coordinator']);
       assert.equal(facts(l)[1].created_at, new Date(T0 + 41 * MIN).toISOString(), 'recorded with the time it was sent');
       assert.equal(sent.length, 1);
@@ -856,16 +858,16 @@ describe('workload nudge monitor (#2262)', () => {
     it('an operator-route record the store refuses is written on a later tick, once', async () => {
       const { l, c } = coordinated();
       workspaces.delete(c.project.id);
-      verdict(l);
+      await verdict(l);
       let refuse = true;
       nudge._internal.recordFact = (row) => {
         if (refuse && row.kind === 'escalated') throw new Error('database is locked');
         return realInternal.recordFact(row);
       };
-      assert.equal(verdict(l, T0 + 41 * MIN), 'check-failed');
+      assert.equal(await verdict(l, T0 + 41 * MIN), 'check-failed');
       assert.deepEqual(kinds(l), ['nudged/-', 'escalation-undeliverable/coordinator']);
       refuse = false;
-      assert.equal(verdict(l, T0 + 42 * MIN), 'escalated-operator');
+      assert.equal(await verdict(l, T0 + 42 * MIN), 'escalated-operator');
       assert.deepEqual(kinds(l), ['nudged/-', 'escalation-undeliverable/coordinator', 'escalated/operator']);
       assert.equal(facts(l)[2].code, 'coordinator-no-live-session');
     });
@@ -885,13 +887,13 @@ describe('workload nudge monitor (#2262)', () => {
         it(`${code}: escalated with that reason once the time has passed since the report expired`, async () => {
           const { l, c } = coordinated();
           arrange(l);
-          assert.equal(verdict(l), code);
-          assert.equal(verdict(l, T0 + 39 * MIN), code, 'nine minutes after the expiry');
+          assert.equal(await verdict(l), code);
+          assert.equal(await verdict(l, T0 + 39 * MIN), code, 'nine minutes after the expiry');
           await nudge.settled();
           assert.deepEqual(sent, []);
           assert.deepEqual(facts(l), []);
 
-          assert.equal(verdict(l, T0 + 40 * MIN), 'escalation-sending');
+          assert.equal(await verdict(l, T0 + 40 * MIN), 'escalation-sending');
           await nudge.settled();
           assert.equal(sent.length, 1);
           assert.equal(sent[0].to, `ws-${c.project.name}`);
@@ -900,7 +902,7 @@ describe('workload nudge monitor (#2262)', () => {
           assert.deepEqual(kinds(l), ['not-nudged/-', 'escalated/coordinator']);
           assert.equal(facts(l)[0].code, code);
           assert.equal(JSON.parse(facts(l)[1].detail_json).nudged, false);
-          assert.equal(verdict(l, T0 + 41 * MIN), 'already-escalated');
+          assert.equal(await verdict(l, T0 + 41 * MIN), 'already-escalated');
           assert.deepEqual(kinds(l), ['not-nudged/-', 'escalated/coordinator'], 'one reason row, not one per tick');
         });
       }
@@ -908,13 +910,13 @@ describe('workload nudge monitor (#2262)', () => {
       it('is not nudged afterwards, when its pane comes to rest: the coordinator was told it was not', async () => {
         const { l } = coordinated();
         engineBySession.set(l.sessionId, { activity: 'busy', reason: 'spinner' });
-        verdict(l);
-        assert.equal(verdict(l, T0 + 40 * MIN), 'escalation-sending');
+        await verdict(l);
+        assert.equal(await verdict(l, T0 + 40 * MIN), 'escalation-sending');
         await nudge.settled();
         engineBySession.set(l.sessionId, { activity: 'at-rest', reason: 'at-rest' });
-        assert.equal(verdict(l, T0 + 41 * MIN), 'already-escalated');
+        assert.equal(await verdict(l, T0 + 41 * MIN), 'already-escalated');
         nudge.stop();
-        assert.equal(verdict(l, T0 + 60 * MIN), 'already-escalated', 'nor after a restart');
+        assert.equal(await verdict(l, T0 + 60 * MIN), 'already-escalated', 'nor after a restart');
         assert.deepEqual(typed, []);
         assert.deepEqual(kinds(l), ['not-nudged/-', 'escalated/coordinator']);
       });
@@ -925,8 +927,8 @@ describe('workload nudge monitor (#2262)', () => {
         const l = lane({ enabled: true, coordinatorProject: c.project.name });
         l.receipt = reports(l, T0, 'waiting-external');
         paneless.add(l.sessionId);
-        assert.equal(verdict(l, T0 + 129 * MIN), 'no-pane');
-        assert.equal(verdict(l, T0 + 130 * MIN), 'escalation-sending');
+        assert.equal(await verdict(l, T0 + 129 * MIN), 'no-pane');
+        assert.equal(await verdict(l, T0 + 130 * MIN), 'escalation-sending');
         await nudge.settled();
         assert.equal(sent.length, 1);
       });
@@ -934,11 +936,11 @@ describe('workload nudge monitor (#2262)', () => {
       it('a pane that comes to rest before the deadline is nudged, and the deadline then runs from the nudge', async () => {
         const { l } = coordinated();
         engineBySession.set(l.sessionId, { activity: 'not-at-rest', reason: 'no-prompt' });
-        assert.equal(verdict(l), 'engine-not-at-rest');
+        assert.equal(await verdict(l), 'engine-not-at-rest');
         engineBySession.set(l.sessionId, { activity: 'at-rest', reason: 'at-rest' });
-        assert.equal(verdict(l, T0 + 38 * MIN), 'nudged');
-        assert.equal(verdict(l, T0 + 47 * MIN), 'already-nudged');
-        assert.equal(verdict(l, T0 + 48 * MIN), 'escalation-sending');
+        assert.equal(await verdict(l, T0 + 38 * MIN), 'nudged');
+        assert.equal(await verdict(l, T0 + 47 * MIN), 'already-nudged');
+        assert.equal(await verdict(l, T0 + 48 * MIN), 'escalation-sending');
         await nudge.settled();
         assert.match(sent[0].message, /It was nudged in its pane 10 minute\(s\) ago/);
         assert.deepEqual(kinds(l), ['nudged/-', 'escalated/coordinator']);
@@ -947,13 +949,13 @@ describe('workload nudge monitor (#2262)', () => {
       it('a pane first typeable after the deadline is nudged on that tick, not escalated on it', async () => {
         const { l } = coordinated();
         engineBySession.set(l.sessionId, { activity: 'busy', reason: 'spinner' });
-        assert.equal(verdict(l, T0 + 35 * MIN), 'engine-busy');
+        assert.equal(await verdict(l, T0 + 35 * MIN), 'engine-busy');
         engineBySession.set(l.sessionId, { activity: 'at-rest', reason: 'at-rest' });
         nudge.stop(); // a restart: nothing in memory says how long the lane waited
-        assert.equal(verdict(l, T0 + 60 * MIN), 'nudged');
+        assert.equal(await verdict(l, T0 + 60 * MIN), 'nudged');
         await nudge.settled();
         assert.deepEqual(sent, []);
-        assert.equal(verdict(l, T0 + 70 * MIN), 'escalation-sending');
+        assert.equal(await verdict(l, T0 + 70 * MIN), 'escalation-sending');
         await nudge.settled();
         assert.equal(sent.length, 1);
       });
@@ -963,8 +965,8 @@ describe('workload nudge monitor (#2262)', () => {
       it('wrap-running: never nudged, never escalated, however long', async () => {
         const { l } = coordinated();
         wrapRunning.add(l.project.name);
-        assert.equal(verdict(l), 'wrap-running');
-        assert.equal(verdict(l, T0 + 300 * MIN), 'wrap-running');
+        assert.equal(await verdict(l), 'wrap-running');
+        assert.equal(await verdict(l, T0 + 300 * MIN), 'wrap-running');
         await nudge.settled();
         assert.deepEqual(sent, []);
         assert.deepEqual(facts(l), []);
@@ -973,8 +975,8 @@ describe('workload nudge monitor (#2262)', () => {
       it('lane-held: a lane the pane writer refuses as held is not escalated', async () => {
         const { l } = coordinated();
         injectResult = { ok: false, error: 'CONTROL_HELD: held', controlRefusal: { code: 'CONTROL_HELD' } };
-        assert.equal(verdict(l), 'lane-held');
-        assert.equal(verdict(l, T0 + 300 * MIN), 'lane-held');
+        assert.equal(await verdict(l), 'lane-held');
+        assert.equal(await verdict(l, T0 + 300 * MIN), 'lane-held');
         await nudge.settled();
         assert.deepEqual(sent, []);
         assert.deepEqual(facts(l), []);
@@ -982,9 +984,9 @@ describe('workload nudge monitor (#2262)', () => {
 
       it('a lane nudged and then held, stopped or wrapped is not escalated until that ends', async () => {
         const { l } = coordinated();
-        verdict(l);
+        await verdict(l);
         wrapRunning.add(l.project.name);
-        assert.equal(verdict(l, T0 + 41 * MIN), 'wrap-running');
+        assert.equal(await verdict(l, T0 + 41 * MIN), 'wrap-running');
         wrapRunning.clear();
         const composed = nudge._internal.laneContext;
         for (const availability of ['HELD', 'STOPPED']) {
@@ -992,31 +994,31 @@ describe('workload nudge monitor (#2262)', () => {
             const ctx = composed(...args);
             return { ...ctx, lane: { ...ctx.lane, composed: { ...ctx.lane.composed, availability } } };
           };
-          assert.equal(verdict(l, T0 + 42 * MIN), 'lane-held', availability);
+          assert.equal(await verdict(l, T0 + 42 * MIN), 'lane-held', availability);
         }
         await nudge.settled();
         assert.deepEqual(sent, []);
         assert.deepEqual(kinds(l), ['nudged/-']);
         nudge._internal.laneContext = composed;
-        assert.equal(verdict(l, T0 + 43 * MIN), 'escalation-sending');
+        assert.equal(await verdict(l, T0 + 43 * MIN), 'escalation-sending');
         await nudge.settled();
         assert.equal(sent.length, 1);
       });
 
       it('a lane nudged and then refresh-fenced is not escalated until the fence lifts (#3604)', async () => {
         const { l } = coordinated();
-        verdict(l);
+        await verdict(l);
         const composed = nudge._internal.laneContext;
         nudge._internal.laneContext = (...args) => {
           const ctx = composed(...args);
           return { ...ctx, lane: { ...ctx.lane, refreshFenced: true } };
         };
-        assert.equal(verdict(l, T0 + 42 * MIN), 'refresh-fenced');
+        assert.equal(await verdict(l, T0 + 42 * MIN), 'refresh-fenced');
         await nudge.settled();
         assert.deepEqual(sent, []);
         assert.deepEqual(kinds(l), ['nudged/-']);
         nudge._internal.laneContext = composed;
-        assert.equal(verdict(l, T0 + 43 * MIN), 'escalation-sending');
+        assert.equal(await verdict(l, T0 + 43 * MIN), 'escalation-sending');
         await nudge.settled();
         assert.equal(sent.length, 1);
       });
@@ -1025,7 +1027,7 @@ describe('workload nudge monitor (#2262)', () => {
         const { l } = coordinated();
         paneless.add(l.sessionId);
         wrapRunning.add(l.project.name);
-        assert.equal(verdict(l, T0 + 60 * MIN), 'wrap-running');
+        assert.equal(await verdict(l, T0 + 60 * MIN), 'wrap-running');
         await nudge.settled();
         assert.deepEqual(sent, []);
         assert.deepEqual(facts(l), []);
@@ -1036,9 +1038,9 @@ describe('workload nudge monitor (#2262)', () => {
       it('names the lane, how long it has been silent and what the engine was observed doing', async () => {
         const secret = 'A project line nobody should find in a message.';
         const { l } = coordinated({ text: secret });
-        verdict(l);
+        await verdict(l);
         engineBySession.set(l.sessionId, { activity: 'not-at-rest', reason: 'no-prompt' });
-        verdict(l, T0 + 41 * MIN);
+        await verdict(l, T0 + 41 * MIN);
         await nudge.settled();
         const { message } = sent[0];
         assert.ok(message.includes(`"${l.project.name}"`));
@@ -1077,8 +1079,8 @@ describe('workload nudge monitor (#2262)', () => {
       setConsoleStream({ write: (text) => lines.push(text) });
       setLevel('debug');
       try {
-        nudge.tick(T0 + 31 * MIN);
-        nudge.tick(T0 + 41 * MIN);
+        await nudge.tick(T0 + 31 * MIN);
+        await nudge.tick(T0 + 41 * MIN);
         await nudge.settled();
       } finally {
         setConsoleStream(null);
@@ -1099,33 +1101,33 @@ describe('workload nudge monitor (#2262)', () => {
   });
 
   describe('the timer and its state', () => {
-    it('drops the state of a session that is no longer listed', () => {
+    it('drops the state of a session that is no longer listed', async () => {
       const l = expiredLane();
       let refuse = true;
       nudge._internal.recordFact = (row) => {
         if (refuse) throw new Error('database is locked');
         return realInternal.recordFact(row);
       };
-      assert.equal(verdict(l), 'nudged-unrecorded');
+      assert.equal(await verdict(l), 'nudged-unrecorded');
       const list = nudge._internal.listSessions;
       nudge._internal.listSessions = () => list().filter((s) => s.id !== l.sessionId);
-      assert.equal(nudge.tick(T0 + 32 * MIN)[l.sessionId], undefined);
+      assert.equal((await nudge.tick(T0 + 32 * MIN))[l.sessionId], undefined);
       // Listed again with the store working: nothing was kept to retry, so the
       // fact on record is the only thing that could stop a second line.
       nudge._internal.listSessions = list;
       refuse = false;
-      assert.equal(verdict(l, T0 + 33 * MIN), 'nudged');
+      assert.equal(await verdict(l, T0 + 33 * MIN), 'nudged');
     });
 
-    it('start is idempotent, takes the observer, and stop clears the timer', () => {
+    it('start is idempotent, takes the observer, and stop clears the timer', async () => {
       const l = expiredLane();
       nudge._internal.laneContext = realInternal.laneContext;
       nudge.start({ observer: { get: () => ({ activity: 'at-rest', reason: 'at-rest' }) }, intervalMs: 3_600_000 });
       nudge.start({ observer: { get: () => ({ activity: 'busy', reason: 'second start is ignored' }) } });
-      assert.equal(verdict(l), 'nudged', 'the first start\'s observer is the one read');
+      assert.equal(await verdict(l), 'nudged', 'the first start\'s observer is the one read');
       nudge.stop();
       const again = expiredLane();
-      assert.equal(verdict(again), 'engine-unknown', 'after stop there is no observer');
+      assert.equal(await verdict(again), 'engine-unknown', 'after stop there is no observer');
     });
   });
 

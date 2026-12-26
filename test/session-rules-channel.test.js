@@ -12,6 +12,11 @@ const { setLevel } = require('../lib/logger');
 
 const channel = require('../lib/session-rules-channel');
 
+require('./_tmux-guard').installTmuxGuard();
+
+// The product types without holding the thread; the stand-ins below are the blocking functions.
+require('./helpers/background-tmux').throughStandIns();
+
 setLevel('error');
 
 /** Rules with predictable sizes, in a deliberately non-sorted id order. */
@@ -562,7 +567,7 @@ describe('the pointer paste\'s own outcome (#1597)', () => {
       return rows[0] ? rows[0].detail : null;
     }
 
-    it('records blind for a markerless engine\'s pointer paste, and leaves the rule-delivery ledger at its own skip', (t) => {
+    it('records blind for a markerless engine\'s pointer paste, and leaves the rule-delivery ledger at its own skip', async (t) => {
       const tmux = require('../lib/tmux');
       const enginesModule = require('../lib/engines');
       let created = false;
@@ -591,6 +596,7 @@ describe('the pointer paste\'s own outcome (#1597)', () => {
       assert.match(rows[0].skipReason, /launch sequence/);
 
       t.mock.timers.tick(60_000);
+      for (let turn = 0; turn < 5; turn++) await new Promise((resolve) => { setImmediate(resolve); }); // the paste does not hold the thread
 
       const outcome = pasteOutcomeFor(result.session.id);
       assert.ok(outcome, 'the deferred paste records its own outcome once it fires');

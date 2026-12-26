@@ -530,7 +530,7 @@
    * @param {{activeProjectId?: string, activeFleetId?: string, activeResourceId?: string,
    *   collapsed?: Array<string>|Set<string>, memberInfo?: (seatId: string) => object|null,
    *   rename?: {key?: string|null, draft?: string|null, warning?: string|null},
-   *   memberActions?: {openKey?: string|null, killArmedKey?: string|null, killRelaunchArmedKey?: string|null,
+   *   memberActions?: {openKey?: string|null, relaunchWaitOf?: (role: string) => ({stopped: boolean}|null),
    *     status?: Map<string, {kind: string, message: string}>, engineIdOf?: (seatId: string) => string|null,
    *     portal?: (html: string) => void}}} [opts] -
    *   `memberInfo` gives a member's status indicators (#3053), or null to draw it plain. `rename`
@@ -607,10 +607,11 @@
           role: m.role,
           memberKey,
           open: memberActionsOpt.openKey === memberKey,
-          killArmed: memberActionsOpt.killArmedKey === memberKey,
-          killRelaunchArmed: memberActionsOpt.killRelaunchArmedKey === memberKey,
+          relaunchWait: typeof memberActionsOpt.relaunchWaitOf === 'function' ? memberActionsOpt.relaunchWaitOf(m.role) : null,
+          notRelaunched: typeof memberActionsOpt.notRelaunchedOf === 'function' ? memberActionsOpt.notRelaunchedOf(m.role) : null,
           status: (memberActionsOpt.status && memberActionsOpt.status.get(memberKey)) || null,
           engineId: typeof memberActionsOpt.engineIdOf === 'function' ? memberActionsOpt.engineIdOf(m.seatId) : null,
+          groups: typeof memberActionsOpt.groupsOf === 'function' ? memberActionsOpt.groupsOf(m.seatId) : [],
           portal: typeof memberActionsOpt.portal === 'function' ? memberActionsOpt.portal : null
         } : null;
         // #3205: every row's actions, regardless of lifecycle state — Rename
@@ -626,7 +627,7 @@
           ${canStart ? `<button type="button" id="v6TreeMemberStart-${memberIdSuffix}" class="v6-tree-action-btn" data-start-member="${escapeHtml(m.role)}"
             title="Start" aria-label="Start ${escapeHtml(m.role)}"><span aria-hidden="true">▶</span></button>` : ''}
         </div>`;
-        return `<li class="v6-shell-member"><a class="v6-shell-member-link${stateClass}${memberActive ? ' is-active' : ''}"
+        return `<li class="v6-shell-member${info && info.state === 'attention' && info.wrapStop ? ' is-wrap-stopped' : ''}"><a class="v6-shell-member-link${stateClass}${memberActive ? ' is-active' : ''}"
           aria-current="${memberActive ? 'page' : 'false'}" id="v6TreeLink-m${pi}-${fi}-${mi}" data-rename-dblclick="${escapeHtml(memberKey)}"${title}
           href="${escapeHtml(memberHash)}" data-route="${escapeHtml(memberHash)}">${glyph}${label}</a>${info ? memberIndicatorsMarkup(info, actionsCtx) : ''}
           ${info ? statusPillMarkup(info) : ''}
@@ -1488,7 +1489,8 @@
             // into sprint-wave-ui.js, so renderReleaseRoadmap never needs its
             // own extra parameter just to see them.
             ? Object.assign({}, waves.data.snapshot, {
-              projectName: waves.data.projectName, groupName: waves.data.groupName, roadmapUrl: waves.data.roadmapUrl
+              projectName: waves.data.projectName, groupName: waves.data.groupName, roadmapUrl: waves.data.roadmapUrl,
+              feed: waves.data.feed // #4330: whose live feed this is, as roadmapPanelMarkup hands it on
             })
             : null;
           const html = ui.renderCharterReadinessPanel({ charter: c, activeVersion, startupSummary, approvals, roadmapSnapshot });
@@ -1681,6 +1683,36 @@
       + (g.stale ? ' — bound to a different head' : '');
     return `<span class="v6-sprint-gate-badge is-${escapeHtml(g.status)}${g.source === 'stage' ? ' is-inferred' : ''}${g.stale ? ' is-stale' : ''}"`
       + ` role="img" title="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}">${escapeHtml(g.label)}${g.source === 'stage' ? '~' : ''}</span>`;
+  }
+
+  /**
+   * What an empty Sprint & Cars board says, and why (#4330). The route's
+   * `feed.reason` is a closed list (`lib/routes/sprint-wave-routes.js`
+   * `FEED_REASONS`); a reason that means "no live feed reached this board"
+   * is spelled out for the fleet or project the board is for, so an empty
+   * board is never mistaken for a board with nothing to show. The host's
+   * own repository is never named here (A-6828-W1-4330-1 a): the roadmap's
+   * own repository may be, since it is that fleet's. An unknown or absent
+   * reason keeps the plain line.
+   * @param {object} data - `GET /api/sprint-waves`'s body.
+   * @returns {string} HTML.
+   */
+  function sprintEmptyMarkup(data) {
+    const feed = data && data.feed && typeof data.feed === 'object' ? data.feed : null;
+    const reason = feed && typeof feed.reason === 'string' ? feed.reason : '';
+    const repo = feed && typeof feed.repo === 'string' && feed.repo ? ` (${escapeHtml(feed.repo)})` : '';
+    const WHY = {
+      'no-repo-named': 'its roadmap names no repository, so nothing from another repository is shown.',
+      'repo-unreadable': 'its roadmap names something that is not a repository, so no live issues are shown.',
+      'other-repo': `this server reads live issues only for its own repository, not for the one its roadmap names${repo}.`,
+      'not-read': `the live feed${repo} has not been read yet.`,
+      'no-feed': 'this server reads no live feed.',
+      'scope-unresolved': 'this fleet or project was not found.'
+    };
+    if (!Object.prototype.hasOwnProperty.call(WHY, reason)) return '<p class="v6-workspace-empty">No cars are on the board yet.</p>';
+    const who = [data.groupName, data.projectName].find((v) => typeof v === 'string' && v.trim());
+    return `<p class="v6-workspace-empty" data-feed-reason="${escapeHtml(reason)}">No cars are on the board`
+      + (who ? ` for ${escapeHtml(who.trim())}` : '') + `: ${WHY[reason]}</p>`;
   }
 
   /**
@@ -1918,7 +1950,7 @@
     if (mode === 'sprint') {
       const dispatch = data.dispatch && typeof data.dispatch === 'object' ? data.dispatch : {};
       const ids = Object.keys(dispatch);
-      if (!ids.length) return '<p class="v6-workspace-empty">No cars are on the board yet.</p>';
+      if (!ids.length) return sprintEmptyMarkup(data);
       if (ui && typeof ui.renderSprintWaveBoard === 'function') {
         try {
           const html = ui.renderSprintWaveBoard(null, data);
@@ -1990,9 +2022,11 @@
    */
   function reportKpisMarkup(report) {
     if (!report || typeof report !== 'object') return '<p class="v6-workspace-empty">No report for the current sprint yet.</p>';
+    // #4310: with no version there is no sprint the numbers could be about.
+    if (!report.version) return `${reportFreshnessMarkup(report)}<p class="v6-workspace-empty">No sprint is on record here yet.</p>`;
     const kpis = report.heroKpis && typeof report.heroKpis === 'object' ? report.heroKpis : {};
     const triggered = (Array.isArray(report.guardrailLedger) ? report.guardrailLedger : []).filter((g) => g && g.triggered);
-    return `${reportFreshnessMarkup(report)}<p class="v6-workspace-item-stage">Version ${escapeHtml(report.version || 'unknown')}</p>
+    return `${reportFreshnessMarkup(report)}<p class="v6-workspace-item-stage">Version ${escapeHtml(report.version)}</p>
         <dl class="v6-workspace-kpis">${WORKSPACE_KPI_LABELS.map(([key, label]) => {
           const v = kpis[key];
           return `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(v === null || v === undefined ? '—' : v)}</dd></div>`;
@@ -2073,7 +2107,7 @@
   function roadmapPanelMarkup(data, ui) {
     const d = data && typeof data === 'object' ? data : {};
     const snapshot = d.snapshot && typeof d.snapshot === 'object'
-      ? Object.assign({}, d.snapshot, { projectName: d.projectName, groupName: d.groupName, roadmapUrl: d.roadmapUrl })
+      ? Object.assign({}, d.snapshot, { projectName: d.projectName, groupName: d.groupName, roadmapUrl: d.roadmapUrl, feed: d.feed })
       : null;
     // #3747: Released Versions newest first. Active and planned releases
     // keep the read's own order: the next release to ship leads those.
@@ -2622,6 +2656,16 @@
    * {@link CHAT_POLL_MS}, so both paths land on the same ~12s cadence.
    */
   const SIDEBAR_POLL_MS = CHAT_POLL_MS * SIDEBAR_EVERY_POLLS;
+  /**
+   * How long a kill's or launch's own answer outranks the project list
+   * (#3847): the oldest list the server still serves (10s,
+   * `LIST_SNAPSHOT_MAX_STALE_MS` in lib/projects.js) plus time to deliver it.
+   */
+  const V6_KNOWN_SESSION_MS = 15000;
+  /** How often a lane waiting to be started again asks for its wrap (#4182). */
+  const V6_WRAP_WAIT_POLL_MS = 3000;
+  /** How many of those in a row may go unanswered before it stops waiting. */
+  const V6_WRAP_WAIT_UNREAD_LIMIT = 10;
 
   /**
    * #3407: Caddy serves this origin over HTTP/1.1, so every browser caps it
@@ -2739,9 +2783,40 @@
 
   /**
    * The server-wide readings shown in the footer status bar, not the header
-   * (#3079): they say nothing about the chat on screen.
+   * (#3079): they say nothing about the chat on screen. Health comes first,
+   * because a narrow phone cuts the row off after the first one (#3973).
    */
-  const TELEMETRY_FOOTER_KEYS = Object.freeze(['activeSessions', 'health', 'versionDrift']);
+  const TELEMETRY_FOOTER_KEYS = Object.freeze(['health', 'activeSessions', 'versionDrift']);
+
+  /**
+   * What the footer calls each condition of the System health panel (#3973),
+   * by its id in `lib/system-health.js`. One without a name here goes by its title.
+   */
+  const HEALTH_CONDITION_NAMES = Object.freeze({
+    'disk-space': 'low disk space',
+    'full-disk-access': 'no Full Disk Access',
+    'ttyd-leak': 'terminal leak',
+    'stale-server': 'old code running',
+    'medusa-bridge': 'Medusa Bridge'
+  });
+
+  /**
+   * A telemetry bar whose Health also names the conditions that have fired
+   * (#3973): the System health panel lists them, but only the classic view
+   * shows it. They come after a part of the server that is down, and replace
+   * a pause that is over. A condition nobody could check is not named.
+   * @param {{metrics: object}} bar - From `GET /api/v6/projects/:id/telemetry`.
+   * @param {{conditions?: Array<{id: string, title: string, state: string}>}|null} systemHealth - From `GET /api/system/health`.
+   * @returns {{metrics: object}} `bar` itself when nothing has fired.
+   */
+  function withSystemHealth(bar, systemHealth) {
+    const conditions = systemHealth && Array.isArray(systemHealth.conditions) ? systemHealth.conditions : [];
+    const fired = conditions.filter((c) => c.state === 'fired').map((c) => HEALTH_CONDITION_NAMES[c.id] || c.title);
+    if (!fired.length) return bar;
+    const down = /^degraded \((.*)\)$/.exec(String((bar.metrics.health || {}).value));
+    const value = `degraded (${(down ? [down[1]] : []).concat(fired).join(', ')})`;
+    return Object.assign({}, bar, { metrics: Object.assign({}, bar.metrics, { health: { value, confidence: 'observed' } }) });
+  }
 
   /**
    * One telemetry chip, the same markup wherever it is drawn, header or
@@ -2756,7 +2831,10 @@
     const valueText = metric.value == null ? '—' : escapeHtml(String(metric.value));
     // #3063: the tip says what the metric is and how sure the reading is.
     const tip = `${label}: ${metric.value == null ? 'no reading yet' : String(metric.value)} — ${TELEMETRY_METRIC_HELP[key]} (${metric.confidence})`;
-    return `<span class="v6-telemetry-chip is-${escapeHtml(metric.confidence)}" title="${escapeHtml(tip)}">
+    // #3973: the border says how sure a reading is, so a sure one is green
+    // even when it is bad news. Health that is anything but healthy says so.
+    const attention = key === 'health' && metric.value != null && metric.value !== 'healthy' ? ' is-attention' : '';
+    return `<span class="v6-telemetry-chip is-${escapeHtml(metric.confidence)}${attention}" title="${escapeHtml(tip)}">
         <span class="v6-telemetry-label">${escapeHtml(label)}</span>
         <span class="v6-telemetry-value">${valueText}</span>
       </span>`;
@@ -2811,18 +2889,36 @@
   const WIZARD_ENGINES = Object.freeze(['claude', 'codex', 'antigravity', 'aider', 'grok']);
 
   /**
+   * The fleets that decide a project's engine (#4264), from the page's shared helper.
+   * @param {object|null} project - A `GET /api/projects` row.
+   * @returns {Array<{id: string, name: string}>}
+   */
+  function managingFleets(project) {
+    return typeof global.tcManagingFleets === 'function' ? global.tcManagingFleets(project) : [];
+  }
+
+  /**
    * The inline, direct engine picker (#3153): a `<select>` an operator can
    * change right from the chat control bar, a sidebar row, or an overview
    * card, without opening the full Settings modal. `id` lets the same
    * markup be reused across those three places without colliding.
+   *
+   * For a seat whose engine its fleet decides (#4264) it is a button that
+   * names the engine and opens Fleet Settings for that seat.
    * @param {string} id
-   * @param {{engine?: {id?: string}|null}|null} project
+   * @param {{name?: string, engine?: {id?: string}|null, groups?: object[]}|null} project
    * @param {string} label
    * @returns {string} HTML.
    */
   function engineSelectMarkup(id, project, label) {
     const current = (project && project.engine && project.engine.id) || 'claude';
     const name = (project && project.name) || '';
+    const fleets = managingFleets(project);
+    if (fleets.length) {
+      const text = `Engine of ${name}: ${current}. Change it in Fleet Settings of ${global.tcFleetNames(fleets)}`;
+      return `<button type="button" id="${escapeHtml(id)}" class="btn btn-secondary btn-small v6-engine-select" data-action="open-fleet-seat"
+      aria-label="${escapeHtml(text)}" title="${escapeHtml(text)}">${escapeHtml(current)} ⚙</button>`;
+    }
     const options = WIZARD_ENGINES.map((e) => `<option value="${e}"${current === e ? ' selected' : ''}>${e}</option>`).join('');
     return `<select id="${escapeHtml(id)}" class="btn btn-secondary btn-small v6-engine-select" data-action="change-chat-engine" data-project="${escapeHtml(name)}"
       aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}">${options}</select>`;
@@ -2853,6 +2949,9 @@
     const letters = 'abcdefghijklmnopqrstuvwxyz';
     return letters[index] || String(index + 1);
   }
+
+  /** What both fleet forms say about the folder trust of the seats they create. */
+  const SEAT_FOLDER_TRUST_HINT = '<p class="v6-wizard-hint">New seats start with folder trust on: TangleClaw answers the engine\'s "Do you trust this folder?" question for them. You can turn it off for each seat in Settings.</p>';
 
   /** Workflow B's group handling choices (#3683): inherit the source's groups, a dedicated one, or none. */
   const CONVERT_GROUP_MODES = Object.freeze(['inherit', 'dedicated', 'none']);
@@ -3038,6 +3137,7 @@
         ${plan.seats.length ? `<ol id="v6WizardConvertPreview" class="v6-wizard-seat-list">${previewRows}</ol>` : '<p class="v6-wizard-hint">Add role seats above to see them here.</p>'}
         ${plan.roleErrors.concat(plan.fleetError ? [plan.fleetError] : []).map((e) => `<p class="v6-wizard-seat-error" role="alert">${escapeHtml(e)}</p>`).join('')}
       </section>
+      ${SEAT_FOLDER_TRUST_HINT}
       <button type="submit" id="v6WizardConvertSubmit" class="btn btn-primary btn-small">Convert to Fleet</button>
     </form>`;
   }
@@ -3063,6 +3163,7 @@
       <form id="v6WizardProvisionForm" class="v6-wizard-form" aria-label="Provision this fleet">
         <label class="v6-wizard-field">Fleet name<input type="text" id="v6WizardFleetName" class="filter-input" value="${escapeHtml(f.fleetName || '')}" maxlength="48" required></label>
         <label class="v6-wizard-field">Default engine<select id="v6WizardFleetEngine" class="filter-input">${engineOptions}</select></label>
+        ${SEAT_FOLDER_TRUST_HINT}
         <button type="submit" id="v6WizardProvisionBtn" class="btn btn-primary btn-small"${plan ? '' : ' disabled'}>Provision Fleet</button>
       </form>
       ${planHtml}`;
@@ -3191,7 +3292,7 @@
    * reading or deciding the policy itself.
    *
    * Given a telemetry bar, the footer is also the shell's status bar
-   * (#3079): Active sessions, Health and Version sit here, announced, while
+   * (#3079): Health, Active sessions and Version sit here, announced, while
    * the watermark word stays hidden from assistive tech. The status bar
    * shows whatever the branding policy says about the word.
    * @param {boolean} showWatermark
@@ -3217,7 +3318,7 @@
     // redraw it alone.
     const meter = typeof usage === 'string' && usage ? `<div id="v6EngineUsageSlot" class="v6-usage-slot">${usage}</div>` : '';
     if (!status && !meter) return showWatermark ? '<footer class="v6-shell-watermark" aria-hidden="true">TangleClaw</footer>' : '';
-    return `<footer class="v6-shell-watermark has-status">${status}${meter}${showWatermark ? '<span class="v6-shell-watermark-mark" aria-hidden="true">TangleClaw</span>' : ''}</footer>`;
+    return `<footer id="v6ShellFooter" class="v6-shell-watermark has-status">${status}${meter}${showWatermark ? '<span class="v6-shell-watermark-mark" aria-hidden="true">TangleClaw</span>' : ''}</footer>`;
   }
 
   /**
@@ -3897,12 +3998,15 @@
     // ?project= form resolved to the name "session.html" and never loaded.
     const hoodHref = `/session/${encodeURIComponent(name)}`;
     const chat = v.chat || {};
+    const ownRow = (Array.isArray(chat.knownProjects) ? chat.knownProjects : []).find((r) => r && String(r.name) === name) || null;
     const status = CHAT_STATUS_LABELS[chat.status] ? chat.status : (v.sessionId == null ? 'offline' : 'active');
     const liveSession = status !== 'offline';
     const live = chat.live || null;
     const liveTurns = live && Array.isArray(live.turns) ? live.turns : [];
+    const pending = pendingMarkup(chat.pending, chat.lastSent, chat.thumbs, chat.unfurls, liveTurns, v.events);
     let stream;
     let tail = '';
+    let among = liveTurns;
     if (v.error) {
       stream = `<p class="v6-conversation-empty">${escapeHtml(v.error)}</p>`;
     } else if (v.sessionId == null) {
@@ -3912,20 +4016,21 @@
       // is shown Under the Hood with the rest of the switchboard's traffic.
       // #3079 item 6: what the pane shows is drawn once, in its place
       // among the replies; what was recorded before it comes above, and
-      // what was recorded after it (sent, not yet on screen) below.
+      // what was just sent and has no reply yet below.
       const parts = arrangeRecorded(v.events, liveTurns, chat.lastSent);
       stream = parts.head.length
         ? `<ol class="v6-conversation-stream" id="v6ChatRecorded">${recordedEventsMarkup(parts.head, name, chat.thumbs, chat.unfurls)}</ol>`
-        : (liveTurns.length || parts.tail.length ? '<ol class="v6-conversation-stream" id="v6ChatRecorded"></ol>'
-          : '<p class="v6-conversation-empty">No conversation events recorded for this session yet.</p>');
+        : (liveTurns.length || parts.tail.length || pending ? '<ol class="v6-conversation-stream" id="v6ChatRecorded"></ol>'
+          : '<p id="v6ChatEmpty" class="v6-conversation-empty">No conversation events recorded for this session yet.</p>');
       tail = recordedEventsMarkup(parts.tail, name, chat.thumbs, chat.unfurls);
+      among = parts.live;
     }
     // #3052: the replies the session's live output shows, after what is
     // recorded; its own list so a poll can replace it without a re-render.
     stream = `<div id="v6ChatStream" class="v6-chat-stream" tabindex="0">${stream}
-      <ol id="v6ChatLive" class="v6-conversation-stream v6-chat-live-turns" aria-label="Live replies">${liveTurnsMarkup(liveTurns, name, chat.verbosity, chat.thumbs, chat.unfurls)}</ol>
+      <ol id="v6ChatLive" class="v6-conversation-stream v6-chat-live-turns" aria-label="Live replies">${liveTurnsMarkup(among, name, chat.verbosity, chat.thumbs, chat.unfurls)}</ol>
       <ol id="v6ChatRecordedTail" class="v6-conversation-stream v6-chat-recorded-tail">${tail}</ol>
-      <ol id="v6ChatPending" class="v6-conversation-stream v6-chat-pending">${pendingMarkup(chat.pending, chat.lastSent, chat.thumbs, chat.unfurls, liveTurns, v.events)}</ol>
+      <ol id="v6ChatPending" class="v6-conversation-stream v6-chat-pending">${pending}</ol>
       <button type="button" id="v6ChatJumpLatest" class="v6-chat-jump-latest"${chat.streamPinned === false ? '' : ' hidden'}
         style="position:sticky;bottom:8px;left:100%;transform:translateX(-100%);z-index:5;white-space:nowrap;"
         aria-label="Jump to newest messages">↓ Newest</button>
@@ -4090,7 +4195,7 @@
         // everything stream-shaped between them, not every empty-waiting-on
         // chat.
         const hideComposerTopResizer = upperPaneSwap || centralFullScreen;
-        return offlineBody ? `${offlineBody}${offlineUnderHoodMarkup(chat)}` : `${upperPaneSwap ? '' : stream}
+        return offlineBody ? `${offlineBody}${offlineUnderHoodMarkup(chat)}` : `${chatWrapStopMarkup(name, ownRow)}${upperPaneSwap ? '' : stream}
       <details id="v6ChatUnderHood" class="v6-chat-under-hood${chat.hideHoodTraffic !== false ? ' is-traffic-hidden' : ''}"${chat.hoodOpen ? ' open' : ' hidden'}${
         legacyFullScreenOverlay ? ' style="position:fixed;inset:0;z-index:9000;width:100%;height:100%;max-width:none;max-height:none;'
           + 'margin:0;background:#0b0f0c;color:#e8f0e2;overflow:auto;padding:16px;box-sizing:border-box;"' : ''
@@ -4254,6 +4359,65 @@
    * reply, and it stays.
    */
   const CODEX_STATUS_BAR = /^[\w.-]+(?:\s+[\w.-]+)?\s\u00B7\s.*\bContext\s+\d+%\s+left\s*\u00B7\s*weekly\s+\d+%\s+left\b/i;
+
+  /**
+   * Codex's default status line (#4003), as its first words: the model with
+   * its reasoning level, then the working directory ("GPT-6.1-Sol default ·
+   * /path/to/project · Thread name"). Positional, like the bar above: it only
+   * names the footer under a typed draft.
+   */
+  const CODEX_DEFAULT_STATUS = /^[\w.-]+(?:\s+[\w.-]+){0,3}\s\u00B7\s[~/]/;
+
+  /** What Codex shows in its composer while nothing is typed (#3355). */
+  const CODEX_PLACEHOLDER = /^Ask Codex to do anything$/i;
+
+  /**
+   * Most rows Codex draws under its composer (#4003): the status line, which
+   * can take several rows, and the key hints share four at most.
+   */
+  const MAX_CODEX_FOOTER_ROWS = 4;
+
+  /**
+   * The three headings over the messages Codex holds back while it works
+   * (#4067). Matched without whitespace, because a narrow pane wraps a heading
+   * anywhere. The key it names is the operator's to change.
+   */
+  const CODEX_HELD_HEADING = /^•(?:Messagestobesubmitted(?:afternexttoolcall(?:\(press.+tointerruptandsendimmediately\))?|atendofturn)|Queuedfollow-upinputs)$/;
+
+  /**
+   * What Codex draws right under such a heading (#4067): the first message it
+   * holds, or how many questions of its own wait for an answer.
+   */
+  const CODEX_HELD_ENTRY = /^ {2}(?:↳|\? \d+ questions?\b)/;
+
+  /**
+   * A row of nothing but braille dots (#4003). Before the first prompt Codex
+   * sprinkles them over the blank cells around its composer.
+   */
+  const CODEX_DOTS = /^[\u2800-\u28FF\s]+$/;
+
+  /**
+   * The title on Codex's start screen (#4003), on a row of its own or, before
+   * Codex 0.159, as the first row inside a box.
+   */
+  const CODEX_TITLE = /^(?:│\s*)?>_ OpenAI Codex \(v[^)]*\)\s*│?$/;
+
+  /**
+   * The rows Codex keeps between that title and the first message (#4003): the
+   * permissions and the getting-started list. They are known by their words
+   * only once the title itself has scrolled off.
+   */
+  const CODEX_START_ROW = /^(?:permissions: |To get started, describe a task\b|\/(?:init|status|permissions|model|review) - )/;
+  /**
+   * The row Codex draws above its composer while it works (#4028), from the left
+   * edge: `• Working (1m 05s • esc to interrupt)`. Codex can name what it is
+   * doing instead of `Working`, use another key, and add a note after a `·`.
+   */
+  const CODEX_STATUS_ROW = /^(?:[•◦\u2800-\u28FF] )?(\S.*?) \((?:\d+h )?(?:\d+m )?\d+s • [^()]+ to interrupt\)(?: · .*)?$/;
+  /** The heading over the messages Codex holds back while it works, drawn between that row and the composer (#4028). */
+  const CODEX_HELD_ROW = /^• (?:Messages to be submitted |Queued follow-up inputs)/;
+  /** The key hints a Codex dialog ends with (#4002). */
+  const CODEX_KEY_HINT = /\b(?:enter|esc) to \w/i;
 
   /**
    * Claude Code's usage notice ("You've used 89% of your weekly limit ·
@@ -4673,7 +4837,8 @@
    *   `not-located`. Given, the boxed composer line at the bottom of the read is
    *   never a turn: `empty` makes it the CLI's suggestion, a `draft` whose text
    *   matches is kept as `composerDraft` (unsent), and anything else is dropped.
-   *   Omitted, that line reads as it always has.
+   *   Omitted, that line reads as it always has. Codex's composer is placed by
+   *   the footer under it instead, and is never a turn, given or omitted (#4003).
    * The switchboard's own traffic is kept apart (#3076): its wakes and every
    * `tc message send` the pane shows, in order, for Under the Hood. The
    * questions are every line the session has said since the operator last
@@ -4766,6 +4931,10 @@
     // own stored text is unaffected; only {@link lastReplyTrailingBlock}
     // (read once this reply flushes) narrows to the last one.
     let replyBlockStart = 0;
+    // #4027: a blank row only MAY start a new paragraph. The CLIs also draw
+    // one between a finished reply and the composer, so the mark above moves
+    // when the next reply line arrives, never on the blank row itself.
+    let paragraphBreakPending = false;
     // The most recently flushed assistant turn's own trailing paragraph
     // alone (#3131) — reassigned at every flush, so once the loop ends it
     // holds the LAST turn's, which is what an open-question scan actually
@@ -4803,6 +4972,179 @@
     // `block === 'prompt'` is still true leaves this stale but harmless,
     // since nothing reads it unless `block === 'prompt'` too).
     let promptTurn = null;
+    // #3883 (Architect A6822-LA-WAVE5 A1, A1-R2): on Codex, every indented row
+    // under a SENT `›` prompt row ({@link isSentCodexPrompt}), and every blank
+    // row whose next non-blank row is indented, is the operator's own turn
+    // whatever its text, until the first non-blank row at column 0 (a `• `
+    // reply or tool row, the `Working…` row, the composer's rule). Codex draws
+    // a pasted prompt as rendered Markdown, so a row with `**bold**` in it
+    // loses its asterisks and no longer matches the recorded text: the content
+    // test (`echo.includes`) failed on the first such row, and every later
+    // indented row was read as a reply, putting the operator's own paragraphs
+    // at the top of the ASSISTANT bubble. Structural, not content-tolerant
+    // (A2): the rule reads the shape Codex always draws, never the words.
+    // Keyed on the ENGINE and the GLYPH, both required (A3): Claude's `❯`/`>`
+    // keeps #3199's blank-row rule, and Antigravity's indented reply prose and
+    // Grok's fixed indent are untouched.
+    let codexPromptRows = false;
+    /**
+     * A row as the pane draws it: escape codes and trailing spaces gone, its
+     * indent kept. Anything that is not a string reads as blank.
+     * @param {number} idx
+     * @returns {string}
+     */
+    const drawnAt = (idx) => {
+      const row = linesArr[idx];
+      // eslint-disable-next-line no-control-regex
+      return typeof row === 'string' ? row.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\s+$/, '') : '';
+    };
+    /**
+     * As {@link drawnAt}, for finding Codex's composer: a row of nothing but
+     * {@link CODEX_DOTS} reads as blank too.
+     * @param {number} idx
+     * @returns {string}
+     */
+    const undottedAt = (idx) => (CODEX_DOTS.test(drawnAt(idx)) ? '' : drawnAt(idx));
+    /**
+     * The first row at or after `idx` that is drawn from the left edge.
+     * @param {number} idx
+     * @returns {number} Its index, or the read's length when there is none.
+     */
+    const nextEdge = (idx) => {
+      let at = idx;
+      while (at < linesArr.length && !/^\S/.test(undottedAt(at))) at++;
+      return at;
+    };
+    // Codex's own prompt glyph at the left edge of a row.
+    const CODEX_PROMPT_ROW = /^(?:│\s*)?›/;
+    // The first row of its composer: `!` takes the glyph's place while a shell
+    // command is typed (#4001, #4003).
+    const CODEX_COMPOSER_ROW = /^(?:(?:│\s*)?›|!)/;
+    /**
+     * Whether the Codex `›` row at `idx` is a prompt the operator has sent
+     * (#3883, A1-R2). Codex draws three other rows with the same glyph, and
+     * the indented rows under those are not the operator's. Both tests read
+     * only where the row is drawn, never its words:
+     * - A blank row is directly above it. Codex draws one above every sent
+     *   prompt. On the read's first row the server has trimmed it off, so
+     *   there the row must not be the one-line copy of an earlier prompt that
+     *   Codex pins to the pane's top row ({@link isPinnedCodexCopy}, #4002).
+     * - It is above Codex's composer, or above the dialog drawn in its place.
+     *   When neither is found, another `›` row is below it, at the left edge:
+     *   the last `›` row is unsent text or a menu option, and what is under it
+     *   is the status bar or the rest of the menu.
+     * A row that fails either test gets no structural boundary.
+     * @param {number} idx
+     * @returns {boolean}
+     */
+    const isSentCodexPrompt = (idx) => {
+      if (idx === 0 ? isPinnedCodexCopy() : drawnAt(idx - 1)) return false;
+      if (codexComposer !== null) return idx < codexComposer.start;
+      if (codexDialog !== null) return idx < codexDialog;
+      for (let j = idx + 1; j < linesArr.length; j++) {
+        if (CODEX_PROMPT_ROW.test(drawnAt(j))) return true;
+      }
+      return false;
+    };
+    /**
+     * Whether the Codex `›` row on the read's first row is the one-line copy of
+     * the last prompt that Codex pins to the pane's top row while a long reply
+     * scrolls (#4001). Codex pins it only once no row of the prompt itself is
+     * left on screen, so everything under the copy is the reply. It joins the
+     * prompt into one line and ends it with `…` only when the pane is too
+     * narrow for it, so in a wide pane most copies are whole. A sent prompt can
+     * be on the first row as well, because the server trims the blank rows
+     * above it. The blank rows tell the two apart: a reply leaves one before
+     * the next row at the left edge, and a sent prompt leaves two, because
+     * Codex draws one of its own under it. The next prompt and the composer
+     * bring one more, above themselves. (A proposed plan also ends in a blank
+     * row of its own, so a whole copy with the end of a plan under it still
+     * reads as sent.)
+     * @returns {boolean}
+     */
+    const isPinnedCodexCopy = () => {
+      if (/…$/.test(drawnAt(0))) return true;
+      return !hasPromptGap(nextCodexBlock(1));
+    };
+    /**
+     * Where the next thing Codex draws starts, at or after `idx`: the first row
+     * at the left edge, or the dialog in the composer's place, which is indented.
+     * @param {number} idx
+     * @returns {number} Its index, or the read's length when there is none.
+     */
+    const nextCodexBlock = (idx) => {
+      const edge = nextEdge(idx);
+      return codexDialog !== null && codexDialog >= idx && codexDialog < edge ? codexDialog : edge;
+    };
+    /**
+     * Whether the blank rows above what starts at `idx` are as many as a sent
+     * prompt leaves (#4001, #4002): one of its own and one before the next row,
+     * and one more above the next prompt, the composer or a dialog. A reply has
+     * none of its own. Above the messages Codex holds back the gap says nothing
+     * (#4203): Codex takes its Working row away once it draws a reply, so with
+     * no such row in between, what is above them is a reply.
+     * @param {number} idx - As {@link nextCodexBlock} gives it.
+     * @returns {boolean}
+     */
+    const hasPromptGap = (idx) => {
+      if (codexHeld !== null && idx === codexHeld.start) return false;
+      let blank = 0;
+      while (idx - 1 - blank > 0 && !drawnAt(idx - 1 - blank)) blank++;
+      const row = drawnAt(idx);
+      return blank >= (idx === codexDialog || CODEX_COMPOSER_ROW.test(row) || COMPOSER_RULE.test(row) ? 3 : 2);
+    };
+    /**
+     * A text's letters and digits alone, to find the rows of a message in its
+     * record (#4002): Codex wraps a message anywhere and draws its Markdown
+     * without the marks.
+     * @param {string} text
+     * @returns {string}
+     */
+    const bare = (text) => String(text).replace(/[^\p{L}\p{N}]+/gu, '');
+    /**
+     * Whether the `›` row on the read's first row opens a recorded message that
+     * goes on below it (#4002). Codex builds its pinned copy from the whole
+     * prompt, so a row that holds only the start of the message, and has the
+     * message's next words under it, is the message itself.
+     * @param {string} said - The row's text.
+     * @param {string|null} message - The recorded message it matched, if any.
+     * @returns {boolean}
+     */
+    const opensLongerMessage = (said, message) => {
+      const start = bare(said);
+      if (!message || !start || !bare(message).startsWith(start)) return false;
+      let next = 1;
+      while (next < linesArr.length && !drawnAt(next)) next++;
+      const under = /^\s/.test(drawnAt(next)) && next !== codexDialog ? bare(drawnAt(next)) : '';
+      return Boolean(under) && bare(message).startsWith(start + under);
+    };
+    /**
+     * Whether the first non-blank row after `idx` is indented: a blank row
+     * inside a Codex paste echo is a paragraph break, not the end of the
+     * operator's turn (#3883).
+     * @param {number} idx
+     * @returns {boolean}
+     */
+    const nextNonBlankIndented = (idx) => {
+      for (let j = idx + 1; j < linesArr.length; j++) {
+        const row = drawnAt(j);
+        if (row) return /^\s/.test(row) && j !== codexDialog;
+      }
+      return false;
+    };
+    /**
+     * Append one more pane row to the unrecorded prompt turn being tracked
+     * (#3199), keeping the live record of what the operator said in step.
+     * @param {string} rowText - The row, trimmed.
+     */
+    const appendPromptRow = (rowText) => {
+      promptTurn.text += `\n${rowText}`;
+      const squashedLine = squash(rowText);
+      if (squashedLine) {
+        liveSent.push(squashedLine);
+        liveKnownLines.add(rowText.trim());
+      }
+    };
     const flush = () => {
       if (reply.length) {
         lastReplyTrailingBlock = reply.slice(replyBlockStart).join('\n');
@@ -5014,7 +5356,11 @@
           && !/^[({["']/.test(glueTxt)
           && (mdLinkOpen || prevUrlLooksOpen || URL_CONTINUATION_START.test(glueTxt));
         reply[reply.length - 1] = gluePrev ? `${prev}${glueTxt}` : `${prev} ${glueTxt}`;
-      } else reply.push(txt);
+      } else {
+        if (paragraphBreakPending) replyBlockStart = reply.length;
+        reply.push(txt);
+      }
+      paragraphBreakPending = false;
       replyLineLen = txt.length;
       if (isFenceDelim) inFence = !inFence;
     };
@@ -5028,6 +5374,186 @@
     // means there is no composer there, and LIVE_FOOTER_NOISE applies nowhere.
     const plainAt = (i) => String(linesArr[i] == null ? '' : linesArr[i]).replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').trim();
     const COMPOSER_RULE = /^[╭╮╰╯│─━┌┐└┘├┤═║╔╗╚╝\s]+$|^[─━═]{3,}/;
+    /**
+     * The unsent draft in a composer, when the server's reading names one and
+     * the pane shows it. The pane can show more than was typed (a dim
+     * completion after the typed text), never other text. Compared without
+     * whitespace, since a row can wrap mid-word.
+     * @param {string} text - The composer's text as the pane shows it.
+     * @returns {string|null}
+     */
+    const vouchedDraft = (text) => {
+      const flat = (t) => String(t).replace(/\s+/g, '');
+      const typed = composerReading && composerReading.state === 'draft' && typeof composerReading.text === 'string'
+        ? flat(composerReading.text) : '';
+      const shown = flat(text);
+      return typed && shown && (shown.startsWith(typed) || typed.startsWith(shown)) ? composerReading.text : null;
+    };
+    /**
+     * Codex's composer, placed by the footer under it (#4003). Codex keeps its
+     * status line and key hints at the very bottom of the pane, set apart from
+     * the composer by a blank row or the composer's lower rule. The nearest row
+     * above them at the left edge is the composer's: a `›` row, or a `!` row
+     * while a shell command is typed. A dialog takes the composer's place and
+     * draws a `›` menu of its own, so the row counts only when the composer is
+     * idle (empty, or showing its placeholder), sits between its rules, or has a
+     * known status line under it.
+     * @returns {{start: number, text: string}|null} The composer's first row and
+     *   its text in one line, or null when the read ends in anything else.
+     */
+    const locateCodexComposer = () => {
+      const isRule = (i) => COMPOSER_RULE.test(plainAt(i));
+      let last = linesArr.length - 1;
+      while (last >= 0 && !undottedAt(last)) last--;
+      let footer = last + 1;
+      while (footer > 0 && undottedAt(footer - 1) && !isRule(footer - 1)) footer--;
+      if (footer > last || last - footer >= MAX_CODEX_FOOTER_ROWS) return null;
+      let start = footer - 2;
+      while (start >= 0 && !/^\S/.test(undottedAt(start))) start--;
+      if (start < 0 || !CODEX_COMPOSER_ROW.test(drawnAt(start))) return null;
+      const text = linesArr.slice(start, footer - 1).map((_, i) => plainAt(start + i).replace(/^│|│$/g, '').trim())
+        .filter(Boolean).join(' ').replace(/^›\s*/, '');
+      const typed = text.replace(/[\u2800-\u28FF]/g, ' ').trim();
+      const idle = !typed || CODEX_PLACEHOLDER.test(typed);
+      const ruled = isRule(start - 1) && isRule(footer - 1);
+      const known = [CODEX_DEFAULT_STATUS, CODEX_STATUS_BAR].some((re) => re.test(plainAt(footer)));
+      return idle || ruled || known ? { start, text } : null;
+    };
+    const codexComposer = engine === 'codex' ? locateCodexComposer() : null;
+    if (codexComposer !== null) composerDraft = vouchedDraft(codexComposer.text);
+    /**
+     * Where the question or form starts that Codex draws in its composer's place
+     * (#4002). All of it is indented, its own `›` too, so nothing at the left
+     * edge ends the sent prompt above it. Its last row holds its key hints, and
+     * two blank rows or more set it apart from what is above.
+     * @returns {number|null} Its first row, or null when the read ends in
+     *   anything else, a menu at the left edge included.
+     */
+    const locateCodexDialog = () => {
+      let i = linesArr.length - 1;
+      while (i >= 0 && !drawnAt(i)) i--;
+      if (codexComposer !== null || !CODEX_KEY_HINT.test(drawnAt(i))) return null;
+      let asks = false;
+      for (; i > 0 && !/^\S/.test(drawnAt(i)); i--) {
+        if (/^\s+›/.test(drawnAt(i))) asks = true;
+        if (asks && !drawnAt(i) && !drawnAt(i - 1)) return i + 1;
+      }
+      return null;
+    };
+    const codexDialog = engine === 'codex' ? locateCodexDialog() : null;
+    /**
+     * Codex's status row (#4028), by its form and its place: the last thing above
+     * the composer, but for the messages Codex holds back. None of what is drawn
+     * from there down to the composer is a message.
+     * @returns {{start: number, end: number, label: string}|null} Its rows, `end`
+     *   not included, and what Codex says it is doing.
+     */
+    const locateCodexStatus = () => {
+      let belowComposer = codexComposer === null;
+      for (let i = codexComposer === null ? linesArr.length - 1 : codexComposer.start - 1; i >= 0; i--) {
+        const row = drawnAt(i);
+        const status = CODEX_STATUS_ROW.exec(row);
+        if (status) {
+          let end = i + 1;
+          while (codexComposer === null ? drawnAt(end) : end < codexComposer.start) end++;
+          return { start: i, end, label: status[1] };
+        }
+        if (belowComposer && CODEX_COMPOSER_ROW.test(row)) belowComposer = false;
+        else if (/^[•›]/.test(row) && !CODEX_HELD_ROW.test(row)) return null;
+      }
+      return null;
+    };
+    const codexStatus = engine === 'codex' ? locateCodexStatus() : null;
+    /**
+     * Where the messages start that Codex holds back while it works (#4067). It
+     * lists them right above its composer, under up to three headings drawn with
+     * the same `•` as a reply. So they are known by their words and their place:
+     * from such a heading down to the composer, only another one may be drawn
+     * from the left edge. Codex shows no list while a dialog is open.
+     * @returns {{start: number, end: number}|null} From the first heading's row to
+     *   the composer's (`end`, not included), or null when there is no such list.
+     */
+    const locateCodexHeld = () => {
+      const edgeAbove = (idx) => {
+        let at = idx - 1;
+        while (at >= 0 && (!/^\S/.test(drawnAt(at)) || COMPOSER_RULE.test(plainAt(at)))) at--;
+        return at;
+      };
+      const end = edgeAbove(linesArr.length);
+      if (end < 0 || !CODEX_COMPOSER_ROW.test(drawnAt(end))) return null;
+      let start = end;
+      for (let at = edgeAbove(end); at >= 0; at = edgeAbove(at)) {
+        let entry = at + 1;
+        while (entry < start && !CODEX_HELD_ENTRY.test(drawnAt(entry))) entry++;
+        const heading = linesArr.slice(at, entry).map((_, k) => plainAt(at + k)).join('').replace(/\s+/g, '');
+        if (entry === start || !CODEX_HELD_HEADING.test(heading)) break;
+        start = at;
+      }
+      return start < end ? { start, end } : null;
+    };
+    const codexHeld = engine === 'codex' ? locateCodexHeld() : null;
+    /**
+     * Where the conversation starts under Codex's start screen (#4003). Codex
+     * draws its title once, above everything that is said, so a read that opens
+     * with it opens with chrome: the update notice's box if there is one, the
+     * title and the rows directly under it (the folder, the permissions), then
+     * tips, a greeting or a picture in braille dots, all of them indented. They
+     * end at the first row at the left edge. When that row is a menu, a dialog
+     * is open and the indented rows may be its question, so only the title's
+     * own rows are left out. Once the title has scrolled off, the rows left
+     * under it are chrome only when every one of them is known: the folder,
+     * which is then the read's first row and nothing but a path, and
+     * {@link CODEX_START_ROW}.
+     * @returns {number} The index of the first row to read.
+     */
+    const locateConversation = () => {
+      const pastBlank = (i) => { let at = i; while (at < linesArr.length && !drawnAt(at)) at++; return at; };
+      const pastBlock = (i) => { let at = i; while (drawnAt(at)) at++; return at; };
+      const isTitle = (i) => CODEX_TITLE.test(plainAt(plainAt(i).startsWith('╭') ? i + 1 : i));
+      let title = pastBlank(0);
+      if (plainAt(title).startsWith('╭') && !isTitle(title)) title = pastBlank(pastBlock(title));
+      if (!isTitle(title)) {
+        const edge = nextEdge(1);
+        const left = linesArr.slice(0, edge).map((_, i) => plainAt(i));
+        const isLeft = (t, i) => !t || CODEX_START_ROW.test(t) || (i === 0 && /^[~/]\S*$/.test(t));
+        return edge < linesArr.length && left.every(isLeft) ? edge : 0;
+      }
+      const below = pastBlock(title);
+      const edge = nextEdge(below);
+      const row = drawnAt(edge);
+      const isComposer = codexComposer !== null && codexComposer.start === edge;
+      const isMenu = CODEX_PROMPT_ROW.test(row) && !isComposer && !isSentCodexPrompt(edge);
+      return row && !isMenu ? edge : below;
+    };
+    /**
+     * Where the conversation goes on when the read opens with the end of a prompt
+     * whose `›` row has scrolled off (#4002). Codex pins its one-line copy once the
+     * whole prompt has scrolled off, so rows that open a read without one are a
+     * prompt's when they end as a recorded message does, or leave a prompt's gap
+     * ({@link hasPromptGap}) above a `•` row or a dialog. Three things look alike:
+     * - A reply comes first, from its `•` row, while only blank rows of the prompt
+     *   are above it. Codex can leave the same gap between it and the status row,
+     *   and it can repeat the prompt's last words. So for a row with a mark of
+     *   Codex's own, neither the gap above the status row nor the record counts.
+     * - A proposed plan leaves the same gap above the composer, and stays there. So
+     *   above the composer, or the next prompt, only the record counts.
+     * - Codex before 0.161 pins no copy, so any part of a reply can come first. It
+     *   leaves a smaller gap.
+     * The rows are left out, because they say that a prompt was sent, not who sent
+     * it, the operator or the switchboard.
+     * @returns {number} The index of the first row to read.
+     */
+    const locatePromptEnd = () => {
+      const first = drawnAt(0);
+      if (CODEX_PROMPT_ROW.test(first)) return 0;
+      const isMarked = /^[•■✗]/.test(first);
+      const next = nextCodexBlock(1);
+      const isReply = isMarked && codexStatus !== null && next === codexStatus.start;
+      if (!isReply && (next === codexDialog || /^•/.test(drawnAt(next))) && hasPromptGap(next)) return next;
+      const end = isMarked ? '' : bare(linesArr.slice(0, next).map((_, i) => plainAt(i)).join(''));
+      return end && known.some((message) => bare(message).endsWith(end)) ? next : 0;
+    };
+    const conversationFrom = engine === 'codex' ? locateConversation() || locatePromptEnd() : 0;
     // Chrome that may sit under a composer: blank lines, rules, status bars,
     // background task rows, footer hints.
     const isChromeAt = (i) => {
@@ -5077,7 +5603,7 @@
       let down = i + 1;
       while (down < linesArr.length && !plainAt(down)) down++;
       const boxed = up >= 0 && down < linesArr.length && COMPOSER_RULE.test(plainAt(up)) && COMPOSER_RULE.test(plainAt(down));
-      const composer = body !== null && (boxed || body === '' || /^Ask Codex to do anything$/i.test(body));
+      const composer = body !== null && (boxed || body === '' || CODEX_PLACEHOLDER.test(body));
       if (composer) lastPromptIdx = i;
       break;
     }
@@ -5105,10 +5631,21 @@
       }
     }
     linesArr.forEach((raw, idx) => {
-      if (typeof raw !== 'string') return;
+      if (typeof raw !== 'string' || idx < conversationFrom) return;
+      if (codexStatus !== null && idx >= codexStatus.start && idx < codexStatus.end) return;
       // eslint-disable-next-line no-control-regex
       const line = raw.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\s+$/, '');
       const text = line.trim();
+      // #4067: what Codex still holds back is not part of the conversation yet.
+      // The chat shows a message sent from it out of its own record.
+      if (codexHeld !== null && idx >= codexHeld.start && idx < codexHeld.end) return;
+      // #4003: from Codex's composer down, the pane holds unsent text and its
+      // footer, never a message, whatever they say. A draft left as the last
+      // turn would read as a message still waiting for its reply.
+      if (codexComposer !== null && idx >= codexComposer.start) {
+        if (LIVE_AT_REST_FOOTER_RE.test(text)) activity = null;
+        return;
+      }
       // A blank line decides nothing: tool output can hold blank lines, and
       // the next line's indent says whether it is still output (#3057).
       if (!text) {
@@ -5116,12 +5653,20 @@
         // within an ongoing reply (#3131) — never reached from inside tool
         // output, which is dropped before this point regardless.
         if (block === 'wake') block = null;
-        if (block === 'reply') { replyBlockStart = reply.length; replyLineLen = 0; }
+        if (block === 'reply') { paragraphBreakPending = true; replyLineLen = 0; }
         // #3199: a blank line ends a multi-line prompt's continuation too —
         // genuine multi-PARAGRAPH operator echoes are still caught by the
         // `echo`/`isOperatorEcho` machinery below, which neither reads nor
-        // sets `block`.
-        if (block === 'prompt') block = null;
+        // sets `block`. #3883 (A1): not on Codex, where a blank row whose
+        // next non-blank row is indented is a paragraph break inside the
+        // operator's own paste — the turn keeps the break and goes on.
+        if (block === 'prompt') {
+          if (codexPromptRows && promptTurn && nextNonBlankIndented(idx)) {
+            if (!promptTurn.text.endsWith('\n')) promptTurn.text += '\n';
+          } else {
+            block = null;
+          }
+        }
         return;
       }
       // #3661: the boxed composer at the bottom of the read holds unsent input
@@ -5137,7 +5682,7 @@
       // reading of a line (an explicit "Suggested prompt:", a switchboard
       // notice, a wake's continuation), so unsent text that merely reads like
       // one of those is never taken for it.
-      if (composerBox && composerBox.text && !/^Ask Codex to do anything$/i.test(composerBox.text)
+      if (composerBox && composerBox.text && !CODEX_PLACEHOLDER.test(composerBox.text)
         && idx >= composerBox.start && idx <= composerBox.end) {
         if (idx !== composerBox.start) return;
         flush();
@@ -5153,15 +5698,34 @@
           const bare = (explicit ? explicit[1] : unhinted).trim();
           const tryMatch = /^Try\s+["'“](.+)["'”]$/i.exec(bare);
           suggestedPrompt = (tryMatch ? tryMatch[1] : bare).trim() || suggestedPrompt;
-        } else if (composerReading.state === 'draft' && typeof composerReading.text === 'string' && squash(composerReading.text)) {
-          // The box can show more than was typed (a dim completion after the
-          // typed text), never other text. Compared without whitespace, since
-          // a row can wrap mid-word.
-          const flat = (t) => String(t).replace(/\s+/g, '');
-          const typed = flat(composerReading.text);
-          if (flat(shown).startsWith(typed) || typed.startsWith(flat(shown))) composerDraft = composerReading.text;
+        } else {
+          composerDraft = vouchedDraft(shown);
         }
         return;
+      }
+      const indented = /^\s/.test(line);
+      // #3883 (A1): the first non-blank column-0 row ends the Codex paste
+      // echo, whatever it is (a `• ` reply, a tool row, the status bar, the
+      // composer, the next `›` prompt row, which sets it again below). So does
+      // a dialog, which has no such row (#4002).
+      if (codexPromptRows && !indented) codexPromptRows = false;
+      if (idx === codexDialog) {
+        codexPromptRows = false;
+        echo = null;
+      }
+      // #3883 (A1): an indented row under a sent Codex `›` prompt row is the
+      // operator's turn whatever its text — checked ahead of every content
+      // test, tool marker and noise rule below, so a pasted bullet, URL or
+      // hashtag row is never read as the assistant's, and a pasted switchboard
+      // notice or "Suggested prompt:" is not acted on (#4002). A row that is
+      // itself a whole line of ANOTHER recorded message is left to #3355 below
+      // (two queued messages coalesced under one prompt row).
+      if (codexPromptRows && (!knownLines.has(text) || (echo && echo.includes(squash(text))))) {
+        if (echo) return;
+        if (block === 'prompt' && promptTurn) {
+          appendPromptRow(text);
+          return;
+        }
       }
       // #3413 D2 (PM Ruling V674-R2): an EXPLICIT "Suggested prompt:" /
       // "Next prompt:" marker, checked against the raw line directly since
@@ -5173,7 +5737,6 @@
         suggestedPrompt = explicitSuggestion[1].trim() || suggestedPrompt;
         return;
       }
-      const indented = /^\s/.test(line);
       // #3374 follow-up (Operator-reported live grok-test capture): Grok
       // indents EVERYTHING it draws by a fixed number of spaces — its own
       // echoed prompt, its empty composer box, and its real replies —
@@ -5251,12 +5814,25 @@
           suggestedPrompt = hintedSuggestion || suggestedPrompt;
           return;
         }
-        if (said && !/^Ask Codex to do anything$/i.test(said)) {
+        if (said && !CODEX_PLACEHOLDER.test(said)) {
           activity = null;
           menuActive = false;
           answered = true;
           woken = false;
           echo = recordedAs(said);
+          // #4002: on the first row, the record can tell what the blank rows
+          // cannot: the message goes on below, or this row is all of it.
+          const isCodexTop = engine === 'codex' && idx === 0 && CODEX_PROMPT_ROW.test(text);
+          const goesOn = isCodexTop && opensLongerMessage(said, echo);
+          const isWhole = isCodexTop && sent.includes(squash(said));
+          // #3883 (A1/A3): Codex AND its own `›` glyph, both required, and
+          // only for a prompt already sent (A1-R2).
+          codexPromptRows = engine === 'codex' && CODEX_PROMPT_ROW.test(text) && (goesOn || (!isWhole && isSentCodexPrompt(idx)));
+          // #4001: the copy of the last prompt that Codex pins to the top row.
+          // Cut short, it is matched with its recorded message by what is left.
+          const pinnedCopy = isCodexTop && !goesOn && isPinnedCodexCopy();
+          const cutCopy = pinnedCopy && !echo && said.endsWith('…');
+          if (cutCopy) echo = recordedAs(said.slice(0, -1));
           echoCut = Boolean(echo) && /\[Full prompt \(\d+ chars\) saved to: /.test(original(echo));
           // #3079 item 6: a recorded prompt keeps its place among the
           // replies, marked so the recorded copy is not drawn again.
@@ -5283,7 +5859,11 @@
           // prose, bulleted or not), so a long prompt followed directly by
           // ordinary unbulleted assistant text always starts its own
           // `assistant` turn instead of being merged into the user's.
-          if (!echo && said.length >= WRAP_WIDTH_THRESHOLD) {
+          // #3883 (A1): the length gate does not apply to a sent Codex
+          // prompt — an indented row directly under it can only be the
+          // prompt, because Codex's replies start at column 0 with `• `.
+          // #4001: nor to the pinned copy, which never goes on below its row.
+          if (!echo && !pinnedCopy && (said.length >= WRAP_WIDTH_THRESHOLD || codexPromptRows)) {
             block = 'prompt';
             promptTurn = turn;
           }
@@ -5296,6 +5876,11 @@
               said.split('\n').forEach((l) => { const t = l.trim(); if (t) liveKnownLines.add(t); });
             }
           }
+          // #4001: a short row of the reply ("1") can also be found in the
+          // recorded prompt, so under a copy of the whole message, cut or not,
+          // no row is compared with it. A copy that matches only the start of a
+          // longer message may be that message itself, still drawn below.
+          if (cutCopy || (pinnedCopy && echo === squash(said))) echo = null;
         }
         return;
       }
@@ -5455,12 +6040,7 @@
       // tell apart from a genuine continuation) — excluded outright rather
       // than risked.
       if (block === 'prompt' && promptTurn && indented && engine !== 'antigravity') {
-        promptTurn.text += `\n${text}`;
-        const squashedLine = squash(text);
-        if (squashedLine) {
-          liveSent.push(squashedLine);
-          liveKnownLines.add(text.trim());
-        }
+        appendPromptRow(text);
         return;
       }
       block = 'reply';
@@ -5493,6 +6073,9 @@
       }
       appendReplyLine(replyText, hadBullet);
     });
+    // #4028: Codex keeps its idle hint ("? for shortcuts") under the composer
+    // while it works, so the status row has the last word.
+    if (codexStatus !== null) activity = codexStatus.label;
     flush();
     let last = turns[turns.length - 1];
     // #3413 D2 rule (b) (PM Ruling V674-R2): a dangling, UNRECORDED user
@@ -6107,38 +6690,55 @@
   }
 
   /**
-   * Place the recorded events around the live turns (#3079 item 6). Each
-   * recorded user message the pane also shows is drawn once, as its live
-   * turn. Recorded events up to the last such one come before the live
-   * turns; those after it were sent but are not on screen yet, so they
-   * come after. When the pane shows none of them, only the message just
-   * sent from this chat counts as after.
+   * Place the recorded events around the live turns (#3079 item 6, #4268).
+   * Each recorded user message the pane also shows is drawn once, as its
+   * live turn. The pane gives no times, so any other event goes by the
+   * messages around it: right after the one recorded before it that the pane
+   * shows, or above the live turns when there is none. The end of the chat is
+   * only for what has no reply under it yet: the messages just sent from this
+   * chat, and any that follow a message the pane shows with nothing after it.
+   * An answer the pane never echoes (a menu's "1") has a reply soon, so it
+   * does not stay below newer replies.
    * @param {Array<object>|null} events - The recorded conversation events.
-   * @param {Array<{role: string, text: string, recorded?: boolean}>} liveTurns
-   * @param {{text: string}|null} [lastSent] - What this chat last recorded, until the pane shows it.
-   * @returns {{head: Array<object>, tail: Array<object>}}
+   * @param {Array<{role: string, text: string, recorded?: boolean, thought?: boolean}>} liveTurns
+   * @param {{text: string, from?: number}|null} [lastSent] - What this chat last recorded, until the
+   *   pane shows it or a newer reply; `from` is the seq of the first message still waiting with it.
+   * @returns {{head: Array<object>, live: Array<object>, tail: Array<object>}} `live` is the live turns,
+   *   with the events placed among them as turns marked `placed`.
    */
   function arrangeRecorded(events, liveTurns, lastSent) {
     const list = (Array.isArray(events) ? events : []).filter((e) => !isRecordedWake(e));
-    const matched = new Set();
-    // Newest first, each pairing with the latest event before the one the
-    // turn after it took, so the pairs keep the order the pane shows.
+    const turns = Array.isArray(liveTurns) ? liveTurns : [];
+    // Event index → the live turn that shows it. Newest first, each pairing
+    // with the latest event before the one the turn after it took, so the
+    // pairs keep the order the pane shows.
+    const shownAt = new Map();
     let below = list.length;
-    (Array.isArray(liveTurns) ? liveTurns : []).filter((t) => t && t.role === 'user' && t.recorded).reverse().forEach((t) => {
+    for (let n = turns.length - 1; n >= 0; n--) {
+      const t = turns[n];
+      if (!t || t.role !== 'user' || !t.recorded) continue;
       for (let i = below - 1; i >= 0; i--) {
         const e = list[i];
-        if (e && e.role === 'user' && sameMessage(e.content, t.text)) { matched.add(i); below = i; return; }
+        if (e && e.role === 'user' && sameMessage(e.content, t.text)) { shownAt.set(i, n); below = i; break; }
       }
-    });
-    const last = matched.size ? Math.max(...matched) : -1;
-    if (last < 0) {
-      const end = list.length - 1;
-      const sentLast = end >= 0 && lastSent && list[end] && list[end].role === 'user' && sameMessage(list[end].content, lastSent.text);
-      return sentLast ? { head: list.slice(0, end), tail: [list[end]] } : { head: list, tail: [] };
     }
+    const newest = list[list.length - 1];
+    const waiting = (e) => Boolean(lastSent && e && e.role === 'user' && (lastSent.from != null && e.seq != null
+      ? Number(e.seq) >= Number(lastSent.from) : e === newest && sameMessage(e.content, lastSent.text)));
+    const placed = new Map();
+    let at = -1;
+    const where = list.map((e, i) => {
+      if (shownAt.has(i)) { at = shownAt.get(i); return 'shown'; }
+      if (waiting(e)) return 'tail';
+      if (at < 0) return 'head';
+      if (!turns.slice(at + 1).some((t) => t && t.thought !== true)) return 'tail';
+      placed.set(at, (placed.get(at) || []).concat({ role: e && e.role, text: e && e.content, placed: true }));
+      return 'among';
+    });
     return {
-      head: list.filter((e, i) => i <= last && !matched.has(i)),
-      tail: list.filter((e, i) => i > last && !matched.has(i))
+      head: list.filter((e, i) => where[i] === 'head'),
+      live: placed.size ? turns.flatMap((t, n) => [t].concat(placed.get(n) || [])) : turns,
+      tail: list.filter((e, i) => where[i] === 'tail')
     };
   }
 
@@ -6236,8 +6836,9 @@
 
   /**
    * The live replies (#3052) as conversation bubbles, marked `is-live` because
-   * they come from the pane, not the record.
-   * @param {Array<{role: string, text: string}>} turns
+   * they come from the pane, not the record. A recorded message placed among
+   * them (#4268) is marked neither live nor in progress.
+   * @param {Array<{role: string, text: string, placed?: boolean}>} turns
    * @param {string} name
    * @param {{blockers: boolean, milestones: boolean, chatter: boolean}} [verbosity] - Which switchboard replies show (#3082).
    * @param {Object<string, string>} [thumbs] - Attached image name → `blob:` URL.
@@ -6255,13 +6856,13 @@
     // waiting.
     let from = list.length;
     for (let i = list.length - 1; i >= 0; i--) {
-      if (list[i] && list[i].role === 'user') from = i; else break;
+      if (list[i] && list[i].role === 'user' && !list[i].placed) from = i; else break;
     }
     return list.map((t, i) => {
       const status = i < from ? '' : (i === from
         ? '<span class="v6-chat-turn-status v6-chat-turn-status--processing" aria-hidden="true">● Processing…</span>'
         : '<span class="v6-chat-turn-status v6-chat-turn-status--queued" aria-hidden="true">⏳ Queued — waiting for current turn to finish</span>');
-      return `<li class="v6-conversation-event is-${escapeHtml(t && t.role)} is-live">${chatRoleMarkup(t && t.role, name)}<span class="v6-conversation-content">${messageMarkup(t && t.text, thumbs, unfurls)}</span>${status}</li>`;
+      return `<li class="v6-conversation-event is-${escapeHtml(t && t.role)}${t && t.placed ? '' : ' is-live'}">${chatRoleMarkup(t && t.role, name)}<span class="v6-conversation-content">${messageMarkup(t && t.text, thumbs, unfurls)}</span>${status}</li>`;
     }).join('');
   }
 
@@ -7086,22 +7687,45 @@
   }
 
   /**
-   * Open `human`-authority decision requests for the YOU panel (#3781): the
-   * raw `/api/sessions/:project/decisions` listing, narrowed to what the
-   * Operator can act on here — `state === 'waiting_decision'` (an answered,
-   * expired or superseded row has nothing left to click) and
-   * `requiredAuthority === 'human'` (an `architect`/`pm`/role-routed
-   * decision is someone else's panel, not this one).
+   * Open decision requests for the YOU panel (#3781, #3910): the raw
+   * `/api/sessions/:project/decisions` listing, narrowed to
+   * `state === 'waiting_decision'` (an answered, expired or superseded row has
+   * nothing left to click). Every authority class is kept: only the Operator
+   * can answer a decision today, whatever class it carries (#2037), and a
+   * decision kept out of this panel was shown to nobody (#3910, Architect
+   * ruling W8-4). A non-`human` class is labelled on its card instead.
    * @param {Array<object>|null} requests - `chat.decisions` (raw server rows).
    * @returns {Array<object>} The subset to render, oldest first (same order
    *   the route already returns, newest first, reversed here — #3781 asks
    *   for the longest-waiting prompt to surface first).
    */
-  function openHumanDecisions(requests) {
+  function openDecisions(requests) {
     return (Array.isArray(requests) ? requests : [])
-      .filter((r) => r && r.state === 'waiting_decision' && r.requiredAuthority === 'human')
+      .filter((r) => r && r.state === 'waiting_decision')
       .slice()
       .reverse();
+  }
+
+  /**
+   * How a decision's authority class reads on its card when it is not the
+   * Operator's own (#3910): the four other classes `lib/decision-routing.js`
+   * accepts, as short words. A class this map does not know is shown as
+   * written (escaped), never hidden.
+   */
+  const DECISION_AUTHORITY_LABELS = Object.freeze({
+    architect: 'Architect', pm: 'PM', 'role-based': 'role', 'autonomous-within-lease': 'lease'
+  });
+
+  /**
+   * The "Asked of" chip for a decision whose class is not `human` (#3910).
+   * @param {object} decision
+   * @returns {string} HTML, or '' for a `human` decision.
+   */
+  function decisionAuthorityChip(decision) {
+    const cls = decision && decision.requiredAuthority;
+    if (!cls || cls === 'human') return '';
+    const label = DECISION_AUTHORITY_LABELS[cls] || String(cls);
+    return `<span class="v6-waiting-on-decision-gate v6-waiting-on-decision-asked-of" title="Asked of ${escapeHtml(label)} (${escapeHtml(String(cls))}); only the Operator can answer">Asked of: ${escapeHtml(label)}</span>`;
   }
 
   /**
@@ -7127,7 +7751,7 @@
    * a newer prompt reusing the same id. While an answer is being sent every
    * button is disabled and the chosen one reads "Submitting…"; a refused
    * answer says why, on the card.
-   * @param {object} decision - One {@link openHumanDecisions} entry.
+   * @param {object} decision - One {@link openDecisions} entry.
    * @param {{state: 'submitting'|'error', answer: string, message?: string}|null} [status]
    * @returns {string} HTML.
    */
@@ -7137,7 +7761,7 @@
       `<button type="button" id="v6DecisionChoice-${escapeHtml(decision.decisionId)}-${i}" class="v6-waiting-on-decision-choice" data-decision-id="${escapeHtml(decision.decisionId)}" data-decision-digest="${escapeHtml(decision.promptDigest || '')}" data-decision-answer="${escapeHtml(c)}"${submitting ? ' disabled' : ''}>${submitting && status.answer === c ? 'Submitting…' : escapeHtml(c)}</button>`
     )).join('');
     return `<li class="v6-waiting-on-decision-item" id="v6DecisionCard-${escapeHtml(decision.decisionId)}" tabindex="-1" data-decision-card="${escapeHtml(decision.decisionId)}"${submitting ? ' aria-busy="true"' : ''}>
-        <div class="v6-waiting-on-decision-meta">${decision.gate ? `<span class="v6-waiting-on-decision-gate">${escapeHtml(decision.gate)}</span>` : ''}
+        <div class="v6-waiting-on-decision-meta">${decision.gate ? `<span class="v6-waiting-on-decision-gate">${escapeHtml(decision.gate)}</span>` : ''}${decisionAuthorityChip(decision)}
         ${decision.createdAt ? `<span class="v6-waiting-on-decision-asked" title="Asked ${escapeHtml(decision.createdAt)}">Asked ${escapeHtml(decisionTime(decision.createdAt))}</span>` : ''}
         ${decision.isOverdue ? '<span class="v6-waiting-on-decision-overdue">Overdue</span>'
           : (decision.deadlineAt ? `<span class="v6-waiting-on-decision-deadline" title="Due ${escapeHtml(decision.deadlineAt)}">Due ${escapeHtml(decisionTime(decision.deadlineAt))}</span>` : '')}</div>
@@ -7265,7 +7889,7 @@
       todo,
       ai: openQueuedPrompts(c.queuedPrompts, c.pending, events, liveTurns),
       fleet,
-      decision: openHumanDecisions(c.decisions),
+      decision: openDecisions(c.decisions),
       decisionStatus: c.decisionStatus || null
     };
   }
@@ -7996,6 +8620,69 @@
   }
 
   /**
+   * The stopped wrap a project row says is waiting for an answer (#4312), or
+   * null. A wrap that runs now outranks it: the list may be a moment older than
+   * the wrap that replaced it.
+   * @param {object|null} row - A `GET /api/projects` row.
+   * @returns {{runId: string, step: string|null, failed: boolean}|null}
+   */
+  function rowWrapStop(row) {
+    const s = row && rowSessionLive(row) ? row.session : null;
+    const stop = s && !s.wrapping ? s.wrapBlocked : null;
+    return stop && typeof stop.runId === 'string' ? stop : null;
+  }
+
+  /**
+   * What happened to a stopped wrap, in the words every place uses (#4312).
+   * @param {{step: string|null, failed: boolean}} stop
+   * @returns {string} Without a subject: "stopped at tests", "failed".
+   */
+  function wrapStopText(stop) {
+    if (stop.failed) return 'failed';
+    return stop.step ? `stopped at ${stop.step}` : 'stopped';
+  }
+
+  /**
+   * The link that opens a stopped wrap's own report on the session page
+   * (#4312), where its choices are. It names the run and starts nothing.
+   * @param {string} id - The element id.
+   * @param {string} name - The project name.
+   * @param {{runId: string}} stop
+   * @returns {string} HTML.
+   */
+  function resolveWrapLinkMarkup(id, name, stop) {
+    const href = `/session/${encodeURIComponent(name)}?wrap=${encodeURIComponent(stop.runId)}`;
+    return `<a id="${escapeHtml(id)}" class="btn btn-primary btn-small v6-resolve-wrap" href="${escapeHtml(href)}"
+      aria-label="${escapeHtml(`Resolve the wrap of ${name}`)}">Resolve wrap</a>`;
+  }
+
+  /**
+   * The one-line notice that a lane's wrap stopped (#4312).
+   * @param {string} name - The project name.
+   * @param {{step: string|null, failed: boolean}} stop
+   * @returns {string}
+   */
+  function wrapStoppedNotice(name, stop) {
+    return `${name}'s wrap ${wrapStopText(stop)} and needs an answer: choose Resolve wrap.`;
+  }
+
+  /**
+   * The line above a lane's messages while its wrap waits for an answer
+   * (#4312); '' otherwise.
+   * @param {string} name - The project name.
+   * @param {object|null} row - Its `GET /api/projects` row.
+   * @returns {string} HTML.
+   */
+  function chatWrapStopMarkup(name, row) {
+    const stop = rowWrapStop(row);
+    if (!stop) return '';
+    return `<div id="v6ChatWrapStop" class="v6-chat-wrap-stop" role="group" aria-label="Wrap needs an answer">
+      <p class="v6-chat-wrap-stop-text"><span aria-hidden="true">⚠</span> ${escapeHtml(`The wrap ${wrapStopText(stop)} and needs an answer. The session is still running.`)}</p>
+      ${resolveWrapLinkMarkup('v6ChatResolveWrap', name, stop)}
+    </div>`;
+  }
+
+  /**
    * A sidebar member's status (#3053 item 4, Option A), from its project row
    * (`GET /api/projects`, as the operator sees it) and the engines' health
    * (`GET /api/models/status`): its session state, Medusa link and engine.
@@ -8004,7 +8691,9 @@
    * @param {object|null} row
    * @param {Object<string, {status?: string}>} health - Engine id -> status.
    * @returns {{state: string, glyph: string, title: string, medusa: string,
-   *   engine: {code: string, name: string, health: string, model?: string}|null}}
+   *   engine: {code: string, name: string, health: string, model?: string}|null,
+   *   wrapStop?: {runId: string, step: string|null, failed: boolean}}} `wrapStop` only while a
+   *   stopped wrap waits for an answer (#4312).
    */
   function memberIndicators(row, health) {
     const r = row || {};
@@ -8023,7 +8712,9 @@
     // project's wrap state).
     const readiness = live && s.startupReadiness ? s.startupReadiness : null;
     const wrap = live && s.wrapping && typeof s.wrapping === 'object' ? s.wrapping : null;
-    const reason = (live && (reasonText(s.launchBlocker) || reasonText(s.heldWakeReason) || reasonText(s.lastEngineError)))
+    const stop = rowWrapStop(r);
+    const reason = (stop ? `the wrap ${wrapStopText(stop)}` : '')
+      || (live && (reasonText(s.launchBlocker) || reasonText(s.heldWakeReason) || reasonText(s.lastEngineError)))
       || (live && s.active === null ? 'tmux status check timed out' : '')
       || (readiness && readiness.state === 'needs-attention'
         ? `startup needs attention${readiness.blocker ? ` (${readiness.blocker})` : ''}` : '')
@@ -8041,14 +8732,27 @@
     // of its own until the server's next poll catches up, and a refusal
     // (`launchStatus.status === 'failed'`) has no session-row signal at
     // all; `memberIndicators` has no other native way to surface either.
-    const launchStatus = r.launchStatus || null;
+    // #4059: that override holds only while the server has NOT yet seen
+    // the session live. A row whose `session.active === true` is the
+    // server's own word that the launch landed (a timed-out or CONFLICT
+    // "already active" Start left `launchState` saying 'failed' for a
+    // member that was running all along), so the live reading wins and
+    // the stale verdict is ignored here even before `showProjects` drops
+    // it from `launchState`. `active === null` (#3405's transient unknown)
+    // is not that confirmation, so it leaves the override in place.
+    const serverSaysLive = Boolean(s && s.active === true);
+    const launchStatus = !serverSaysLive && r.launchStatus ? r.launchStatus : null;
     let launchFailureMessage = '';
     if (launchStatus && launchStatus.status === 'starting') state = 'starting';
     else if (launchStatus && launchStatus.status === 'failed') {
       state = 'failed';
       launchFailureMessage = String(launchStatus.message || 'Launch failed');
     }
-    const medusa = r.medusaEnabled === true ? (r.medusaWake === true ? 'on' : 'wake-off') : 'off';
+    // A row whose settings were not read carries the defaults (#4300), which
+    // would show every seat's link as off for a moment after a server restart
+    // (#4306, #4319); it is not known yet, and says so.
+    const medusa = r.settingsUnread === true ? 'unknown'
+      : r.medusaEnabled === true ? (r.medusaWake === true ? 'on' : 'wake-off') : 'off';
     // The engine the member is really on (#3094, Rulings A767/A768): its live
     // session's, else its last session's, else the one configured for it.
     const idOf = (v) => (typeof v === 'string' && v ? v : null);
@@ -8096,11 +8800,16 @@
     // left-work LAST session even when there is no current one at all
     // (`live` false), so excluding every 'attention' row from Start was
     // over-broad: it also blocked the exact case Start/Retry exists for.
-    return { state, glyph: MEMBER_STATES[state].glyph, title, medusa, engine, sessionActive: live };
+    const info = { state, glyph: MEMBER_STATES[state].glyph, title, medusa, engine, sessionActive: live };
+    if (stop) info.wrapStop = stop;
+    return info;
   }
 
   /** The Medusa link symbol's title, by state. */
-  const MEDUSA_TITLES = Object.freeze({ on: 'Medusa link and wake on', 'wake-off': 'Medusa link on, wake off', off: 'Medusa link off' });
+  const MEDUSA_TITLES = Object.freeze({
+    on: 'Medusa link and wake on', 'wake-off': 'Medusa link on, wake off', off: 'Medusa link off',
+    unknown: 'Medusa link not known yet: this project\'s settings have not been read'
+  });
 
   /**
    * The right-hand symbols beside a sidebar member (#3053 item 4). With
@@ -8121,7 +8830,7 @@
    * of that wording to avoid the collision, not a silent one.
    * @param {ReturnType<typeof memberIndicators>} info
    * @param {{idSuffix: string, role: string, memberKey: string, open: boolean,
-   *   killArmed: boolean, killRelaunchArmed?: boolean, status: {kind: string, message: string}|null,
+   *   relaunchWait?: {stopped: boolean}|null, status: {kind: string, message: string}|null,
    *   engineId: string|null}} [actionsCtx]
    * @returns {string} HTML.
    */
@@ -8151,7 +8860,7 @@
    * the status bar covered the popover. The shell draws what the portal
    * receives at its own top level, outside the sidebar.
    * @param {{idSuffix: string, role: string, memberKey: string, open: boolean,
-   *   killArmed: boolean, killRelaunchArmed?: boolean, status: {kind: string, message: string}|null,
+   *   relaunchWait?: {stopped: boolean}|null, status: {kind: string, message: string}|null,
    *   engineId: string|null, portal?: ((html: string) => void)|null}} ctx
    * @returns {string} HTML.
    */
@@ -8182,6 +8891,8 @@
       + `<button type="button" id="${triggerId}" class="v6-member-actions-trigger" style="${resetStyle}" data-member-actions-trigger="${escapeHtml(ctx.memberKey)}"
         aria-haspopup="true" aria-expanded="${ctx.open ? 'true' : 'false'}" aria-controls="${popoverId}"
         aria-label="${escapeHtml(`Quick actions for ${ctx.role}`)}">${indicatorsHtml}</button>`
+      // #4182: a lane waiting to be started again says so with its popover closed too.
+      + (ctx.relaunchWait ? `<span class="v6-member-actions-wait" role="img" title="Starts again after its wrap" aria-label="${escapeHtml(`${ctx.role} starts again after its wrap`)}">↻</span>` : '')
       + (ctx.open ? portalMemberActionsPopover(memberActionsPopoverMarkup(info, ctx, popoverId), ctx) : '')
       + `</span>`;
   }
@@ -8201,14 +8912,17 @@
 
   /**
    * The quick-action popover itself (#3606): Start while offline; Wrap
-   * (Automated), Wrap & Relaunch, and a 2-step confirmed Kill & Relaunch
-   * and Kill while live; the preserved #3153 engine/model switch either way.
+   * (Automated), Wrap & Relaunch, Kill & Relaunch and Kill while live, each
+   * of which only opens the page's confirmation dialog (#4182); the preserved
+   * #3153 engine/model switch either way. While the lane waits to be started
+   * again after its wrap, it says so and offers to stop waiting.
    * Buttons carry only an id — {@link wireMemberActions} finds them by
    * `idSuffix` the same way every other sidebar row action already does
    * (`v6TreeMemberStart-${idSuffix}` etc.), rather than a `data-*` payload.
    * @param {ReturnType<typeof memberIndicators>} info
-   * @param {{idSuffix: string, role: string, killArmed: boolean, killRelaunchArmed?: boolean,
-   *   status: {kind: string, message: string}|null, engineId: string|null}} ctx
+   * @param {{idSuffix: string, role: string, relaunchWait?: {stopped: boolean}|null, notRelaunched?: string|null,
+   *   status: {kind: string, message: string}|null, engineId: string|null}} ctx - `notRelaunched`: the
+   *   run after which this page did not start the lane again (#4312).
    * @param {string} popoverId
    * @returns {string} HTML.
    */
@@ -8228,20 +8942,26 @@
     const actions = live
       ? `${btn(`v6MemberActionWrap-${idSuffix}`, 'Wrap (Automated)')}`
         + `${btn(`v6MemberActionWrapRelaunch-${idSuffix}`, 'Wrap & Relaunch')}`
-        // #3647: Kill & Relaunch ends a live session just as Kill does, so it
-        // takes the same two steps; a stray click only arms it.
-        + (ctx.killRelaunchArmed
-          ? `${btn(`v6MemberActionKillRelaunchConfirm-${idSuffix}`, 'Confirm Kill & Relaunch', true)}${btn(`v6MemberActionKillRelaunchCancel-${idSuffix}`, 'Cancel')}`
-          : btn(`v6MemberActionKillRelaunch-${idSuffix}`, 'Kill & Relaunch'))
-        + (ctx.killArmed
-          ? `${btn(`v6MemberActionKillConfirm-${idSuffix}`, 'Confirm Kill', true)}${btn(`v6MemberActionKillCancel-${idSuffix}`, 'Cancel')}`
-          : btn(`v6MemberActionKill-${idSuffix}`, 'Kill', true))
+        + btn(`v6MemberActionKillRelaunch-${idSuffix}`, 'Kill & Relaunch')
+        + btn(`v6MemberActionKill-${idSuffix}`, 'Kill', true)
       : btn(`v6MemberActionStart-${idSuffix}`, 'Start');
+    const stop = info.wrapStop || null;
+    const stopMarkup = stop
+      ? `<p id="v6MemberActionsWrapStop-${idSuffix}" class="v6-member-actions-status is-error">${escapeHtml(
+        `The wrap ${wrapStopText(stop)} and needs an answer. The session is still running.${ctx.notRelaunched === stop.runId ? ' It was not started again.' : ''}`)}</p>
+      ${resolveWrapLinkMarkup(`v6MemberActionResolve-${idSuffix}`, role, stop)}`
+      : '';
     const status = ctx.status;
     const statusMarkup = status
       ? `<p id="v6MemberActionsStatus-${idSuffix}" class="v6-member-actions-status is-${escapeHtml(status.kind)}" role="status">${
         status.kind === 'pending' ? v6EllipsisLoadingMarkup(status.message) : escapeHtml(status.message)
       }</p>`
+      : '';
+    const wait = ctx.relaunchWait;
+    const waitMarkup = wait
+      ? `<p id="v6MemberActionsWait-${idSuffix}" class="v6-member-actions-status is-pending" role="status">${v6EllipsisLoadingMarkup(wait.stopped
+        ? 'Stopping' : `Waiting for ${role}'s wrap, to start it again. Keep this page open`)}</p>${
+        wait.stopped ? '' : btn(`v6MemberActionStopRelaunch-${idSuffix}`, 'Don\'t relaunch')}`
       : '';
     // #3606: position:absolute (inline -- see memberActionsTriggerMarkup's
     // own docblock) takes this out of the sidebar row's flex flow entirely,
@@ -8262,10 +8982,21 @@
       + 'background:var(--card-bg,#0d0d0d);border:1px solid var(--border,#333);border-radius:6px;'
       + 'box-shadow:0 6px 18px rgba(0,0,0,0.35);';
     return `<div id="${popoverId}" class="v6-member-actions-popover" style="${popoverStyle}" role="menu" aria-label="${escapeHtml(`Quick actions for ${role}`)}">
-      <div class="v6-member-actions-list" style="display:flex;flex-wrap:wrap;gap:4px;">${actions}</div>
-      ${engineSelectMarkup(`v6MemberActionsEngine-${idSuffix}`, { engine: ctx.engineId ? { id: ctx.engineId } : null, name: role }, `Switch engine for ${role}`)}
-      ${statusMarkup}
+      ${stopMarkup}<div class="v6-member-actions-list" style="display:flex;flex-wrap:wrap;gap:4px;">${actions}</div>
+      ${engineSelectMarkup(`v6MemberActionsEngine-${idSuffix}`, { engine: ctx.engineId ? { id: ctx.engineId } : null, name: role, groups: ctx.groups }, `Switch engine for ${role}`)}
+      ${waitMarkup}${statusMarkup}
     </div>`;
+  }
+
+  /**
+   * Whether an event's target is inside one of the page's modal dialogs
+   * (#4182). The popover stays open behind the dialog it opened, to show what
+   * came of it, so the dialog's own clicks and Escape must not close it.
+   * @param {*} target
+   * @returns {boolean}
+   */
+  function isInModalDialog(target) {
+    return Boolean(target && typeof target.closest === 'function' && target.closest('.modal-backdrop'));
   }
 
   /**
@@ -8302,6 +9033,10 @@
    * @returns {string} HTML, or '' for a state this pill does not cover.
    */
   function statusPillMarkup(info) {
+    // #4312: the one attention that has an answer waiting for it says so in words.
+    if (info && info.state === 'attention' && info.wrapStop) {
+      return `<span class="v6-status-pill--wrap-stopped" title="${escapeHtml(info.title)}">wrap ${info.wrapStop.failed ? 'failed' : 'blocked'}</span>`;
+    }
     if (!info || !['starting', 'failed', 'offline'].includes(info.state)) return '';
     return `<span class="v6-status-pill--${info.state}" title="${escapeHtml(info.title)}">${escapeHtml(info.state)}</span>`;
   }
@@ -8473,9 +9208,10 @@
    * Settings' folder-trust switches (#3741), one per project: whether
    * TangleClaw answers the engine's "Do you trust this folder?" prompt at
    * launch. The same `acceptFolderTrust` the Edit Session dialog holds.
-   * @param {Array<{id: *, name?: string, acceptFolderTrust?: boolean}>|null} projects
+   * @param {Array<{id: *, name?: string, acceptFolderTrust?: boolean, settingsUnread?: boolean}>|null} projects
    * @param {Object<string, {state: 'saving'|'saved'|'error', on: boolean, message?: string}>|null} [saves] -
-   *   Each project's last save, by id; a save under way shows the value being saved.
+   *   Each project's last save, by id; a save under way shows the value being saved. `message` is
+   *   why it failed, or what the server added to a save that stands.
    * @returns {string} HTML.
    */
   function folderTrustSettingsMarkup(projects, saves) {
@@ -8483,15 +9219,20 @@
       const save = (saves && saves[String(pr.id)]) || null;
       const saving = Boolean(save && save.state === 'saving');
       const on = saving ? save.on : pr.acceptFolderTrust === true;
+      // Its value is unknown, so there is no switch to show as off (#4300).
+      if (pr.settingsUnread) {
+        return `<li class="v6-folder-trust-row"><span>${escapeHtml(pr.name || pr.id)}</span>
+          <span class="v6-folder-trust-hint v6-folder-trust-note">Not known: this project's settings have not been read. Refresh to see it.</span></li>`;
+      }
       const note = !save ? '' : save.state === 'error'
         ? `<span class="v6-folder-trust-note is-error" role="alert">Not saved: ${escapeHtml(save.message)}</span>`
-        : `<span class="v6-folder-trust-note" role="status">${saving ? 'Saving…' : 'Saved'}</span>`;
+        : `<span class="v6-folder-trust-hint v6-folder-trust-note" role="status">${saving ? 'Saving…' : `Saved${save.message ? `. ${escapeHtml(save.message)}` : ''}`}</span>`;
       return `<li class="v6-folder-trust-row"><label class="v6-folder-trust-label">
           <input type="checkbox" id="v6FolderTrust-${escapeHtml(pr.id)}"${on ? ' checked' : ''}${saving ? ' aria-busy="true"' : ''}>
           <span>${escapeHtml(pr.name || pr.id)}</span></label>${note}</li>`;
     }).join('');
     return `<h2 class="v6-detail-title" id="v6FolderTrustTitle">Project settings: folder trust</h2>
-      <p class="v6-folder-trust-hint">When this is on, TangleClaw answers the engine's "Do you trust this folder?" prompt for that project at launch. Turn it on only for a folder whose contents you trust.</p>
+      <p class="v6-folder-trust-hint">When this is on, TangleClaw answers the engine's "Do you trust this folder?" prompt for that project at launch. Only the Operator decides it. Turn it on only for a folder whose contents you trust; turning it off leaves a trust record already written in the engine's own file.</p>
       ${rows ? `<ul class="v6-folder-trust-list" aria-labelledby="v6FolderTrustTitle">${rows}</ul>` : '<p class="v6-detail-empty">No projects yet.</p>'}`;
   }
 
@@ -8685,26 +9426,68 @@
   }
 
   /**
+   * What an Overview lane's last Wrap, Kill or Relaunch came to (#3847).
+   * `relaunch`: this action ended the session, so Start reads Relaunch.
+   * `offlineOnly`: the message is out of date once the lane is live again.
+   * @typedef {{kind: ('pending'|'ok'|'error'), message: string, relaunch?: boolean, offlineOnly?: boolean}} OverviewLaneStatus
+   */
+
+  /**
    * One member row on the Overview screen (#3154): its live/offline state,
    * a direct "▶ Start" when offline, the same inline engine picker the
-   * chat header carries, a direct "⚙ Edit Session", and "Open Chat".
+   * chat header carries, a direct "⚙ Edit Session", and "Open Chat". While
+   * live, "Wrap" and "Kill" (#3847), each of which opens the page's own
+   * confirmation dialog; once one of them has ended the session, Start reads
+   * "▶ Relaunch".
    * @param {{seatId: string, role: string}} member - A tree member.
    * @param {object|null} row - Its matching flat `GET /api/projects` row, if found.
+   * @param {OverviewLaneStatus|null} [laneStatus] - What this lane's last action here came to.
    * @returns {string} HTML.
    */
-  function overviewMemberMarkup(member, row) {
+  function overviewMemberMarkup(member, row, laneStatus) {
     const name = (row && row.name) || member.role || '';
-    const live = Boolean(row && row.session && row.session.active === true);
+    const live = rowSessionLive(row);
+    const wrapping = (live && row.session.wrapping) || null;
+    const status = laneStatus && !(live && laneStatus.offlineOnly) ? laneStatus : null;
+    const busy = Boolean(status && status.kind === 'pending');
+    const step = wrapping && wrapping.step ? ` (${wrapping.step})` : '';
+    const stop = rowWrapStop(row);
+    const stopLabel = stop && (stop.failed ? 'Wrap failed' : `Wrap blocked${stop.step ? ` (${stop.step})` : ''}`);
     const hash = routeHash({ view: 'conversation', resourceId: member.seatId });
     const idSuffix = escapeHtml(String(member.seatId));
-    return `<li class="v6-overview-member${live ? ' is-live' : ' is-offline'}">
+    return `<li class="v6-overview-member${live ? ' is-live' : ' is-offline'}${stop ? ' is-wrap-stopped' : ''}">
       <a id="v6OverviewMemberLink-${idSuffix}" class="v6-overview-member-link" href="${escapeHtml(hash)}" data-route="${escapeHtml(hash)}">${escapeHtml(name)}</a>
-      <span class="v6-overview-member-status">${live ? 'Online' : 'Offline'}</span>
-      ${live ? '' : `<button type="button" id="v6OverviewStart-${idSuffix}" class="btn btn-secondary btn-small" data-action="overview-start" data-project="${escapeHtml(name)}">▶ Start</button>`}
+      <span class="v6-overview-member-status">${wrapping ? escapeHtml(`Wrapping${step}`) : stop ? `<span aria-hidden="true">⚠ </span>${escapeHtml(stopLabel)}` : live ? 'Online' : 'Offline'}</span>
+      ${stop ? resolveWrapLinkMarkup(`v6OverviewResolve-${member.seatId}`, name, stop) : ''}
+      ${live ? overviewStopControlsMarkup(idSuffix, name, row, Boolean(wrapping) || busy)
+        : `<button type="button" id="v6OverviewStart-${idSuffix}" class="btn btn-secondary btn-small" data-action="overview-start" data-project="${escapeHtml(name)}"${busy ? ' disabled' : ''}>${status && status.relaunch ? '▶ Relaunch' : '▶ Start'}</button>`}
       ${engineSelectMarkup(`v6OverviewEngine-${idSuffix}`, row, `Switch engine for ${name}`)}
       <button type="button" id="v6OverviewSettings-${idSuffix}" class="btn btn-secondary btn-small" data-action="overview-settings" data-project="${escapeHtml(name)}"><span aria-hidden="true">⚙ Edit Session</span></button>
       <a id="v6OverviewOpenChat-${idSuffix}" class="btn btn-secondary btn-small" href="${escapeHtml(hash)}" data-route="${escapeHtml(hash)}">Open Chat</a>
+      ${status ? `<p id="v6OverviewLaneStatus-${idSuffix}" class="v6-overview-lane-status is-${escapeHtml(status.kind)}" role="status">${escapeHtml(status.message)}</p>` : ''}
     </li>`;
+  }
+
+  /**
+   * A live lane's Wrap and Kill on the Overview (#3847). Neither acts on its
+   * own click: each opens a dialog that confirms, and asks for the delete
+   * password where one is set. Kill stays available during a wrap, since a
+   * stuck wrap is one of the things it is for.
+   * @param {string} idSuffix - The lane's seat id, already escaped.
+   * @param {string} name - The project name.
+   * @param {object} row - Its `GET /api/projects` row.
+   * @param {boolean} wrapBusy - Whether a wrap is already running or being asked for.
+   * @returns {string} HTML.
+   */
+  function overviewStopControlsMarkup(idSuffix, name, row, wrapBusy) {
+    // The session page hides Wrap for the same engines: they have no wrap protocol.
+    const caps = row.engine && row.engine.capabilities;
+    const canWrap = !(caps && caps.supportsPrimePrompt === false);
+    const who = escapeHtml(name);
+    return `${canWrap ? `<button type="button" id="v6OverviewWrap-${idSuffix}" class="btn btn-secondary btn-small" data-action="overview-wrap" data-project="${who}"
+        aria-haspopup="dialog" aria-label="Wrap ${who}"${wrapBusy ? ' disabled' : ''}>Wrap</button>` : ''}
+      <button type="button" id="v6OverviewKill-${idSuffix}" class="btn btn-danger btn-small" data-action="overview-kill" data-project="${who}"
+        aria-haspopup="dialog" aria-label="Kill ${who}" title="Break-glass stop: ends the session now, without a wrap">Kill</button>`;
   }
 
   /**
@@ -8947,22 +9730,23 @@
    * @param {Array<object>|null} projects - `GET /api/projects`'s flat rows, looked up by each
    *   member's `seatId` for its live session/engine state.
    * @param {{status: ('loading'|'ready'|'unavailable'), projects?: Array<object>, message?: string}|null} [lifecycleAudit]
+   * @param {Map<string, OverviewLaneStatus>} [laneStatuses] - Seat id -> its last action's outcome (#3847).
    * @returns {string} HTML.
    */
-  function overviewMarkup(tree, projects, lifecycleAudit) {
+  function overviewMarkup(tree, projects, lifecycleAudit, laneStatuses) {
     const rows = Array.isArray(projects) ? projects : [];
     const byId = (id) => rows.find((p) => p && String(p.id) === String(id)) || null;
     const groups = Array.isArray(tree) ? tree : [];
     const cards = groups.map((lp) => {
       const members = (lp.fleets || []).flatMap((f) => f.members || []);
-      const memberItems = members.map((m) => overviewMemberMarkup(m, byId(m.seatId))).join('');
+      const memberItems = members.map((m) => overviewMemberMarkup(m, byId(m.seatId), (laneStatuses && laneStatuses.get(String(m.seatId))) || null)).join('');
       const fleetHash = routeHash({ view: 'project', projectId: lp.id });
       const fleetIdSuffix = escapeHtml(String(lp.id));
       // #3215: the card's own one-click bulk launch, over every member
       // this card groups (Overview has no sub-fleet granularity of its
       // own — one card per logical project is the whole of its grouping).
       const seated = members.filter((m) => m.seatId);
-      const offline = seated.filter((m) => !(byId(m.seatId) && byId(m.seatId).session && byId(m.seatId).session.active === true));
+      const offline = seated.filter((m) => !rowSessionLive(byId(m.seatId)));
       const startFleetBtn = offline.length ? `<button type="button" id="v6OverviewStartFleet-${fleetIdSuffix}" class="btn btn-primary btn-small v6-tree-start-fleet-btn"
           data-start-fleet="${escapeHtml(String(lp.id))}">${offline.length === seated.length ? `▶ Start Fleet (${seated.length})` : `▶ Start Offline (${offline.length})`}</button>` : '';
       return `<section class="v6-overview-card" aria-label="${escapeHtml(lp.displayName)}">
@@ -8985,7 +9769,7 @@
    */
   function detailMarkup(detail, extras) {
     if (!detail) return '';
-    if (detail.kind === 'overview') return overviewMarkup(detail.view.tree, detail.view.projects, extras && extras.lifecycleAudit);
+    if (detail.kind === 'overview') return overviewMarkup(detail.view.tree, (extras && extras.overviewRows) || detail.view.projects, extras && extras.lifecycleAudit, extras && extras.overviewStatuses);
     if (detail.kind === 'plan') return fleetPlanMarkup(detail.plan);
     if (detail.kind === 'conversation') {
       // The composer's unsent text lives in the shell, not the controller's
@@ -9083,6 +9867,26 @@
   let dashStatsHome = null;
 
   /**
+   * Whether the chat header docked in the top bar is hidden: Admin Fleet or
+   * Advisor is open over the chat (#3425), or the workspace tab hides the
+   * chat (#3086). The one rule every place that sets the header's `hidden`
+   * asks (#3843), so closing a drawer on another tab, or redrawing the chat
+   * under an open drawer, cannot bring the header back. Read from the page
+   * itself: the panels' `open` class, and `#v6ShellDetail`, the chat's own
+   * region, which each tab shows or hides.
+   * @param {Document} doc
+   * @returns {boolean}
+   */
+  function dockedChatHeaderHidden(doc) {
+    const drawerOpen = ['masterPanel', 'advisorPanel'].some((id) => {
+      const panel = doc.getElementById(id);
+      return Boolean(panel && panel.classList && panel.classList.contains('open'));
+    });
+    const chat = doc.getElementById('v6ShellDetail');
+    return drawerOpen || Boolean(chat && chat.hidden);
+  }
+
+  /**
    * Put the chat's header into the dashboard's top bar, before its actions
    * (Ruling A764), so the v6 chat has one bar, not two. A header docked
    * earlier gives way to the one the shell just drew; leaving the shell, or
@@ -9103,16 +9907,9 @@
     const focus = doc.activeElement;
     if (actions && actions.parentNode === bar) bar.insertBefore(drawn, actions);
     else bar.appendChild(drawn);
-    // #3425: a re-render draws a fresh header. Keep it hidden while Admin
-    // Fleet or Advisor is open, or the docked project name sits above that
-    // drawer again. Closing the drawer clears `open`, so the next dock shows it.
-    const masterPanel = doc.getElementById('masterPanel');
-    const advisorPanel = doc.getElementById('advisorPanel');
-    const drawerOpen = Boolean(
-      (masterPanel && masterPanel.classList && masterPanel.classList.contains('open'))
-      || (advisorPanel && advisorPanel.classList && advisorPanel.classList.contains('open'))
-    );
-    drawn.hidden = drawerOpen;
+    // A re-render draws a fresh, shown header; it must not outrank an open
+    // drawer or the chosen tab.
+    drawn.hidden = dockedChatHeaderHidden(doc);
     if (focus && focus.id && typeof drawn.contains === 'function' && drawn.contains(focus) && typeof focus.focus === 'function') focus.focus();
   }
 
@@ -9411,6 +10208,10 @@
     const sleep = typeof deps.sleep === 'function' ? deps.sleep : (ms) => new Promise((r) => setTimeout(r, ms));
     const fleetStartDelayMs = typeof deps.fleetStartDelayMs === 'number' ? deps.fleetStartDelayMs : 0;
     let projects = null;
+    // #4312: the stopped wraps this page has already spoken of, by run id.
+    const announcedWrapStops = new Set();
+    /** @type {Map<string, {active: boolean, startedAt: string|null, wrap: object|null, at: number}>} What a kill, launch or status read last said, by project name (#3847). */
+    const knownSessions = new Map();
     let templatesLoaded = false;
     let lastRouteKey = null;
     // #3790: this session's own memory of each logical project/fleet
@@ -9498,8 +10299,10 @@
     const readFileAsBase64 = deps.readFileAsBase64 || defaultReadFileAsBase64;
     const textToBase64 = deps.textToBase64 || defaultTextToBase64;
     // #3079 item 6: per project, the message this chat last sent and
-    // recorded (its send id, recorded text and whole text), until the pane
-    // shows it, so it is drawn after the replies it followed.
+    // recorded (its send id, recorded text and whole text, the newest reply
+    // when it was sent, and the seq of the first message still waiting with
+    // it), so it is drawn after the replies it followed. It is forgotten once
+    // the pane shows it or a newer reply (#4268): a menu answer is never echoed.
     const lastSentByProject = new Map();
     // #3082: thumbnails of image attachments, one blob: URL (and one fetch in
     // flight) per (project, file), kept across polls so a poll neither
@@ -9527,6 +10330,13 @@
     // it on the same tick cadence, so a slow refresh still in flight must not
     // be joined by a second, concurrently-running one.
     let sidebarRefreshing = false;
+    // #3973: the footer's readings. The last ones the server gave, the System
+    // health panel's last answer, what the footer was last given (serialized),
+    // and the number of the newest request, so an older answer never wins.
+    let telemetryBar = null;
+    let systemHealth = null;
+    let telemetryShown = null;
+    let telemetryAsk = 0;
     // #3201: the standalone ~12s sidebar-only timer, for a route with no
     // chat poll of its own to piggyback on (Overview, Settings, no project
     // resolved) — independent of `pollId`, since the two can never both be
@@ -9546,6 +10356,8 @@
       const [windows, sessions] = await Promise.all([api('/api/usage/windows'), api('/api/usage/sessions')]);
       const sh = getShell();
       if (!sh || typeof sh.setUsage !== 'function' || !windows) return;
+      // Still being read (#4044): ask again at the next chat read.
+      if (windows.complete === false) usagePolls = USAGE_EVERY_POLLS - 1;
       if (!usageActionsGiven && typeof sh.setUsageActions === 'function') {
         sh.setUsageActions({ calibrate: calibrateUsage });
         usageActionsGiven = true;
@@ -9732,8 +10544,9 @@
 
     /**
      * The consolidated Fleet Sidebar refresh (#3201): reloads the project
-     * rows and engine health, and hands both to the shell. Each setter
-     * (`setProjects`/`setTree`/`setEngineHealth`) re-renders through the
+     * rows, engine health and the footer's readings (#3973), and hands them
+     * to the shell. Each setter
+     * (`setProjects`/`setTree`/`setEngineHealth`/`setTelemetry`) re-renders through the
      * shell's own `render()`, which already wraps every redraw in
      * `captureViewState()`/`restoreViewState()` — so this never resets the
      * chat composer draft, focus/caret, open dropdowns, or scroll
@@ -9746,10 +10559,12 @@
       if (sidebarRefreshing) return;
       sidebarRefreshing = true;
       try {
+        const readings = loadTelemetry();
         await loadProjects();
         if (mine !== seq) return;
         showProjects(shell);
         await loadEngineHealth(shell);
+        await readings;
       } finally {
         sidebarRefreshing = false;
       }
@@ -9800,8 +10615,9 @@
         // itself is chrome extractLiveTurns throws away, so it needs the
         // lines as the pane actually sent them.
         live.rawLines = res.lines;
-        // Once the pane shows it, it is placed by the pane.
-        if (sent && live.turns.some((t) => t.role === 'user' && t.recorded && (sameMessage(sent.text, t.text) || sameMessage(sent.full, t.text)))) {
+        // Once the pane shows it, it is placed by the pane. A newer reply
+        // comes after it, so it is no longer the last thing in the chat.
+        if (sent && (repliedSince(live, sent.reply) || live.turns.some((t) => t.role === 'user' && t.recorded && (sameMessage(sent.text, t.text) || sameMessage(sent.full, t.text))))) {
           lastSentByProject.delete(key);
         }
       }
@@ -9930,12 +10746,26 @@
     }
 
     /**
+     * What a chat last sent in this session. A new session counts its
+     * messages from 1 again, so what the old one was waiting for is forgotten.
+     * @param {*} projectId
+     * @param {*} sessionId
+     * @returns {object|null}
+     */
+    function lastSentIn(projectId, sessionId) {
+      const sent = lastSentByProject.get(String(projectId));
+      if (sent && String(sent.sessionId) !== String(sessionId)) lastSentByProject.delete(String(projectId));
+      return lastSentByProject.get(String(projectId)) || null;
+    }
+
+    /**
      * @param {object|null} project
-     * @returns {{id: *, text: string}|null} What the chat last sent and recorded, until the pane shows it (#3079).
+     * @returns {{id: *, text: string, from: number}|null} What the chat last sent and recorded, until
+     *   the pane shows it (#3079) or a newer reply (#4268).
      */
     function lastSentFor(project) {
       const sent = project ? lastSentByProject.get(String(project.id)) : null;
-      return sent ? { id: sent.id, text: sent.text } : null;
+      return sent ? { id: sent.id, text: sent.text, from: sent.from } : null;
     }
 
     /**
@@ -9976,6 +10806,19 @@
         if (turns[i] && turns[i].role === 'assistant' && turns[i].thought !== true) return turns[i].text;
       }
       return null;
+    }
+
+    /**
+     * Whether the pane shows more of a reply than when a message was sent
+     * (#4268). Words added to the last reply count: with no echo between them,
+     * the reply to a menu answer is read as part of the question's own turn.
+     * @param {{turns?: Array<object>}|null} live
+     * @param {string|null} reply - The newest reply when the message was sent.
+     * @returns {boolean}
+     */
+    function repliedSince(live, reply) {
+      const latest = lastReply(live);
+      return latest != null && latest !== reply;
     }
 
     /**
@@ -10045,8 +10888,64 @@
       };
     }
 
+    /**
+     * Remember what the server just said about one project's session (#3847):
+     * the answer to a kill or a launch, or a direct status read.
+     * @param {string} name
+     * @param {boolean} active
+     * @param {string|null} [startedAt] - When that session started, which is
+     *   what tells it from a later one: a listed row carries no session id.
+     *   By default, the session last listed for this project.
+     * @param {{running: boolean, since: *, step: string|null, stop: object|null}|null} [wrap] - Its latest wrap
+     *   run, where that was read; `stop` while that run waits for an answer (#4312).
+     */
+    function noteSession(name, active, startedAt, wrap) {
+      const row = (Array.isArray(projects) ? projects : []).find((p) => p && String(p.name) === name);
+      knownSessions.set(name, { active, startedAt: startedAt || (row && row.session && row.session.startedAt) || null, wrap: wrap || null, at: clock() });
+    }
+
+    /**
+     * A project row, corrected by a newer answer about its session (#3847).
+     * `GET /api/projects` may answer from a list up to 10 seconds old, so right
+     * after a kill it can still call that session live, and right after a
+     * launch it can still show none, or the session before it (#4182). What is
+     * known gives way as soon as the list agrees, names a later session, or
+     * could no longer be the older one.
+     * @param {object} row
+     * @returns {object}
+     */
+    function withKnownSession(row) {
+      const known = row && knownSessions.get(String(row.name));
+      if (!known) return row;
+      const session = row.session || null;
+      const listedLive = Boolean(session && session.active === true);
+      const dated = Boolean(listedLive && known.startedAt && session.startedAt);
+      const another = dated && session.startedAt > known.startedAt;
+      const outdated = dated && session.startedAt < known.startedAt;
+      const expired = clock() - known.at > V6_KNOWN_SESSION_MS;
+      if (!expired && !another && !outdated && listedLive && known.active && known.wrap) {
+        const listedWrap = session.wrapping || null;
+        if (known.wrap.running && !listedWrap) {
+          return Object.assign({}, row, { session: Object.assign({}, session, { wrapping: { step: known.wrap.step, since: known.wrap.since, stale: false } }) });
+        }
+        // Only the run known to be over: a later one has another start.
+        if (!known.wrap.running && listedWrap && listedWrap.since === known.wrap.since) {
+          return Object.assign({}, row, { session: Object.assign({}, session, { wrapping: false, wrapBlocked: known.wrap.stop }) });
+        }
+      }
+      if (expired || another || (listedLive === known.active && !outdated)) {
+        knownSessions.delete(String(row.name));
+        return row;
+      }
+      const wrapping = known.wrap && known.wrap.running ? { step: known.wrap.step, since: known.wrap.since, stale: false } : false;
+      return Object.assign({}, row, { session: known.active ? { active: true, status: 'active', startedAt: known.startedAt, wrapping, wrapBlocked: (known.wrap && known.wrap.stop) || null } : null });
+    }
+
     async function loadProjects() {
-      const data = await api('/api/projects');
+      // #4075: rows arrive with their engine payload hoisted into `engines`;
+      // api-helper.js folds it back before anything here reads a row.
+      const fetched = await api('/api/projects');
+      const data = typeof tcHydrateProjectEngines === 'function' ? tcHydrateProjectEngines(fetched) : fetched;
       if (data && Array.isArray(data.projects)) {
         // #3405: `lib/projects.js` returns `_unknownSession` (`session.active
         // === null`) when a single `tmux list-sessions` poll times out
@@ -10063,9 +10962,26 @@
             return { ...p, session: prev.session };
           }
           return p;
-        });
+        }).map(withKnownSession);
+        announceWrapStops(prevById.size > 0);
       }
       return projects;
+    }
+
+    /**
+     * Say once that a lane's wrap has stopped and needs an answer (#4312),
+     * whichever page is open. One that had already stopped when this page was
+     * loaded is marked on its row only.
+     * @param {boolean} say - False for the page's first list.
+     * @returns {void}
+     */
+    function announceWrapStops(say) {
+      for (const p of projects) {
+        const stop = rowWrapStop(p);
+        if (!stop || announcedWrapStops.has(stop.runId)) continue;
+        announcedWrapStops.add(stop.runId);
+        if (say) notify(wrapStoppedNotice(p.name, stop), 'warn');
+      }
     }
 
     /**
@@ -10237,6 +11153,7 @@
       ]);
       if (mine !== seq) return;
       chat.peek = peekView(peekEarly);
+      lastSentIn(project.id, sessionId);
       chat.live = liveView(peekEarly, project, events && events.events);
       chat.decisions = unansweredDecisions(decisionsEarly && Array.isArray(decisionsEarly.requests) ? decisionsEarly.requests : []);
       chat.decisionStatus = decisionStatus;
@@ -10597,7 +11514,9 @@
      * since this card was drawn. Never silent (#3815): the card says the
      * answer is being sent, then either leaves with a "Decision recorded"
      * message or stays and says why not. The project's own decisions are
-     * read again either way, so the list is the server's.
+     * read again either way, so the list is the server's. A refusal whose
+     * request that list no longer holds open is announced outside the card
+     * (#4053), since the card leaves with the list.
      * @param {string} decisionId
      * @param {string} answer
      * @param {string} digest
@@ -10638,6 +11557,20 @@
       // still-open decision, not just the one just answered.
       if (!onProject() || !current.view || !fresh || !Array.isArray(fresh.requests)) return;
       const decisions = unansweredDecisions(fresh.requests);
+      // #4053: the refusal was written on the card, but the fresh list may
+      // no longer hold this request open (its deadline passed, the asking
+      // session was replaced, #4034 closed it after an update), so the card
+      // is about to leave and would take the reason with it. That looked
+      // exactly like a recorded answer. Say it outside the card instead, the
+      // same way #3815 already does when the Operator has moved to another
+      // project, and drop the card's own status with it so a later prompt
+      // under the same id and digest starts clean.
+      const stillOpen = decisions.some((r) => String(r && r.decisionId) === String(decisionId) && r.state === 'waiting_decision');
+      if (!recorded && !stillOpen) {
+        notify(`Decision for ${project.name} was not recorded: ${why}`, 'warn');
+        showDecisionStatus(key, null, decisions);
+        return;
+      }
       current.view = Object.assign({}, current.view, { chat: Object.assign({}, current.view.chat, { decisions }) });
       const shell = getShell();
       if (shell && typeof shell.setLive === 'function') shell.setLive({ decisions });
@@ -10652,13 +11585,37 @@
     }
 
     /**
+     * Put a message this chat just recorded into the chat's own list at
+     * once (#4031), so it stays on screen between the "Sending…" bubble
+     * settling and the reload that fetches it back. Only for the chat still
+     * on screen, in the same session it was recorded against: a send whose
+     * chat the operator has left, or whose session has since restarted,
+     * changes nothing here (its reload, or the next load, fetches the
+     * record). The reload that follows replaces this copy with the server's.
+     * @param {{project: {id: *}, sessionId: *}} chat - `current` at send time.
+     * @param {object} event - What {@link recordUserEvent} wrote.
+     * @returns {void}
+     */
+    function adoptRecorded(chat, event) {
+      if (!event || !onScreen(chat) || !current || !current.view) return;
+      if (current.sessionId == null || String(current.sessionId) !== String(chat.sessionId)) return;
+      const events = Array.isArray(current.view.events) ? current.view.events : [];
+      if (events.some((e) => e && Number(e.seq) === Number(event.seq))) return;
+      const next = events.concat(event);
+      const lastSent = lastSentFor(current.project);
+      current.view = Object.assign({}, current.view, { events: next, chat: Object.assign({}, current.view.chat, { lastSent }) });
+      const sh = getShell();
+      if (sh && typeof sh.setRecorded === 'function') sh.setRecorded(current.project.id, next, lastSent);
+    }
+
+    /**
      * Record a sent message as a B2 user event (Tier A, `v6-chat-ui`), at
      * the next seq after every event the session holds — soft-deleted ones
      * too, since their seq stays taken — retrying once if another writer
      * took that seq first.
      * @param {object} chat - `current` at send time.
      * @param {string} message
-     * @returns {Promise<true|string>} true, or why it could not be recorded.
+     * @returns {Promise<object|string>} The recorded event (`seq`, `role`, `content`, …) once it is written; else why it was not
      */
     async function recordUserEvent(chat, message) {
       const base = `/api/v6/projects/${encodeURIComponent(chat.project.id)}/sessions/${encodeURIComponent(chat.sessionId)}`;
@@ -10677,10 +11634,14 @@
         const seqs = (Array.isArray(all.events) ? all.events : [])
           .map((e) => Number(e && e.seq)).filter((n) => Number.isSafeInteger(n));
         const next = (seqs.length ? Math.max(...seqs) : 0) + 1;
+        const launchId = chat.launchId || 'v6-chat-ui';
         const ok = await apiMutate(`${base}/conversation/events`, 'POST', {
-          launchId: chat.launchId || 'v6-chat-ui', seq: next, tier: 'A', adapter: 'v6-chat-ui', role: 'user', content: message
+          launchId, seq: next, tier: 'A', adapter: 'v6-chat-ui', role: 'user', content: message
         });
-        if (ok) return true;
+        // #4031: the recorded copy, in the shape the events route reads it
+        // back (`conversation_events` columns), so the chat can show it at
+        // once rather than wait for the reload to fetch it.
+        if (ok) return { seq: next, launch_id: launchId, tier: 'A', adapter: 'v6-chat-ui', role: 'user', content: message };
         // #3360: retry on SEQ_CONFLICT (as before) or a transient
         // connection failure (`lastErrorCode` null); anything else is a
         // real, structured refusal worth reporting immediately.
@@ -10871,12 +11832,22 @@
       // even if the operator has moved on: the conversation must not lose
       // what the session received. Only the on-screen update waits on the
       // operator still being here.
-      const recorded = await recordUserEvent(chat, toRecord);
-      if (recorded === true) lastSentByProject.set(String(pid), { id: sendId, text: toRecord, full: message });
+      const written = await recordUserEvent(chat, toRecord);
+      const recorded = written && typeof written === 'object' ? true : written;
+      if (recorded === true) {
+        const waiting = lastSentIn(pid, chat.sessionId);
+        lastSentByProject.set(String(pid), { id: sendId, text: toRecord, full: message, reply: before, sessionId: chat.sessionId, from: waiting ? waiting.from : written.seq });
+      }
       if (toRecord !== message) {
         const whole = (sentWhole.get(String(pid)) || []).concat(message).slice(-SENT_WHOLE_KEPT);
         sentWhole.set(String(pid), whole);
       }
+      // #4031: the recorded copy joins the chat's own list BEFORE the bubble
+      // settles. #3405 moved `settle()` ahead of the reload below, and the
+      // reload is the only thing that used to bring the recorded copy on
+      // screen — so between the two the message was gone (7.1s measured on
+      // a busy Mac) unless a pane peek had already echoed it.
+      if (recorded === true) adoptRecorded(chat, written);
       // #3405: settle as soon as the event is recorded, not after the
       // conversation reload below — the message is already safely in the
       // session at this point, so the optimistic "Sending…" bubble has
@@ -11068,10 +12039,11 @@
       show({ state: 'saving', on });
       const saved = await apiMutate(`/api/projects/${encodeURIComponent(project.name)}`, 'PATCH', { acceptFolderTrust: on });
       const why = saved ? '' : (api.lastError || 'the server refused it');
+      const added = saved && Array.isArray(saved.warnings) ? saved.warnings.join(' ') : '';
       folderTrustSaving.delete(id);
       if (saved) projects = (projects || []).map((p) => (p && String(p.id) === id ? Object.assign({}, p, { acceptFolderTrust: on }) : p));
-      else if (!onSettings()) notify(`Folder trust for ${project.name} was not saved: ${why}`, 'warn');
-      show(saved ? { state: 'saved', on } : { state: 'error', on: !on, message: why });
+      if (!onSettings() && (why || added)) notify(saved ? `Folder trust for ${project.name} was saved. ${added}` : `Folder trust for ${project.name} was not saved: ${why}`, 'warn');
+      show(saved ? { state: 'saved', on, message: added } : { state: 'error', on: !on, message: why });
     }
 
     /** The Settings view's Refresh (#3610): show "Refreshing…", then a forced fresh read. */
@@ -11870,7 +12842,7 @@
         if (typeof shell.setFolderTrustSetter === 'function') shell.setFolderTrustSetter(setFolderTrust);
         if (typeof shell.setMemberLifecycleActions === 'function') {
           shell.setMemberLifecycleActions({
-            start: startMemberSession, wrap: wrapMember, wrapAndRelaunch: wrapAndRelaunchMember, kill: killMember, killAndRelaunch: killAndRelaunchMember
+            start: startMemberSession, relaunchAfterWrap, kill: killMember, check: checkMember, identify: identifySession, sameSession: checkSameSession
           });
         }
       }
@@ -11923,12 +12895,7 @@
         loadEngineHealth(shell);
       }
 
-      if (entering) {
-        const scopeId = encodeURIComponent(route.projectId || route.resourceId || 'global');
-        api(`/api/v6/projects/${scopeId}/telemetry?scope=global`).then((bar) => {
-          if (mine === seq) shell.setTelemetry(bar);
-        });
-      }
+      if (entering) loadTelemetry();
       if (!templatesLoaded) {
         api('/api/v6/fleet-templates').then((res) => {
           if (mine !== seq) return;
@@ -12124,6 +13091,47 @@
     }
 
     /**
+     * Ask for the server-wide readings and show them in the footer (#3973).
+     * They belong to no route, so an answer that arrives after the operator
+     * has moved on still counts. A request that fails leaves the last
+     * readings in place: the page says by itself that the connection is lost.
+     * @returns {Promise<void>}
+     */
+    async function loadTelemetry() {
+      const ask = ++telemetryAsk;
+      const route = JSON.parse(lastRouteKey) || {};
+      const scopeId = encodeURIComponent(route.projectId || route.resourceId || 'global');
+      const bar = await api(`/api/v6/projects/${scopeId}/telemetry?scope=global`);
+      if (ask !== telemetryAsk || !bar || !bar.metrics) return;
+      telemetryBar = bar;
+      showTelemetry();
+    }
+
+    /**
+     * Give the footer its readings (#3973), but only when they changed: the
+     * shell redraws the whole page for them.
+     */
+    function showTelemetry() {
+      const shell = getShell();
+      if (!shell || !telemetryBar || lastRouteKey === null) return;
+      const bar = withSystemHealth(telemetryBar, systemHealth);
+      const shown = JSON.stringify(bar.metrics);
+      if (shown === telemetryShown) return;
+      telemetryShown = shown;
+      shell.setTelemetry(bar);
+    }
+
+    /**
+     * Take the System health panel's newest answer (#3973), which the page
+     * asks for once a minute, so that the footer names what has fired.
+     * @param {{conditions?: Array<object>}|null} health - From `GET /api/system/health`.
+     */
+    function setSystemHealth(health) {
+      systemHealth = health;
+      showTelemetry();
+    }
+
+    /**
      * #3454: `chatContext()` snapshots each member's liveness into
      * `current.ctx.members`/`current.view.chat.members` once, at
      * navigation time; a periodic `loadProjects()` + `showProjects()`
@@ -12194,12 +13202,36 @@
       if (membersChanged && current && current.mine === seq && current.view) {
         shell.setDetail({ kind: 'conversation', view: current.view });
       }
+      settleLaunchStateFromRows();
       const withLaunchStatus = projects.map((p) => {
         const launchStatus = p && p.name != null ? launchState.get(String(p.name)) : null;
         return launchStatus ? Object.assign({}, p, { launchStatus }) : p;
       });
       if (typeof shell.setProjects === 'function') shell.setProjects(withLaunchStatus);
       shell.setTree(synthesizeTreeFromProjects(withLaunchStatus));
+    }
+
+    /**
+     * Retire every `launchState` entry for a project whose freshly polled
+     * row says `session.active === true` (#4059). A Start this UI sent can
+     * time out, or be refused CONFLICT because the session was already
+     * coming up, and leave 'failed' (or a never-settled 'starting') in
+     * `launchState`; until now only a full page reload cleared it, so the
+     * sidebar kept a red "failed" badge on a member that was live and
+     * working. The server's live row is the authoritative word that the
+     * launch landed, so the client-side verdict has nothing left to say.
+     * `active === null` (#3405's transient tmux-timeout unknown) is NOT that
+     * word, so it leaves the entry alone. Runs from `showProjects`, the one
+     * place rows are enriched with `launchStatus`, so every path that
+     * repaints the sidebar from a fresh poll (`refreshSidebarStatus`,
+     * `refresh`) clears it the moment the poll lands.
+     */
+    function settleLaunchStateFromRows() {
+      if (!launchState.size || !Array.isArray(projects)) return;
+      projects.forEach((p) => {
+        if (!p || p.name == null || !p.session || p.session.active !== true) return;
+        launchState.delete(String(p.name));
+      });
     }
 
     /**
@@ -12596,7 +13628,15 @@
       if (onThisChat && chat !== current) return;
       if (!res) {
         const reason = api.lastError || 'the server refused it';
-        if (onThisChat) showSend({ kind: 'error', message: `Not switched: ${reason}` });
+        if (onThisChat) {
+          showSend({ kind: 'error', message: `Not switched: ${reason}` });
+          return;
+        }
+        // #3847: from a sidebar or Overview row nothing said so, and the
+        // picker went on showing the engine that was refused, which a
+        // Relaunch beside it would then not start.
+        notify(`${name} was not switched to ${next}: ${reason}`, 'warn');
+        await refresh();
         return;
       }
       await refresh();
@@ -12604,58 +13644,79 @@
     }
 
     /**
-     * Start one `POST /api/sessions/:project/wrap` (#3606), with the
-     * operator proof header the sidebar's quick-action popover sends on
-     * every mutating lifecycle call it makes (the issue's own Technical &
-     * Safety Requirements) — distinct from `apiMutate`'s default
-     * (Content-Type only), which the pre-existing `startSession`/
-     * `changeEngine` above still use for their own, already-shipped routes.
-     * @param {string} name
-     * @param {{keepSessionRunning?: boolean, auto?: boolean}} [options]
-     * @returns {Promise<{ok: boolean, message?: string, runId?: string}>}
+     * The id of the session a dialog is being opened for (#4182). The project
+     * list names a session by its start time only, so the lane is asked, and
+     * its id counts only if it is the session the operator was shown.
+     * @param {string} role
+     * @param {{startedAt: string|null}} shown
+     * @returns {Promise<{ok: boolean, sessionId: number|null}>}
      */
-    async function startMemberWrap(name, options) {
-      let res;
-      try {
-        const headers = await operatorHeaders();
-        res = await api(`/api/sessions/${encodeURIComponent(name)}/wrap`, {
-          method: 'POST', headers, body: JSON.stringify({ options: options || {} })
-        });
-      } catch (err) { // prawduct:allow prawduct/broad-except -- a refused operator proof becomes this popover's own error line, never an uncaught rejection
-        return { ok: false, message: (err && err.message) || 'the operator proof could not be made' };
-      }
-      if (!res) {
-        const code = api.lastErrorCode;
-        if (code === 'WRAP_IN_PROGRESS') return { ok: false, message: `${name} is already wrapping.` };
-        if (code === 'STRANDED_WRAPS') return { ok: false, message: `${name} has stranded wraps to resolve first — open it directly to review them.` };
-        return { ok: false, message: api.lastError || 'the server refused it' };
-      }
-      return { ok: true, runId: res.runId };
+    async function identifySession(role, shown) {
+      const status = await api(`/api/sessions/${encodeURIComponent(String(role || ''))}/status`);
+      const known = status && status.active !== false && status.sessionId != null
+        && (!shown.startedAt || status.startedAt === shown.startedAt);
+      return { ok: true, sessionId: known ? status.sessionId : null };
     }
 
     /**
-     * Poll `GET /wrap/status` until the run this wrap started is no longer
-     * running (#3606) — bounded, not indefinite, so a wrap that never
-     * settles surfaces its own timeout message rather than hanging the
-     * popover forever. "Wrap & Relaunch" needs this between the wrap and
-     * the relaunch: starting a fresh session while the pipeline might
-     * still be mid-commit/push would race it.
-     * @param {string} name
+     * Whether a lane still runs the session a dialog was opened for (#4182),
+     * asked right before that dialog's kill or wrap is sent. Neither request
+     * can carry a session's id, so it is compared here; the start time only
+     * where an id is missing, and nothing is sent where both are.
+     * @param {string} role
+     * @param {{session: BoundSession, signal?: AbortSignal}} bound
      * @returns {Promise<{ok: boolean, message?: string}>}
      */
-    async function waitForMemberWrapSettled(name) {
-      const deadline = Date.now() + 120000;
-      while (Date.now() < deadline) {
-        await sleep(1500);
+    async function checkSameSession(role, bound) {
+      const name = String(role || '');
+      const shown = bound.session || {};
+      const id = await shown.id;
+      const status = await api(`/api/sessions/${encodeURIComponent(name)}/status`, { signal: bound.signal });
+      if (!status) return { ok: false, message: `Nothing was sent: ${name}'s session could not be checked (${api.lastError || 'no answer'}).` };
+      if (status.active === false) return { ok: false, message: `Nothing was sent: ${name} has no running session any more.` };
+      const same = id != null && status.sessionId != null ? String(status.sessionId) === String(id)
+        : Boolean(shown.startedAt) && status.startedAt === shown.startedAt;
+      if (!same) {
+        return { ok: false, message: `Nothing was sent: ${name} has another session than when this dialog was opened. Close it and look again.` };
+      }
+      return { ok: true };
+    }
+
+    /**
+     * Wait until the wrap run `runId` is over (#3606, #4182), however long it
+     * takes, and say whether it is proven to have worked and ended its
+     * session. Anything less is a reason not to start the lane again:
+     * blocked, cancelled, failed, stale, replaced by another run, lost in a
+     * server restart, or not readable for a while.
+     * @param {string} name
+     * @param {{runId: string, stopped: () => boolean}} run - `stopped`: the operator no longer wants to wait.
+     * @returns {Promise<{ok: boolean, message?: string}>}
+     */
+    async function waitForMemberWrapSettled(name, run) {
+      let unread = 0;
+      while (!run.stopped()) {
+        await sleep(V6_WRAP_WAIT_POLL_MS);
         const status = await api(`/api/sessions/${encodeURIComponent(name)}/wrap/status`);
-        if (!status) return { ok: false, message: api.lastError || 'could not check the wrap\'s status' };
-        if (status.running) continue;
-        if (status.result && status.result.ok === false) {
-          return { ok: false, message: status.result.error || 'the wrap failed' };
+        if (!status) {
+          unread += 1;
+          if (unread >= V6_WRAP_WAIT_UNREAD_LIMIT) return { ok: false, message: 'the server could not be asked about its wrap' };
+          continue;
         }
+        unread = 0;
+        if (status.runId !== run.runId) return { ok: false, message: 'its wrap is no longer known, or another one took its place' };
+        if (status.running) continue;
+        if (status.stale) return { ok: false, message: 'its wrap stopped reporting progress' };
+        const result = status.result;
+        if (!result) return { ok: false, message: 'its wrap did not survive a server restart' };
+        if (result.outcome === 'cancelled') return { ok: false, message: 'its wrap was cancelled' };
+        if (status.wrapBlocked) {
+          return { ok: false, message: `its wrap ${wrapStopText(status.wrapBlocked)}${result.error ? ` (${result.error})` : ''} and needs an answer` };
+        }
+        if (result.ok !== true) return { ok: false, message: result.error || 'its wrap was blocked; its session page has the report' };
+        if (result.sessionOutcome !== 'ended') return { ok: false, message: 'its session was not ended by the wrap' };
         return { ok: true };
       }
-      return { ok: false, message: 'timed out waiting for the wrap to finish' };
+      return { ok: false, message: 'you asked not to' };
     }
 
     /**
@@ -12685,91 +13746,94 @@
         return { ok: false, message: (err && err.message) || 'the operator proof could not be made' };
       }
       if (!res) return { ok: false, message: api.lastError || 'the server refused it' };
+      // A launch still under way (202) has no session yet to speak of.
+      if (res.sessionId != null) noteSession(name, true, res.startedAt);
       await refresh();
       return { ok: true, message: `${name} started.` };
     }
 
     /**
-     * Wrap a fleet member in place (#3606 "Wrap (Automated)"): the session
-     * ends unless it is already configured to stay up. Sends `auto: true`
-     * (#3282), the one-click mode the label promises; a credential match or
-     * any other risky choice still stops the run and asks.
+     * Redraw with what a member's session and wrap are right now (#3847), read
+     * from their own status rather than from the project list, which may be older.
      * @param {string} role
-     * @returns {Promise<{ok: boolean, message?: string}>}
+     * @returns {Promise<{ok: boolean}>}
      */
-    async function wrapMember(role) {
+    async function checkMember(role) {
       const name = String(role || '');
-      if (!name) return { ok: false, message: 'No session named.' };
-      const started = await startMemberWrap(name, { auto: true });
-      if (!started.ok) return started;
+      const base = `/api/sessions/${encodeURIComponent(name)}`;
+      const [status, run] = await Promise.all([api(`${base}/status`), api(`${base}/wrap/status`)]);
+      if (status && typeof status.active === 'boolean') {
+        const wrap = run && typeof run.running === 'boolean' && !run.stale
+          ? { running: run.running, since: run.startedAt || null, step: run.currentStepId || null, stop: run.wrapBlocked || null } : null;
+        noteSession(name, status.active, status.active ? status.startedAt : null, wrap);
+      }
       await refresh();
-      return { ok: true, message: `${name} is wrapping.` };
+      return { ok: true };
     }
 
     /**
-     * Wrap a fleet member and relaunch it fresh once the wrap settles
-     * (#3606 "Wrap & Relaunch") — `keepSessionRunning: false` so the wrap
-     * itself ends the session, then the same operator-proof-carrying
-     * {@link startMemberSession} this popover's own Start button uses
-     * once the pipeline is done with it (PRR-A BLOCKING: relaunching via
-     * the plain `startSession` sent no operator-proof header either).
+     * Start a fleet member again once the wrap started for it is over (#3606
+     * "Wrap & Relaunch"), and only on proof that this run ended its session.
+     * The page's Wrap dialog started the run.
      * @param {string} role
+     * @param {{runId: string, stopped: () => boolean}} run
      * @returns {Promise<{ok: boolean, message?: string}>}
      */
-    async function wrapAndRelaunchMember(role) {
+    async function relaunchAfterWrap(role, run) {
       const name = String(role || '');
-      if (!name) return { ok: false, message: 'No session named.' };
-      const started = await startMemberWrap(name, { keepSessionRunning: false });
-      if (!started.ok) return started;
-      const settled = await waitForMemberWrapSettled(name);
-      if (!settled.ok) return { ok: false, message: `Wrapped, but ${settled.message || 'the relaunch could not be confirmed'}.` };
+      const settled = await waitForMemberWrapSettled(name, run);
+      if (!settled.ok || run.stopped()) {
+        await checkMember(name);
+        return { ok: run.stopped(), message: `${name} was not started again: ${settled.message || 'you asked not to'}.` };
+      }
       const relaunched = await startMemberSession(name);
-      if (!relaunched.ok) return { ok: false, message: `Wrapped, but not relaunched: ${relaunched.message || 'the server refused it'}` };
-      return { ok: true, message: `${name} wrapped and relaunched.` };
+      if (!relaunched.ok) return { ok: false, message: `${name} was wrapped, but not started again: ${relaunched.message || 'the server refused it'}` };
+      return { ok: true, message: `${name} was wrapped and started again.` };
     }
 
     /**
      * Kill a fleet member's live session (#3606 "Kill") — `DELETE
      * /api/sessions/:project`, operator/Master-only server-side
      * (#2129/A1889/A2073's "never Kill" even for a delegated coordinator),
-     * which is exactly why this popover gates it behind a 2-step confirm
-     * rather than firing on the first click.
+     * which is exactly why the page's Kill dialog asks first.
      * @param {string} role
+     * @param {{password?: string, reason?: string, session?: BoundSession, signal?: AbortSignal}} [opts] -
+     *   The delete password, which the route asks for where one is set; what
+     *   the session's record should say ended it (#3847);
+     *   the only session this may end, and the dialog's own "no longer
+     *   waiting" (#4182).
      * @returns {Promise<{ok: boolean, message?: string}>}
      */
-    async function killMember(role) {
+    async function killMember(role, opts) {
       const name = String(role || '');
       if (!name) return { ok: false, message: 'No session named.' };
+      const body = { reason: (opts && opts.reason) || 'Killed from the sidebar quick-action popover (#3606)' };
+      if (opts && opts.password) body.password = opts.password;
       let res;
       try {
         const headers = await operatorHeaders();
-        res = await api(`/api/sessions/${encodeURIComponent(name)}`, { method: 'DELETE', headers, body: JSON.stringify({ reason: 'Killed from the sidebar quick-action popover (#3606)' }) });
+        if (opts && 'session' in opts) {
+          const same = await checkSameSession(name, opts);
+          if (!same.ok) return same;
+        }
+        const request = { method: 'DELETE', headers, body: JSON.stringify(body) };
+        if (opts && opts.signal) request.signal = opts.signal;
+        res = await api(`/api/sessions/${encodeURIComponent(name)}`, request);
       } catch (err) { // prawduct:allow prawduct/broad-except -- a refused operator proof becomes this popover's own error line, never an uncaught rejection
         return { ok: false, message: (err && err.message) || 'the operator proof could not be made' };
       }
       if (!res) return { ok: false, message: api.lastError || 'the server refused it' };
-      await refresh();
-      return { ok: true, message: `${name} killed.` };
-    }
-
-    /**
-     * Kill a fleet member and immediately launch a fresh replacement
-     * (#3606 "Kill & Relaunch") — no wrap, no continuity capsule; this is
-     * the blunt option the issue itself asks for distinct from Wrap &
-     * Relaunch, for a session too wedged to wrap cleanly. Relaunches via
-     * {@link startMemberSession} (PRR-A BLOCKING: the plain `startSession`
-     * this used at first sent no operator-proof header either).
-     * @param {string} role
-     * @returns {Promise<{ok: boolean, message?: string}>}
-     */
-    async function killAndRelaunchMember(role) {
-      const name = String(role || '');
-      if (!name) return { ok: false, message: 'No session named.' };
-      const killed = await killMember(name);
-      if (!killed.ok) return killed;
-      const relaunched = await startMemberSession(name);
-      if (!relaunched.ok) return { ok: false, message: `Killed, but not relaunched: ${relaunched.message || 'the server refused it'}` };
-      return { ok: true, message: `${name} killed and relaunched.` };
+      noteSession(name, false);
+      // The answer is what the dialog waits for (#4182), so it does not wait
+      // for the project list, which can take far longer (#4239). What is
+      // known already is shown at once.
+      const shell = getShell();
+      if (shell && Array.isArray(projects)) {
+        projects = projects.map(withKnownSession);
+        showProjects(shell);
+      }
+      refresh();
+      return { ok: true, message: `${name} was killed.` };
     }
 
     /**
@@ -13242,7 +14306,7 @@
 
     return {
       handleRoute, launchTemplate, enterHash, sendChat, sendQueuedImmediately, changeDelegate, refresh, attachFiles, removeAttachment,
-      startSession, startFleet, treeLinkClicked, renameProject, changeEngine, loadHistory, openHistorySession,
+      startSession, startFleet, treeLinkClicked, renameProject, changeEngine, loadHistory, openHistorySession, setSystemHealth,
       viewOfflineHistory, returnToStartCard, startFleetMembers, releaseHold, answerDecision, refreshChatControl,
       createWorkspaceProject, convertToFleet, provisionFleet, requestUnfurl,
       loadBundledFleetSpecs, requestValidateFleetSpec, applyFleetSpec, exportFleetSpec,
@@ -13266,6 +14330,7 @@
    *   onSendChat?: (text: string) => void, onChangeDelegate?: (nodeId: string, projectId: string) => void,
    *   onRefreshChat?: () => void, onOpenProjectSettings?: (projectName: string) => void,
    *   onChangeEngine?: (projectName: string, engine: string) => void,
+   *   onConfigureFleetSeat?: (groupId: string, name: string, projectId: number) => void,
    *   onAttachFiles?: (files: Array<object>) => void, onRemoveAttachment?: (index: number) => void,
    *   onStartSession?: (projectName?: string) => void, onStartFleet?: (memberNames?: string[]) => void, onTreeLinkClick?: (hash: string) => void,
    *   onRenameProject?: (oldName: string, newName: string, opts?: {confirmOrphanRisk: boolean}) => void,
@@ -13335,6 +14400,12 @@
     let wizardFleetSpecExport = null;
     let attestation = options.attestation || null;
     let detail = options.detail || null;
+    // #3877: whether this shell is still waiting for its first detail. A
+    // chat route's first render, before the projects have loaded and the
+    // route has resolved, reserves the chat header's row; once anything has
+    // been set -- a loading view, a conversation, or null for a route that
+    // resolved to no project -- null means "nothing to show", not "pending".
+    let detailPending = !options.detail;
     // #3629 PR 2 (Architect Gate 0 A-V6811-G0-W2-A): Overview's read-only
     // Fleet lifecycle audit section. Owned entirely here rather than by
     // `createLiveController` -- a plain operator-only GET with no mutation
@@ -13366,7 +14437,11 @@
     // #3133: drag-resizable width, independent of collapse (which still wins
     // when both apply — see applySidebarWidthStyle).
     // #3834: the chat header's last measured room in the top bar (rememberChatHeaderBox).
-    let chatHeaderBox = prefs.get('tc_v6_chat_header_box', null, (v) => Boolean(v) && isFiniteNumber(v.at) && isFiniteNumber(v.height) && isFiniteNumber(v.width));
+    // #3877: `_v2`. The key before it may hold a two-row desktop measurement
+    // (94px at 1280) taken before the header was held to one row; copying
+    // it once more would move the sidebar on the first chat after an
+    // upgrade, so that key is left unread and the new one starts empty.
+    let chatHeaderBox = prefs.get('tc_v6_chat_header_box_v2', null, (v) => Boolean(v) && isFiniteNumber(v.at) && isFiniteNumber(v.height) && isFiniteNumber(v.width));
     let sidebarWidth = clampSidebarWidth(prefs.get('tc_v6_sidebar_width', V6_SIDEBAR_DEFAULT_WIDTH, isFiniteNumber));
     let collapsedNodes = new Set(prefs.get('tc_v6_collapsed_nodes', [], isStringArray));
     // #3414 Part 2: the same cached snapshot seeds projectRows too, built
@@ -13595,13 +14670,14 @@
     /**
      * Hide the chat's header docked in the top bar (A764) while the mode
      * hides the chat, so its Start, delegate and rename buttons never act on
-     * a chat the operator cannot see (#3086); show it again on Chat.
+     * a chat the operator cannot see (#3086); show it again on Chat, unless
+     * a drawer still covers it ({@link dockedChatHeaderHidden}).
      */
     function syncDockedHeader() {
       if (typeof doc.querySelector !== 'function') return;
       const bar = doc.querySelector('.dash-bar');
       const header = bar && typeof bar.querySelector === 'function' ? bar.querySelector('.v6-chat-header') : null;
-      if (header) header.hidden = !workspaceVisibility(workspaceMode, Boolean(detail && detail.kind === 'conversation')).detail;
+      if (header) header.hidden = dockedChatHeaderHidden(doc);
     }
 
     /**
@@ -13814,9 +14890,11 @@
     // own to perform.
     let memberActionsOpenKey = null;
     let memberActionsOpenIdSuffix = null;
-    let memberActionsKillArmedKey = null;
-    let memberActionsKillRelaunchArmedKey = null;
     const memberActionsStatusByKey = new Map();
+    // #4182: lanes to be started again once their wrap is over, by role.
+    const memberRelaunchWaits = new Map();
+    // #4312: the run after which a lane was not started again, by role.
+    const memberNotRelaunched = new Map();
     let memberLifecycleActions = null;
     // #3606 round 2 (PRR-A + PRR-B BLOCKING): the open popover's own
     // document-level Escape/outside-click dismissal listeners, attached
@@ -13825,6 +14903,8 @@
     // them without reattaching) and removed on close by whichever path
     // closed it. `null` while no popover is open.
     let memberActionsDocListeners = null;
+    /** @type {Map<string, OverviewLaneStatus>} Seat id -> its last action's outcome on the Overview (#3847). */
+    const overviewStatuses = new Map();
     // #3136: `options.onRenameProject`'s result always lands on
     // `renameResult` below, whoever asked — this says which state it
     // belongs to right now: the chat header's own form, the sidebar's
@@ -14420,7 +15500,7 @@
             if (start && typeof options.onStartSession === 'function') {
               start.addEventListener('click', () => options.onStartSession(m.role));
             }
-            wireMemberActionsRow(idSuffix, memberKey, m.role);
+            wireMemberActionsRow(idSuffix, memberKey, m.role, projectRows.get(String(m.seatId)));
           });
         });
       });
@@ -14446,8 +15526,6 @@
       if (openKey == null) return;
       memberActionsOpenKey = null;
       memberActionsOpenIdSuffix = null;
-      memberActionsKillArmedKey = null;
-      memberActionsKillRelaunchArmedKey = null;
       memberActionsStatusByKey.delete(openKey);
       detachMemberActionsDocListeners();
       render();
@@ -14476,10 +15554,11 @@
       if (typeof doc.addEventListener !== 'function') return;
       const onKeydown = (evt) => {
         if (memberActionsOpenKey == null || !evt || (evt.key !== 'Escape' && evt.key !== 'Esc')) return;
+        if (isInModalDialog(evt.target)) return;
         closeMemberActions({ refocusTrigger: true });
       };
       const onDocClick = (evt) => {
-        if (memberActionsOpenKey == null) return;
+        if (memberActionsOpenKey == null || isInModalDialog(evt && evt.target)) return;
         const idSuffix = memberActionsOpenIdSuffix;
         const popover = idSuffix ? doc.getElementById(`v6MemberActionsPopover-${idSuffix}`) : null;
         const trigger = idSuffix ? doc.getElementById(`v6MemberActionsTrigger-${idSuffix}`) : null;
@@ -14553,9 +15632,10 @@
      * @param {string} idSuffix
      * @param {string} memberKey
      * @param {string} role
+     * @param {object|undefined} row - The seat's project row.
      * @returns {void}
      */
-    function wireMemberActionsRow(idSuffix, memberKey, role) {
+    function wireMemberActionsRow(idSuffix, memberKey, role, row) {
       const stop = (evt) => {
         if (evt && typeof evt.stopPropagation === 'function') evt.stopPropagation();
         if (evt && typeof evt.preventDefault === 'function') evt.preventDefault();
@@ -14578,8 +15658,6 @@
           }
           memberActionsOpenKey = memberKey;
           memberActionsOpenIdSuffix = idSuffix;
-          memberActionsKillArmedKey = null;
-          memberActionsKillRelaunchArmedKey = null;
           memberActionsStatusByKey.delete(memberKey);
           render();
           attachMemberActionsDocListeners();
@@ -14590,16 +15668,7 @@
           // navigation read as "inoperable": nothing inside ever had focus
           // for a keydown to land on in the first place. Skipped where no
           // real focus model exists (a test harness).
-          // By known id, not `querySelector`: right when the popover has
-          // just opened, Kill is never armed yet (that only happens after
-          // a click inside it), so the first control is always Start
-          // (offline) or Wrap (live) -- and `test/_mini-dom.js`'s id
-          // scanner collapses every real tag to a generic placeholder
-          // (see this file's own top-of-file docblock), so a tag/attribute
-          // selector could never match there even when the real id is
-          // present and correct.
-          const firstControl = doc.getElementById(`v6MemberActionStart-${idSuffix}`)
-            || doc.getElementById(`v6MemberActionWrap-${idSuffix}`);
+          const firstControl = firstMemberAction(idSuffix);
           if (firstControl && typeof firstControl.focus === 'function') firstControl.focus();
         });
       }
@@ -14627,77 +15696,49 @@
           runMemberAction(memberKey, () => memberLifecycleActions && memberLifecycleActions.start(role), 'Starting…');
         });
       }
-      const wrapBtn = doc.getElementById(`v6MemberActionWrap-${idSuffix}`);
-      if (wrapBtn) {
-        wrapBtn.addEventListener('click', (evt) => {
-          stop(evt);
-          runMemberAction(memberKey, () => memberLifecycleActions && memberLifecycleActions.wrap(role), 'Wrapping…');
-        });
-      }
-      const wrapRelaunchBtn = doc.getElementById(`v6MemberActionWrapRelaunch-${idSuffix}`);
-      if (wrapRelaunchBtn) {
-        wrapRelaunchBtn.addEventListener('click', (evt) => {
-          stop(evt);
-          runMemberAction(memberKey, () => memberLifecycleActions && memberLifecycleActions.wrapAndRelaunch(role), 'Wrapping and relaunching…');
-        });
-      }
-      const killRelaunchBtn = doc.getElementById(`v6MemberActionKillRelaunch-${idSuffix}`);
-      if (killRelaunchBtn) {
-        killRelaunchBtn.addEventListener('click', (evt) => {
-          stop(evt);
-          memberActionsKillRelaunchArmedKey = memberKey;
-          memberActionsKillArmedKey = null;
-          render();
-        });
-      }
-      const killRelaunchConfirmBtn = doc.getElementById(`v6MemberActionKillRelaunchConfirm-${idSuffix}`);
-      if (killRelaunchConfirmBtn) {
-        killRelaunchConfirmBtn.addEventListener('click', (evt) => {
-          stop(evt);
-          memberActionsKillRelaunchArmedKey = null;
-          runMemberAction(memberKey, () => memberLifecycleActions && memberLifecycleActions.killAndRelaunch(role), 'Killing and relaunching…');
-        });
-      }
-      const killRelaunchCancelBtn = doc.getElementById(`v6MemberActionKillRelaunchCancel-${idSuffix}`);
-      if (killRelaunchCancelBtn) {
-        killRelaunchCancelBtn.addEventListener('click', (evt) => {
-          stop(evt);
-          memberActionsKillRelaunchArmedKey = null;
-          render();
-        });
-      }
-      const killBtn = doc.getElementById(`v6MemberActionKill-${idSuffix}`);
-      if (killBtn) {
-        killBtn.addEventListener('click', (evt) => {
-          stop(evt);
-          memberActionsKillArmedKey = memberKey;
-          memberActionsKillRelaunchArmedKey = null;
-          render();
-        });
-      }
-      const killConfirmBtn = doc.getElementById(`v6MemberActionKillConfirm-${idSuffix}`);
-      if (killConfirmBtn) {
-        killConfirmBtn.addEventListener('click', (evt) => {
-          stop(evt);
-          memberActionsKillArmedKey = null;
-          runMemberAction(memberKey, () => memberLifecycleActions && memberLifecycleActions.kill(role), 'Killing…');
-        });
-      }
-      const killCancelBtn = doc.getElementById(`v6MemberActionKillCancel-${idSuffix}`);
-      if (killCancelBtn) {
-        killCancelBtn.addEventListener('click', (evt) => {
-          stop(evt);
-          memberActionsKillArmedKey = null;
-          render();
-        });
-      }
-      const engineSelect = doc.getElementById(`v6MemberActionsEngine-${idSuffix}`);
-      if (engineSelect && typeof options.onChangeEngine === 'function') {
-        engineSelect.addEventListener('change', (evt) => {
+      /** @param {string} id @param {() => void} act @returns {void} Run `act` on that button's click, where it is drawn. */
+      const onClick = (id, act) => {
+        const el = doc.getElementById(`${id}-${idSuffix}`);
+        if (el) el.addEventListener('click', (evt) => { stop(evt); act(); });
+      };
+      onClick('v6MemberActionWrap', () => askMemberWrap(memberKey, role, false));
+      onClick('v6MemberActionWrapRelaunch', () => askMemberWrap(memberKey, role, true));
+      onClick('v6MemberActionKill', () => askMemberKill(idSuffix, memberKey, role, false));
+      onClick('v6MemberActionKillRelaunch', () => askMemberKill(idSuffix, memberKey, role, true));
+      onClick('v6MemberActionStopRelaunch', () => {
+        const wait = memberRelaunchWaits.get(role);
+        if (wait) wait.stopped = true;
+        render();
+      });
+      wireEngineControl(`v6MemberActionsEngine-${idSuffix}`, role, row);
+    }
+
+    /**
+     * Wire what {@link engineSelectMarkup} drew: a picker that changes the
+     * engine, or the button to the settings of the fleet that decides it (#4264).
+     * @param {string} id
+     * @param {string} name - The project's name.
+     * @param {object|null|undefined} row - The row it was drawn from.
+     * @returns {void}
+     */
+    function wireEngineControl(id, name, row) {
+      const control = doc.getElementById(id);
+      const [fleet] = managingFleets(row);
+      if (!control) return;
+      if (fleet) {
+        control.addEventListener('click', (evt) => {
+          // Inside a sidebar row this would also follow the row's own link.
           if (evt && typeof evt.stopPropagation === 'function') evt.stopPropagation();
-          options.onChangeEngine(role, String((evt && evt.target && evt.target.value) || ''));
+          if (evt && typeof evt.preventDefault === 'function') evt.preventDefault();
+          if (typeof options.onConfigureFleetSeat === 'function') options.onConfigureFleetSeat(fleet.id, fleet.name, row.id);
         });
+        return;
       }
+      if (typeof options.onChangeEngine !== 'function') return;
+      control.addEventListener('change', (evt) => {
+        if (evt && typeof evt.stopPropagation === 'function') evt.stopPropagation();
+        options.onChangeEngine(name, String((evt && evt.target && evt.target.value) || ''));
+      });
     }
 
     /**
@@ -14713,8 +15754,7 @@
      * @returns {Promise<void>}
      */
     async function runMemberAction(memberKey, act, pendingMessage) {
-      memberActionsStatusByKey.set(memberKey, { kind: 'pending', message: pendingMessage });
-      render();
+      setMemberStatus(memberKey, 'pending', pendingMessage);
       let out;
       try {
         out = typeof act === 'function' ? await act() : null;
@@ -14722,8 +15762,157 @@
         out = { ok: false, message: (err && err.message) || 'it failed' };
       }
       const o = out || { ok: false, message: 'No action is registered for this.' };
-      memberActionsStatusByKey.set(memberKey, { kind: o.ok ? 'ok' : 'error', message: String(o.message || (o.ok ? 'Done.' : 'It failed.')) });
+      setMemberStatus(memberKey, o.ok ? 'ok' : 'error', String(o.message || (o.ok ? 'Done.' : 'It failed.')));
+    }
+
+    /**
+     * Show what a popover's action came to (#3606): in the popover while it is
+     * open, otherwise, once it is over, on the page's own notice (#4182).
+     * @param {string} memberKey
+     * @param {'pending'|'ok'|'error'} kind
+     * @param {string} message
+     * @returns {void}
+     */
+    function setMemberStatus(memberKey, kind, message) {
+      if (memberActionsOpenKey === memberKey) memberActionsStatusByKey.set(memberKey, { kind, message });
+      else if (kind !== 'pending') showNotice(message, kind === 'ok' ? 'ok' : 'warn');
       render();
+    }
+
+    /**
+     * The first control of an open popover: Resolve wrap while a stopped wrap
+     * waits for an answer, else Start while offline, Wrap while live. By known id, not `querySelector`: `test/_mini-dom.js`'s id scanner
+     * collapses every real tag to a generic placeholder, so a tag or attribute
+     * selector could never match there.
+     * @param {string} idSuffix
+     * @returns {HTMLElement|null}
+     */
+    function firstMemberAction(idSuffix) {
+      return doc.getElementById(`v6MemberActionResolve-${idSuffix}`) || doc.getElementById(`v6MemberActionStart-${idSuffix}`) || doc.getElementById(`v6MemberActionWrap-${idSuffix}`);
+    }
+
+    /**
+     * Which session a lane is shown to run (#4182), so that a dialog opened
+     * for it ends no other.
+     * @param {string} role
+     * @returns {string|null} When it started, or null when that is not known.
+     */
+    function shownSession(role) {
+      const listed = detail && detail.kind === 'overview' && detail.view && Array.isArray(detail.view.projects) ? detail.view.projects : [];
+      const row = Array.from(projectRows.values()).concat(listed).find((p) => p && p.name === role);
+      return (row && row.session && row.session.startedAt) || null;
+    }
+
+    /**
+     * What names the one session a dialog may end (#4182).
+     * @typedef {object} BoundSession
+     * @property {string|null} startedAt - As the operator was shown it.
+     * @property {Promise<number|null>} id - Null when it could not be read.
+     */
+
+    /**
+     * Name the session a lane is shown to run, as its dialog opens (#4182).
+     * @param {string} role
+     * @returns {BoundSession}
+     */
+    function bindSession(role) {
+      const startedAt = shownSession(role);
+      return { startedAt, id: runLaneAction('identify', role, { startedAt }).then((out) => (out.sessionId == null ? null : out.sessionId)) };
+    }
+
+    /**
+     * Ask the page to confirm a Kill from a lane's popover (#4182), and start
+     * the lane again afterwards if that was the button. The relaunch hangs on
+     * `onKilled`, which the dialog calls only for a kill answered in time.
+     * @param {string} idSuffix
+     * @param {string} memberKey
+     * @param {string} role
+     * @param {boolean} relaunch
+     * @returns {void}
+     */
+    function askMemberKill(idSuffix, memberKey, role, relaunch) {
+      if (typeof options.onConfirmKill !== 'function') {
+        setMemberStatus(memberKey, 'error', 'No action is registered for this.');
+        return;
+      }
+      const session = bindSession(role);
+      options.onConfirmKill(role, {
+        relaunch,
+        // Kill is gone once it has worked; Start stands in its place.
+        focusAfter: `v6MemberActionStart-${idSuffix}`,
+        kill: (password, signal) => runLaneAction('kill', role, { password, session, signal }),
+        onKilled: () => {
+          if (!relaunch) setMemberStatus(memberKey, 'ok', `${role} was killed.`);
+          else runMemberAction(memberKey, () => relaunchKilled(role), `${role} was killed. Starting it again…`);
+        },
+        onUnanswered: () => { runLaneAction('check', role); }
+      });
+    }
+
+    /**
+     * Start a lane again after its kill (#3606 "Kill & Relaunch").
+     * @param {string} role
+     * @returns {Promise<{ok: boolean, message: string}>}
+     */
+    async function relaunchKilled(role) {
+      const out = await runLaneAction('start', role);
+      return out.ok ? { ok: true, message: `${role} was killed and started again.` }
+        : { ok: false, message: `${role} was killed, but not started again: ${out.message || 'the server refused it'}` };
+    }
+
+    /**
+     * Ask the page to confirm a Wrap from a lane's popover (#4182): the
+     * one-click mode the label promises (#3282), or a wrap after which the
+     * lane is started again.
+     * @param {string} memberKey
+     * @param {string} role
+     * @param {boolean} relaunch
+     * @returns {void}
+     */
+    function askMemberWrap(memberKey, role, relaunch) {
+      if (typeof options.onConfirmWrap !== 'function') {
+        setMemberStatus(memberKey, 'error', 'No action is registered for this.');
+        return;
+      }
+      const session = bindSession(role);
+      const hooks = {
+        relaunch,
+        auto: !relaunch,
+        check: (signal) => runLaneAction('sameSession', role, { session, signal }),
+        onStarted: (runId) => {
+          runLaneAction('check', role);
+          if (relaunch) relaunchWhenWrapped(memberKey, role, runId);
+          else setMemberStatus(memberKey, 'ok', `${role} is wrapping.`);
+        },
+        onUnanswered: () => { runLaneAction('check', role); }
+      };
+      if (!relaunch) {
+        hooks.onSettled = (failure, stop) => {
+          setMemberStatus(memberKey, failure || stop ? 'error' : 'ok', failure ? `${role}'s wrap failed: ${failure}`
+            : stop ? wrapStoppedNotice(role, stop)
+            : `${role}'s wrap has finished running. Its session page has the report.`);
+          runLaneAction('check', role);
+        };
+      }
+      options.onConfirmWrap(role, hooks);
+    }
+
+    /**
+     * Start a lane again once its wrap is over (#3606 "Wrap & Relaunch"). The
+     * lane says that it waits, and can be told not to (#4182).
+     * @param {string} memberKey
+     * @param {string} role
+     * @param {string} runId - The run the Wrap dialog started.
+     * @returns {Promise<void>}
+     */
+    async function relaunchWhenWrapped(memberKey, role, runId) {
+      const wait = { stopped: false };
+      memberRelaunchWaits.set(role, wait);
+      render();
+      const out = await runLaneAction('relaunchAfterWrap', role, { runId, stopped: () => wait.stopped });
+      if (memberRelaunchWaits.get(role) === wait) memberRelaunchWaits.delete(role);
+      if (!out.ok) memberNotRelaunched.set(role, runId);
+      setMemberStatus(memberKey, out.ok ? 'ok' : 'error', out.message || 'It failed.');
     }
 
     /**
@@ -15377,7 +16566,7 @@
           loadLifecycleAudit(mine);
         });
       }
-      const rows = Array.isArray(detail.view && detail.view.projects) ? detail.view.projects : [];
+      const rows = overviewRows() || [];
       const byId = (id) => rows.find((p) => p && String(p.id) === String(id)) || null;
       const tree = Array.isArray(detail.view && detail.view.tree) ? detail.view.tree : [];
       tree.forEach((lp) => {
@@ -15394,7 +16583,7 @@
         if (startFleetBtn && typeof options.onStartFleet === 'function') {
           startFleetBtn.addEventListener('click', () => {
             const offlineNames = (lp.fleets || []).flatMap((f) => f.members || [])
-              .filter((m) => m.seatId && !(byId(m.seatId) && byId(m.seatId).session && byId(m.seatId).session.active === true))
+              .filter((m) => m.seatId && !rowSessionLive(byId(m.seatId)))
               .map((m) => (byId(m.seatId) && byId(m.seatId).name) || m.role);
             // #3215 R2: see the sidebar's own identical comment — the real
             // production wiring drops this argument entirely.
@@ -15416,20 +16605,160 @@
           });
           const start = doc.getElementById(`v6OverviewStart-${idSuffix}`);
           if (start && typeof options.onStartSession === 'function') {
-            start.addEventListener('click', () => options.onStartSession(name));
+            start.addEventListener('click', () => {
+              const status = overviewStatuses.get(String(seatId));
+              if (status && status.relaunch) relaunchFromOverview(seatId, name);
+              else options.onStartSession(name);
+            });
           }
+          wireOverviewStopControls(seatId, name);
           const settings = doc.getElementById(`v6OverviewSettings-${idSuffix}`);
           if (settings && typeof options.onOpenProjectSettings === 'function') {
             settings.addEventListener('click', () => options.onOpenProjectSettings(name));
           }
-          const engine = doc.getElementById(`v6OverviewEngine-${idSuffix}`);
-          if (engine && typeof options.onChangeEngine === 'function') {
-            engine.addEventListener('change', (evt) => {
-              options.onChangeEngine(name, String((evt && evt.target && evt.target.value) || ''));
-            });
-          }
+          wireEngineControl(`v6OverviewEngine-${idSuffix}`, name, row);
         });
       });
+    }
+
+    /**
+     * The rows the Overview draws (#3847): its own, each replaced by the
+     * newest one the sidebar's poll brought. The Overview's own are read once,
+     * on entry, so a lane wrapped or killed since would still say Online.
+     * @returns {Array<object>|null} Null when the Overview is not on screen.
+     */
+    function overviewRows() {
+      if (!detail || detail.kind !== 'overview') return null;
+      const rows = Array.isArray(detail.view && detail.view.projects) ? detail.view.projects : [];
+      return rows.map((row) => (row && projectRows.get(String(row.id))) || row);
+    }
+
+    /**
+     * Record what a lane's action came to (#3847) and show it on its card, or,
+     * once the operator has left the Overview, on the page's own notice.
+     * @param {string|number} seatId
+     * @param {OverviewLaneStatus} status
+     */
+    function setOverviewStatus(seatId, status) {
+      if (currentRoute && currentRoute.view === 'overview') {
+        const focused = doc.activeElement && doc.activeElement.id;
+        const heldFocus = focused === `v6OverviewWrap-${seatId}` || focused === `v6OverviewStart-${seatId}`;
+        overviewStatuses.set(String(seatId), status);
+        render();
+        // The button just used goes away or is disabled while its action runs;
+        // a keyboard user stays on the same lane instead of losing their place.
+        const same = heldFocus && doc.getElementById(focused);
+        const link = heldFocus && (!same || same.disabled) && doc.getElementById(`v6OverviewMemberLink-${seatId}`);
+        if (link && typeof link.focus === 'function') link.focus({ preventScroll: true });
+      } else if (status.kind !== 'pending') {
+        showNotice(status.message, status.kind === 'ok' ? 'ok' : 'warn');
+      }
+    }
+
+    /**
+     * Run one of the controller's lane actions (#3606), turning a missing or
+     * a throwing one into an ordinary failed outcome.
+     * @param {'kill'|'start'|'check'|'identify'|'sameSession'|'relaunchAfterWrap'} action
+     * @param {string} name
+     * @param {object} [opts] - What that action takes.
+     * @returns {Promise<{ok: boolean, message?: string}>}
+     */
+    async function runLaneAction(action, name, opts) {
+      const act = memberLifecycleActions && memberLifecycleActions[action];
+      if (typeof act !== 'function') return { ok: false, message: 'No action is registered for this.' };
+      try {
+        return (await act(name, opts)) || { ok: false, message: 'It failed.' };
+      } catch (err) { // prawduct:allow prawduct/broad-except -- a thrown action must end as this lane's own error, never an uncaught rejection
+        return { ok: false, message: (err && err.message) || 'it failed' };
+      }
+    }
+
+    /**
+     * Kill a lane once its dialog has been confirmed (#3847). A refusal (a
+     * wrong password, say) goes back to the dialog, which stays open for
+     * another try; only a kill that happened is shown on the card.
+     * @param {string|number} seatId
+     * @param {string} name
+     * @param {{password?: string, session: BoundSession, signal?: AbortSignal}} sent - The delete
+     *   password, where one was asked for, and what binds this kill to its dialog (#4182).
+     * @returns {Promise<{ok: boolean, message?: string}>}
+     */
+    async function killFromOverview(seatId, name, sent) {
+      const out = await runLaneAction('kill', name, Object.assign({ reason: 'Killed from the Fleet view (#3847)' }, sent));
+      if (out.ok) {
+        setOverviewStatus(seatId, {
+          kind: 'ok', relaunch: true, offlineOnly: true,
+          message: `${name} was killed. Relaunch it, or switch its engine first.`
+        });
+      }
+      return out;
+    }
+
+    /**
+     * Start a lane whose session was just ended from its card (#3847).
+     * @param {string|number} seatId
+     * @param {string} name
+     * @returns {Promise<void>}
+     */
+    async function relaunchFromOverview(seatId, name) {
+      const before = overviewStatuses.get(String(seatId));
+      if (before && before.kind === 'pending') return;
+      setOverviewStatus(seatId, { kind: 'pending', relaunch: true, message: `Relaunching ${name}…` });
+      const out = await runLaneAction('start', name);
+      setOverviewStatus(seatId, out.ok
+        ? { kind: 'ok', message: `${name} was relaunched.` }
+        : { kind: 'error', relaunch: true, message: `${name} was not relaunched: ${out.message || 'the server refused it'}` });
+    }
+
+    /**
+     * Wire a live lane's Wrap and Kill (#3847) to the page's confirmation
+     * dialogs. Without a page that has those dialogs, neither does anything.
+     * @param {string|number} seatId
+     * @param {string} name
+     */
+    function wireOverviewStopControls(seatId, name) {
+      const kill = doc.getElementById(`v6OverviewKill-${seatId}`);
+      if (kill && typeof options.onConfirmKill === 'function') {
+        kill.addEventListener('click', () => {
+          const session = bindSession(name);
+          options.onConfirmKill(name, {
+            kill: (password, signal) => killFromOverview(seatId, name, { password, session, signal }),
+            // Kill is gone once it has worked; Relaunch stands where it was.
+            focusAfter: `v6OverviewStart-${seatId}`,
+            onUnanswered: () => { recheckLane(name); }
+          });
+        });
+      }
+      const wrap = doc.getElementById(`v6OverviewWrap-${seatId}`);
+      if (wrap && typeof options.onConfirmWrap === 'function') {
+        wrap.addEventListener('click', () => {
+          const session = bindSession(name);
+          options.onConfirmWrap(name, {
+            check: (signal) => runLaneAction('sameSession', name, { session, signal }),
+            onStarted: () => {
+              setOverviewStatus(seatId, { kind: 'pending', message: `Wrapping ${name}…` });
+              recheckLane(name);
+            },
+            onSettled: (failure, stop) => {
+              setOverviewStatus(seatId, failure || stop
+                ? { kind: 'error', message: failure ? `${name}'s wrap failed: ${failure}` : wrapStoppedNotice(name, stop) }
+                : { kind: 'ok', relaunch: true, message: `${name}'s wrap has finished running. Its session page has the report.` });
+              recheckLane(name);
+            },
+            onUnanswered: () => { recheckLane(name); }
+          });
+        });
+      }
+    }
+
+    /**
+     * Ask the controller what a lane's session is now (#3847), only while the
+     * Overview is what the answer would redraw.
+     * @param {string} name
+     * @returns {void}
+     */
+    function recheckLane(name) {
+      if (currentRoute && currentRoute.view === 'overview') runLaneAction('check', name);
     }
 
     /**
@@ -15475,7 +16804,7 @@
         // #3757: the app's own root page is never worth auto-unfurling —
         // fetching it from itself always loops back to itself, so without
         // this it retries forever on the backoff cadence below, each
-        // attempt a fresh UNFURL_FETCH_FAILED console error. Only the
+        // attempt a request that can only fail again. Only the
         // AUTOMATIC path is suppressed; a manual click (above) is unaffected.
         if (isSelfOriginRootLink(url, win)) return;
         const unfurls = unfurlsNow();
@@ -15909,12 +17238,7 @@
         }
       });
       // #3153: the inline engine picker — direct, no Settings modal needed.
-      const engineSelect = doc.getElementById('v6ChatEngineSelect');
-      if (engineSelect && project && typeof options.onChangeEngine === 'function') {
-        engineSelect.addEventListener('change', (evt) => {
-          options.onChangeEngine(String(project.name || ''), String((evt && evt.target && evt.target.value) || ''));
-        });
-      }
+      if (project) wireEngineControl('v6ChatEngineSelect', String(project.name || ''), project);
     }
 
     /**
@@ -16371,14 +17695,65 @@
       }));
       const active = doc.activeElement;
       const focusId = active && typeof active.id === 'string' && /^v6(Usage|EngineUsage)/.test(active.id) ? active.id : null;
+      const sideways = captureSidewaysScroll();
+      const down = usageScrollTop();
       slot.innerHTML = usageMarkupNow();
+      restoreSidewaysScroll(sideways);
       Object.keys(typed).forEach((id) => {
         const el = doc.getElementById(id);
         if (el) el.value = typed[id];
       });
       const back = focusId ? doc.getElementById(focusId) : null;
-      if (back && typeof back.focus === 'function') back.focus();
+      if (back && typeof back.focus === 'function') back.focus({ preventScroll: true });
       wireUsage();
+      fitUsageBreakdown();
+      restoreUsageScroll(down);
+    }
+
+    /** @returns {number} How far the open usage breakdown is scrolled down (#4184). */
+    function usageScrollTop() {
+      return (doc.getElementById('v6EngineUsagePopover') || {}).scrollTop || 0;
+    }
+
+    /**
+     * Scroll the usage breakdown back to where it was before a redraw (#4184).
+     * @param {number} top - From {@link usageScrollTop}.
+     */
+    function restoreUsageScroll(top) {
+      const popover = top ? doc.getElementById('v6EngineUsagePopover') : null;
+      if (popover) popover.scrollTop = top;
+    }
+
+    /** Watches the shell's size while the usage breakdown is open (#4173), or null. */
+    let usageRoomObserver = null;
+
+    /**
+     * Start or stop measuring when the shell changes size without a redraw: a
+     * smaller window, or a banner that appears above it (#4173).
+     * @param {boolean} on
+     */
+    function watchUsageRoom(on) {
+      if (!on && usageRoomObserver) { usageRoomObserver.disconnect(); usageRoomObserver = null; }
+      if (!on || usageRoomObserver || !win || typeof win.ResizeObserver !== 'function') return;
+      usageRoomObserver = new win.ResizeObserver(fitUsageBreakdown);
+      usageRoomObserver.observe(root);
+    }
+
+    /**
+     * Tell the stylesheet how much height an open usage breakdown has
+     * (#4173): from the top of the shell, which clips it, down to the footer
+     * it opens above. Both move when their own text wraps. A phone places the
+     * breakdown from the screen and does not read this.
+     */
+    function fitUsageBreakdown() {
+      const popover = usageOpen ? doc.getElementById('v6EngineUsagePopover') : null;
+      watchUsageRoom(!!popover);
+      const footer = popover ? doc.getElementById('v6ShellFooter') : null;
+      if (!footer || !popover.style || typeof popover.style.setProperty !== 'function') return;
+      if (typeof footer.getBoundingClientRect !== 'function' || typeof root.getBoundingClientRect !== 'function') return;
+      // 6px to the footer, as in the stylesheet, and 8px clear at the top.
+      const room = Math.floor(footer.getBoundingClientRect().top - root.getBoundingClientRect().top - 14);
+      if (room > 0) popover.style.setProperty('--v6-usage-room', `${room}px`);
     }
 
     /**
@@ -16400,7 +17775,7 @@
           usageOpen = false;
           paintUsage();
           const m = doc.getElementById('v6EngineUsageMeter');
-          if (m && typeof m.focus === 'function') m.focus();
+          if (m && typeof m.focus === 'function') m.focus({ preventScroll: true });
         });
       }
       const meter = doc.getElementById('v6EngineUsageMeter');
@@ -16409,7 +17784,9 @@
           usageOpen = !usageOpen;
           paintUsage();
           const again = doc.getElementById('v6EngineUsageMeter');
-          if (again && typeof again.focus === 'function') again.focus();
+          // #4160: the meter is wider than a phone, so a plain focus would
+          // slide the footer strip away from where the finger is.
+          if (again && typeof again.focus === 'function') again.focus({ preventScroll: true });
         });
       }
       USAGE_ENGINES.forEach(({ key, name }) => {
@@ -16509,7 +17886,7 @@
       detail = Object.assign({}, detail, { view: Object.assign({}, detail.view, { chat: Object.assign({}, detail.view.chat, { unfurls }) }) });
       const view = detail.view;
       const liveEl = doc.getElementById('v6ChatLive');
-      if (liveEl) liveEl.innerHTML = liveTurnsMarkup(view.chat.live ? view.chat.live.turns : [], String((view.project && view.project.name) || ''), verbosity, thumbsNow(), unfurlsNow());
+      if (liveEl) liveEl.innerHTML = liveListMarkup(view);
       wireRichPreviews(); // #3107 (PRR-A R1 C1/C2): paintTucked/paintRecorded below also re-wire (global, not scoped), but this covers #v6ChatLive explicitly even if that ever changes.
       paintTucked(view.chat.live);
       paintRecorded();
@@ -16631,7 +18008,7 @@
           const view = detail && detail.kind === 'conversation' ? detail.view : null;
           const live = view && view.chat ? view.chat.live : null;
           const liveEl = doc.getElementById('v6ChatLive');
-          if (liveEl) liveEl.innerHTML = liveTurnsMarkup(live ? live.turns : [], String((view && view.project && view.project.name) || ''), verbosity, thumbsNow(), unfurlsNow());
+          if (liveEl) liveEl.innerHTML = liveListMarkup(view);
           wireRichPreviews(); // #3107 (PRR-A R1 C1/C2): #v6ChatLive's own listeners, same reason as paintTucked's.
           paintTucked(live);
         });
@@ -16639,8 +18016,21 @@
     }
 
     /**
-     * Redraw the recorded events around the live turns, and the pending
-     * bubble (#3079 item 6), as a poll moves what the pane shows.
+     * The chat's live list, with the recorded messages that belong among the
+     * live turns (#4268).
+     * @param {object|null} view - The conversation on screen.
+     * @returns {string} HTML list items.
+     */
+    function liveListMarkup(view) {
+      const v = view || {};
+      const chat = v.chat || {};
+      const parts = arrangeRecorded(v.events, chat.live ? chat.live.turns : [], chat.lastSent);
+      return liveTurnsMarkup(parts.live, String((v.project && v.project.name) || ''), verbosity, thumbsNow(), unfurlsNow());
+    }
+
+    /**
+     * Redraw the recorded events around and among the live turns, and the
+     * pending bubble (#3079 item 6), as a poll moves what the pane shows.
      */
     function paintRecorded() {
       const view = detail && detail.kind === 'conversation' ? detail.view : null;
@@ -16650,8 +18040,15 @@
       const liveTurns = chat.live && Array.isArray(chat.live.turns) ? chat.live.turns : [];
       const parts = arrangeRecorded(view.events, liveTurns, chat.lastSent);
       paintIfChanged(doc.getElementById('v6ChatRecorded'), recordedEventsMarkup(parts.head, name, chat.thumbs, chat.unfurls));
+      paintIfChanged(doc.getElementById('v6ChatLive'), liveTurnsMarkup(parts.live, name, verbosity, thumbsNow(), unfurlsNow()));
       paintIfChanged(doc.getElementById('v6ChatRecordedTail'), recordedEventsMarkup(parts.tail, name, chat.thumbs, chat.unfurls));
-      paintIfChanged(doc.getElementById('v6ChatPending'), pendingMarkup(pendingSends.filter((p) => p.key === chatTargetKey()), chat.lastSent, chat.thumbs, chat.unfurls, liveTurns, view.events));
+      const pending = pendingMarkup(pendingSends.filter((p) => p.key === chatTargetKey()), chat.lastSent, chat.thumbs, chat.unfurls, liveTurns, view.events);
+      paintIfChanged(doc.getElementById('v6ChatPending'), pending);
+      // A chat first drawn with nothing in it says so. A new Codex chat is one,
+      // its start screen being no message (#4003). The line shows exactly when
+      // conversationViewMarkup would draw it, so it goes with the first message.
+      const empty = doc.getElementById('v6ChatEmpty');
+      if (empty) empty.hidden = Boolean(parts.head.length || parts.tail.length || liveTurns.length || pending);
       wireRichPreviews(); // #3107 (PRR-A R1 C1/C2): same reason as paintTucked's own call.
       // #3191: recorded/pending content grows #v6ChatStream — re-pin it
       // (and the peek group, harmlessly, if it also stayed pinned).
@@ -17117,11 +18514,31 @@
       render();
     }
 
+    /** The rows a phone scrolls sideways (#4023): the workspace tabs, and the footer as one strip (#4160). */
+    const SIDEWAYS_ROWS = ['v6WorkspaceModeBar', 'v6ShellFooter'];
+
+    /** @returns {Array<[string, number]>} How far each of {@link SIDEWAYS_ROWS} is scrolled. */
+    function captureSidewaysScroll() {
+      return SIDEWAYS_ROWS.map((id) => [id, (doc.getElementById(id) || {}).scrollLeft || 0]);
+    }
+
+    /**
+     * Scroll the rows back to where they were (#4023). A row scrolls no
+     * further than what is in it, so this waits until it is filled again.
+     * @param {Array<[string, number]>} saved - From {@link captureSidewaysScroll}.
+     */
+    function restoreSidewaysScroll(saved) {
+      saved.forEach(([id, left]) => {
+        const row = left ? doc.getElementById(id) : null;
+        if (row) row.scrollLeft = left;
+      });
+    }
+
     /**
      * What a full re-render would otherwise lose: the sidebar's scroll
      * position, the Settings page's, and which shell control had focus (with
      * its caret), since replacing `innerHTML` replaces every element.
-     * @returns {{scrollTop: number, focusId: string|null, selection: Array<number>|null, settingsScroll: Object<string, number>|null, inputScrollTop: number|null}}
+     * @returns {{scrollTop: number, focusId: string|null, selection: Array<number>|null, settingsScroll: Object<string, number>|null, inputScrollTop: number|null, sideways: Array<[string, number]>, usageScroll: number}}
      */
     function captureViewState() {
       const sidebar = doc.getElementById('v6ShellSidebar');
@@ -17149,7 +18566,9 @@
         // #3451: captured unconditionally (not just while focused) — a
         // long draft's scroll position must survive a background repoll
         // whether or not the composer currently has focus.
-        inputScrollTop: inputEl ? inputEl.scrollTop : null
+        inputScrollTop: inputEl ? inputEl.scrollTop : null,
+        sideways: captureSidewaysScroll(),
+        usageScroll: usageScrollTop()
       };
     }
 
@@ -17213,7 +18632,10 @@
       applyInputScrollTop();
       if (raf) raf(applyInputScrollTop);
       if (!saved.focusId) return;
-      const el = doc.getElementById(saved.focusId);
+      // #4182: a popover's button that went away with the state it belonged
+      // to leaves the focus in the popover, not on the page behind.
+      const inPopover = memberActionsOpenIdSuffix && saved.focusId.startsWith('v6MemberAction') && !saved.focusId.startsWith('v6MemberActionsTrigger');
+      const el = doc.getElementById(saved.focusId) || (inPopover ? firstMemberAction(memberActionsOpenIdSuffix) : null);
       if (!el || doc.activeElement === el || typeof el.focus !== 'function') return;
       // #3451: `preventScroll` stops the browser's own native "scroll the
       // newly-focused element into view" from fighting the scrollTop this
@@ -17241,8 +18663,11 @@
       const box = { at, height, width: Number(header.offsetWidth) || 0 };
       if (chatHeaderBox && chatHeaderBox.at === box.at && chatHeaderBox.height === box.height && chatHeaderBox.width === box.width) return;
       chatHeaderBox = box;
-      prefs.set('tc_v6_chat_header_box', box);
+      prefs.set('tc_v6_chat_header_box_v2', box);
     }
+
+    /** The route views whose detail pane is a chat, and so docks a header in the top bar. */
+    const CHAT_HEADER_VIEWS = new Set(['project', 'fleet', 'conversation']);
 
     /**
      * An empty stand-in for the chat's header while a chat loads (#3834). It
@@ -17250,13 +18675,29 @@
      * sidebar below does not jump up and back down under a click. It is
      * empty rather than the last chat's header, whose buttons would act on a
      * chat no longer shown.
-     * @returns {string} HTML, '' unless a chat is loading and a header has been measured at this width.
+     *
+     * #3877: drawn for every chat that is not yet on screen -- the loading
+     * view, and a chat route's first render while the shell still waits for
+     * its first detail -- not only once a header has been measured at this
+     * width. A route that resolved to no project (`setDetail(null)` after
+     * the projects loaded) holds nothing: there is no header on its way.
+     * The last header's measured size is copied when it was taken at this
+     * width (a narrow window wraps the header, so its height is content-
+     * dependent there); otherwise the stand-in carries no size of its own
+     * and the stylesheet's desktop floor (`--v6-docked-chat-header-min`,
+     * the row every docked header is on a desktop) reserves the row. That
+     * is what keeps the very first chat after a page load, which has no
+     * measurement to copy, from pushing the sidebar down as it docks.
+     * @returns {string} HTML, '' unless a chat is loading or the first detail is still pending on a chat route.
      */
     function heldChatHeaderMarkup() {
       // Settings has a loading view too, and no chat header to wait for.
-      if (!detail || detail.kind !== 'loading' || !currentRoute || currentRoute.view === 'settings') return '';
-      if (!chatHeaderBox || !win || chatHeaderBox.at !== win.innerWidth) return '';
-      return `<div class="v6-chat-header is-held" aria-hidden="true" style="height:${chatHeaderBox.height}px;width:${chatHeaderBox.width}px"></div>`;
+      if (!currentRoute || currentRoute.view === 'settings') return '';
+      const loadingChat = detail ? detail.kind === 'loading' : (detailPending && CHAT_HEADER_VIEWS.has(currentRoute.view));
+      if (!loadingChat) return '';
+      const measured = chatHeaderBox && win && chatHeaderBox.at === win.innerWidth ? chatHeaderBox : null;
+      const size = measured ? ` style="height:${measured.height}px;width:${measured.width}px"` : '';
+      return `<div class="v6-chat-header is-held" aria-hidden="true"${size}></div>`;
     }
 
     function render() {
@@ -17326,6 +18767,8 @@
       if (leavingOverview) {
         lifecycleAuditGen += 1;
         lifecycleAudit = null;
+        // #3847: these say what was just done here, not a lane's state.
+        overviewStatuses.clear();
       }
       // #3191: a direct navigation (a link, a reload landing mid-route) can
       // leave the filter narrowed to a fleet other than the one actually on
@@ -17424,13 +18867,14 @@
             },
             memberActions: {
               openKey: memberActionsOpenKey,
-              killArmedKey: memberActionsKillArmedKey,
-              killRelaunchArmedKey: memberActionsKillRelaunchArmedKey,
+              relaunchWaitOf: (role) => memberRelaunchWaits.get(role) || null,
+              notRelaunchedOf: (role) => memberNotRelaunched.get(role) || null,
               status: memberActionsStatusByKey,
               engineIdOf: (seatId) => {
                 const row = projectRows.get(String(seatId));
                 return (row && row.engine && row.engine.id) || null;
               },
+              groupsOf: (seatId) => (projectRows.get(String(seatId)) || {}).groups || [],
               portal: (html) => memberActionsLayer.push(html)
             },
             fleetGroup: (fleet) => resolveFleetGroup(fleet, (id) => projectRows.get(String(id)))
@@ -17464,7 +18908,7 @@
             pending: pendingSends.filter((p) => p.key === chatTargetKey()),
             verbosity, autoPreview, hideHoodTraffic,
             usageSessions: (usage && usage.sessions && Array.isArray(usage.sessions.sessions)) ? usage.sessions.sessions : [],
-            lifecycleAudit
+            lifecycleAudit, overviewRows: overviewRows(), overviewStatuses
           })}</div>
           <div id="v6ShellWizard" role="tabpanel" aria-labelledby="v6WorkspaceMode-wizard"${shown.wizard ? '' : ' hidden'}>${wizardMarkup(templates, standaloneProjectsNow(), {
             tab: wizardTab, form: wizardForm, templateId: wizardTemplateId, plan: wizardPlan, status: wizardStatus,
@@ -17508,7 +18952,10 @@
       // more on the next frame, by when a thumbnail or unfurl card still
       // expanding one of them has usually settled.
       pinIfPinned();
+      restoreSidewaysScroll(saved.sideways); // after onRender, which moves the stats into the status bar
       restoreWorkspacePanelScroll(doc.getElementById('v6WorkspacePanel'), doc.getElementById('v6ShellMain'), panelState);
+      fitUsageBreakdown(); // last: the header docked above can have changed how much height is left
+      restoreUsageScroll(saved.usageScroll);
     }
 
     function toggleDrawer(force) {
@@ -17917,6 +19364,7 @@
           nextDetail = Object.assign({}, nextDetail, { view: Object.assign({}, nextDetail.view, { chat: Object.assign({}, nextDetail.view.chat, { unfurls: detail.view.chat.unfurls }) }) });
         }
         detail = nextDetail || null;
+        detailPending = false;
         // #3066: an open history panel follows the chat to another member (or
         // this one renamed); a reload of the same chat, which passes through a
         // loading view, keeps the list and any snapshot open.
@@ -17944,7 +19392,7 @@
        * replaced too; `medusa`, when the update carries it, is the latest
        * status.
        * @param {{peek: object|null, live: {turns: Array, question: string|null, activity: string|null}|null,
-       *   medusa?: object|null, statusBusy?: boolean, statusAtRest?: boolean, clearSendWarning?: boolean}} update - `statusBusy` (#3167) is the
+       *   medusa?: object|null, lastSent?: object|null, statusBusy?: boolean, statusAtRest?: boolean, clearSendWarning?: boolean}} update - `statusBusy` (#3167) is the
        *   session status poll's own idle===false signal, read by chatBusyLabel alongside
        *   live.activity; omitted (not merely falsy) keeps whatever is already on screen.
        *   `statusAtRest` (#3680) is that poll's affirmative at-rest reading, kept the same way.
@@ -17962,9 +19410,10 @@
         // this changes nothing for them.
         const peek = update && 'peek' in update ? update.peek : (detail.view.chat && detail.view.chat.peek);
         const live = update && 'live' in update ? update.live : (detail.view.chat && detail.view.chat.live);
-        const name = String((detail.view.project && detail.view.project.name) || '');
         const medusa = update && 'medusa' in update ? update.medusa : detail.view.chat && detail.view.chat.medusa;
         const thumbs = update && update.thumbs ? update.thumbs : (detail.view.chat && detail.view.chat.thumbs);
+        // #4268: null is news: the message is on the pane, or has its reply.
+        const lastSent = update && 'lastSent' in update ? update.lastSent : (detail.view.chat && detail.view.chat.lastSent);
         const statusBusy = update && 'statusBusy' in update ? update.statusBusy : (detail.view.chat && detail.view.chat.statusBusy);
         const statusAtRest = update && 'statusAtRest' in update ? update.statusAtRest : (detail.view.chat && detail.view.chat.statusAtRest);
         // #3781: same "omitted keeps whatever is already on screen" rule as
@@ -17982,7 +19431,7 @@
         const priorSend = detail.view.chat && detail.view.chat.send;
         const send = update && update.clearSendWarning ? null : priorSend;
         detail = Object.assign({}, detail, {
-          view: Object.assign({}, detail.view, { chat: Object.assign({}, detail.view.chat, { peek, live, medusa, thumbs, statusBusy, statusAtRest, send, decisions, decisionStatus }) })
+          view: Object.assign({}, detail.view, { chat: Object.assign({}, detail.view.chat, { peek, live, medusa, thumbs, lastSent, statusBusy, statusAtRest, send, decisions, decisionStatus }) })
         });
         if (update && update.clearSendWarning) {
           const statusEl = doc.getElementById('v6ChatStatus');
@@ -17996,10 +19445,8 @@
         // terminal sit outside `#v6ChatPeek`, so this 4s repaint never
         // touches them (or the terminal's focus).
         paintIfChanged(doc.getElementById('v6ChatPeek'), chatPeekMarkup(peek, { hideTraffic: hideHoodTraffic }));
-        paintIfChanged(doc.getElementById('v6ChatLive'), liveTurnsMarkup(live ? live.turns : [], name, verbosity, thumbsNow(), unfurlsNow()));
-        wireRichPreviews(); // #3107 (PRR-A R1 C1/C2): setLive runs on every live poll — the bug this finding is actually about.
         paintTucked(live);
-        paintRecorded();
+        paintRecorded(); // The live turns too, and it re-wires the link previews in them (#3107).
         paintQuestions();
         paintWaitingOnExtras();
         const a = doc.getElementById('v6ChatActivity');
@@ -18110,6 +19557,23 @@
         paintRecorded();
       },
       /**
+       * The chat's recorded events changed without a reload (#4031): a
+       * message this chat just recorded is drawn at once, in its place
+       * after the live turns, so it never vanishes between the pending
+       * bubble settling and the reload fetching it back. Only this
+       * project's conversation on screen; any other detail is left alone.
+       * @param {*} projectId - The chat the events belong to.
+       * @param {Array<object>} events - The recorded events, the new one included.
+       * @param {{id: *, text: string}|null} [lastSent] - What the chat last recorded, until the pane shows it.
+       */
+      setRecorded(projectId, events, lastSent) {
+        if (!detail || detail.kind !== 'conversation' || !detail.view || !detail.view.project) return;
+        if (String(detail.view.project.id) !== String(projectId)) return;
+        const chat = lastSent === undefined ? detail.view.chat : Object.assign({}, detail.view.chat, { lastSent });
+        detail = Object.assign({}, detail, { view: Object.assign({}, detail.view, { events: Array.isArray(events) ? events : [], chat }) });
+        paintRecorded();
+      },
+      /**
        * A send has settled (#3079 item 6): the pending message goes. Given
        * the text back, the send failed, and the text returns to the
        * composer unless something new has been typed there since.
@@ -18139,7 +19603,7 @@
         detail = Object.assign({}, detail, { view: Object.assign({}, detail.view, { chat: Object.assign({}, detail.view.chat, { thumbs: thumbs || {} }) }) });
         const view = detail.view;
         const liveEl = doc.getElementById('v6ChatLive');
-        if (liveEl) liveEl.innerHTML = liveTurnsMarkup(view.chat.live ? view.chat.live.turns : [], String((view.project && view.project.name) || ''), verbosity, thumbsNow(), unfurlsNow());
+        if (liveEl) liveEl.innerHTML = liveListMarkup(view);
         wireRichPreviews(); // #3107 (PRR-A R1 C1/C2): same targeted-redraw gap as setLive's.
         paintTucked(view.chat.live);
         paintRecorded();
@@ -18281,14 +19745,15 @@
       /**
        * Register the controller's member quick-action lifecycle callbacks
        * (#3606): `start`, `wrap`, `wrapAndRelaunch`, `kill`,
-       * `killAndRelaunch`, each `(role: string) => Promise<{ok: boolean,
+       * `killAndRelaunch`, and `check` (#3847: redraw from the session's own
+       * status), each `(role: string) => Promise<{ok: boolean,
        * message?: string}>`. The engine switch alone reuses the existing
        * `onChangeEngine` option already passed at construction (PRR-A
        * BLOCKING, #3606 round 2: `start` first reused the pre-existing
        * `onStartSession`/`startSession`, which — like every one of these —
        * must carry an operator-proof header the shared, already-shipped
        * version never sent).
-       * @param {{start?: Function, wrap?: Function, wrapAndRelaunch?: Function, kill?: Function, killAndRelaunch?: Function}} actions
+       * @param {{start?: Function, wrap?: Function, wrapAndRelaunch?: Function, kill?: Function, killAndRelaunch?: Function, check?: Function}} actions
        */
       setMemberLifecycleActions(actions) { memberLifecycleActions = actions && typeof actions === 'object' ? actions : null; },
       /**
@@ -18360,6 +19825,7 @@
         if (tickerId != null) { stopTicker(tickerId); tickerId = null; }
         busy = null;
         if (win && typeof win.removeEventListener === 'function') win.removeEventListener('hashchange', handleHashChange);
+        watchUsageRoom(false);
         // #3287: no controller may keep listening for selection changes past shell teardown.
         if (doc && typeof doc.removeEventListener === 'function') doc.removeEventListener('selectionchange', handleSelectionChange);
         // #3206/#3209 R5: no controller may keep ticking past shell teardown.
@@ -18412,6 +19878,7 @@
   global.tcV6WhatIfMarkup = whatIfMarkup;
   global.tcV6ViewToggleLabel = viewToggleLabel;
   global.tcV6TuckAdminControls = tuckAdminControls;
+  global.tcV6DockedChatHeaderHidden = dockedChatHeaderHidden;
   global.tcV6PickAttestation = pickAttestation;
   global.tcV6ResolveRouteProject = resolveRouteProject;
   global.tcV6ResolveDelegateProject = resolveDelegateProject;

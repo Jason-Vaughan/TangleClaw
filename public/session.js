@@ -1115,6 +1115,30 @@ function onMoreMenuClick(e) {
 }
 
 /**
+ * Open or close the phone banner's ☰ menu (#3858). On a wider page the class
+ * has no effect: session.css reads it only at phone widths.
+ * @param {boolean} open
+ */
+function setBannerMenu(open) {
+  document.getElementById('banner').classList.toggle('is-open', open);
+  document.getElementById('bannerMenuBtn').setAttribute('aria-expanded', String(open));
+}
+
+/**
+ * Close the open ☰ menu once a click has done what it was opened for: a tap on
+ * the dimmed page below it, or on a button that acts or opens something of its
+ * own. The chime stays, to show its new state, and so do the pills and the
+ * Medusa control, whose popovers hang inside the menu.
+ * @param {MouseEvent} e - A click on the banner.
+ */
+function onBannerMenuClick(e) {
+  const banner = e.currentTarget;
+  if (!banner.classList.contains('is-open')) return;
+  const onBackdrop = e.target === banner && e.clientY > banner.getBoundingClientRect().bottom;
+  if (onBackdrop || clickHitsSelector(e, '.banner-btn:not(#bannerMenuBtn, #chimeBtn, #terminalTextBtn), .medusa-compose')) setBannerMenu(false);
+}
+
+/**
  * Show who is signed in as a banner pill (#1471). Asked of `/api/auth/me`, the
  * same question the settings Account group asks. Only an answer changes the
  * pill: with no session — an install with no login, or a session that ended —
@@ -1410,6 +1434,50 @@ async function loadUpdateStatus() {
   if (!window.tcIsUpdateAnswer(data)) _updateIntervalMs = UPDATE_RETRY_INTERVAL_MS;
 
   updateBeacon.render(data);
+  noteServerVersion(data && data.currentVersion);
+}
+
+// The version the server had when this page first asked, which is the version
+// of the code the page runs (#4242).
+let _pageVersion = null;
+
+/**
+ * Show a Reload banner while the server runs another version than the one this
+ * page was loaded with (#4242), the same as the dashboard's. The page never
+ * reloads by itself: something may be typed in it. The element is made on first
+ * use, beside the page's other banners.
+ * @param {string|null|undefined} version - What the server answers now.
+ * @returns {void}
+ */
+function noteServerVersion(version) {
+  if (typeof version !== 'string' || !version) return;
+  if (!_pageVersion) _pageVersion = version;
+  let el = document.getElementById('reloadPageBanner');
+  if (version === _pageVersion) {
+    if (el) el.classList.add('hidden');
+    return;
+  }
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'reloadPageBanner';
+    el.className = 'engine-error-banner startup-pending';
+    el.setAttribute('role', 'status');
+    const text = document.createElement('span');
+    text.id = 'reloadPageBannerText';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn btn-small'; // 44px high; `banner-btn` is smaller in this banner
+    btn.textContent = 'Reload';
+    btn.addEventListener('click', () => window.location.reload());
+    el.appendChild(text);
+    el.appendChild(btn);
+    const anchor = document.getElementById('launchBlockerBanner');
+    anchor.parentNode.insertBefore(el, anchor.nextSibling);
+  }
+  const words = `TangleClaw is now v${version}, but this page still runs v${_pageVersion}. Reload it to update. `;
+  const textEl = document.getElementById('reloadPageBannerText');
+  if (textEl.textContent !== words) textEl.textContent = words;
+  el.classList.remove('hidden');
 }
 
 // How long between update checks on this page, once one has actually answered.
@@ -1841,7 +1909,10 @@ const medusaControl = window.tcCreateMedusaControl({
   state: sessionState.medusa,
   hooks: {
     onRender: (m) => { if (medusaLoops) medusaLoops.onControlRender(m); },
-    onOpenInbox: () => { if (medusaLoops) medusaLoops.closeModal(); }
+    onOpenInbox: () => {
+      if (medusaLoops) { medusaLoops.closeModal(); medusaLoops.closePanel(); }
+      closePermissionRequestsPanel();
+    }
   }
 });
 
@@ -1951,8 +2022,8 @@ function renderPermissionRequestsChip(requests) {
 function renderPermissionRequestsPanel(requests) {
   const panel = document.getElementById('permissionRequestsPanel');
   if (!panel) return;
-  const head = '<div class="group-popover-title">Pending permission requests'
-    + '<button type="button" class="permission-requests-close" aria-label="Close pending permission requests">✕</button></div>';
+  const head = '<div class="group-popover-title medusa-panel-head"><span>Pending permission requests</span>'
+    + '<button type="button" class="medusa-panel-close permission-requests-close" aria-label="Close pending permission requests">✕</button></div>';
   if (!requests.length) {
     panel.innerHTML = `${head}<div class="medusa-msg-empty">No pending permission requests.</div>`;
     return;
@@ -3067,7 +3138,7 @@ function setupTerminal(iframeUrl) {
   // Shared readiness-retry pipeline (api-helper.js): theme + the #431 ⌥+drag
   // local-selection override + the #443 touch-scroll shim + #445 drag-copy.
   window.tcWireTerminalFrame(window, frame,
-    () => (sessionState.config && sessionState.config.theme) || 'dark');
+    () => (sessionState.config && sessionState.config.theme) || 'dark', () => applyTerminalLayout());
   requestAnimationFrame(() => {
     if (iframeUrl) {
       frame.src = iframeUrl;
@@ -3286,16 +3357,17 @@ function renderCommandPills() {
 // ── Copy (#438) ──
 
 /**
- * Show the session toast with a message and tone, dismissing after 3s.
+ * Show the session toast with a message and tone, then dismiss it.
  * @param {string} msg - Toast text
  * @param {string} cls - Tone class (`toast-ok` / `toast-warn`)
+ * @param {number} [ms=3000] - How long it stays, in milliseconds
  */
-function flashToast(msg, cls) {
+function flashToast(msg, cls, ms) {
   const toast = document.getElementById('toast');
   if (!toast) return;
   toast.textContent = msg;
   toast.className = `toast ${cls} visible`;
-  setTimeout(() => { toast.classList.remove('visible'); }, 3000);
+  setTimeout(() => { toast.classList.remove('visible'); }, ms || 3000);
 }
 
 /**
@@ -3729,6 +3801,13 @@ function openSettings() {
   const engineSelect = document.getElementById('settingsEngine');
   const currentEngine = sessionState.project ? (sessionState.project.engine ? sessionState.project.engine.id : '') : '';
   engineSelect.innerHTML = buildEngineOptions(sessionState.engines, currentEngine);
+  // #4264: a seat's fleet decides its engine, so it is shown here and changed in Fleet Settings.
+  const fleets = tcManagingFleets(sessionState.project);
+  engineSelect.disabled = fleets.length > 0;
+  document.getElementById('settingsEngineHint').innerHTML = fleets.length
+    ? `The Fleet Settings of ${esc(tcFleetNames(fleets))} decide this seat's engine. ${fleets.map((f) =>
+      `<a href="/?fleetSettings=${encodeURIComponent(f.id)}&amp;seat=${encodeURIComponent(sessionState.project.id)}" class="btn btn-small">Change it in Fleet Settings${fleets.length === 1 ? '' : ` of ${esc(f.name || f.id)}`}</a>`).join(' ')}`
+    : 'Takes effect on next session';
 
   // Poll interval
   document.getElementById('pollInterval').value = String(sessionState.pollInterval);
@@ -3876,6 +3955,101 @@ const chimeControl = window.tcCreateChimeControl({
     saveSetting('chime', enabled);
   }
 });
+
+// ── The terminal on a phone or in a narrow window (#3858, #4119) ──
+
+// The size the server gives every session's tmux window and restores it to
+// (lib/tmux.js DEFAULT_TMUX_COLS and _ROWS, plus tmux's status line): chat and
+// Peek read the pane at that width. tmux shows a smaller client only the part
+// around the cursor, and fills a taller one with dots.
+const TERMINAL_COLS = 200;
+const TERMINAL_ROWS = 51;
+// The narrowest page the tmux window follows (lib/tmux.js MIN_TMUX_COLS). With
+// less room the server widens the window again, and the page would cut its lines.
+const TERMINAL_MIN_COLS = 120;
+const TERMINAL_PHONE_QUERY = '(max-width: 640px), (max-height: 500px) and (pointer: coarse)';
+// Below 6.5px the text stops being readable on a phone; 8px puts about 80
+// columns on a portrait screen.
+const TERMINAL_MIN_FONT = 6.5;
+const TERMINAL_SMALL_FONT = 8;
+// The font ttyd started with, the one set here, and what the terminal's box
+// needs beside its cells (padding, scrollbar, a part cell).
+const terminalLayout = { baseFont: null, font: null, spareWidth: 0, spareHeight: 0 };
+
+/**
+ * The "smaller text" size: small enough for whole lines where they are still
+ * readable that way (a phone held sideways), else a readable size to pan at.
+ * @param {number} fitting - The font size at which all columns fit the screen.
+ * @param {number} base - The terminal's own font size.
+ * @returns {number}
+ */
+function smallTerminalFont(fitting, base) {
+  return Math.min(base, fitting >= TERMINAL_MIN_FONT ? fitting : TERMINAL_SMALL_FONT);
+}
+
+/**
+ * Give the terminal all of the window's columns on a phone or in a narrow
+ * window, so no line is cut: its box inside the ttyd page becomes as wide as
+ * they need, and a finger (`tcWireTerminalTouchScroll`), a trackpad
+ * (`tcWireTerminalWheelPan`) or the scrollbar moves across it. On a wider page
+ * the terminal is left, or put back, as ttyd lays it out. Runs when the terminal
+ * is ready, when the page changes size, and when the text size is switched.
+ * Every fit resizes the tmux client, and with it what others see, so there is
+ * one at the end, and one before it only while ttyd's own layout still stands.
+ */
+function applyTerminalLayout() {
+  const phone = window.matchMedia(TERMINAL_PHONE_QUERY).matches;
+  const term = _sessionTerm();
+  const button = document.getElementById('terminalTextBtn');
+  button.hidden = true;
+  if (!term || !term.element || typeof term.fit !== 'function') return;
+  const box = term.element.parentElement;
+  const page = box.ownerDocument.body;
+  const screen = term.element.querySelector('.xterm-screen');
+  /** One cell's size at the current font. */
+  const cell = () => {
+    const { width, height } = screen.getBoundingClientRect();
+    return { width: width / term.cols, height: height / term.rows };
+  };
+  /** Set the font size, remembering that it was set here. */
+  const setFont = (size) => {
+    if (term.options.fontSize !== size) term.options.fontSize = size;
+    terminalLayout.font = size;
+  };
+
+  if (!box.style.width) {
+    term.fit(); // still as ttyd lays it out: a no-op unless that has not happened yet
+    if (!phone && term.cols >= TERMINAL_MIN_COLS) return;
+    terminalLayout.spareWidth = box.clientWidth - term.cols * cell().width;
+    terminalLayout.spareHeight = box.clientHeight - term.rows * cell().height;
+  }
+  if (term.options.fontSize !== terminalLayout.font) terminalLayout.baseFont = term.options.fontSize;
+  setFont(terminalLayout.baseFont);
+  const { baseFont, spareWidth, spareHeight } = terminalLayout;
+  if (phone || page.clientWidth - spareWidth < TERMINAL_MIN_COLS * cell().width) {
+    const small = loadSetting('terminalSmallText', false);
+    button.hidden = false;
+    button.setAttribute('aria-pressed', String(small));
+    if (small) {
+      const fitting = baseFont * (page.clientWidth - spareWidth) / (TERMINAL_COLS * cell().width);
+      setFont(smallTerminalFont(Math.floor(fitting * 10) / 10, baseFont));
+    }
+    box.style.width = `${Math.ceil(TERMINAL_COLS * cell().width + spareWidth)}px`;
+    box.style.maxHeight = `${Math.ceil(TERMINAL_ROWS * cell().height + spareHeight)}px`;
+    page.style.overflowX = 'auto'; // a mouse needs the scrollbar
+  } else {
+    box.style.width = box.style.maxHeight = page.style.overflowX = '';
+  }
+  term.fit();
+}
+
+/**
+ * Switch the terminal of a narrow page between its normal and its smaller text.
+ */
+function toggleTerminalText() {
+  saveSetting('terminalSmallText', !loadSetting('terminalSmallText', false));
+  applyTerminalLayout();
+}
 
 // ── Paste (#402) ──
 
@@ -7386,12 +7560,15 @@ function syncWrapRunEffects(prev, next) {
   else if (!busy && wasBusy) clearWrappingState();
 
   if (next.phase === 'idle') currentWrapPassword = '';
-  if (next.runId !== prev.runId || next.phase === 'idle') {
-    rememberFollowedWrapRun(next.phase === 'idle' ? null : next.runId);
+  // A stopped run this page only names on its Wrap button is not remembered:
+  // the next load would open a report nobody asked for (#4312).
+  if (next.runId !== prev.runId || next.phase === 'idle' || Boolean(prev.unshown) !== Boolean(next.unshown)) {
+    rememberFollowedWrapRun(next.phase === 'idle' || next.unshown ? null : next.runId);
   }
 
   syncHandbackEffects(prev, next);
   paintWrapRun(prev, next);
+  paintWrapSetAside(next);
   paintWrapButton();
   paintHandback();
   syncWrapClock(next);
@@ -7630,7 +7807,7 @@ function paintWrapRun(prev, next) {
     }
     return;
   }
-  if (!prev.visible && prev.phase === next.phase && prev.runId === next.runId && heldReport(next.phase)) {
+  if (!prev.visible && !prev.unshown && prev.phase === next.phase && prev.runId === next.runId && heldReport(next.phase)) {
     expandWrapDrawer();
     return;
   }
@@ -7759,9 +7936,31 @@ function recallFollowedWrapRun() {
  * `interrupted: true`, named by `interruptedStepId`/`interruptedCommitStarted`
  * rather than a `runId` with anything live behind it — dispatched once, here,
  * since this is the one place a project's wrap state is first read after load.
+ *
+ * #4312: a stopped run that still waits for an answer is shown whichever page
+ * started it. Opened through its own link (`?wrap=<run id>`) the report is on
+ * screen at once; otherwise only the Wrap button says so.
+ *
+ * @param {string|null} [linkedRunId] - The run the page's address names, from
+ *   `linkedWrapRunId`. It can only choose WHICH report opens: nothing else is
+ *   read from the address, and nothing is started by it.
  */
-async function restoreWrapRunOnLoad() {
+async function restoreWrapRunOnLoad(linkedRunId) {
   const status = await _probeWrapStatus(wrapStatusUrl());
+  if (linkedRunId) {
+    if (!status) {
+      flashToast('The wrap report could not be read. Reload the page to try again.', 'toast-warn', 8000);
+      return;
+    }
+    forgetLinkedWrapRun();
+    const open = status.runId === linkedRunId && (status.running === true || Boolean(status.wrapBlocked));
+    if (!open) flashToast('The wrap in this link is no longer open.', 'toast-warn', 8000);
+    else if (status.running !== true) {
+      adoptWrapRunChoices(status.options);
+      dispatchWrapRun({ type: 'reopen', runId: status.runId, result: status.result, visible: true });
+      return;
+    }
+  }
   if (!status || typeof status.runId !== 'string') {
     rememberFollowedWrapRun(null);
     return;
@@ -7788,10 +7987,110 @@ async function restoreWrapRunOnLoad() {
     dispatchWrapRun({ type: 'interrupted', runId: status.runId, lastStepId: status.interruptedStepId, commitStarted: status.interruptedCommitStarted });
     return;
   }
-  if (status.runId === recallFollowedWrapRun()) {
+  if (status.setAside !== true && status.runId === recallFollowedWrapRun()) {
     adoptWrapRunChoices(status.options);
     dispatchWrapRun({ type: 'follow', runId: status.runId });
+    return;
   }
+  if (status.wrapBlocked) {
+    adoptWrapRunChoices(status.options);
+    dispatchWrapRun({ type: 'reopen', runId: status.runId, result: status.result, visible: false });
+  }
+}
+
+/**
+ * The wrap run named by the page's address (`?wrap=<run id>`), or null (#4312).
+ * @returns {string|null}
+ */
+function linkedWrapRunId() {
+  return new URLSearchParams(window.location.search || '').get('wrap') || null;
+}
+
+/**
+ * Take the answered `?wrap=` out of the address, so a reload or a bookmark does
+ * not ask for a report that has been dealt with. The rest of the address stays.
+ */
+function forgetLinkedWrapRun() {
+  const url = new URL(window.location.href);
+  url.searchParams.delete('wrap');
+  window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
+}
+
+/**
+ * Whether the followed run stopped and still waits for an answer (#4312): it
+ * blocked or failed. A cancelled run was answered by the cancel.
+ * @param {object} run - From `wrapRunState`
+ * @returns {boolean}
+ */
+function wrapRunStopped(run) {
+  const result = run.result;
+  return (run.phase === 'settled' || run.phase === 'refused') && Boolean(result)
+    && result.ok === false && result.outcome !== 'cancelled';
+}
+
+/**
+ * Show or hide the drawer's "Keep working without a wrap" part (#4312). On a
+ * delete-protected install a report opened from a link or after a reload has no
+ * password in memory, and Retry needs one too, so the field is put in here. It
+ * exists only while it is needed: a password field that is merely hidden makes
+ * the browser offer saved logins elsewhere on the page.
+ * @param {object} run - From `wrapRunState`
+ */
+function paintWrapSetAside(run) {
+  const box = document.getElementById('wrapDrawerSetAside');
+  if (!box) return;
+  const show = wrapRunStopped(run) && !sessionState.ended;
+  box.classList.toggle('hidden', !show);
+  const slot = document.getElementById('wrapDrawerPasswordSlot');
+  const needsPassword = show && run.visible && Boolean(sessionState.config && sessionState.config.deleteProtected);
+  const field = slot.querySelector('.form-group');
+  if (!needsPassword) {
+    if (field) field.remove();
+    return;
+  }
+  // A refused Retry may mean the password in memory is the wrong one.
+  if (field || (currentWrapPassword && run.phase !== 'refused')) return;
+  const group = document.createElement('div');
+  group.className = 'form-group';
+  const label = document.createElement('label');
+  label.className = 'form-label';
+  label.htmlFor = 'wrapDrawerPassword';
+  label.textContent = 'Password, for Retry and for going on without a wrap';
+  const input = document.createElement('input');
+  input.type = 'password';
+  input.className = 'password-input';
+  input.id = 'wrapDrawerPassword';
+  input.autocomplete = 'off';
+  input.addEventListener('input', () => { currentWrapPassword = input.value; });
+  group.appendChild(label);
+  group.appendChild(input);
+  slot.appendChild(group);
+}
+
+/**
+ * "Keep working without a wrap" (#4312): tell the server that nobody will answer
+ * this stopped run, which takes the mark off every device. Bound to the run on
+ * screen, so a wrap that has started since is not touched. A refusal says the
+ * server's reason and leaves the report as it is.
+ */
+async function requestWrapSetAside() {
+  const { runId } = wrapRunState();
+  if (!runId) return;
+  const btn = document.getElementById('wrapDrawerSetAsideBtn');
+  btn.disabled = true;
+  const body = { runId };
+  if (currentWrapPassword) body.password = currentWrapPassword;
+  const answer = await apiMutate(`/api/sessions/${encodeURIComponent(projectName)}/wrap/set-aside`, 'POST', body);
+  btn.disabled = false;
+  if (!answer) {
+    flashToast(api.lastError || 'The wrap could not be set aside.', 'toast-warn', 8000);
+    return;
+  }
+  flashToast(answer.note || 'The session goes on without a wrap.', 'toast-ok', 8000);
+  if (wrapRunState().runId !== runId) return;
+  dispatchWrapRun({ type: 'dismiss' });
+  const wrapBtn = document.getElementById('wrapBtn');
+  if (wrapBtn) wrapBtn.focus();
 }
 
 /**
@@ -8487,6 +8786,10 @@ function bindEvents() {
     // Pill details open from the keyboard (Enter/Space), so they must close
     // from it too (#104).
     closeBannerPopovers();
+    if ($('banner').classList.contains('is-open')) {
+      setBannerMenu(false);
+      $('bannerMenuBtn').focus();
+    }
     // The wrap popover closes without letting its run go, and focus returns to
     // the Wrap button that opens it again.
     const wrapDrawer = $('wrapDrawer');
@@ -8516,6 +8819,10 @@ function bindEvents() {
   $('keybarCtrl').addEventListener('click', toggleCtrlArmed);
   $('uploadBtn').addEventListener('click', openUploadModal);
   $('cmdBtn').addEventListener('click', toggleCommandBar);
+  $('bannerMenuBtn').addEventListener('click', () => setBannerMenu(!$('banner').classList.contains('is-open')));
+  $('banner').addEventListener('click', onBannerMenuClick);
+  $('terminalTextBtn').addEventListener('click', toggleTerminalText);
+  window.addEventListener('resize', applyTerminalLayout);
   $('moreBtn').addEventListener('click', toggleMoreMenu);
   $('moreMenu').addEventListener('click', onMoreMenuClick);
   $('peekBtn').addEventListener('click', openPeek);
@@ -8664,6 +8971,7 @@ function bindEvents() {
   $('wrapDrawerCopyBtn').addEventListener('click', copyWrapReport);
   $('wrapDrawerCancelBtn').addEventListener('click', closeWrapDrawer);
   $('wrapDrawerAbortBtn').addEventListener('click', requestWrapCancel);
+  $('wrapDrawerSetAsideBtn').addEventListener('click', requestWrapSetAside);
   $('wrapDrawerDoneBtn').addEventListener('click', closeWrapDrawer);
   $('wrapDrawerRetryBtn').addEventListener('click', retryWrap);
   paintWrapButton();
@@ -8779,8 +9087,12 @@ async function initSession() {
   // tab may have been following one when it reloaded. Pick it up so the run is
   // visible and its report lands in the drawer, instead of the operator
   // re-wrapping blind. Deliberately not awaited: init must not block on it.
+  const linkedRunId = linkedWrapRunId();
   if (!sessionState.ended) {
-    restoreWrapRunOnLoad();
+    restoreWrapRunOnLoad(linkedRunId);
+  } else if (linkedRunId) {
+    forgetLinkedWrapRun();
+    flashToast('The wrap in this link is no longer open.', 'toast-warn', 8000);
   }
 
   // Poll model status every 2 minutes (setTimeout chain to avoid burst storms)

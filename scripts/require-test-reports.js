@@ -14,9 +14,10 @@
  * see, since it has no way to know a file was EXPECTED and never arrived.
  *
  * This names the expected set explicitly, by mode, and fails loudly on any
- * gap — existence only: a `test-results-medium.xml` that exists but
- * records real failures (#3563) still passes this check, because what it
- * decides is "did the expected file arrive," never what it says.
+ * gap — existence only: a report that exists but records test failures still
+ * passes this check, because what it decides is "did the expected file
+ * arrive," never what it says. The failures themselves fail the `test` job in
+ * its first step, which reads the result of every job before it.
  *
  * Usage: node require-test-reports.js --mode docs|code
  *   docs -> exactly test-results-records.xml

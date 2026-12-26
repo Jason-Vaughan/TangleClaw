@@ -15,6 +15,8 @@ const engineModels = require('../lib/engine-models');
 const { spawn } = require('node:child_process');
 const { standInCodex, detectWithCodex } = require('./_codex-launchable');
 
+require('./_tmux-guard').installTmuxGuard();
+
 describe('projects — launchSession folder-trust & model-selection dialogs', () => {
   let tmpDir;
   let projectsDir;
@@ -49,6 +51,7 @@ describe('projects — launchSession folder-trust & model-selection dialogs', ()
     let realSendRawKey;
     let realDetectEngine;
     let realHasSession;
+    let realCreateSession;
     let sentKeys;
 
     beforeEach(() => {
@@ -57,24 +60,19 @@ describe('projects — launchSession folder-trust & model-selection dialogs', ()
       realSendRawKey = tmux.sendRawKey;
       realDetectEngine = engines.detectEngine;
       realHasSession = tmux.hasSession;
+      realCreateSession = tmux.createSession;
       sentKeys = [];
       engines.detectEngine = () => ({ available: true });
-      // `stillOurs()` (inside `_deferEngineInit`) asks the REAL
-      // `tmux.hasSession`, same as `engines.detectEngine` is stubbed above
-      // for the same reason: this test's tmux pane runs whatever shell
-      // command the (stubbed-available, not actually installed) "claude"
-      // engine resolves to, which on a CI runner with no `claude` binary on
-      // PATH exits immediately (command not found), so the real pane closes
-      // within milliseconds — before even the first staggered key's 0ms
-      // `setTimeout` fires — and every send is wrongly withheld (PM's exact
-      // diagnosis of PR #2712's CI run 40915606769: passed on macOS, where
-      // `claude` is installed and the pane stays open, failed on Ubuntu CI).
-      // This describe block tests `_deferEngineInit`'s WIRING around the
-      // session/pane check, not whether a real shell command keeps a real
-      // pane alive, so the liveness half of `stillOurs()` is stubbed to
-      // always say "yes" — the DB row's own ACTIVE status (the other half,
-      // and the actual fix for PRR-B's original tmux-name-reuse finding)
-      // still decides the mid-sequence-kill tests below.
+      // No pane is started: where `claude` is installed, a real one would run
+      // it for real (#4008).
+      tmux.createSession = () => true;
+      // `stillOurs()` (inside `_deferEngineInit`) asks `tmux.hasSession`
+      // before each staggered key. This describe block tests
+      // `_deferEngineInit`'s WIRING around the session/pane check, not whether
+      // a real pane stays alive, so the liveness half of `stillOurs()` is
+      // stubbed to always say "yes" — the DB row's own ACTIVE status (the
+      // other half, and the actual fix for the tmux-name-reuse finding) still
+      // decides the mid-sequence-kill tests below.
       tmux.hasSession = () => true;
       // Fires onDialog synchronously with the scripted trust dialog, same
       // seam test/startup-dialog.test.js's own suite uses — the boot watch
@@ -88,8 +86,8 @@ describe('projects — launchSession folder-trust & model-selection dialogs', ()
       // showing (via `startupDialog.check`) immediately before each
       // staggered key (PRR-B/Arc A-Gate HOLD, PR #2712 round 3). This
       // describe block tests the WIRING around that confirmation, not the
-      // real pane classifier underneath it (the real tmux pane behind this
-      // test's session is a bare shell, never the scripted dialog) — so the
+      // real pane classifier underneath it (this test's session has no pane
+      // to classify, and so never shows the scripted dialog) — so the
       // confirmation itself is stubbed to agree with the scripted dialog,
       // the same way `watch` already is. The real classifier path is
       // covered separately, below.
@@ -103,6 +101,7 @@ describe('projects — launchSession folder-trust & model-selection dialogs', ()
       tmux.sendRawKey = realSendRawKey;
       engines.detectEngine = realDetectEngine;
       tmux.hasSession = realHasSession;
+      tmux.createSession = realCreateSession;
     });
 
     /**
@@ -133,6 +132,36 @@ describe('projects — launchSession folder-trust & model-selection dialogs', ()
         });
       } finally {
         if (result && result.session) sessions.killSession(name, 'test cleanup');
+      }
+    });
+
+    it('answers no dialog for a folder that is never trusted, and still answers one for an ordinary folder (#4267)', async () => {
+      const name = 'aft-launch-broad';
+      projects.createProject({ name, engine: 'claude' });
+      const ordinary = store.projects.getByName(name).path;
+      const home = path.join(tmpDir, 'home');
+      fs.mkdirSync(home, { recursive: true });
+      const realHome = process.env.HOME;
+      const real = { getByName: store.projects.getByName, load: store.projectConfig.load };
+      const kinds = { 'the home folder': home, 'the disk root': '/', 'the projects folder': projectsDir, 'a folder above it': tmpDir, 'an ordinary folder': ordinary };
+      process.env.HOME = home;
+      try {
+        for (const [kind, folder] of Object.entries(kinds)) {
+          sentKeys = [];
+          startupDialog.watch = async (args) => {
+            store.projects.getByName = (n) => (n === name ? { ...real.getByName(n), path: folder } : real.getByName(n));
+            store.projectConfig.load = (dir, opts) => (dir === folder ? { ...real.load(ordinary, opts), acceptFolderTrust: true } : real.load(dir, opts));
+            try { args.onDialog(TRUST_DIALOG); } finally { Object.assign(store.projects, { getByName: real.getByName }); store.projectConfig.load = real.load; }
+            return { outcome: 'answered', meaning: 'x', dialog: TRUST_DIALOG, waitedMs: 1 };
+          };
+          const result = sessions.launchSession(name, {});
+          assert.equal(result.error, null, result.error);
+          await settleAcceptSends();
+          sessions.killSession(name, 'test cleanup');
+          assert.deepEqual(sentKeys.map((k) => k.key), kind === 'an ordinary folder' ? ['Down', 'Enter'] : [], kind);
+        }
+      } finally {
+        if (realHome === undefined) delete process.env.HOME; else process.env.HOME = realHome;
       }
     });
 
@@ -320,6 +349,7 @@ describe('projects — launchSession folder-trust & model-selection dialogs', ()
     let realSendRawKey;
     let realDetectEngine;
     let realHasSession;
+    let realCreateSession;
     let sentKeys;
 
     beforeEach(() => {
@@ -329,16 +359,14 @@ describe('projects — launchSession folder-trust & model-selection dialogs', ()
       realSendRawKey = tmux.sendRawKey;
       realDetectEngine = engines.detectEngine;
       realHasSession = tmux.hasSession;
+      realCreateSession = tmux.createSession;
       sentKeys = [];
       engines.detectEngine = () => ({ available: true });
-      // Same reason as the wiring describe block above: `stillOurs()` asks
-      // the REAL `tmux.hasSession`, and on a CI runner with no `claude`
-      // binary on PATH, the real pane's shell command exits immediately,
-      // closing the pane within milliseconds — before the first staggered
-      // key's 0ms `setTimeout` fires — and withholding every send (PM's
-      // diagnosis of PR #2712's CI run 40915606769). Stubbed to always say
-      // "yes"; this block's own point is the real dialog CLASSIFIER
-      // (`capturePaneSync`/`cursorInfoSync` above), not real pane liveness.
+      // No pane, and one that always counts as live, for the same reasons as
+      // the wiring describe block above; this block's own point is the real
+      // dialog CLASSIFIER (`capturePaneSync`/`cursorInfoSync` below), not real
+      // pane liveness.
+      tmux.createSession = () => true;
       tmux.hasSession = () => true;
       // The dialog's own cursor is hidden (#2128 evidence) — null is the
       // real answer `tmux.cursorInfo` gives for this exact captured frame.
@@ -362,6 +390,7 @@ describe('projects — launchSession folder-trust & model-selection dialogs', ()
       tmux.sendRawKey = realSendRawKey;
       engines.detectEngine = realDetectEngine;
       tmux.hasSession = realHasSession;
+      tmux.createSession = realCreateSession;
     });
 
     it('detects the real dialog through the real boot watch and sends the real declared keys, when opted in', async () => {
@@ -433,7 +462,7 @@ describe('projects — launchSession folder-trust & model-selection dialogs', ()
       const name = 'launch-model-refused';
       engineModels.checkSelection = () => ({ ok: true });
       projects.createProject({ name, engine: 'codex' });
-      await projects.updateProject(name, { model: 'gpt-5.6-sol' });
+      await projects.updateProject(name, { model: 'gpt-6.2-sol' });
       // Now the model can no longer be confirmed — the roster moved, or the
       // installed CLI dropped it, between save time and this launch.
       engineModels.checkSelection = () => ({ ok: false, code: 'MODEL_UNAVAILABLE', reason: 'the installed codex CLI does not list this model for this account' });
@@ -451,7 +480,7 @@ describe('projects — launchSession folder-trust & model-selection dialogs', ()
       const realResolveRetirement = engineModels.resolveModelRetirementForLaunch;
       engineModels.checkSelection = () => ({ ok: true });
       projects.createProject({ name, engine: 'codex' });
-      await projects.updateProject(name, { model: 'gpt-5.6-sol' });
+      await projects.updateProject(name, { model: 'gpt-6.2-sol' });
       engineModels.resolveModelRetirementForLaunch = () => ({ retired: true, action: 'prompt', replaceWith: 'gpt-6-luna', retiredOn: '2026-12-01' });
       try {
         const result = sessions.launchSession(name, {});
@@ -473,7 +502,7 @@ describe('projects — launchSession folder-trust & model-selection dialogs', ()
       let checkedModel = null;
       engineModels.checkSelection = (profile, modelId) => { checkedModel = modelId; return { ok: true }; };
       projects.createProject({ name, engine: 'codex' });
-      await projects.updateProject(name, { model: 'gpt-5.6-sol' });
+      await projects.updateProject(name, { model: 'gpt-6.2-sol' });
       let seenOpts = null;
       engineModels.resolveModelRetirementForLaunch = (profile, modelId, opts) => {
         seenOpts = opts;
@@ -513,7 +542,7 @@ describe('projects — launchSession folder-trust & model-selection dialogs', ()
       const name = 'launch-model-scheduled';
       engineModels.checkSelection = () => ({ ok: true });
       projects.createProject({ name, engine: 'codex' });
-      await projects.updateProject(name, { model: 'gpt-5.6-sol' });
+      await projects.updateProject(name, { model: 'gpt-6.2-sol' });
       let result;
       try {
         result = sessions.launchSession(name, {});
@@ -524,7 +553,7 @@ describe('projects — launchSession folder-trust & model-selection dialogs', ()
         assert.equal(sessionId, result.session.id);
         assert.equal(projectId, store.projects.getByName(name).id);
         assert.equal(engineId, 'codex');
-        assert.equal(model, 'gpt-5.6-sol');
+        assert.equal(model, 'gpt-6.2-sol');
       } finally {
         if (result && result.session) sessions.killSession(name, 'test cleanup');
       }
@@ -534,7 +563,7 @@ describe('projects — launchSession folder-trust & model-selection dialogs', ()
       const name = 'launch-model-override';
       engineModels.checkSelection = () => ({ ok: true });
       projects.createProject({ name, engine: 'codex' });
-      await projects.updateProject(name, { model: 'gpt-5.6-sol' });
+      await projects.updateProject(name, { model: 'gpt-6.2-sol' });
       let result;
       try {
         result = sessions.launchSession(name, { engineOverride: 'claude' });

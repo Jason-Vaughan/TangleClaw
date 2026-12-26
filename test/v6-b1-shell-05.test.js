@@ -550,6 +550,14 @@ describe('the chat header is one compact row of identity and icons (#3059)', () 
     assert.match(h, /<option value="claude" selected>claude<\/option>/);
   });
 
+  it('#4264: the chat header shows the engine its fleet decides as a button to Fleet Settings', () => {
+    const own = loadV6Shell();
+    Object.assign(own, require('./_api-helper-globals')());
+    const h = header(own.tcV6ConversationViewMarkup(view(null, { engine: { id: 'codex' }, groups: [{ id: 'g1', name: 'Core', governed: true }] })));
+    assert.match(h, /<button type="button" id="v6ChatEngineSelect"[^>]*data-action="open-fleet-seat"[^>]*>codex ⚙</);
+    assert.doesNotMatch(h, /<select id="v6ChatEngineSelect"/);
+  });
+
   it('#3153: the engine picker defaults to the project\'s own configured engine, not always claude', () => {
     const h = header(G.tcV6ConversationViewMarkup(view(null, { engine: { id: 'codex' } })));
     assert.match(h, /<option value="codex" selected>codex<\/option>/);
@@ -620,6 +628,7 @@ describe('telemetry chips say what they measure (#3063)', () => {
 
   // Restated by #3079: Active sessions, Health and Version are drawn in the footer status bar,
   // so the header and the footer together carry every chip.
+  // Restated by #3973: the footer starts with Health.
   const both = (b) => G.tcV6TelemetryHeaderMarkup(b) + G.tcV6WatermarkFooterMarkup(true, b);
 
   it('every chip has a tip with its value, its meaning and how sure the reading is', () => {
@@ -628,8 +637,8 @@ describe('telemetry chips say what they measure (#3063)', () => {
       'Quota window: no reading yet — engine usage-quota window (unavailable)',
       'Context: no reading yet — how full a session&#39;s context window is (unavailable)',
       'Medusa: no reading yet — Medusa messages waiting to be read (unavailable)',
-      'Active sessions: 23 — live sessions on this TangleClaw server (observed)',
       'Health: healthy — server health (estimated)',
+      'Active sessions: 23 — live sessions on this TangleClaw server (observed)',
       'Version: 6.2.5 — the TangleClaw version this server runs (observed)'
     ]);
   });

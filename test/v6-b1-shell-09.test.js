@@ -400,7 +400,7 @@ describe('the usage meter (#3085, Contract A753-1; grown to 4 engines by #3374)'
   it('renders in the footer even before telemetry, in chat and outside it, and opens in place', () => {
     const m = mountMeter();
     // #3117: the (empty, pre-telemetry) #v6ShellStatusBar now precedes the usage slot.
-    assert.match(m.root.innerHTML, /<footer class="v6-shell-watermark has-status"><div id="v6ShellStatusBar"[^>]*><\/div><div id="v6EngineUsageSlot" class="v6-usage-slot"><button type="button" id="v6EngineUsageMeter"/);
+    assert.match(m.root.innerHTML, /<footer id="v6ShellFooter" class="v6-shell-watermark has-status"><div id="v6ShellStatusBar"[^>]*><\/div><div id="v6EngineUsageSlot" class="v6-usage-slot"><button type="button" id="v6EngineUsageMeter"/);
     m.doc.getElementById('v6EngineUsageMeter').dispatch('click');
     assert.match(m.doc.getElementById('v6EngineUsageSlot').innerHTML, /aria-expanded="true"/);
     assert.doesNotMatch(m.doc.getElementById('v6EngineUsageSlot').innerHTML, /v6EngineUsagePopover"[^>]*hidden/);
@@ -464,7 +464,8 @@ describe('the usage meter (#3085, Contract A753-1; grown to 4 engines by #3374)'
     assert.match(m.doc.getElementById('v6EngineUsageSlot').innerHTML, /Claude not set: Only the Operator or the Project Master may calibrate usage windows\./);
   });
 
-  it('the controller loads the meter on a route, posts a calibration with the operator proof, and refreshes every 15 chat reads', async () => {
+  it('the controller loads the meter on a route, posts a calibration with the operator proof, and refreshes every 15 chat reads, or at the next one while the logs are still being read', async () => {
+    let complete = true;
     const calls = [];
     const mutations = [];
     let shell = null;
@@ -478,7 +479,7 @@ describe('the usage meter (#3085, Contract A753-1; grown to 4 engines by #3374)'
         if (url === '/api/usage/calibrate') { mutations.push({ url, method: init.method, headers: init.headers, body: JSON.parse(init.body) }); return { calibration: {} }; }
         if (url === '/api/projects') return { projects: [{ id: 12, name: 'P', engine: { id: 'claude' } }] };
         if (/\/status$/.test(url)) return { active: true, sessionId: 1 };
-        if (url === '/api/usage/windows') return windows();
+        if (url === '/api/usage/windows') return { ...windows(), complete };
         if (url === '/api/usage/sessions') return { sessions: [] };
         if (/conversation\/events/.test(url)) return { events: [] };
         return null;
@@ -508,9 +509,13 @@ describe('the usage meter (#3085, Contract A753-1; grown to 4 engines by #3374)'
     const poll = timers[timers.length - 1];
     for (let i = 0; i < 14; i++) await poll();
     assert.equal(calls.filter((c) => c === '/api/usage/windows').length, before, 'not before the 15th read');
-    await poll();
-    await new Promise((r) => setImmediate(r));
-    assert.equal(calls.filter((c) => c === '/api/usage/windows').length, before + 1);
+    complete = false; // #4044: the server has not read all of the logs yet
+    for (const [loads, next] of [[1, false], [2, true], [3, true], [3, true]]) {
+      await poll();
+      await new Promise((r) => setImmediate(r));
+      assert.equal(calls.filter((c) => c === '/api/usage/windows').length, before + loads);
+      complete = next;
+    }
   });
 
   it('styles the thresholds: green, amber, red and pulsing (not under reduced motion)', () => {

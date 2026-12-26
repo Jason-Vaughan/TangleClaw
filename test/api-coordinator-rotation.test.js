@@ -22,6 +22,8 @@ const store = require('../lib/store');
 const { createServer } = require('../server');
 const { bindProject } = require('./_shared-docs-callers');
 
+require('./_tmux-guard').installTmuxGuard();
+
 describe('API — coordinator rotation routes (#2032)', () => {
   let tempDir;
   let server;
@@ -378,6 +380,7 @@ describe('API — every gated route answers the epoch gate (#2032)', () => {
     'POST /api/sessions/:project/launch/reconciliation': 'a read, sent as a POST only so the operator proof applies whole: it writes nothing, and it serves a signed-in operator only',
     'POST /api/sessions/:project/decisions': 'fenced inline (#2037): the handler calls coordinatorGateRefused(req, res, project.id, \'session-command\') before doing anything else, same shape as the other inline-fenced entries above — recording a lane-local decision request exercises no further coordinator authority beyond that, and answering is Operator-only',
     'POST /api/sessions/:project/wrap/cancel': 'stops a wrap before its commit step; it publishes and finalizes nothing',
+    'POST /api/sessions/:project/wrap/set-aside': 'ends the mark of a wrap that already stopped (#4312); it starts, publishes and finalizes nothing',
     'POST /api/sessions/:project/chunk-boundary/validate-next-dispatch': 'a pure read (the admission gate check, #2888); it writes nothing, same shape as the launch/reconciliation entry above',
     'POST /api/sessions/:project/launch/recovery-clear-peer': 'fenced inline (#1713): the handler verifies peer coordinator authority directly via store.coordinatorRoles (lib/launch-recovery-clear.js#validatePeerClearance) and refuses an unverified caller, a self-clear, or a clearing project with no active architect/project-manager role before mutating anything',
     'POST /api/sessions/:project/model-recheck': 'signed-in Operator-write-only (#3578); exercises no coordinator authority; persists observation-derived admission metadata only'

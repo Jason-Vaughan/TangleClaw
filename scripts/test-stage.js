@@ -42,9 +42,14 @@
  * offload is bypassed (`TANGLECLAW_NO_TESTAMENT=1`, `CI`, a synthetic fixture
  * root with no `io.testament` seam) or the pool answers that it can't take
  * the run (no coordinator, the project not yet allowed, or any other
- * `--probe`/`--no-fallback` exit other than a clean pass or fail). A pool run
+ * `--probe`/`--no-fallback` exit other than a clean pass or fail). When the
+ * connection drops, the pool is asked a second time first (#3959). A pool run
  * never writes a junit report — it is a quick pass/fail, not a `test_command`
  * run the evidence recorder can ingest.
+ *
+ * Every run of tests on this machine, in stages 2-5, `soak` and `all`, takes
+ * turns with those of the other checkouts (`scripts/local-turn.js`, #4200).
+ * CI doesn't, and `TANGLECLAW_NO_LOCAL_TURN=1` switches it off.
  *
  * Usage: node scripts/test-stage.js <1|2|3|4|5|all> [--junit <path>] [--spec <path|stdout>] [--base <ref>]
  *   --junit  where the junit report goes (default: a file under the OS temp dir, printed);
@@ -67,6 +72,7 @@ const conflictMarkers = require('./conflict-marker-scan');
 const assertStrict = require('./assert-strict-guard');
 const deadExports = require('./audit-dead-exports');
 const touched = require('./test-touched');
+const localTurn = require('./local-turn');
 const results = require('../lib/test-results');
 
 const ROOT = path.join(__dirname, '..');
@@ -153,6 +159,9 @@ const TIMEOUT_OF_TIER = Object.freeze({
  */
 const TESTAMENT_RUN_TIMEOUT_MS = 2 * tiers.TESTAMENT_BATCH_TIMEOUT_S * 1000;
 
+/** How long after a dropped connection the pool is asked again: such an outage is usually short (#3959). */
+const POOL_RETRY_WAIT_MS = 30000;
+
 /**
  * Why a tier must run locally rather than through the Testament pool: an
  * explicit opt-out, CI (which has its own evidence path and no business
@@ -186,8 +195,25 @@ function resolveTestamentBin() {
 }
 
 /**
+ * This process's environment without the variables that tie git to one
+ * repository, for a child that works in repositories of its own.
+ *
+ * A push from a linked worktree gives its hooks `GIT_DIR`, which points into
+ * the clone all the worktrees share. With it set, `git init --bare` in any
+ * folder turns that clone bare instead of making a new repository (#4081).
+ * Git names the variables itself, so the list always fits the git in use.
+ *
+ * @returns {Object<string, string>}
+ */
+function envForAnyRepo() {
+  const env = { ...process.env };
+  for (const name of execFileSync('git', ['rev-parse', '--local-env-vars'], { encoding: 'utf8' }).split('\n')) delete env[name];
+  return env;
+}
+
+/**
  * Run `testament` with the given arguments and parse its `--json` output.
- * Never throws: a missing binary, a spawn error, a timeout or unparseable
+ * Never throws for what `testament` does: a missing binary, a spawn error, a timeout or unparseable
  * output are all reported as `ok: false` / `parsed: null` for the caller to
  * treat as "fall back to a local run".
  *
@@ -200,7 +226,7 @@ function runTestament(argv, timeoutMs, seam = {}) {
   const bin = 'bin' in seam ? seam.bin : resolveTestamentBin();
   if (!bin) return { ok: false, exitCode: null, parsed: null };
   const spawn = seam.spawnSync || spawnSync;
-  const r = spawn(bin, argv, { encoding: 'utf8', timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024 });
+  const r = spawn(bin, argv, { env: envForAnyRepo(), encoding: 'utf8', timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024 });
   if (r.error || typeof r.status !== 'number') return { ok: false, exitCode: r.status ?? null, parsed: null };
   let parsed = null;
   try { parsed = JSON.parse(r.stdout || ''); } catch { /* unparseable: caller falls back */ }
@@ -208,10 +234,9 @@ function runTestament(argv, timeoutMs, seam = {}) {
 }
 
 /**
- * Try to run a tier on the Testament pool (#2733): probe, then
- * `--no-fallback --suite <tier>`. Null means "fall through to the existing
- * local run" — either offload is bypassed (`testamentBypassReason`), the pool
- * answered that it can't take the run right now, or the envelope is treated
+ * Ask the Testament pool once to run a tier (#2733): probe, then
+ * `--no-fallback --suite <tier>`. No verdict means the pool answered that it
+ * can't take the run right now, or the envelope is treated
  * as malformed rather than trusted blind: the process's own exit code
  * (`run.exitCode`) and the envelope's self-reported `exit_code` must agree
  * (per `client.py`'s `Outcome.envelope()`, the two are the same value by
@@ -219,8 +244,7 @@ function runTestament(argv, timeoutMs, seam = {}) {
  * them), and a pass needs a `report.counts` object while a fail needs a
  * non-empty `report.items` array — an empty `{}` on pass or an empty
  * `items` on fail is treated the same as a missing `report`, never trusted
- * as a vacuous success/failure. Non-null means Testament ran the tier and
- * this is its verdict.
+ * as a vacuous success/failure. A verdict means Testament ran the tier.
  *
  * Progress and fallback-diagnostic lines go to `io.err` (stderr), per the
  * sprint plan's own spec ("Log to stderr" for the offload notice, "log the
@@ -231,44 +255,121 @@ function runTestament(argv, timeoutMs, seam = {}) {
  * other result this file prints.
  *
  * @param {string} tier
- * @param {{root: string, out: {write: function(string): any}, err: {write: function(string): any}, testament?: object}} io
- * @returns {number|null} 0 or 1 when Testament ran the tier; null to fall through
+ * @param {{out: {write: function(string): any}, err: {write: function(string): any}, testament?: object}} io
+ * @param {{retry?: boolean, onReady?: function(): void}} [opts] - `retry`: the caller asks again
+ *   after a dropped connection, so say that; `onReady`: called when the pool can take the run
+ * @returns {{verdict: number|null, lost: boolean}} 0 or 1 when Testament ran the tier, null when it
+ *   did not; `lost` when `retry` was given and the connection dropped
  */
-function offloadTier(tier, io) {
-  const bypass = testamentBypassReason(io.root, io);
-  if (bypass) return null;
+function askPool(tier, io, { retry = false, onReady = () => {} } = {}) {
   const seam = io.testament || {};
+  /**
+   * Say why there is no verdict and what happens now.
+   * @param {string} why
+   * @param {string} [code] - The pool's error code
+   * @returns {{verdict: null, lost: boolean}}
+   */
+  const noVerdict = (why, code) => {
+    const lost = retry && code === 'connection_lost';
+    io.err.write(`testament: ${why}; ${lost ? `asking the pool again in ${POOL_RETRY_WAIT_MS / 1000} s` : 'running locally'}\n`);
+    return { verdict: null, lost };
+  };
   io.err.write(`testament: probing the pool for ${tier}...\n`);
   const probe = runTestament(['run', '--probe', '--json'], 5000, seam);
   if (!probe.ok || probe.exitCode !== 0 || probe.parsed?.status !== 'ok') {
-    io.err.write(`testament: pool unavailable for ${tier} (${probe.parsed?.error?.code || 'probe failed'}); running locally\n`);
-    return null;
+    const code = probe.parsed?.error?.code;
+    return noVerdict(`pool unavailable for ${tier} (${code || 'probe failed'})`, code);
   }
+  onReady();
   io.err.write(`testament: running ${tier} on the pool (this blocks until the batch finishes)...\n`);
   const run = runTestament(['run', '--no-fallback', '--suite', tier, '--json=summary'], TESTAMENT_RUN_TIMEOUT_MS, seam);
-  if (!run.ok || run.parsed === null) {
-    io.err.write(`testament: pool run for ${tier} produced no usable report; running locally\n`);
-    return null;
-  }
+  if (!run.ok || run.parsed === null) return noVerdict(`pool run for ${tier} produced no usable report`);
   if (run.exitCode === 0 && run.parsed.exit_code === 0) {
     if (!run.parsed.report || typeof run.parsed.report !== 'object' || !run.parsed.report.counts || typeof run.parsed.report.counts !== 'object' || Object.keys(run.parsed.report.counts).length === 0) {
-      io.err.write(`testament: pool run for ${tier} reported pass but the envelope carries no usable report; running locally\n`);
-      return null;
+      return noVerdict(`pool run for ${tier} reported pass but the envelope carries no usable report`);
     }
     io.out.write(`testament: ${tier} passed on the pool (${JSON.stringify(run.parsed.report.counts)})\n`);
-    return 0;
+    return { verdict: 0, lost: false };
   }
   if (run.exitCode === 1 && run.parsed.exit_code === 1) {
     if (!run.parsed.report || !Array.isArray(run.parsed.report.items) || run.parsed.report.items.length === 0) {
-      io.err.write(`testament: pool run for ${tier} reported failure but the envelope carries no usable report; running locally\n`);
-      return null;
+      return noVerdict(`pool run for ${tier} reported failure but the envelope carries no usable report`);
     }
     const items = run.parsed.report.items.map((it) => `  ${it.id || JSON.stringify(it)}`).join('\n');
     io.out.write(`testament: ${tier} failed on the pool:\n${items}\n`);
-    return 1;
+    return { verdict: 1, lost: false };
   }
-  io.err.write(`testament: pool run for ${tier} exited ${run.exitCode} (${run.parsed?.error?.code || 'unknown'}); running locally\n`);
-  return null;
+  const code = run.parsed?.error?.code;
+  return noVerdict(`pool run for ${tier} exited ${run.exitCode} (${code || 'unknown'})`, code);
+}
+
+/**
+ * Try to run a tier on the Testament pool. Null means "run it locally": offload
+ * is bypassed (`testamentBypassReason`) or the pool gave no verdict (`askPool`).
+ * After a dropped connection the pool is asked once more, a moment later
+ * (#3959). That repeats nothing that counted: a dropped run has no verdict.
+ *
+ * @param {string} tier
+ * @param {{root: string, out: {write: function(string): any}, err: {write: function(string): any}, testament?: object}} io
+ * @returns {number|null} 0 or 1 when Testament ran the tier; null to run it locally
+ */
+function offloadTier(tier, io) {
+  if (testamentBypassReason(io.root, io)) return null;
+  const first = askPool(tier, io, { retry: true });
+  if (!first.lost) return first.verdict;
+  const sleep = io.testament?.sleep || ((ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); });
+  sleep(POOL_RETRY_WAIT_MS);
+  return askPool(tier, io).verdict;
+}
+
+/**
+ * Get a tier's verdict from the pool, or the place to run it in here (#3959).
+ *
+ * A tier that runs here takes turns with the other wide runs on this machine
+ * (`scripts/local-turn.js`). Whoever had to wait asks the pool again first, and
+ * if the pool is back gives the place away at once, so that those behind it get
+ * to the pool too. If the pool then fails after all, the next turn is used for a
+ * local run without asking: the pool has had its chances.
+ *
+ * With `TANGLECLAW_NO_TESTAMENT=1` the pool is never asked, but the run takes its
+ * turn like any other (#4200). CI waits for nobody. A test that brings its own
+ * pool brings its own lock file or has none: it runs inside a suite that may
+ * hold the machine's place itself.
+ *
+ * @param {string} tier
+ * @param {{root: string, out: {write: function(string): any}, err: {write: function(string): any}, testament?: object,
+ *   changed?: function(): string|null}} io - `changed` from `local-turn.watchTree`, when what is tested was settled earlier
+ * @returns {{verdict: number|null, release: function(): any}} The pool's verdict, or null and
+ *   what to call when the local run is over; 1 when the checkout changed during a wait
+ */
+function placeTier(tier, io) {
+  const seam = io.testament;
+  const file = localTurn.fileFor(io.root, seam);
+  const changed = file && (io.changed || localTurn.watchTree(io.root));
+  const verdict = offloadTier(tier, io);
+  if (verdict === null && !file) localTurn.sayOff(io.root, seam, io.err);
+  if (verdict !== null || !file) return { verdict, release: () => {} };
+  const nextTurn = () => localTurn.take(file, { what: localTurn.label(`the ${tier} suite`, io.root), err: io.err, limitMs: TESTAMENT_RUN_TIMEOUT_MS, ...seam?.turn });
+  let turn = nextTurn();
+  if (!turn.waited) return { verdict: null, release: turn.release };
+  /** Leave the place with a red verdict if the checkout is no longer what it was, or null. */
+  const refusal = () => {
+    const reason = localTurn.refusal({ ...turn, waited: true }, changed); // a lost pool run takes time too
+    if (reason === null) return null;
+    turn.release();
+    io.err.write(`local run: REFUSED: ${reason}\n`);
+    return { verdict: 1, release: () => {} };
+  };
+  const refused = refusal();
+  if (refused || testamentBypassReason(io.root, io)) return refused || { verdict: null, release: turn.release };
+  let gaveUp = false;
+  const later = askPool(tier, io, { onReady: () => { gaveUp = turn.held && turn.release(); } }).verdict;
+  if (later !== null) {
+    turn.release();
+    return { verdict: later, release: () => {} };
+  }
+  if (gaveUp) turn = nextTurn();
+  return refusal() || { verdict: null, release: turn.release };
 }
 
 /** What `test_command` declares, split the way the recorder splits it. */
@@ -512,7 +613,8 @@ function staticSteps(io = {}) {
 
 /**
  * Run node with the given arguments in the repository, as a top-level runner
- * rather than a subtest of whatever test is running this script.
+ * rather than a subtest of whatever test is running this script, and without
+ * a hook's git variables (`envForAnyRepo`): tests make repositories of their own.
  *
  * @param {string[]} argv - Arguments after `node`
  * @param {string} root - Working directory
@@ -520,7 +622,7 @@ function staticSteps(io = {}) {
  * @returns {{status: number|null, stdout?: string, stderr?: string}}
  */
 function runNode(argv, root, stdio) {
-  const env = { ...process.env };
+  const env = envForAnyRepo();
   delete env.NODE_TEST_CONTEXT;
   const r = spawnSync(process.execPath, argv, { cwd: root, env, stdio: ['ignore', stdio, stdio], encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   return { status: r.status, stdout: r.stdout, stderr: r.stderr };
@@ -621,10 +723,13 @@ function parseArgs(argv) {
  * Run one stage and return the process exit code.
  *
  * @param {string[]} argv - Arguments after the script name
- * @param {{stdout?: {write: function(string): any}, stderr?: {write: function(string): any}, root?: string, touchedIo?: object, testament?: object}} [io] - Injection seam: `root` runs
+ * @param {{stdout?: {write: function(string): any}, stderr?: {write: function(string): any}, root?: string, touchedIo?: object, testament?: object, changed?: function(): string|null}} [io] - Injection seam: `root` runs
  *   the test-running stages (2, 3, 4, 5, `all`) against another checkout, which is how the runner is
  *   proved on a fixture repository; `touchedIo` replaces Stage 2's git and file system (`test-touched.repoIo`);
- *   `stderr` is where stages 3-5 route Testament offload progress/fallback diagnostics (`offloadTier`);
+ *   `stderr` is where stages 3-5 route Testament offload progress/fallback diagnostics (`placeTier`),
+ *   and every run of tests says whom it waits for (`scripts/local-turn.js`);
+ *   `testament` is a test's own pool (`bin`, `spawnSync`, `sleep`) and place (`lockFile`, `turn`);
+ *   `changed` is Stage 2's watch on the checkout, when it hands its tests to stage 3;
  *   Stage 1 is bound to this repository (see `staticSteps`)
  * @returns {number} 0 green, 1 red, 2 usage
  */
@@ -647,11 +752,12 @@ function main(argv, io = {}) {
     return runStatic(out);
   }
   if (parsed.stage === '2') {
-    return touched.stage2({ base: parsed.base || 'origin/main', run: true, explain: false, junitPath: parsed.junitPath }, { stdout: out, root, io: io.touchedIo });
+    return touched.stage2({ base: parsed.base || 'origin/main', run: true, explain: false, junitPath: parsed.junitPath }, { stdout: out, stderr: errOut, root, io: io.touchedIo, testament: io.testament });
   }
   const junitPath = parsed.junitPath || path.join(os.tmpdir(), `tc-test-stage-${parsed.stage}-${process.pid}.xml`);
+  const turnIo = { root, err: errOut, seam: io.testament };
   if (parsed.stage === 'all') {
-    return runSuite('all (the declared suite)', allArgv(junitPath, parsed.specPath), { root, junitPath, specPath: parsed.specPath, out });
+    return localTurn.inTurn('the whole suite', () => runSuite('all (the declared suite)', allArgv(junitPath, parsed.specPath), { root, junitPath, specPath: parsed.specPath, out }), () => 1, turnIo);
   }
   if (parsed.stage === 'soak') {
     // The nightly/release-only counterpart to `--exclude-soak`: every
@@ -669,8 +775,8 @@ function main(argv, io = {}) {
     }
     const specPath = parsed.specPath === null ? 'stdout' : parsed.specPath;
     const nodeArgv = tierArgv('large', files, junitPath, specPath);
-    return runSuite(`stage soak (${files.length} files, no spawn/exec guard, --test-timeout=${LARGE_TIMEOUT_MS})`,
-      nodeArgv, { root, junitPath, specPath, out });
+    return localTurn.inTurn('the soak tests', () => runSuite(`stage soak (${files.length} files, no spawn/exec guard, --test-timeout=${LARGE_TIMEOUT_MS})`,
+      nodeArgv, { root, junitPath, specPath, out }), () => 1, turnIo);
   }
   const tier = TIER_OF_STAGE[parsed.stage];
   let files = tiers.loadLedger(path.join(root, 'test', 'tiers.json'))[tier];
@@ -690,22 +796,26 @@ function main(argv, io = {}) {
     out.write(`stage ${parsed.stage} (${tier}${shardLabel}${soakLabel}): REFUSED: the configured selection has no files to run — never report a stage that certified nothing as green\n`);
     return 1;
   }
-  const offloaded = offloadTier(tier, { root, out, err: errOut, testament: io.testament });
-  if (offloaded !== null) return offloaded;
+  const place = placeTier(tier, { root, out, err: errOut, testament: io.testament, changed: io.changed });
+  if (place.verdict !== null) return place.verdict;
   const specPath = parsed.specPath === null ? 'stdout' : parsed.specPath;
   const guard = GUARD_OF_TIER[tier]
     ? `, guard ${GUARD_OF_TIER[tier]}, --test-timeout=${TIMEOUT_OF_TIER[tier]}`
     : `, no spawn/exec guard, --test-timeout=${TIMEOUT_OF_TIER[tier]}`;
   const nodeArgv = tierArgv(tier, files, junitPath, specPath);
   const shown = `${nodeArgv.slice(0, nodeArgv.length - files.length).join(' ')} <${files.length} files: test/tiers.json ${tier}${shardLabel}${soakLabel}>`;
-  return runSuite(`stage ${parsed.stage} (${tier}, ${files.length} files${guard}${shardLabel}${soakLabel})`, nodeArgv, { root, junitPath, specPath, out, shown });
+  try {
+    return runSuite(`stage ${parsed.stage} (${tier}, ${files.length} files${guard}${shardLabel}${soakLabel})`, nodeArgv, { root, junitPath, specPath, out, shown });
+  } finally {
+    place.release();
+  }
 }
 
 module.exports = {
   STATIC_RING, GUARDED_TIMEOUT_MS, LARGE_TIMEOUT_MS, TIMEOUT_OF_TIER, TIER_OF_STAGE, GUARD_OF_TIER, PRELOAD_OF_TIER, DECLARED_SUITE, STAGES,
-  TESTAMENT_RUN_TIMEOUT_MS, SOAK_PATTERN,
+  TESTAMENT_RUN_TIMEOUT_MS, POOL_RETRY_WAIT_MS, SOAK_PATTERN,
   allArgv, tierArgv, syntaxCheck, trackedJs, staticSteps, runStatic, runSuite, parseArgs, main,
-  testamentBypassReason, resolveTestamentBin, runTestament, offloadTier,
+  testamentBypassReason, resolveTestamentBin, envForAnyRepo, runTestament, offloadTier, placeTier,
   isSoakFile, excludeSoakFiles, soakFiles, shardFiles
 };
 

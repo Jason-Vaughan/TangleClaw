@@ -226,7 +226,7 @@ describe('activity observer freshness and failure (ADR 0020 §5)', () => {
     const { obs } = harness({ sessions: [] });
     assert.deepEqual(obs.get(42), {
       activity: 'unknown', reason: 'not-observed', observedAt: null, ageSeconds: null, provenance: 'engine-observed',
-      modelRetirementSuspected: false, modelRetirementMatch: null,
+      modelRetirementSuspected: false, modelRetirementMatch: null, startupDialogCode: null,
       activitySince: null, activityForSeconds: null
     });
   });
@@ -501,6 +501,154 @@ describe('waiting-operator-prompt is surfaced through get(), not silently read a
   });
 });
 
+// #3845: a startup dialog draws its selected option with the composer's own
+// glyph, so the wake assessment can only say "not safe to type". These drive
+// the REAL assessment and the REAL startup-dialog classifier over captured
+// frames; only the engine profile lookup is injected.
+describe('a confirmed startup dialog is named, and never reads as rest (#3845)', () => {
+  const medusaWake = require('../lib/medusa-wake');
+  const { CLAUDE, WAKE, TRUST_DIALOG, COMPOSER, QUOTING_SESSION, SUGGESTION_CURSOR } = require('./_startup-dialog-fixtures');
+  const startupDialog = require('../lib/startup-dialog');
+  // The profile's own declaration and measured prompt are used; the store is not.
+  const seams = { ...startupDialog._internal };
+  before(() => {
+    startupDialog._internal.wakeProfiles = () => ({ claude: WAKE });
+    startupDialog._internal.engineProfiles = () => [CLAUDE];
+    startupDialog.reset();
+  });
+  after(() => {
+    Object.assign(startupDialog._internal, seams);
+    startupDialog.reset();
+  });
+
+  /** The frame exactly as #3845 reports it. */
+  const ISSUE_FRAME = [
+    ' Trust this folder?',
+    ' /Users/someone/Projects/Lane',
+    ' Files here can run code without asking. Learn more',
+    ' ❯ No, exit',
+    '   Yes, I trust this folder'
+  ];
+  /** Where the cursor may sit on the dialog; each gives the assessment a different refusal. */
+  const CURSORS = {
+    'on the glyph': { visible: true, x: 1, y: 3, line: ' ❯ No, exit' },
+    'after the glyph': { visible: true, x: 3, y: 3, line: ' ❯ No, exit' },
+    unknown: null
+  };
+
+  /**
+   * Observe one pane through the real assessment.
+   * @param {string[]} lines - The frame
+   * @param {object} [opts] - `cursor`, `ticks`, or an `engineProfileFor` override
+   * @returns {Promise<{obs: object, clock: object}>}
+   */
+  async function watch(lines, { cursor = null, ticks = 3, engineProfileFor = () => CLAUDE } = {}) {
+    const clock = { t: 1_000_000 };
+    const obs = createObserver({
+      listSessions: () => [S(1)],
+      profileFor: () => WAKE,
+      engineProfileFor,
+      checkRuleReceipts: async () => {},
+      now: () => clock.t,
+      capture: async () => ({ lines, cursor }),
+      assess: (o) => medusaWake.assessSessionIdle(o)
+    });
+    for (let k = 0; k < ticks; k++) { clock.t += 10000; await obs.tick(); }
+    return { obs, clock };
+  }
+
+  for (const [where, cursor] of Object.entries(CURSORS)) {
+    it(`names Claude's folder-trust dialog with the cursor ${where}: not-at-rest, startup-dialog, trust_required`, async () => {
+      const { obs } = await watch(ISSUE_FRAME, { cursor });
+      const r = obs.get(1);
+      assert.equal(r.activity, ACTIVITY.NOT_AT_REST);
+      assert.equal(r.reason, 'startup-dialog');
+      assert.equal(r.startupDialogCode, 'trust_required');
+    });
+  }
+
+  it('names the taller measured trust dialog, styling included', async () => {
+    const { obs } = await watch([...TRUST_DIALOG]);
+    const r = obs.get(1);
+    assert.equal(r.activity, ACTIVITY.NOT_AT_REST);
+    assert.equal(r.reason, 'startup-dialog');
+    assert.equal(r.startupDialogCode, 'trust_required');
+  });
+
+  it('names the bypass-permissions confirmation by its own declared code', async () => {
+    const { obs } = await watch([
+      ' WARNING: Claude Code running in Bypass Permissions mode', '', ' ❯ No, exit', '   Yes, I accept', '', ' Enter to confirm · Esc to cancel'
+    ]);
+    const r = obs.get(1);
+    assert.equal(r.activity, ACTIVITY.NOT_AT_REST);
+    assert.equal(r.startupDialogCode, 'bypass_permissions_confirm');
+  });
+
+  it('names nothing for a partial frame, and keeps the assessment\'s own reason', async () => {
+    const lines = [' Trust this folder?', ' ❯ No, exit'];
+    const { dialogs, wake } = startupDialog.resolve(CLAUDE);
+    assert.equal(startupDialog.classify(lines, dialogs, wake, null).state, 'partial', 'the frame is the partial case');
+    const { obs } = await watch(lines);
+    const r = obs.get(1);
+    assert.equal(r.activity, ACTIVITY.NOT_AT_REST);
+    assert.notEqual(r.reason, 'startup-dialog');
+    assert.equal(r.startupDialogCode, null);
+  });
+
+  it('names nothing on a resting composer, nor in a session that only quotes the dialog', async () => {
+    const resting = await watch([...COMPOSER], { cursor: SUGGESTION_CURSOR });
+    assert.equal(resting.obs.get(1).startupDialogCode, null);
+    const quoting = await watch([...QUOTING_SESSION]);
+    assert.equal(quoting.obs.get(1).startupDialogCode, null);
+    assert.notEqual(quoting.obs.get(1).reason, 'startup-dialog');
+  });
+
+  it('a pane that is busy stays busy, whatever dialog text it shows', async () => {
+    const { obs } = await watch([...ISSUE_FRAME, `✻ Working (${WAKE.busyMarker})`]);
+    const r = obs.get(1);
+    assert.equal(r.activity, ACTIVITY.BUSY);
+    assert.notEqual(r.reason, 'startup-dialog');
+    assert.equal(r.startupDialogCode, null);
+  });
+
+  it('the code goes stale with the record, and a never-observed session has none', async () => {
+    const { obs, clock } = await watch(ISSUE_FRAME);
+    assert.equal(obs.get(1, clock.t + FRESH_MS).startupDialogCode, 'trust_required', 'exactly FRESH_MS old is still fresh');
+    const stale = obs.get(1, clock.t + FRESH_MS + 1);
+    assert.equal(stale.activity, ACTIVITY.UNKNOWN);
+    assert.equal(stale.reason, 'stale-observation');
+    assert.equal(stale.startupDialogCode, null);
+    assert.equal(obs.get(2).startupDialogCode, null);
+  });
+
+  it('a profile that cannot be read names no dialog and leaves the observation standing', async () => {
+    const { obs } = await watch(ISSUE_FRAME, { engineProfileFor: () => { throw new Error('profile store closed'); } });
+    const r = obs.get(1);
+    assert.equal(r.activity, ACTIVITY.NOT_AT_REST, 'never unknown: unknown would lift the takeover veto');
+    assert.notEqual(r.reason, 'startup-dialog');
+    assert.equal(r.startupDialogCode, null);
+  });
+
+  it('by default the profile comes from the store, by the session\'s engine id', async () => {
+    const store = require('../lib/store');
+    const realGet = store.engines.get;
+    const asked = [];
+    store.engines.get = (id) => { asked.push(id); return id === 'claude' ? CLAUDE : null; };
+    try {
+      const real = createObserver({
+        listSessions: () => [S(1)], profileFor: () => WAKE, checkRuleReceipts: async () => {},
+        now: () => 1_000_000, capture: async () => ({ lines: ISSUE_FRAME, cursor: null }),
+        assess: () => ({ idle: false, reason: 'no-prompt', digest: 'd', idleTicks: 0 })
+      });
+      await real.tick();
+      assert.equal(real.get(1).startupDialogCode, 'trust_required');
+      assert.ok(asked.length > 0 && asked.every((id) => id === 'claude'));
+    } finally {
+      store.engines.get = realGet;
+    }
+  });
+});
+
 describe('activity observer scope (ADR 0020 §5, §8)', () => {
   // Code only: the module's comments explain what it deliberately does NOT do,
   // and naming those things there is not doing them.
@@ -521,6 +669,14 @@ describe('activity observer scope (ADR 0020 §5, §8)', () => {
   });
 });
 
+/**
+ * The time a read of a real pane gets here, where what it answers matters and
+ * not how fast. One read is five tmux calls, and on a loaded machine each can
+ * take a third of a second, so the observer's own second is not enough (#4183).
+ * Only a tmux that hangs reaches this.
+ */
+const ANSWER_TIMEOUT = 60000;
+
 describe('captureAsync against a real tmux pane', () => {
   let hasTmux = true;
   try { execFileSync('tmux', ['-V'], { stdio: 'ignore' }); } catch { hasTmux = false; }
@@ -532,17 +688,18 @@ describe('captureAsync against a real tmux pane', () => {
 
   it('captures a live pane asynchronously and refuses a missing one', { skip: hasTmux ? false : 'tmux not installed' }, async () => {
     const name = uniqueSessionName('observer');
-    execFileSync('tmux', ['new-session', '-d', '-s', name, '-x', '80', '-y', '10', 'sh -c "echo observer-probe; sleep 30"']);
+    execFileSync('tmux', ['new-session', '-d', '-s', name, '-x', '80', '-y', '10', 'sh -c "echo observer-probe; exec sleep 600"']);
     try {
-      let cap;
-      for (let k = 0; k < 20; k++) {
-        cap = await captureAsync(name, 1000);
-        if (cap.lines.join('\n').includes('observer-probe')) break;
+      const until = Date.now() + ANSWER_TIMEOUT;
+      let cap = await captureAsync(name, ANSWER_TIMEOUT);
+      while (!cap.lines.join('\n').includes('observer-probe') && Date.now() < until) {
         await new Promise((r) => setTimeout(r, 50));
+        cap = await captureAsync(name, ANSWER_TIMEOUT);
       }
       assert.ok(cap.lines.join('\n').includes('observer-probe'));
       assert.ok(cap.cursor === null || Number.isInteger(cap.cursor.y));
-      await assert.rejects(captureAsync(`${name}-missing`, 1000));
+      await assert.rejects(captureAsync(`${name}-missing`, ANSWER_TIMEOUT), (err) => /does not exist/.test(err.message) && !err.tcTimedOut,
+        'refused because it is missing, not because tmux was slow');
     } finally {
       execFileSync('tmux', ['kill-session', '-t', `=${name}`]);
     }

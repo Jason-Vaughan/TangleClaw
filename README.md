@@ -18,7 +18,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT License"></a>
 </p>
 
-**Latest release:** `v6.8.20` — “Fleet Conversion API, Release Leases, Codex Wake Recovery, and Folder Trust” ([release status](docs/releases/v6.8.20.md) · [📊 **Autonomous Sprint Reports Hub**](https://jason-vaughan.github.io/TangleClaw/reports/) · [`v6.8.20` Sprint Report](https://jason-vaughan.github.io/TangleClaw/reports/v6.8.20/) · [`v5.68.0–v5.71.0` 4-Sprint Kaizen Retrospective](https://jason-vaughan.github.io/TangleClaw/reports/v5.68.0-v5.71.0-retrospective/)).
+**Latest release:** `v6.8.28` — “A Fleet's Board and Reports Show Only Its Own Work, a Stopped Wrap Stays Visible, and Shorter Pauses When Codex Starts” ([release status](docs/releases/v6.8.28.md) · [📊 **Autonomous Sprint Reports Hub**](https://jason-vaughan.github.io/TangleClaw/reports/) · [`v6.8.28` Sprint Report](https://jason-vaughan.github.io/TangleClaw/reports/v6.8.28/) · [`v5.68.0–v5.71.0` 4-Sprint Kaizen Retrospective](https://jason-vaughan.github.io/TangleClaw/reports/v5.68.0-v5.71.0-retrospective/)).
 
 One AI coding agent is easy. Five are not. They forget what the last session decided, edit the same files, fight over the same ports, and wait silently for an answer you did not know they needed. You end up watching terminals.
 
@@ -52,7 +52,7 @@ TangleClaw is developed with TangleClaw. Its own Builder, Project Manager and re
 
 ```bash
 # macOS. What the installer does, and what you need first: Quick Start, below
-git clone --branch v6.8.20 https://github.com/Jason-Vaughan/TangleClaw.git
+git clone --branch v6.8.28 https://github.com/Jason-Vaughan/TangleClaw.git
 cd TangleClaw && ./deploy/install.sh
 ```
 
@@ -205,7 +205,7 @@ Most importantly, TangleClaw enforces strict safety boundaries, ensuring that wh
 ## Quick Start
 
 ```bash
-git clone --branch v6.8.20 https://github.com/Jason-Vaughan/TangleClaw.git
+git clone --branch v6.8.28 https://github.com/Jason-Vaughan/TangleClaw.git
 cd TangleClaw
 ./deploy/install.sh
 ```
@@ -365,7 +365,7 @@ TangleClaw checks for newer releases automatically (a `git ls-remote --tags` aga
 
 **To check on demand, click the version number** in the header. It reports the result inline and never as more than it measured: up to date, an update available, that the check could not be made, that nothing has been checked yet, or — when the running server predates the on-demand check and only its cache can answer — that the answer is cached and was not re-checked. Those distinctions matter: an install that cannot reach `origin` is not the same as one that is current, and before #716 both rendered identically as "no pill". The same honesty applies to the running process itself: when TangleClaw cannot read its own git state it says "cannot tell whether this server is up to date" instead of implying all-clear.
 
-When a newer tag exists, the serpent logo announces it — on the dashboard and inside every session, from one surface. A notice pops naming the version, fades after a few seconds, and leaves a red dot on the logo that stays until the update is applied; clicking the dot re-opens the notice. Click through to the release notes, or press **Update now** to have TangleClaw fetch the release, check it out with fail-closed guards, and restart itself.
+When a newer tag exists, the serpent logo announces it — on the dashboard and inside every session, from one surface. A notice pops naming the version, fades after a few seconds, and leaves a red dot on the logo that stays until the update is applied; clicking the dot re-opens the notice. Click through to the release notes, or press **Update now** to have TangleClaw fetch the release, check it out with fail-closed guards, and restart itself. If a session had asked you to deploy that version, its open decision closes by itself, recorded as closed without an answer.
 
 > **A fork `origin` freezes detection.** GitHub copies tags into a fork only at creation, so a clone whose `origin` points at your own fork will report "up to date" indefinitely no matter how often it checks. Point `origin` at the upstream repo, or fetch tags from upstream yourself. Tracked as [#711](https://github.com/Jason-Vaughan/TangleClaw/issues/711).
 
@@ -458,6 +458,8 @@ chmod +x .git/hooks/pre-commit .git/hooks/commit-msg .git/hooks/post-commit
 - **pre-commit**: runs the full test suite
 - **commit-msg**: validates first line is non-empty and ≤72 characters
 - **post-commit**: tags the version from `version.json` on the main branch
+
+These are copies: after an update that changes `hooks/`, copy them again.
 
 ## Service Management
 

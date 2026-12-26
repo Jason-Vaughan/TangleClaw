@@ -22,7 +22,7 @@ const path = require('node:path');
 
 const store = require('../lib/store');
 const projects = require('../lib/projects');
-const { liftBody } = require('./helpers/lift');
+const { liftBody, liftDeclaration } = require('./helpers/lift');
 
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 const UI_SRC = fs.readFileSync(path.join(PUBLIC_DIR, 'ui.js'), 'utf8');
@@ -71,7 +71,7 @@ function esc(str) {
  */
 function fakeKillModalDom() {
   const el = {};
-  for (const id of ['killModal', 'killText', 'killError', 'killPassword', 'killPasswordGroup']) {
+  for (const id of ['killModal', 'killText', 'killError', 'killPassword', 'killPasswordGroup', 'killConfirmBtn', 'killCancelBtn']) {
     const classes = new Set();
     el[id] = {
       innerHTML: '',
@@ -149,8 +149,9 @@ describe('the card session contract (#1311)', () => {
    */
   function killModalText(card) {
     const { document, el } = fakeKillModalDom();
-    const openKill = lift('function openKill(name)', 'openKill', {
-      document, esc, state: { projects: [card], config: {} }, killTarget: null
+    const openKill = lift('function openKill(name, request)', 'openKill', {
+      document, esc, state: { projects: [card], config: {} }, killTarget: null, killRequest: null, killInFlight: false,
+      resetConfirmButtons: new Function('document', `${liftDeclaration(UI_SRC, 'function resetConfirmButtons(')}\nreturn resetConfirmButtons;`)(document)
     });
     openKill(card.name);
     assert.ok(el.killModal.classList.has('open'), 'the modal opened');

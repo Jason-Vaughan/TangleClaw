@@ -539,8 +539,8 @@ describe('the footer status bar (#3079)', () => {
 
   it('carries Active sessions, Health and Version, announced, beside the hidden watermark word', () => {
     const html = G.tcV6WatermarkFooterMarkup(true, bar);
-    assert.match(html, /^<footer class="v6-shell-watermark has-status"><div id="v6ShellStatusBar" class="v6-shell-status-bar" role="status" aria-label="Server status">/);
-    assert.deepEqual([...html.matchAll(/title="([A-Za-z ]+):/g)].map((x) => x[1]), ['Active sessions', 'Health', 'Version']);
+    assert.match(html, /^<footer id="v6ShellFooter" class="v6-shell-watermark has-status"><div id="v6ShellStatusBar" class="v6-shell-status-bar" role="status" aria-label="Server status">/);
+    assert.deepEqual([...html.matchAll(/title="([A-Za-z ]+):/g)].map((x) => x[1]), ['Health', 'Active sessions', 'Version']); // #3973: Health first, a phone cuts the row off
     assert.match(html, /<span class="v6-shell-watermark-mark" aria-hidden="true">TangleClaw<\/span><\/footer>$/);
     assert.doesNotMatch(html, /<footer[^>]*aria-hidden/);
   });
@@ -552,9 +552,9 @@ describe('the footer status bar (#3079)', () => {
     // gets #v6ShellStatusBar, empty, so #dashStats always has somewhere to
     // move into — unlike omitting `bar` entirely (a caller with no status concept).
     assert.equal(G.tcV6WatermarkFooterMarkup(true, null),
-      '<footer class="v6-shell-watermark has-status"><div id="v6ShellStatusBar" class="v6-shell-status-bar" role="status" aria-label="Server status"></div><span class="v6-shell-watermark-mark" aria-hidden="true">TangleClaw</span></footer>');
+      '<footer id="v6ShellFooter" class="v6-shell-watermark has-status"><div id="v6ShellStatusBar" class="v6-shell-status-bar" role="status" aria-label="Server status"></div><span class="v6-shell-watermark-mark" aria-hidden="true">TangleClaw</span></footer>');
     assert.equal(G.tcV6WatermarkFooterMarkup(false, null),
-      '<footer class="v6-shell-watermark has-status"><div id="v6ShellStatusBar" class="v6-shell-status-bar" role="status" aria-label="Server status"></div></footer>');
+      '<footer id="v6ShellFooter" class="v6-shell-watermark has-status"><div id="v6ShellStatusBar" class="v6-shell-status-bar" role="status" aria-label="Server status"></div></footer>');
     assert.equal(G.tcV6WatermarkFooterMarkup(true), '<footer class="v6-shell-watermark" aria-hidden="true">TangleClaw</footer>', 'omitting bar entirely keeps the old no-status-concept behavior');
     assert.equal(G.tcV6WatermarkFooterMarkup(false), '');
   });
@@ -570,7 +570,7 @@ describe('the footer status bar (#3079)', () => {
     shell.setTelemetry(bar);
     const html = root.innerHTML;
     assert.equal((html.match(/title="Active sessions:/g) || []).length, 1);
-    assert.ok(html.indexOf('title="Active sessions:') > html.indexOf('<footer class="v6-shell-watermark has-status">'));
+    assert.ok(html.indexOf('title="Active sessions:') > html.indexOf('<footer id="v6ShellFooter" class="v6-shell-watermark has-status">'));
   });
 });
 
@@ -877,7 +877,7 @@ describe('turns in the order they happened, and a composer that empties on Enter
   it('interleaves each user message with the replies around it, each drawn once, a sent one not yet on screen last', () => {
     const html = G.tcV6ConversationViewMarkup(view([ev(1, 'User1'), ev(2, 'User2'), ev(3, 'User3')], [
       { role: 'user', text: 'User1', recorded: true }, { role: 'assistant', text: 'Asst1' },
-      { role: 'user', text: 'User2', recorded: true }, { role: 'assistant', text: 'Asst2' }]));
+      { role: 'user', text: 'User2', recorded: true }, { role: 'assistant', text: 'Asst2' }], { lastSent: { id: 3, text: 'User3' } }));
     assert.deepEqual(order(html), ['User1', 'Asst1', 'User2', 'Asst2', 'User3']);
   });
 
@@ -890,7 +890,7 @@ describe('turns in the order they happened, and a composer that empties on Enter
   it('pairs keep the pane\'s order when a message repeats', () => {
     const html = G.tcV6ConversationViewMarkup(view([ev(1, 'a'), ev(2, 'b'), ev(3, 'a')], [
       { role: 'user', text: 'a', recorded: true }, { role: 'assistant', text: 'A1' },
-      { role: 'user', text: 'b', recorded: true }, { role: 'assistant', text: 'A2' }]));
+      { role: 'user', text: 'b', recorded: true }, { role: 'assistant', text: 'A2' }], { lastSent: { id: 3, text: 'a' } }));
     assert.deepEqual(order(html), ['a', 'A1', 'b', 'A2', 'a']);
   });
 
