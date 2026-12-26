@@ -3357,9 +3357,10 @@ function renderCommandPills() {
 // ── Copy (#438) ──
 
 /**
- * Show the session toast with a message and tone, dismissing after 3s.
+ * Show the session toast with a message and tone, then dismiss it.
  * @param {string} msg - Toast text
  * @param {string} cls - Tone class (`toast-ok` / `toast-warn`)
+ * @param {number} [ms=3000] - How long it stays, in milliseconds
  */
 function flashToast(msg, cls, ms) {
   const toast = document.getElementById('toast');
