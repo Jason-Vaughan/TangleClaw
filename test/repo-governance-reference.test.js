@@ -27,7 +27,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawnSync } = require('node:child_process');
 
 const engines = require('../lib/engines');
 const store = require('../lib/store');
@@ -171,8 +171,58 @@ describe("this repo's plugin install reference is committed (#833)", () => {
     const raw = committed('.claude/settings.json');
     assert.doesNotMatch(raw, /"?\/(Users|home)\//,
       'the COMMITTED settings must carry no machine-absolute path');
-    assert.equal(JSON.parse(raw).hooks, undefined,
-      'the hooks block is machine-local — it belongs in settings.local.json');
+    // One hook is committed on purpose: the warning that Prawduct did not load
+    // (#4366). It names no checkout, so it holds in every clone. Any other hook
+    // is machine-local and belongs in settings.local.json.
+    const { hooks } = JSON.parse(raw);
+    assert.deepEqual(Object.keys(hooks), ['SessionStart'], 'no hook for another event is committed');
+    assert.equal(hooks.SessionStart.length, 1, 'one group');
+    assert.equal(hooks.SessionStart[0].hooks.length, 1, 'with one hook');
+    assert.ok(hooks.SessionStart[0].hooks[0].command.startsWith(': prawduct-unloaded-tripwire\n'),
+      'and that hook is Prawduct\'s own start warning, nothing else');
+  });
+
+  describe('the start warning when Prawduct did not load (#4366)', () => {
+    const hasPython = spawnSync('python3', ['--version']).status === 0;
+    let dir;
+    before(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-govref-warn-')); });
+    after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+    /**
+     * Run the committed hook as Claude Code would, for this repo, against an install record of our own.
+     * @param {string} name - A folder name for this case.
+     * @param {object|null} plugins - The record's `plugins`, or null for no record at all.
+     * @param {object} [env] - Environment entries laid over the test's own.
+     * @returns {{status: number|null, stdout: string, stderr: string}}
+     */
+    function start(name, plugins, env = {}) {
+      const config = path.join(dir, name);
+      fs.mkdirSync(path.join(config, 'plugins'), { recursive: true });
+      if (plugins) fs.writeFileSync(path.join(config, 'plugins', 'installed_plugins.json'), JSON.stringify({ plugins }));
+      const { command } = JSON.parse(committed('.claude/settings.json')).hooks.SessionStart[0].hooks[0];
+      return spawnSync('/bin/sh', ['-c', command], {
+        encoding: 'utf8', env: { ...process.env, CLAUDE_CONFIG_DIR: config, CLAUDE_PROJECT_DIR: REPO_ROOT, ...env }
+      });
+    }
+
+    it('says nothing when Prawduct is installed', { skip: !hasPython && 'needs python3' }, () => {
+      const run = start('installed', { 'prawduct@prawduct': [{ scope: 'user' }] });
+      assert.deepEqual([run.status, run.stdout, run.stderr], [0, '', '']);
+    });
+
+    it('warns when Prawduct is not installed, and does not stop the start', { skip: !hasPython && 'needs python3' }, () => {
+      const run = start('absent', {});
+      assert.equal(run.status, 0, 'a hook that fails would get in the way of the start');
+      assert.match(run.stdout, /PRAWDUCT GOVERNANCE IS NOT ACTIVE IN THIS SESSION/);
+      assert.match(run.stdout, /claude plugin install prawduct@prawduct/, 'and says what to do');
+    });
+
+    it('says it could not check, and does not stop the start, without python3', () => {
+      const run = start('no-python', {}, { PATH: path.join(dir, 'nothing-here') });
+      assert.equal(run.status, 0);
+      assert.match(run.stdout, /could not verify that prawduct@prawduct is installed .*python3 not found/);
+      assert.doesNotMatch(run.stdout, /NOT ACTIVE/, 'it must not claim what it did not see');
+    });
   });
 
   it('survives a real hook sync of THIS repo\'s committed settings, unchanged', () => {

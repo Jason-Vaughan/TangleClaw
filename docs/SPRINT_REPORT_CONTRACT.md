@@ -133,6 +133,38 @@ ledger item.
 
 Absent, Rule 11 has nothing to check. Present, it must be an array, even an empty one.
 
+#### `sprint_process`: three more numbers from the sprint itself (optional, from v6.8.28 on)
+
+The block `tc-canonical-metrics` may hold one more object, `sprint_process`. A report without it stays valid.
+
+```json
+"sprint_process": {
+  "definitions": 1,
+  "human_decisions": { "planned": 1, "unplanned": 0 },
+  "feature_prs": { "accepted_first_time": 4, "all": 5, "sent_back_by_architect": 0 },
+  "kaizen_came_back": { "count": 2, "of": 17, "ids": ["KZ-vX.Y.Z-03", "KZ-vX.Y.Z-11"] }
+}
+```
+
+The figures above are an example. A number that was not measured is `null` and is shown as "missing", never as 0.
+
+| Field | What is counted |
+| --- | --- |
+| `human_decisions` | Decisions of the Operator that the sprint acted on, from the yes for this version up to and with the end of Gate 4. One message that decides several things at once is ONE decision. What counts: an approval, a choice between ways, an order to stop or to change the plan, and an action that only the Operator could do and that the sprint needed (a login, a setting, a click). What does not count: a question, thanks, a look at a page, and the automatic wake-up messages. A decision counts in exactly one sprint, the one it is about, also when it was given during the sprint before. A general order that is about no version is not counted. |
+| `human_decisions.planned` | Decisions that the charter names before the first merge, with the yes for the version itself. |
+| `human_decisions.unplanned` | All others, also when the answer took only a second. |
+| `feature_prs.all` | Merged pull requests of the sprint, without those for the records and the release. |
+| `feature_prs.accepted_first_time` | Those of them that neither of the two pull request reviewers sent back after the Builder had called them ready. Not sent back: a comment on a draft that is not called ready, a note that needs no new version, and a new version only because `main` had moved. |
+| `feature_prs.sent_back_by_architect` | Those of them that the Architect sent back after the Builder had called them ready. It does not change `accepted_first_time`. |
+| `kaizen_came_back` | Findings registered at the end of this sprint that have the same cause as a finding of an earlier sprint. The Observer decides this. `ids` are the findings of THIS sprint; the earlier finding is named in the row of each. `of` is the number of all findings registered. The same subject with another cause does not count. |
+
+The report also says the second number in one of these two sentences, word for word, because the table of all releases reads it there:
+
+- `38 of the 42 were accepted without being sent back.`
+- `None of the 20 was sent back.`
+
+If a definition changes, `definitions` goes up by one, and a chart draws no line across the change.
+
 ### `#tc-report-errata` (new in v3.0.0)
 
 Absent on a report with nothing to reconcile. Present — and required for Rule 9/10 to pass a
@@ -279,3 +311,22 @@ changed are always visible before they land.
   mode, which then reports contamination as not-applicable rather than a vacuous pass).
 - Rule 10 checks the current ledger's own shape and banner only — it cannot detect a REMOVED or
   MUTATED prior entry without something to compare against.
+
+## Numbers across releases
+
+```
+node scripts/release-trends.js --reports <folder>          # one page of Markdown
+node scripts/release-trends.js --reports <folder> --json   # one row for each release and number
+```
+
+The folder holds `vX.Y.Z/index.html` for each release. The script reads these pages and the git
+history of this checkout. A number that a report does not hold is shown as "missing", never as 0.
+
+From a report it reads the fields `completion`, `diff` and `timestamps` of `#tc-canonical-metrics`,
+and one of these two sentences in the text, word for word:
+
+- `38 of the 42 were accepted without being sent back.`
+- `None of the 20 was sent back.`
+
+A report that says it in other words has no review number in the table. The definition of each
+number is in `lib/v6/release-trends.js` and is printed under the table.
