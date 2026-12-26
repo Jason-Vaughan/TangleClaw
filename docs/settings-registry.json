@@ -111,7 +111,7 @@
         "GET /api/config",
         "PATCH /api/config"
       ],
-      "help": "help-fleets-and-roles#the-admin-fleet",
+      "help": "help-fleets-and-roles#admin-pm",
       "uiSurface": "public/api-helper.js",
       "default": {
         "accessLevel": "read-only",
