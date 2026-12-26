@@ -104,7 +104,8 @@ it('a server that was held says in its log by what, and goes on after an error i
     assert.match(log(), /Uncaught exception error=planted/);
     assert.match(log(), /Server paused ms=\d+ at=\S+ during=GET \/api\/v6\/glossary\/:term duringMs=\d+ databaseMs=/, 'a request goes by its route');
     assert.equal((await get('/api/system/health')).status, 200);
-  }, { env: { ...process.env, NODE_OPTIONS: `--require ${planted}` } });
+    // The options that are there stay: test/helpers/preload-large.js keeps the server's database quick with them.
+  }, { env: { ...process.env, NODE_OPTIONS: `${process.env.NODE_OPTIONS || ''} --require ${planted}`.trim() } });
 });
 
 it('a timed database returns and throws exactly what a plain one does', () => {
