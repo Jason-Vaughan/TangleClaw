@@ -3357,16 +3357,17 @@ function renderCommandPills() {
 // ── Copy (#438) ──
 
 /**
- * Show the session toast with a message and tone, dismissing after 3s.
+ * Show the session toast with a message and tone, then dismiss it.
  * @param {string} msg - Toast text
  * @param {string} cls - Tone class (`toast-ok` / `toast-warn`)
+ * @param {number} [ms=3000] - How long it stays, in milliseconds
  */
-function flashToast(msg, cls) {
+function flashToast(msg, cls, ms) {
   const toast = document.getElementById('toast');
   if (!toast) return;
   toast.textContent = msg;
   toast.className = `toast ${cls} visible`;
-  setTimeout(() => { toast.classList.remove('visible'); }, 3000);
+  setTimeout(() => { toast.classList.remove('visible'); }, ms || 3000);
 }
 
 /**
@@ -7559,12 +7560,15 @@ function syncWrapRunEffects(prev, next) {
   else if (!busy && wasBusy) clearWrappingState();
 
   if (next.phase === 'idle') currentWrapPassword = '';
-  if (next.runId !== prev.runId || next.phase === 'idle') {
-    rememberFollowedWrapRun(next.phase === 'idle' ? null : next.runId);
+  // A stopped run this page only names on its Wrap button is not remembered:
+  // the next load would open a report nobody asked for (#4312).
+  if (next.runId !== prev.runId || next.phase === 'idle' || Boolean(prev.unshown) !== Boolean(next.unshown)) {
+    rememberFollowedWrapRun(next.phase === 'idle' || next.unshown ? null : next.runId);
   }
 
   syncHandbackEffects(prev, next);
   paintWrapRun(prev, next);
+  paintWrapSetAside(next);
   paintWrapButton();
   paintHandback();
   syncWrapClock(next);
@@ -7803,7 +7807,7 @@ function paintWrapRun(prev, next) {
     }
     return;
   }
-  if (!prev.visible && prev.phase === next.phase && prev.runId === next.runId && heldReport(next.phase)) {
+  if (!prev.visible && !prev.unshown && prev.phase === next.phase && prev.runId === next.runId && heldReport(next.phase)) {
     expandWrapDrawer();
     return;
   }
@@ -7932,9 +7936,31 @@ function recallFollowedWrapRun() {
  * `interrupted: true`, named by `interruptedStepId`/`interruptedCommitStarted`
  * rather than a `runId` with anything live behind it — dispatched once, here,
  * since this is the one place a project's wrap state is first read after load.
+ *
+ * #4312: a stopped run that still waits for an answer is shown whichever page
+ * started it. Opened through its own link (`?wrap=<run id>`) the report is on
+ * screen at once; otherwise only the Wrap button says so.
+ *
+ * @param {string|null} [linkedRunId] - The run the page's address names, from
+ *   `linkedWrapRunId`. It can only choose WHICH report opens: nothing else is
+ *   read from the address, and nothing is started by it.
  */
-async function restoreWrapRunOnLoad() {
+async function restoreWrapRunOnLoad(linkedRunId) {
   const status = await _probeWrapStatus(wrapStatusUrl());
+  if (linkedRunId) {
+    if (!status) {
+      flashToast('The wrap report could not be read. Reload the page to try again.', 'toast-warn', 8000);
+      return;
+    }
+    forgetLinkedWrapRun();
+    const open = status.runId === linkedRunId && (status.running === true || Boolean(status.wrapBlocked));
+    if (!open) flashToast('The wrap in this link is no longer open.', 'toast-warn', 8000);
+    else if (status.running !== true) {
+      adoptWrapRunChoices(status.options);
+      dispatchWrapRun({ type: 'reopen', runId: status.runId, result: status.result, visible: true });
+      return;
+    }
+  }
   if (!status || typeof status.runId !== 'string') {
     rememberFollowedWrapRun(null);
     return;
@@ -7961,10 +7987,110 @@ async function restoreWrapRunOnLoad() {
     dispatchWrapRun({ type: 'interrupted', runId: status.runId, lastStepId: status.interruptedStepId, commitStarted: status.interruptedCommitStarted });
     return;
   }
-  if (status.runId === recallFollowedWrapRun()) {
+  if (status.setAside !== true && status.runId === recallFollowedWrapRun()) {
     adoptWrapRunChoices(status.options);
     dispatchWrapRun({ type: 'follow', runId: status.runId });
+    return;
   }
+  if (status.wrapBlocked) {
+    adoptWrapRunChoices(status.options);
+    dispatchWrapRun({ type: 'reopen', runId: status.runId, result: status.result, visible: false });
+  }
+}
+
+/**
+ * The wrap run named by the page's address (`?wrap=<run id>`), or null (#4312).
+ * @returns {string|null}
+ */
+function linkedWrapRunId() {
+  return new URLSearchParams(window.location.search || '').get('wrap') || null;
+}
+
+/**
+ * Take the answered `?wrap=` out of the address, so a reload or a bookmark does
+ * not ask for a report that has been dealt with. The rest of the address stays.
+ */
+function forgetLinkedWrapRun() {
+  const url = new URL(window.location.href);
+  url.searchParams.delete('wrap');
+  window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
+}
+
+/**
+ * Whether the followed run stopped and still waits for an answer (#4312): it
+ * blocked or failed. A cancelled run was answered by the cancel.
+ * @param {object} run - From `wrapRunState`
+ * @returns {boolean}
+ */
+function wrapRunStopped(run) {
+  const result = run.result;
+  return (run.phase === 'settled' || run.phase === 'refused') && Boolean(result)
+    && result.ok === false && result.outcome !== 'cancelled';
+}
+
+/**
+ * Show or hide the drawer's "Keep working without a wrap" part (#4312). On a
+ * delete-protected install a report opened from a link or after a reload has no
+ * password in memory, and Retry needs one too, so the field is put in here. It
+ * exists only while it is needed: a password field that is merely hidden makes
+ * the browser offer saved logins elsewhere on the page.
+ * @param {object} run - From `wrapRunState`
+ */
+function paintWrapSetAside(run) {
+  const box = document.getElementById('wrapDrawerSetAside');
+  if (!box) return;
+  const show = wrapRunStopped(run) && !sessionState.ended;
+  box.classList.toggle('hidden', !show);
+  const slot = document.getElementById('wrapDrawerPasswordSlot');
+  const needsPassword = show && run.visible && Boolean(sessionState.config && sessionState.config.deleteProtected);
+  const field = slot.querySelector('.form-group');
+  if (!needsPassword) {
+    if (field) field.remove();
+    return;
+  }
+  // A refused Retry may mean the password in memory is the wrong one.
+  if (field || (currentWrapPassword && run.phase !== 'refused')) return;
+  const group = document.createElement('div');
+  group.className = 'form-group';
+  const label = document.createElement('label');
+  label.className = 'form-label';
+  label.htmlFor = 'wrapDrawerPassword';
+  label.textContent = 'Password, for Retry and for going on without a wrap';
+  const input = document.createElement('input');
+  input.type = 'password';
+  input.className = 'password-input';
+  input.id = 'wrapDrawerPassword';
+  input.autocomplete = 'off';
+  input.addEventListener('input', () => { currentWrapPassword = input.value; });
+  group.appendChild(label);
+  group.appendChild(input);
+  slot.appendChild(group);
+}
+
+/**
+ * "Keep working without a wrap" (#4312): tell the server that nobody will answer
+ * this stopped run, which takes the mark off every device. Bound to the run on
+ * screen, so a wrap that has started since is not touched. A refusal says the
+ * server's reason and leaves the report as it is.
+ */
+async function requestWrapSetAside() {
+  const { runId } = wrapRunState();
+  if (!runId) return;
+  const btn = document.getElementById('wrapDrawerSetAsideBtn');
+  btn.disabled = true;
+  const body = { runId };
+  if (currentWrapPassword) body.password = currentWrapPassword;
+  const answer = await apiMutate(`/api/sessions/${encodeURIComponent(projectName)}/wrap/set-aside`, 'POST', body);
+  btn.disabled = false;
+  if (!answer) {
+    flashToast(api.lastError || 'The wrap could not be set aside.', 'toast-warn', 8000);
+    return;
+  }
+  flashToast(answer.note || 'The session goes on without a wrap.', 'toast-ok', 8000);
+  if (wrapRunState().runId !== runId) return;
+  dispatchWrapRun({ type: 'dismiss' });
+  const wrapBtn = document.getElementById('wrapBtn');
+  if (wrapBtn) wrapBtn.focus();
 }
 
 /**
@@ -8845,6 +8971,7 @@ function bindEvents() {
   $('wrapDrawerCopyBtn').addEventListener('click', copyWrapReport);
   $('wrapDrawerCancelBtn').addEventListener('click', closeWrapDrawer);
   $('wrapDrawerAbortBtn').addEventListener('click', requestWrapCancel);
+  $('wrapDrawerSetAsideBtn').addEventListener('click', requestWrapSetAside);
   $('wrapDrawerDoneBtn').addEventListener('click', closeWrapDrawer);
   $('wrapDrawerRetryBtn').addEventListener('click', retryWrap);
   paintWrapButton();
@@ -8960,8 +9087,12 @@ async function initSession() {
   // tab may have been following one when it reloaded. Pick it up so the run is
   // visible and its report lands in the drawer, instead of the operator
   // re-wrapping blind. Deliberately not awaited: init must not block on it.
+  const linkedRunId = linkedWrapRunId();
   if (!sessionState.ended) {
-    restoreWrapRunOnLoad();
+    restoreWrapRunOnLoad(linkedRunId);
+  } else if (linkedRunId) {
+    forgetLinkedWrapRun();
+    flashToast('The wrap in this link is no longer open.', 'toast-warn', 8000);
   }
 
   // Poll model status every 2 minutes (setTimeout chain to avoid burst storms)

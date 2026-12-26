@@ -895,7 +895,10 @@ a longer mark there, and what such a session does between turns has not been mea
 mode in the status row is `never` for 0.178.0. For 0.180.0 it is `never`, `Ask for approval`,
 `Approve for me` or `untrusted`: in Interactive mode the word follows the folder's entry in Codex's
 config (none, trusted, untrusted), and `approvals_reviewer = "auto_review"` draws `Approve for me`
-as well (#4317). A status row with any other word is held as `pane_not_ready`, and the reason names
+as well (#4317). A recognised row does not mean that the session can reach TangleClaw: in a trusted
+folder, with Codex's standard settings, Interactive runs in the `workspace-write` sandbox with
+`network_access` false, so `tc start next` ends with `API_UNREACHABLE_FROM_CONTEXT` and the launch does not become READY. The
+profile declares `sandboxBlocksLoopback` for Full Auto only so far (#4344). A status row with any other word is held as `pane_not_ready`, and the reason names
 that row, without the account's shares.
 
 An entry may hold nothing but `footerPattern`, `borderPattern`, `statusPatterns`, `efforts`,
@@ -1933,6 +1936,30 @@ launch's own automatic fire, set by the service from the caller it resolved and 
 adapter; an adapter with no use for any of them ignores it); and `reconcile({session, fire, onUpdate})`. Every
 transition an adapter reports goes through the store's transition map, so no adapter can move a fire
 backwards or out of a terminal outcome.
+
+**Optionally, `probeForLaunchAwaiting`, `compatibilityForLaunchAwaiting`, `prepareLaunchAwaiting` and
+`isolateLaunchAwaiting`** (#4150): the same four launch steps with the same arguments and answers, for a launch that does not hold the server's
+thread. Each returns a promise once it had to wait, or its answer directly when it did not. A launch from the
+launch route uses them where they exist and the plain ones where they do not; a launch inside a rotation, a
+model switch, a hand-off or a utility seat, one through the operator bridge, and Restart and Swap in the box about a
+crashed engine always use the plain ones, because their callers need the answer in the same piece of work. `prepareLaunchAwaiting` is also given `stopped()`: once it answers true, the adapter
+ends what it started and returns `{ok: false}`. `stop()` must end every server that no channel row names yet.
+
+Checking a Codex version that is not on the verified list takes up to 25 seconds, once for each installed
+Codex. Launches that wait for it without holding the thread share one check. A launch that holds the thread
+meanwhile cannot wait for that check, because the check needs the thread to end: `compatibilityForLaunch`
+answers `busy: true` at once, and the launch is refused with `ENGINE_CHECK_RUNNING`. The shutdown ends a
+running check and gives its lock back.
+
+A launch that waited looks again before it creates a pane. The project must have no session, no new HOLD and
+no STOP, the caller must still be allowed to launch it, and everything the launch read before the wait and uses
+after it must be unchanged: `_launchInputs` in `lib/sessions.js` lists what that is, and what is left out and
+why. Otherwise the server just started is ended and the launch is refused.
+
+The Codex adapter writes `<socket>.starting.json` in `run/startup-control/` before it starts a server and
+removes it once the channel row names that server, or the server is ended. `start()` ends the servers of
+records that a TangleClaw which is gone left behind. A record whose process is there but cannot be looked at
+stays for the next start.
 
 **Optionally, `awaitLaunchReady({session, project, sequenceId, witness, windowMs})`** (#2059): the
 launch's readiness gate, described above. It resolves `{ready: true}`, or `{ready: false,

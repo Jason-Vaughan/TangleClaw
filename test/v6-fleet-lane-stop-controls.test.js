@@ -247,6 +247,24 @@ describe('after a confirmed wrap (#3847)', () => {
     assert.deepEqual(o.asked.checked, ['TC-Lane-PM', 'TC-Lane-PM']);
   });
 
+  it('a stopped wrap that waits for an answer is named on the card with Resolve wrap, also right after this page started it (#4312)', () => {
+    const wrapBlocked = { runId: 'r 1', step: 'tests <b>', since: 5, failed: false };
+    const o = overview({ session: live({ wrapBlocked }) });
+    assert.match(o.lane(12), /^ is-live is-wrap-stopped"/);
+    assert.match(o.lane(12), /class="v6-overview-member-status"><span aria-hidden="true">⚠ <\/span>Wrap blocked \(tests &lt;b&gt;\)</);
+    assert.match(o.lane(12), /id="v6OverviewResolve-12"[^>]*href="\/session\/TC-Lane-PM\?wrap=r%201"/);
+    assert.match(o.lane(12), /id="v6OverviewWrap-12"/, 'Wrap and Kill stay');
+    assert.doesNotMatch(o.lane(11), /Resolve wrap|is-wrap-stopped/);
+    assert.match(overview({ session: live({ wrapBlocked: { ...wrapBlocked, failed: true, step: null } }) }).lane(12), /Wrap failed</);
+    const again = overview({ session: live({ wrapBlocked, wrapping: { step: 'commit' } }) });
+    assert.match(again.lane(12), /Wrapping \(commit\)</);
+    assert.doesNotMatch(again.lane(12), /Resolve wrap/);
+
+    o.id('v6OverviewWrap-12').dispatch('click');
+    o.asked.wrap[0].hooks.onSettled(null, wrapBlocked);
+    assert.match(o.lane(12), /is-error" role="status">TC-Lane-PM&#39;s wrap stopped at tests &lt;b&gt; and needs an answer: choose Resolve wrap\./);
+  });
+
   it('a wrap that ended the session leaves Relaunch; one that settles after leaving is a notice and no refresh', () => {
     const o = overview();
     o.id('v6OverviewWrap-12').dispatch('click');
