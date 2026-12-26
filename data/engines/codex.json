@@ -57,7 +57,15 @@
     "default": {
       "label": "Interactive",
       "args": [],
-      "description": "Asks for approval per action"
+      "description": "Asks for approval per action",
+      "sandboxBlocksLoopback": true,
+      "sandboxNotice": "Codex's sandbox has no network in this mode, unless your Codex config opens it. TangleClaw's commands may have to wait for your approval, and the start or a message then waits too.",
+      "sandboxNote": "Codex's Interactive mode runs commands in a sandbox without network: workspace-write in a folder Codex trusts, read-only in one its config has no entry for. That blocks connections to this machine as well, so it is not a TangleClaw outage. A `tc` command gets through only when Codex runs it outside the sandbox (#4344). This is a likely cause, not a certainty: Codex's own config can open the network.",
+      "sandboxRemedy": "Launch in Bypass, which has no sandbox and asks no questions. Or set `network_access = true` under `[sandbox_workspace_write]` in `~/.codex/config.toml`, which opens the whole network to Codex's commands, not only TangleClaw; it does nothing for a session that starts read-only.",
+      "sandboxEvidence": {
+        "verifiedOn": "2026-12-26",
+        "source": "codex-cli 0.180.0 on macOS. `codex sandbox` with an empty CODEX_HOME and a small probe: read-only and workspace-write both refuse connections to 127.0.0.1, the machine's own address, the router and the internet with EPERM; with `sandbox_workspace_write.network_access=true` all of them open. Signed-in starts on a Mac whose Codex rules allow `tc start next` and `tc start ready`: READY in a trusted folder and in one without an entry. `tc message read`, which no rule allowed, failed with EPERM and then went through after an approval."
+      }
     },
     "fullAuto": {
       "label": "Full Auto",
@@ -68,13 +76,14 @@
         "workspace-write"
       ],
       "description": "Never asks for approval, still sandboxed to the workspace",
+      "sandboxNotice": "Codex's sandbox has no network in this mode, unless your Codex config opens it. Nobody is asked, so without network only commands that a Codex rule allows reach TangleClaw. Otherwise the start does not finish and messages stay unread.",
       "warning": "Sandboxed but unattended — review the generated diffs before merging.",
       "sandboxBlocksLoopback": true,
-      "sandboxNote": "Codex's workspace-write sandbox denies outbound network, loopback included, by default — not a TangleClaw outage. Every `tc` verb (start, whoami, the switchboard) is loopback HTTP, so a default-policy turn cannot reach the TangleClaw API: `tc start next` reports the API unreachable, the launch sequence stays unread, and no awareness receipt lands (#1836). This is a likely cause, not a certainty: if `network_access = true` is already set for this project, loopback is reachable and something else is stalling the launch instead.",
-      "sandboxRemedy": "Set `network_access = true` under `[sandbox_workspace_write]` in `~/.codex/config.toml` (or the per-thread equivalent), or launch this project in Interactive or Bypass mode instead.",
+      "sandboxNote": "Codex's workspace-write sandbox denies outbound network, loopback included, by default — not a TangleClaw outage. Every `tc` verb (start, whoami, the switchboard) is loopback HTTP, so a default-policy turn cannot reach the TangleClaw API: `tc start next` reports the API unreachable, the launch sequence stays unread, and no awareness receipt lands (#1836). A Codex rule that allows a `tc` command lets that one through, so a start can finish while a message stays unread (#4344). This is a likely cause, not a certainty: if `network_access = true` is already set for this project, loopback is reachable and something else is stalling the launch instead.",
+      "sandboxRemedy": "Launch in Bypass, which has no sandbox and asks no questions. Or set `network_access = true` under `[sandbox_workspace_write]` in `~/.codex/config.toml`, which opens the whole network to Codex's commands, not only TangleClaw.",
       "sandboxEvidence": {
         "verifiedOn": "2026-09-23",
-        "source": "Live install, Codex session 1126 (fullAuto, codex-cli 0.156.1, native startup path #1825 B3): `tc start next`'s loopback fetch failed from inside the sandboxed turn (sequence cursor 0, no awareness receipts) while the same host API answered normally and the equivalent `bypassPermissions` session (1127) read all 4 steps within 30s."
+        "source": "Live install, Codex session 1126 (fullAuto, codex-cli 0.156.1, native startup path #1825 B3): `tc start next`'s loopback fetch failed from inside the sandboxed turn (sequence cursor 0, no awareness receipts) while the same host API answered normally and the equivalent `bypassPermissions` session (1127) read all 4 steps within 30s. 2026-12-26, codex-cli 0.180.0, on a Mac whose Codex rules allow `tc start next` and `tc start ready`: the start reached READY, joined command lines and `tc message read` failed with EPERM."
       }
     },
     "bypassPermissions": {
