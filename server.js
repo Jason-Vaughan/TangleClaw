@@ -1695,6 +1695,14 @@ route('POST', '/api/master/fleet-provisioning', async (req, res, _params, body) 
     // Same reference-break reasoning as `/api/master/authority` above: avoid
     // mutating a shared `DEFAULT_CONFIG.master` object in place.
     if (config.master && typeof config.master === 'object') config.master = { ...config.master };
+    // #4364 (Architect plan A-690-AF part A, point 3): switching ON needs
+    // `write` and a token in force; switching off never does. Checked inside
+    // the lock, against the config as it stands now, so a level lowered a
+    // moment ago is seen.
+    if (body.enabled === true) {
+      const enableCheck = masterAuthority.fleetProvisioningEnableCheck(config);
+      if (!enableCheck.ok) return errorResponse(res, 409, enableCheck.reason, enableCheck.code);
+    }
     let next;
     try {
       next = masterAuthority.applyOperatorFleetProvisioningChange(config, {
@@ -1708,7 +1716,18 @@ route('POST', '/api/master/fleet-provisioning', async (req, res, _params, body) 
       throw err;
     }
     store.config.save(config);
-    jsonResponse(res, 200, next);
+    // #4364 point 4: the identity carries a section for this grant while it is
+    // on, so the switch regenerates the file at once rather than at the next
+    // ensure. `skipIfAbsent`: an install whose Admin-PM has never been opened
+    // gets no master home created by a settings change. A failed regenerate
+    // does not undo the saved switch: it is said in the answer and logged.
+    let identityRefreshed = false;
+    try {
+      identityRefreshed = master.refreshMasterIdentity({ config, skipIfAbsent: true }).refreshed;
+    } catch (err) {
+      log.warn('Admin-PM identity was not regenerated after a fleet-provisioning change', { error: err.message });
+    }
+    jsonResponse(res, 200, { ...next, identityRefreshed });
   } finally {
     releaseConfig();
   }
