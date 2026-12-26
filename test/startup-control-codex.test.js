@@ -2393,6 +2393,7 @@ describe('Codex startupControl adapter', () => {
        */
       async function keptFrom(sandbox, stateOver) {
         store.getDb().prepare('DELETE FROM startup_control_channels').run();
+        store.getDb().prepare('DELETE FROM startup_prompt_fires').run();
         await serve({ 'turn/start': startAndFinish('completed'), 'thread/resume': () => ({ thread: { id: THREAD }, sandbox }) });
         const c = channel(stateOver);
         await fireAndSettle(pendingFire());
