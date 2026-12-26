@@ -35,7 +35,7 @@ const WIRING = [
   'async function _probeWrapStatus(', 'function startWrapStream(', 'function stopWrapStream(', 'function scheduleWrapStatusPoll(', 'function cancelWrapStatusPoll(',
   'function collapseWrapPopover(', 'function onWrapButtonClick(', 'function wrapButtonContext(',
   'function handbackWatched(', 'function syncHandbackEffects(', 'function startHandbackStream(', 'function stopHandbackStream(', 'function scheduleHandbackStatusPoll(',
-  'function syncWrapClock(', 'function wrapClockTick('
+  'function syncWrapClock(', 'function wrapClockTick(', 'function linkedWrapRunId(', 'function forgetLinkedWrapRun(', 'function wrapRunStopped('
 ];
 
 /** A controllable `EventSource`. */
@@ -128,6 +128,11 @@ function harness() {
     wrapModalNeedsStrandedConfirm: () => false,
     wrapModalStrandedItems: null,
     paintWrapButton: record('paintWrapButton'),
+    paintWrapSetAside: record('paintWrapSetAside'),
+    flashToast: record('flashToast'),
+    URL, URLSearchParams,
+    location: { search: '', href: 'https://host.test/session/demo' },
+    history: { state: null, replaceState: record('replaceState') },
     paintHandback: record('paintHandback'),
     paintLiveTiming: record('paintLiveTiming'),
     showWrappingState: record('showWrappingState'),
@@ -145,7 +150,7 @@ function harness() {
     'let wrapClockTimer = null;'
   ].join('\n');
   vm.runInContext(`${globals}\n${WIRING.map((decl) => liftDeclaration(SESSION_SRC, decl)).join('\n\n')}\n`
-    + 'this.__wiring = { confirmWrap, postWrap, retryWrap, closeWrapDrawer, collapseWrapPopover, onWrapButtonClick, wrapClockTick, dispatchWrapRun, wrapRunState, restoreWrapRunOnLoad, getPassword: () => currentWrapPassword, setPassword: (p) => { currentWrapPassword = p; } };', sandbox);
+    + 'this.__wiring = { confirmWrap, postWrap, retryWrap, closeWrapDrawer, collapseWrapPopover, onWrapButtonClick, wrapClockTick, dispatchWrapRun, wrapRunState, restoreWrapRunOnLoad, linkedWrapRunId, wrapRunStopped, getPassword: () => currentWrapPassword, setPassword: (p) => { currentWrapPassword = p; } };', sandbox);
   sandbox.api.lastError = null;
 
   return {
@@ -559,6 +564,81 @@ describe('wrap-run wiring in session.js — executed', () => {
       assert.deepEqual({ ...sent.skipAiContent }, { 'memory-update': true });
     });
 
+    describe('a stopped wrap that waits for an answer (#4312)', () => {
+      const stopped = () => ({
+        runId: RUN, running: false, result: { ...BLOCKED_RESULT, runId: RUN }, options: { release: 'hold' },
+        wrapBlocked: { runId: RUN, step: 'test', since: 1, failed: false }
+      });
+
+      it('without its link only the Wrap button says so; a click opens the report; a reload does not', async () => {
+        h.net.status = stopped();
+        await h.w.restoreWrapRunOnLoad(null);
+        assert.deepEqual([h.w.wrapRunState().phase, h.w.wrapRunState().visible], ['settled', false]);
+        assert.equal(h.count('openWrapDrawer'), 0);
+        assert.ok(h.count('paintWrapButton') > 0);
+        assert.equal(h.storage.has('tc.wrap.followedRun.demo'), false, 'not remembered: nobody opened it');
+        h.w.onWrapButtonClick();
+        assert.equal(h.count('openWrapDrawer'), 1, 'the first look paints the report');
+        assert.equal(h.storage.get('tc.wrap.followedRun.demo'), RUN);
+        h.w.onWrapButtonClick();
+        h.w.onWrapButtonClick();
+        assert.equal(h.count('openWrapDrawer'), 1, 'closing and opening keeps the choices made in it');
+        assert.equal(h.count('expandWrapDrawer'), 1);
+      });
+
+      it('its own link opens the report, starts nothing, and is taken out of the address', async () => {
+        h.sandbox.location.search = `?wrap=${RUN}&project=demo`;
+        h.sandbox.location.href = `https://host.test/session/demo?wrap=${RUN}&project=demo#x`;
+        h.net.status = stopped();
+        await h.w.restoreWrapRunOnLoad(h.w.linkedWrapRunId());
+        assert.equal(h.count('openWrapDrawer'), 1);
+        assert.equal(h.count('apiMutate'), 0);
+        assert.equal(h.last('replaceState')[2], '/session/demo?project=demo#x');
+        assert.equal(h.count('flashToast'), 0);
+      });
+
+      it('a link to an unknown, older or answered run opens nothing and says so in one sentence', async () => {
+        for (const status of [
+          { runId: null, running: false, result: null },
+          { ...stopped(), runId: 'f'.repeat(32) },
+          { ...stopped(), wrapBlocked: null, setAside: true },
+          { runId: RUN, running: false, result: { ok: true }, wrapBlocked: null }
+        ]) {
+          h = harness();
+          h.net.status = status;
+          await h.w.restoreWrapRunOnLoad(RUN);
+          assert.deepEqual([h.last('flashToast')[0], h.count('flashToast')], ['The wrap in this link is no longer open.', 1]);
+          assert.equal(h.count('openWrapDrawer'), 0);
+          assert.equal(h.w.wrapRunState().visible, false);
+        }
+      });
+
+      it('when the status cannot be read the link is kept, and the page does not claim the wrap is gone', async () => {
+        h.net.status = null;
+        await h.w.restoreWrapRunOnLoad(RUN);
+        assert.match(h.last('flashToast')[0], /could not be read/);
+        assert.equal(h.count('replaceState'), 0);
+      });
+
+      it('a run set aside elsewhere does not come back in the tab that followed it', async () => {
+        h.storage.set('tc.wrap.followedRun.demo', RUN);
+        h.net.status = { ...stopped(), wrapBlocked: null, setAside: true };
+        await h.w.restoreWrapRunOnLoad(null);
+        assert.equal(h.w.wrapRunState().phase, 'idle');
+      });
+
+      it('only a blocked or failed run offers the way out', () => {
+        const s = (result, phase = 'settled') => h.w.wrapRunStopped({ phase, result });
+        assert.equal(s(BLOCKED_RESULT), true);
+        assert.equal(s({ ok: false, error: 'boom' }), true);
+        assert.equal(s(BLOCKED_RESULT, 'refused'), true, 'a refused Retry leaves the stopped run as it was');
+        assert.equal(s(BLOCKED_RESULT, 'following'), false);
+        assert.equal(s({ ok: false, outcome: 'cancelled' }), false);
+        assert.equal(s({ ok: true }), false);
+        assert.equal(s(null), false);
+      });
+    });
+
     it('forgets a remembered run the server no longer holds', async () => {
       h.storage.set('tc.wrap.followedRun.demo', RUN);
       h.net.status = { runId: null, running: false, result: null };
@@ -910,5 +990,74 @@ describe('the Wrap popover — toggle, handback and clock (#1312)', () => {
 
     es.emit('run-done', { result: BLOCKED_RESULT });
     assert.equal(h.intervals.filter((t) => !t.cleared).length, 0, 'the clock stops when nothing is timed');
+  });
+});
+
+describe('"Keep working without a wrap" on the report (#4312)', () => {
+  const { makeDocument } = require('./_mini-dom');
+
+  /**
+   * The page's real control over a small document.
+   * @param {{config?: object, answer?: *, run?: object}} o
+   * @returns {object}
+   */
+  function control(o = {}) {
+    const { doc, ids } = makeDocument(['wrapDrawerSetAside', 'wrapDrawerPasswordSlot', 'wrapDrawerSetAsideBtn', 'wrapBtn']);
+    const log = [];
+    const run = o.run || { phase: 'settled', runId: RUN, visible: true, result: BLOCKED_RESULT };
+    const sandbox = {
+      document: doc, encodeURIComponent, Boolean, projectName: 'demo', currentWrapPassword: '',
+      sessionState: { ended: false, config: o.config || {} }, api: { lastError: 'Incorrect password' },
+      wrapRunState: () => run, dispatchWrapRun: (s) => log.push(s.type), flashToast: (...a) => log.push(a.slice(0, 2)),
+      apiMutate: async (...a) => { log.push(a); return o.answer; }
+    };
+    vm.createContext(sandbox);
+    vm.runInContext(['function wrapRunStopped(', 'function paintWrapSetAside(', 'async function requestWrapSetAside('].map((d) => liftDeclaration(SESSION_SRC, d)).join('\n'), sandbox);
+    return { sandbox, ids, log, run, paint: () => sandbox.paintWrapSetAside(run), hidden: () => ids.wrapDrawerSetAside.classList.contains('hidden') };
+  }
+
+  it('is there for a stopped run only', () => {
+    const c = control();
+    c.paint();
+    assert.equal(c.hidden(), false);
+    c.run.result = { ok: true };
+    c.paint();
+    assert.equal(c.hidden(), true);
+    assert.match(fs.readFileSync(path.join(PUBLIC, 'session.html'), 'utf8'), /id="wrapDrawerSetAsideBtn"[^>]*aria-describedby="wrapDrawerSetAsideNote">Keep working without a wrap</);
+  });
+
+  it('names the run on screen, says what the server says, and lets the report go', async () => {
+    const c = control({ answer: { ok: true, note: 'The session goes on without a wrap.' } });
+    await c.sandbox.requestWrapSetAside();
+    assert.deepEqual(JSON.parse(JSON.stringify(c.log)), [
+      ['/api/sessions/demo/wrap/set-aside', 'POST', { runId: RUN }], ['The session goes on without a wrap.', 'toast-ok'], 'dismiss'
+    ]);
+  });
+
+  it('a refusal says why and leaves the report as it is', async () => {
+    const c = control({ answer: null });
+    await c.sandbox.requestWrapSetAside();
+    assert.deepEqual(JSON.parse(JSON.stringify(c.log.slice(1))), [['Incorrect password', 'toast-warn']]);
+    assert.equal(c.ids.wrapDrawerSetAsideBtn.disabled, false);
+  });
+
+  it('asks for the password only while one is needed and none is in memory, and Retry gets it too', () => {
+    const slot = (c) => c.ids.wrapDrawerPasswordSlot.childNodes;
+    const open = control();
+    open.paint();
+    assert.equal(slot(open).length, 0, 'no password is set on this install');
+    const c = control({ config: { deleteProtected: true } });
+    c.run.visible = false;
+    c.paint();
+    assert.equal(slot(c).length, 0, 'no password field behind a closed report');
+    c.run.visible = true;
+    c.paint();
+    c.paint();
+    assert.equal(slot(c).length, 1);
+    const input = slot(c)[0].childNodes[1];
+    assert.equal(input.type, 'password');
+    input.value = 's3cret';
+    input.dispatch('input');
+    assert.equal(c.sandbox.currentWrapPassword, 's3cret');
   });
 });

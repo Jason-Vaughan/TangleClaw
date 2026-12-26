@@ -2303,6 +2303,18 @@ html[data-theme="light"] .tc-session-watermark img {
   border-bottom: 1px solid var(--elevated-bg);
 }
 .wrap-drawer-cancelnote { color: #f59e0b; }
+/* #4312 — what a stopped wrap leaves open, and the way out without a wrap. */
+.wrap-drawer-setaside {
+  padding: 12px 16px;
+  border-top: 1px solid var(--elevated-bg);
+}
+.wrap-drawer-setaside-text {
+  margin: 0 0 8px;
+  font-size: 0.85rem;
+  line-height: 1.4;
+  color: var(--text-secondary);
+}
+.wrap-drawer-setaside .btn { max-width: 100%; white-space: normal; }
 /* #571 item 4 — honest skip rollup shown under the status banner. */
 .wrap-drawer-skiproll {
   padding: 8px 16px 12px;
