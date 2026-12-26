@@ -68,6 +68,7 @@ Engine profiles live in `~/.tangleclaw/engines/`. TangleClaw ships with six buil
 - **Launch modes**: Interactive (default), Bypass (`--always-approve`, isolated environments only — same "eyes open" posture as the other engines' bypass modes)
 - **Models**: those the installed CLI lists, each with its own reasoning-effort levels; `grok-4.7` is the default
 - **Capabilities**: Prime prompt, config file, wake signature (live-measured on the installed `grok` CLI's own tmux pane — see `wake` below)
+- **Start**: on a folder it has not seen, Grok asks whether to trust it. Once that is answered, by the project's **Trust this folder** switch or by hand, TangleClaw types the start text as soon as Grok's empty input line is on screen. It knows that line by the frame Grok draws around it, whose bottom border carries the model's name (measured on 1.0.116). An answer that comes later than 15 minutes after the question appeared is too late: the start text is then not typed.
 
 ### OpenClaw
 
@@ -870,12 +871,27 @@ around a turn: `turnRowPattern`, a row that starts a turn's drawing (Codex: `^[�
 message or an answer), `endRowPatterns`, a non-empty list of rows that say a turn ended (Codex:
 `^  Worked for \d` and `^■ Conversation interrupted`), and its own `evidence`. Those patterns are
 anchored at the row's start only, because the end-of-turn row carries the turn's duration and a
-clock; each must start with `^`, hold no `|`, and need some text to match. An entry may hold nothing
-but `footerPattern`, `turnEnd` and `evidence`. A version is never read by another version's entry.
+clock; each must start with `^`, hold no `|`, and need some text to match. 
+An entry may also declare what a version draws between its composer and that footer (#4269):
+`borderPattern`, the whole-row pattern of a rule directly below the composer, and, both or neither,
+`statusPatterns` and `efforts`, the exact shapes of the status row. A status pattern is a whole-row
+pattern that names `{model}` once and `{effort}` once, and may name `{percent}`. The reader fills
+them in: `{model}` is the launch thread's own model as Codex draws it (any case, each hyphen a
+hyphen or one space, `GPT-6.3 Astra` for `gpt-6.3-astra`, every other character itself), `{effort}`
+one of the listed words, `{percent}` a whole number from 0 to 100. A version with status patterns is
+read by those alone, never by the loose ` · ` rule. Codex declares them for `0.178.0` and `0.180.0`:
+both draw a full-width rule, a status row that says `Ready`, then `  ← for agents · ? for shortcuts`,
+to which Codex may add its warning counter at the right (`⚠ 1 warning · f2 to view`). 0.180.0 opens
+and resumes with the rule and a shorter footer alone. Its effort `persistent` is not listed: it draws
+a longer mark there, and what such a session does between turns has not been measured.
+
+An entry may hold nothing but `footerPattern`, `borderPattern`, `statusPatterns`, `efforts`,
+`turnEnd` and `evidence`. A version is never read by another version's entry.
 Three readers:
 
 - **The wake's pane gate** refuses the pane as `pane-engine-starting` when the footer is the first
-  row drawn below the last bare composer row, **and only for the exact version the session's own
+  row drawn below the last bare composer row, or, for a version with a `borderPattern`, when that rule
+  has a single row under it, **and only for the exact version the session's own
   channel proved** (the version its launch recorded and the one its app-server reports, equal). With
   no version named, or one with no entry, this rule refuses nothing.
 - **The wake's pane gate, for `turnEnd`**, refuses the pane as `pane-turn-in-flight` when a turn
@@ -884,7 +900,8 @@ Three readers:
   the live one is not a turn row. With no version named, or one whose entry declares no `turnEnd`,
   this rule refuses nothing. The startup adapter does not read `turnEnd`.
 - **The startup fire's pane witness**, given the compiled pattern by the Codex adapter, accepts
-  below the composer exactly one status row and then that footer, in that order (see *The pane
+  below the composer exactly the declared border, if there is one, one status row and then that
+  footer, in that order (see *The pane
   witness* under the startup channel). The footer first, the status row alone, a third row, and the
   two in the other order are all refused.
 
@@ -907,7 +924,7 @@ drawn like rest* under the wake's limits below.
 | `decorativePattern` | Optional — a regex source matching cells the engine ANIMATES at rest (decoration the operator did not type). Declare it only where you have watched an idle pane and seen it move |
 | `headerPattern` | Optional, declared with `startingPattern` or not at all — a regex source matching the header row that `startingPattern` is read on, whatever that row says |
 | `startingPattern` | Optional, declared with `headerPattern` or not at all — a regex source matching that header row while the engine is still starting |
-| `restRows` | Optional — a table keyed by exact engine version; each entry is `{footerPattern, evidence}`, optionally with `turnEnd`: the whole-row regex source of the footer that version draws beneath its status row at rest, where it was measured, and the rows it draws around a turn (`{turnRowPattern, endRowPatterns, evidence}`) |
+| `restRows` | Optional — a table keyed by exact engine version; each entry is `{footerPattern, evidence}`, optionally with `turnEnd`: the whole-row regex source of the footer that version draws beneath its status row at rest, where it was measured, and the rows it draws around a turn (`{turnRowPattern, endRowPatterns, evidence}`); also optionally `borderPattern`, and `statusPatterns` with `efforts` |
 
 Every field except `pasteRejectedMarker`, `decorativePattern`, `headerPattern`, `startingPattern` and `restRows` is **required**, `null` included. An author who has not
 measured a value writes `null` and says so in `evidence`, which is a recorded gap; an omitted field
@@ -1140,16 +1157,23 @@ profile names an adapter that can observe it (`declaresObserver`; today, Codex):
   that approval is given was not measured.
 - With a channel present, anything unproven (not asked yet, stale, failed, `unknown`) holds as
   `engine-thread-unknown`. It never falls back to the pane.
+- A server that reports another version than the session was launched on holds as
+  `engine-version-mismatch` (#4274). It does not clear by itself, so the sender is told the class
+  `configuration` and the next action `relaunch-recipient`. A version that could not be read stays
+  `engine-thread-unknown`. An upgrade of the installed engine alone holds nothing. While it stands, the
+  server is asked again after 10 seconds, 30 seconds and then once a minute (`STANDING_HOLD_MS`), not on
+  every tick (#4240).
 - With **no** channel (a session launched before channels existed, or whose server did not start or
   has closed), the nudge holds as `engine-channel-absent`. Relaunching restores wakes.
 - A Project Master on such an engine holds as `master-engine-unobserved`. The Master has no project
   launch and never gets a channel, so a relaunch does not change it.
-- The adapter's own reason (`version-mismatch`, `thread-ambiguous`, …) is logged whenever it changes.
+- The adapter's own reason (`version-unread`, `thread-ambiguous`, …) is logged whenever it changes.
   The ledger and the peer route carry only the bounded wake code.
 - A session held as `engine-thread-unknown`, with mail waiting, for 10 minutes (`WAKE_STALL_ALERT_MS`) is
   reported (#1978). One warning is logged per episode, and `/api/server-info` carries
   `medusaWakeStalls` (the count, plus the oldest session's project, age and adapter reason) as
-  read-only evidence. No dashboard UI renders it. The alert is derived from the wake verdict, so it clears as soon as
+  read-only evidence. `startup-model-unverified` and `engine-version-mismatch` are reported the same way after
+  the same 10 minutes (#4240). No dashboard UI renders it. The alert is derived from the wake verdict, so it clears as soon as
   the engine answers, the mail is read or the session ends. It never types into the pane or sends a
   message.
 
@@ -1472,6 +1496,19 @@ through `installedVersion()`, which answers synchronously from a value it probed
 earlier. Capability resolution never spawns a process. A version not listed in
 `verifiedVersions`, or no version at all, resolves to unsupported (`version_unverified`), never
 guessed at. `tc capabilities` and the fire path read this one decision, so they cannot disagree.
+
+**A running session is judged by the version its own server runs, not by the installed one (#4274).**
+After an engine upgrade the two differ for every session that was already running. For a session with
+an open channel, `startupControl.resolveSession` asks whether the version its launch recorded
+(`recordedVersion(channel)`) is admitted, by the same list, range or receipt; the receipt is the one
+that launch recorded (`recordedCompatibility`). So a session on an admitted version keeps working after
+an upgrade to one that is not, and a session on a version nobody admitted gets no turn because an
+admitted one is installed now. A session with no channel keeps the installed-version answer. The
+adapter proves the version again on the connection and asks the same question
+(`startupControl.resolveRunning`) before each of the three things that send a turn: a startup fire, a
+coordinator rotation and its re-entry turn. The wake only reads, so it needs the version proved and
+not admitted.
+
 An engine profile that cannot be read resolves to unsupported (`engine_profile_unreadable`),
 instead of failing the request that asked.
 
@@ -1696,6 +1733,15 @@ or the thread unreadable, a throw, no answer within the window and 15 seconds) i
 is a launch whose readiness is not established: nothing is sent, and the marker gate is not consulted
 to overrule it, whatever the pane shows.
 
+**A Codex version nobody measured (#4269).** A compatibility receipt can admit a version whose screen
+TangleClaw has no `restRows` entry for. If such a version draws rows below an otherwise empty
+composer, the launch waits out its window once and then says so: `Codex <version> draws rows below
+its input line that TangleClaw has not measured`, with the one step that starts it. In a folder
+Codex trusts that is **Fire**; in any other it is a trust entry in Codex's `config.toml` first. The
+answer is marked `unmeasured`: no retry follows it, and the recovery of a launch that is not ready
+after 10 minutes takes one look first and sends nothing while the answer stays the same. A version in
+`verifiedVersions` is never answered this way.
+
 A gate that does not pass still records the attempt, settled `blocked (pane_not_ready)` with nothing
 sent. For an adapter-proved gate the sentence gives the last thing actually observed (the dialog on
 the pane, by name; what the witness refused; the thread's state) and what the operator does. Where
@@ -1726,8 +1772,8 @@ native launch too: a preKey is a keystroke, and an Enter on a fresh trust dialog
 default before readiness could refuse `trust_required`. Codex declares none on any path (#2177).
 
 **Readiness is read from the protocol; the pane is consulted in one case only.** Before a send the
-adapter needs all of: the app-server's `initialize` version equal to the installed and the recorded
-one; `config/read` naming the project directory as trusted, or the trust exception below;
+adapter needs all of: the app-server's `initialize` version equal to the one the launch recorded, and
+that version admitted (`version_unverified` otherwise); `config/read` naming the project directory as trusted, or the trust exception below;
 `account/read` naming an account; `account/rateLimits/read` explicitly allowing
 usage or reporting a usable credit balance; exactly one loaded thread whose canonical cwd is the
 project directory (the recorded one once seen); and that thread `idle`. On a version that declares
@@ -1765,7 +1811,7 @@ under `[projects]` in Codex's `config.toml` with `trust_level = "trusted"`, or r
 the folder outside TangleClaw and accept its prompt, then Fire again.
 
 The operator's decision is that such a fire may go, without a trust entry, when everything else is
-in order. **That allowance is active on Codex 0.156.1 and on no other version**: it applies only to
+in order. **That allowance is active on Codex 0.156.1, 0.178.0 and 0.180.0 and on no other version**: it applies only to
 versions listed in the profile's `startupControl.remoteTrustPrompt.absentOn`, and a version is listed
 only after its own signed-in fire has been probed. 0.156.1 was probed on 2026-10-11 (#2186), by the
 operator's **Fire** in two new folders with no trust entry: both fires were accepted and applied, the
@@ -1802,7 +1848,7 @@ this holds:
   (the version the launch recorded and the one its app-server reports, equal; never the installed
   binary's). A version with no `capabilities.wake.restRows` entry, which is 0.156.1, is read by the
   one-row rule just described, under which any screen that draws a footer is refused. A version
-  with an entry (0.161.0, 0.162.0) must show exactly **one status row and then its declared footer
+  with an entry (for 0.178.0 and 0.180.0 see `restRows` above; what follows is 0.161.0 and 0.162.0) must show exactly **one status row and then its declared footer
   row**, in that order: the footer with no status row above it is refused as a screen still opening
   or resuming, and so are the status row alone, two footers, the two rows in the other order and
   any third row; both rows are read for key names. On such a version one single-item status row is
@@ -1834,7 +1880,9 @@ a composer without a trust entry. Every entry must also be in `verifiedVersions`
 permits a send without the witness.
 
 **The adapter contract** (what `ADAPTERS` entries implement): `installedVersion()` (synchronous,
-cached, never spawns); `probeVersionSync({enginePath})` (the launch path only), and optionally
+cached, never spawns); `recordedVersion(channel)` and `recordedCompatibility({channel, version, declaration})`
+(what the launch recorded about the server it started; without the first, a running session is judged by the
+installed version); `probeVersionSync({enginePath})` (the launch path only), and optionally
 `probeForLaunch({enginePath})`, the same probe returning `{version, enginePath}` so the launch can hand it
 to the later steps as `probe` instead of asking again; `prepareLaunch({project,
 engineProfile, launchCmd, enginePath, env, probe})` returning `{ok, handle, command}` or `{ok: false, reasonCode,
@@ -1874,7 +1922,7 @@ engine's own configuration says not to type; the reason code names the rule, and
 it through as it does the other three states.
 
 The Codex adapter reads it from the protocol alone and opens no turn. It speaks only for the launch's
-own app-server process (command, socket and birth time) on the installed and recorded version, and for
+own app-server process (command, socket and birth time) on the recorded version, and for
 the launch's recorded thread, which it identifies exactly (#1978). Other loaded threads whose canonical
 cwd is the project directory (subagents, or a thread the operator opened) cannot make the recorded one
 unknowable, but they can hold the answer:

@@ -61,7 +61,7 @@ const ANSWER = { checkedAt: '2026-08-16T00:00:00.000Z', checkOk: true, updateAva
 function loadTick(clock, replies) {
   const r = replies || {};
   const post = Object.prototype.hasOwnProperty.call(r, 'post') ? r.post : ANSWER;
-  const calls = { status: 0, post: 0, get: 0, urls: [], bodies: [], rendered: [] };
+  const calls = { status: 0, post: 0, get: 0, urls: [], bodies: [], rendered: [], versions: [] };
 
   const api = async (url) => { calls.get++; calls.urls.push(url); return r.get === undefined ? null : r.get; };
   api.lastErrorCode = r.postErrorCode || null;
@@ -78,7 +78,8 @@ function loadTick(clock, replies) {
       calls.post++; calls.urls.push(url); calls.bodies.push(body);
       return typeof post === 'function' ? post(calls.post) : post;
     },
-    updateBeacon: { render: (d) => { calls.rendered.push(d); } }
+    updateBeacon: { render: (d) => { calls.rendered.push(d); } },
+    noteServerVersion: (v) => { calls.versions.push(v); }
   };
   sandbox.window = sandbox;
   vm.createContext(sandbox);
@@ -117,6 +118,16 @@ describe('#931 a session keeps asking, so a release that lands mid-session is se
     // THE MUTATION THIS CATCHES: dropping the update read from the tick — which
     // is what shipped before this, and it meant an operator in a long session
     // never learned about a release at all.
+  });
+
+  it('hands the running version of every answer to the reload banner (#4242)', async () => {
+    const iv = realInterval();
+    const clock = { lastAt: 0, now: iv };
+    const ctx = loadTick(clock, { post: (n) => (n === 1 ? { ...ANSWER, currentVersion: '6.8.25' } : null) });
+    await ctx.pollTick();
+    clock.now += iv;
+    await ctx.pollTick();
+    assert.deepEqual(ctx.calls.versions, ['6.8.25', null], 'and no answer is passed on as none');
   });
 
   it('does NOT read it on every tick', async () => {

@@ -24,6 +24,10 @@ const { setLevel } = require('../lib/logger');
 setLevel('error');
 
 const applier = require('../lib/update-applier');
+const { guardLiveBackups } = require('./helpers/live-backups-guard');
+
+// #4245: from here on, a write into the real backups folder fails this file.
+const live = guardLiveBackups(applier);
 const { initRepo, cloneRepo } = require('./_temp-repo');
 
 const RULES = 'data/global-rules.md';
@@ -164,6 +168,8 @@ describe('operator-edited global rules across an update (#1730)', () => {
       assert.equal(fs.statSync(backups).mode & 0o777, 0o700);
       assert.equal(fs.statSync(r.carried[0].backup).mode & 0o777, 0o600);
       assert.equal(path.basename(r.carried[0].backup), `global-rules.${v1Sha.slice(0, 7)}-v9.9.9.md`);
+      assert.equal(path.dirname(r.carried[0].backup), backups, 'in the test\'s own folder (#4245)');
+      assert.deepEqual(live.refused, []);
     });
 
     it('an unchanged rules file needs no carry, and no backup is written', () => {

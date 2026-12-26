@@ -403,7 +403,9 @@ function renderLaunchBlockerBadge(project) {
  * The card badge for a session whose launch has not reached READY yet
  * (#1633 R2 Fix 4): "Starting — step X of 4" while it steps through its
  * launch sequence, or "Needs attention" once it owes a recovery, a damaged
- * handoff, or has no bound launch sequence at all. The same `startupReadiness`
+ * handoff, or has no bound launch sequence at all. A session held because its
+ * model is not verified gets "Model not verified" and, in its tooltip, how to
+ * clear that: it can be READY and otherwise look well (#4240). The same `startupReadiness`
  * the session page's own banner reads, so the project card and the session it
  * opens never disagree about whether ordinary work is admitted yet.
  * @param {object} project - Project data carrying an optional `session`.
@@ -413,8 +415,10 @@ function renderStartupReadinessBadge(project) {
   const session = project && project.session;
   const readiness = session && session.startupReadiness;
   if (!readiness || readiness.state === 'ready') return '';
-  const label = readiness.state === 'starting' ? (readiness.step || 'Starting') : 'Needs attention';
-  return `<span class="badge badge-startup-readiness" title="${esc(label)}">${esc(label)}</span>`;
+  const unverified = readiness.blocker === 'model-unverified';
+  const label = readiness.state === 'starting' ? (readiness.step || 'Starting') : unverified ? 'Model not verified' : 'Needs attention';
+  const title = unverified ? `${label}. Nothing is typed into this session until it is: open the session and press Re-verify. If another model is running, relaunch it.` : label;
+  return `<span class="badge badge-startup-readiness" title="${esc(title)}">${esc(label)}</span>`;
 }
 
 /**

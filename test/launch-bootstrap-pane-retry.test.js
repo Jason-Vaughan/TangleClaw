@@ -60,6 +60,7 @@ describe('bounded native pane_not_ready retry (#3581)', () => {
     answer = () => paneNotReadyAnswer(1);
 
     launchBootstrap._internal.getSequence = (sid) => (sid === 42 ? { ...sequenceRow } : null);
+    launchBootstrap._internal.getSession = (sid) => ({ id: sid, engineId: 'codex' });
     launchBootstrap._internal.currentPrompt = () => ({ revision: 3 });
     launchBootstrap._internal.launchGate = async () => ({ answer: 'unsupported' });
     launchBootstrap._internal.awaitPaneReady = async () => ({ ready: false, reason: 'the at-rest marker never appeared' });
@@ -471,6 +472,61 @@ describe('bounded native pane_not_ready retry (#3581)', () => {
       assert.equal(final, 'exhausted');
       // First retry attempt here is #3 (2 prior durable rows + 1), not #2.
       assert.equal(fires[0].idempotencyKey, 'launch-100-r3-a3');
+    });
+
+    it('a screen TangleClaw has not measured stops the recovery before any fire, and is logged once however often the monitor asks (#4269)', async () => {
+      const asked = [];
+      launchBootstrap._internal.launchGate = async (launch) => {
+        asked.push(launch);
+        return { answer: 'not-ready', unavailable: true, unmeasured: true, observation: 'x', remedy: null, whole: null };
+      };
+      for (let i = 0; i < 3; i++) {
+        assert.equal(launchBootstrap.retryKickoff(42), 'retry-scheduled');
+        const state = launchBootstrap._retryState.get(SEQUENCE_ID);
+        assert.equal(await state.done, 'unmeasured');
+        assert.equal(state.state, 'unmeasured');
+      }
+      assert.equal(fires.length, 0);
+      assert.deepEqual(asked[0], { sessionId: 42, sequenceId: SEQUENCE_ID, engineId: 'codex', windowMs: 0 }, 'one look, not a whole window');
+      assert.equal(asked.length, 3, 'the gate is asked again each time, so a pane that has become ready is seen');
+      assert.deepEqual(activity.map((a) => [a.eventType, a.detail.outcome]), [['launch.bootstrap-retry', 'unmeasured']]);
+      assert.equal(typeof launchBootstrap.RETRY_OUTCOME_MEANINGS.unmeasured, 'string');
+
+      launchBootstrap._internal.launchGate = async () => ({ answer: 'ready' });
+      answer = () => ({ status: 200, body: { fire: { id: 9, outcome: 'accepted', reasonCode: null } } });
+      launchBootstrap.retryKickoff(42);
+      assert.equal(await launchBootstrap._retryState.get(SEQUENCE_ID).done, 'succeeded', 'and is then started');
+    });
+
+    it('any other gate answer, a gate that throws or a session that is gone included, leaves the recovery its attempts (#4269)', async () => {
+      const gates = [
+        async () => ({ answer: 'not-ready', unavailable: true, observation: 'x' }),
+        async () => ({ answer: 'unknown', unavailable: true, observation: 'x' }),
+        async () => null,
+        async () => { throw new Error('boom'); }
+      ];
+      for (const gate of gates) {
+        launchBootstrap.reset();
+        fires = [];
+        fireRows = [];
+        launchBootstrap._internal.launchGate = gate;
+        launchBootstrap.retryKickoff(42);
+        assert.equal(await launchBootstrap._retryState.get(SEQUENCE_ID).done, 'exhausted');
+        assert.equal(fires.length, launchBootstrap.RETRY_ATTEMPT_CAP);
+      }
+      launchBootstrap.reset();
+      fires = [];
+      launchBootstrap._internal.getSession = () => null;
+      launchBootstrap._internal.launchGate = async () => { throw new Error('must not be asked without a session'); };
+      launchBootstrap.retryKickoff(42);
+      assert.equal(await launchBootstrap._retryState.get(SEQUENCE_ID).done, 'exhausted');
+    });
+
+    it('a launch whose own gate said "unmeasured" arms no retry (#4269)', async () => {
+      launchBootstrap._internal.launchGate = async () => ({ answer: 'not-ready', unavailable: true, unmeasured: true, observation: 'x', remedy: null, whole: null });
+      assert.equal(await launchBootstrap.bootstrap({ ...NATIVE }), 'not-sent');
+      assert.equal(launchBootstrap._retryState.has(SEQUENCE_ID), false);
+      assert.equal(fires.length, 1, 'the one audited attempt, which carries the reason');
     });
 
     it('a retry armed via retryKickoff can still succeed', async () => {

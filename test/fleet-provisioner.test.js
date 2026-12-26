@@ -69,8 +69,8 @@ function _initRepo(dir) {
  * @param {string} name - Must end `-PM` for a valid fleet prefix.
  * @param {object} [opts]
  * @param {boolean} [opts.skipSharedGroup] - Omit the `<Prefix>-Shared` group
- *   this coordinator would ordinarily already belong to, for the tests that
- *   specifically exercise `_bindGroupAndControl`'s own missing-group refusal.
+ *   this coordinator would ordinarily already belong to, for the tests of a
+ *   call that is refused because the group is missing.
  * @returns {object} The created project row.
  */
 function makePmProject(name, { skipSharedGroup = false } = {}) {
@@ -78,8 +78,8 @@ function makePmProject(name, { skipSharedGroup = false } = {}) {
   _initRepo(dir);
   execFileSync('git', ['-C', dir, 'remote', 'add', 'origin', upstreamDir], { env: GIT_ENV, stdio: 'pipe' });
   const project = store.projects.create({ name, path: dir });
-  // #3595: `_bindGroupAndControl`'s shared-group preflight needs the
-  // coordinator already a member of the exact `<Prefix>-Shared` group —
+  // #3595: provisioning needs the coordinator already a member of the exact
+  // `<Prefix>-Shared` group —
   // every real Fleet Coordinator this module provisions for has one, so
   // every test fixture gets one too, unconditionally (unless the test is
   // specifically about that precondition's own absence).
@@ -142,6 +142,22 @@ function makeInterruptedAttach(name, { engine, fromUpstream = upstreamDir, marke
   return store.projects.create({ name, path: destPath, engine });
 }
 
+/**
+ * Everything a provisioning call can create, to compare before and after a
+ * refusal: a seat's folder (its marker is inside), project row, rules, group
+ * memberships and control assignment.
+ * @returns {object}
+ */
+function everythingMade() {
+  return {
+    folders: fs.readdirSync(projectsDir).sort(),
+    projects: store.projects.list().map((p) => p.name).sort(),
+    rules: store.sessionRules.list({}).length,
+    members: store.projectGroups.list().map((g) => [g.name, store.projectGroups.listMembers(g.id).length]),
+    assignments: store.control.listOpen().map((row) => row.project_id)
+  };
+}
+
 beforeEach(() => {
   tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-fleet-provisioner-'));
   projectsDir = path.join(tmpDir, 'projects');
@@ -155,7 +171,8 @@ beforeEach(() => {
   config.projectsDir = projectsDir;
   store.config.save(config);
 
-  delete require.cache[require.resolve('../lib/fleet-provisioner')];
+  // Never a fresh copy: the routes hold the module they loaded, and a refusal
+  // is recognised by its class. The module keeps no state of its own.
   fp = require('../lib/fleet-provisioner');
 });
 
@@ -385,7 +402,7 @@ describe('provisionFleet', () => {
   });
 
   describe('#3595: shared-group inheritance and automatic control_assignments bind (Arc Gate 0 Co-Sign A-V6812-G0-LA-R1)', () => {
-    it('refuses with SHARED_GROUP_UNRESOLVED when the coordinator belongs to no group named "<Prefix>-Shared" -- never copies every group it belongs to', async () => {
+    it('refuses with SHARED_GROUP_UNRESOLVED, creating nothing, when the coordinator belongs to no group named "<Prefix>-Shared" -- never copies every group it belongs to', async () => {
       const pm = makePmProject('Ariadne-PM', { skipSharedGroup: true });
       makeCoordinator(pm);
       // A DIFFERENTLY-named group the coordinator genuinely belongs to must
@@ -393,15 +410,12 @@ describe('provisionFleet', () => {
       const unrelated = store.projectGroups.create({ name: 'Some-Other-Group' });
       store.projectGroups.addMember(unrelated.id, pm.id);
 
-      await assert.rejects(fp.provisionFleet(pm.id, [{ name: 'Ariadne-Arc' }]), { code: 'SHARED_GROUP_UNRESOLVED' });
-      // The clone/attach/seed steps already ran (the preflight is the LAST
-      // step, right before the marker is discharged) -- so the member is
-      // left mid-operation, not cleanly absent; the retry test below proves
-      // that state is safely resumable once the real precondition is fixed.
-      const stranded = store.projects.getByNameCaseInsensitive('Ariadne-Arc');
-      assert.ok(stranded, 'the clone itself already happened');
-      assert.equal(store.control.getOpenForProject(stranded.id), null,
-        'no half-authorized assignment was created for a member whose group preflight failed');
+      // #4266: looked up before the first member, so the refusal leaves nothing
+      // half made. It says which group is missing and who can create it.
+      const before = everythingMade();
+      await assert.rejects(fp.provisionFleet(pm.id, [{ name: 'Ariadne-Arc' }, { name: 'Ariadne-INT' }]),
+        { code: 'SHARED_GROUP_UNRESOLVED', message: /"Ariadne-Shared"; only the Operator can create that group/ });
+      assert.deepEqual(everythingMade(), before, 'no folder, project, rule, membership or assignment');
     });
 
     it('refuses with SHARED_GROUP_UNRESOLVED when more than one group shares the exact "<Prefix>-Shared" name', async () => {
@@ -413,11 +427,30 @@ describe('provisionFleet', () => {
       // same shape a future relaxation of that constraint could produce.
       const real = store.projectGroups.getByProject;
       store.projectGroups.getByProject = (projectId) => [...real(projectId), { id: 'fake-dup', name: 'Ariadne-Shared' }];
+      const before = everythingMade();
       try {
-        await assert.rejects(fp.provisionFleet(pm.id, [{ name: 'Ariadne-Arc' }]), { code: 'SHARED_GROUP_UNRESOLVED' });
+        await assert.rejects(fp.provisionFleet(pm.id, [{ name: 'Ariadne-Arc' }]),
+          { code: 'SHARED_GROUP_UNRESOLVED', message: /"Ariadne-Shared".*only the Operator/ });
       } finally {
         store.projectGroups.getByProject = real;
       }
+      assert.deepEqual(everythingMade(), before);
+    });
+
+    it('refuses a repeat over seats already bound too, and changes nothing on them', async () => {
+      const pm = makePmProject('Ariadne-PM');
+      makeCoordinator(pm);
+      const first = await fp.provisionFleet(pm.id, [{ name: 'Ariadne-Arc' }]);
+      const seat = store.projects.get(first.provisioned[0].projectId);
+      const [group] = store.projectGroups.getByProject(pm.id);
+      store.projectGroups.removeMember(group.id, pm.id);
+      // A repeat that got as far as the seat would turn this back on.
+      store.projectConfig.save(seat.path, { ...store.projectConfig.load(seat.path), medusaWake: false });
+      const before = everythingMade();
+      await assert.rejects(fp.provisionFleet(pm.id, [{ name: 'Ariadne-Arc' }]),
+        { code: 'SHARED_GROUP_UNRESOLVED', message: /"Ariadne-Shared"; only the Operator can create that group/ });
+      assert.deepEqual(everythingMade(), before);
+      assert.equal(store.projectConfig.load(seat.path).medusaWake, false);
     });
 
     it('adds the fresh member to the coordinator\'s exact shared group and binds a real, open control_assignment -- never leaves a provisioned member ungoverned', async () => {
@@ -440,18 +473,29 @@ describe('provisionFleet', () => {
     });
 
     it('a bind that cannot complete refuses the WHOLE member cleanly -- never a provisioned-but-ungoverned result -- and is safely resumable once the precondition is fixed', async () => {
-      const pm = makePmProject('Ariadne-PM', { skipSharedGroup: true });
+      const pm = makePmProject('Ariadne-PM');
       makeCoordinator(pm);
+      const [group] = store.projectGroups.getByProject(pm.id);
 
-      await assert.rejects(fp.provisionFleet(pm.id, [{ name: 'Ariadne-Arc', engine: 'claude' }]), { code: 'SHARED_GROUP_UNRESOLVED' });
+      // The group is there when the call looks it up, and gone by the bind:
+      // the coordinator leaves it while its first seat is being registered.
+      const create = store.projects.create;
+      store.projects.create = (row) => {
+        store.projectGroups.removeMember(group.id, pm.id);
+        return create(row);
+      };
+      try {
+        await assert.rejects(fp.provisionFleet(pm.id, [{ name: 'Ariadne-Arc', engine: 'claude' }]), { code: 'SHARED_GROUP_UNRESOLVED' });
+      } finally {
+        store.projects.create = create;
+      }
       const stranded = store.projects.getByNameCaseInsensitive('Ariadne-Arc');
       assert.ok(stranded, 'the clone itself already happened -- this is a mid-operation failure, not a clean no-op');
       assert.equal(fs.existsSync(path.join(stranded.path, '.tangleclaw', '.fleet-provisioner-marker.json')), true,
         'the marker must still be present: the bind never completed, so the whole operation is not yet finished');
       assert.equal(store.control.getOpenForProject(stranded.id), null, 'no partial, half-authorized assignment was left behind');
 
-      // The Operator (or an automated follow-up) fixes the real precondition...
-      const group = store.projectGroups.create({ name: 'Ariadne-Shared' });
+      // The Operator fixes the real precondition...
       store.projectGroups.addMember(group.id, pm.id);
       // ...and the SAME provisioning call, retried, resumes cleanly: no
       // re-clone (the marker+origin match is what proves it is the same
@@ -728,6 +772,113 @@ describe('POST /api/tc/fleet/coordinator — coordinatorRule validation (PRR-A R
     } finally {
       await new Promise((resolve) => server.close(resolve));
     }
+  });
+});
+
+describe('one HTTP status per refusal, whichever route answers it (#4266)', () => {
+  const controlGate = require('../lib/control-gate');
+  beforeEach(() => controlGate._resetForTests());
+  afterEach(() => controlGate._resetForTests());
+
+  /**
+   * Every code the module can put on a refusal, read from its own text: the
+   * codes it names, and the control gate's, which it passes on.
+   * @param {number} projectId - A project with an open control assignment.
+   * @returns {string[]}
+   */
+  function everyCode(projectId) {
+    const text = fs.readFileSync(path.join(__dirname, '..', 'lib', 'fleet-provisioner.js'), 'utf8');
+    const codes = new Set();
+    const passedOn = [];
+    for (const [, first] of text.matchAll(/new FleetProvisionerError\(\s*([^,]+),/g)) {
+      const named = first.match(/^'([A-Z_]+)'$/);
+      if (named) codes.add(named[1]);
+      else passedOn.push(first);
+    }
+    // `code` is the baton check's own `refuse(group, '<CODE>', …)`; `refusal.code` is the control gate's.
+    assert.deepEqual(passedOn.sort(), ['code', 'refusal.code'], 'a code passed on from somewhere new has to be collected here too');
+    for (const [, code] of text.matchAll(/\brefuse\(group,\s*'([A-Z_]+)'/g)) codes.add(code);
+
+    const ask = () => controlGate.checkMutation({ surface: 'test', subject: { kind: 'target', projectId } }).code;
+    for (const state of ['held', 'stopped']) {
+      store.getDb().prepare('UPDATE control_assignments SET state = ? WHERE project_id = ?').run(state, projectId);
+      codes.add(ask());
+    }
+    const read = store.control.getOpenForProject;
+    store.control.getOpenForProject = () => { throw new Error('unreadable'); };
+    try { codes.add(ask()); } finally { store.control.getOpenForProject = read; }
+    return [...codes].sort();
+  }
+
+  it('the table has a row for every code in the module, and no other', () => {
+    const pm = makePmProject('Ariadne-PM');
+    makeBoundAssignment(pm.id, pm.id);
+    const codes = everyCode(pm.id);
+    assert.deepEqual(Object.keys(fp.REFUSAL_STATUS).sort(), codes);
+    // Only these say that something failed. The caller or the Operator can clear all the others.
+    assert.deepEqual(codes.filter((code) => fp.refusalStatus(code) >= 500),
+      ['ATTACH_FAILED', 'CHECKOUT_FAILED', 'CONTROL_STATE_UNAVAILABLE', 'CREATE_FAILED']);
+    assert.equal(fp.refusalStatus('INTERNAL_ERROR'), 500);
+    assert.equal(fp.refusalStatus('constructor'), 500);
+  });
+
+  /**
+   * Run `check` against a live server, as the verified session of `pm`.
+   * @param {object} pm
+   * @param {(ask: (members: object[]) => Promise<{status: number, data: object}>) => Promise<void>} check
+   * @returns {Promise<void>}
+   */
+  async function asCoordinator(pm, check) {
+    const { createServer } = require('../server');
+    const { bindProject, sendAs } = require('./_shared-docs-callers');
+    const server = createServer();
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const { headers } = bindProject(pm);
+      await check((members) => sendAs(server, 'POST', '/api/tc/fleet/provision', { members }, headers));
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
+    }
+  }
+
+  it('tc fleet provision and the convert route answer the table\'s status for every code', async () => {
+    const { createV6FleetsRouter } = require('../lib/routes/v6-fleets');
+    const pm = makePmProject('Ariadne-PM');
+    let code;
+    const refuse = async () => { throw new fp.FleetProvisionerError(code, `refused: ${code}`); };
+    const convert = createV6FleetsRouter({
+      resolveCaller: () => ({ kind: 'project', projectId: pm.id }), coordinatorRefused: () => false, convertFleet: refuse
+    }).endpoints.find((e) => e.pattern === '/api/v6/fleets/convert').handler;
+    const provision = fp.provisionFleet;
+    fp.provisionFleet = refuse;
+    try {
+      await asCoordinator(pm, async (ask) => {
+        for (const [name, status] of Object.entries(fp.REFUSAL_STATUS)) {
+          code = name;
+          const provisioned = await ask([{ name: 'Ariadne-Arc' }]);
+          assert.deepEqual([provisioned.status, provisioned.data.code, provisioned.data.error], [status, name, `refused: ${name}`]);
+          const converted = {};
+          await convert({ headers: {} }, {
+            setHeader() {}, writeHead(s) { converted.status = s; }, end(chunk) { converted.code = JSON.parse(String(chunk)).code; }
+          }, {}, {});
+          assert.deepEqual(converted, { status, code: name });
+        }
+      });
+    } finally {
+      fp.provisionFleet = provision;
+    }
+  });
+
+  it('tc fleet provision without the shared group answers 409, says who can create it, and makes nothing', async () => {
+    const pm = makePmProject('Ariadne-PM', { skipSharedGroup: true });
+    makeCoordinator(pm);
+    await asCoordinator(pm, async (ask) => {
+      const before = everythingMade();
+      const out = await ask([{ name: 'Ariadne-INT', engine: 'claude' }]);
+      assert.deepEqual([out.status, out.data.code], [409, 'SHARED_GROUP_UNRESOLVED']);
+      assert.match(out.data.error, /"Ariadne-Shared"; only the Operator can create that group/);
+      assert.deepEqual(everythingMade(), before);
+    });
   });
 });
 

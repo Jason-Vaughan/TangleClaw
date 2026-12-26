@@ -59,7 +59,9 @@ The request must carry a verified launch binding (`x-tangleclaw-project-id` and
 session the caller observed, so a relaunch between observing and asking can never
 retire the wrong one. `reason` is 1–500 characters, collapsed to one line: it is written into the next session's handoff.
 
-`200` answers `{ ok: true, alreadyFinalized, mode: "self"|"delegated"|"coordinator", session: {id, projectId, status, endedAt, wrapSummary}, publication: {id, digest, state, reason}, teardown: {steps, surviving} }`.
+`200` answers `{ ok: true, alreadyFinalized, mode: "self"|"delegated"|"coordinator", session: {id, projectId, status, endedAt, wrapSummary}, publication: {id, digest, state, reason}, teardown: {steps, surviving}, sameChangeInTrunk: [{where, commit, reason}] }`.
+`sameChangeInTrunk` names the commits the owned-work check passed over (below). A
+repeat compares nothing and leaves it out; the audit event keeps it.
 
 ## Who may finalize
 
@@ -106,7 +108,7 @@ nothing is changed.
 | 10 | The lane composes `AVAILABLE` (see below) | `409 NOT_CLEAR`, with the verdict, the reasons and the receipt's stale reason |
 | 11 | The lane is drained (see below) | `409 EXCHANGES_OPEN`, naming the `unacknowledged`, `unanswered` and `awaitingReply` exchanges |
 | 12 | The pane is not in a linked worktree, and its directory can be read (see below). For a named coordinator, the checkout is also on trunk (`main` or `master`) | `409 WORK_STATE_UNKNOWN`; `409 NOT_ON_TRUNK` with `branch` and `trunkRefs` |
-| 13 | No work of the session's own (see below) | `409 OWNED_WORK_PRESENT` (new paths, `changedSinceLaunch`, `changedWorktrees`, `unpushed`, `unpushedOnBranches`, `stashes`), or `409 WORK_STATE_UNKNOWN` |
+| 13 | No work of the session's own (see below) | `409 OWNED_WORK_PRESENT` (new paths, `changedSinceLaunch`, `changedWorktrees`, `unpushed`, `unpushedOnBranches` with `commitsOnBranches`, `sameChangeInTrunk`, `trunkCompareProblem`, `stashes`), or `409 WORK_STATE_UNKNOWN` |
 | 14 | The final handoff can be staged and bound | `503 FINALIZE_STAGE_FAILED`; the session stays active |
 
 **Clear to retire.** This uses the same composition that `tc sessions` shows coordinators ([fleet workload](fleet-workload.md)):
@@ -172,19 +174,60 @@ with the session's launch baseline:
   then. A commit reached by several of these counts once. Commits from before
   the launch are not the session's. A commit reachable only from the reflog is
   not read. These two are judged by commit time, because the baseline records
-  only HEAD.
+  only HEAD. One kind of commit is passed over here: the copy of a change the
+  trunk already has (next section).
 
 Paths TangleClaw provably owns are judged the way the wrap judges them
 (`wrap-steps/_tc-owned-paths`): machine state, and a maintenance change such as
 the engine config's generated block rewritten at launch. They are not the
 session's work.
 
-**Squash-merged work.** After a squash merge (with `--delete-branch`), the
-session's own commits exist on no remote ref, because the merge made a new
-commit instead. Finalize reads them as unpushed and refuses, and the session
-goes through the full wrap. That is the fail-closed choice the Architect ruled
-for (A3): a commit is judged by whether a remote has it, never by whether its
-content landed somewhere else.
+**Copies of a change the trunk already has (#4260).** A rebase leaves the old
+commits behind on a safety branch (`keep/...`), while the rebased ones land on the
+trunk. Those old commits are on no remote, but their change is. So a commit found
+on another branch, a tag or a worktree's HEAD is passed over when the trunk has
+the same patch (`git cherry`). The rules:
+- The trunk is the remote-tracking ref (`origin/main`, or `origin/master` where
+  there is no `origin/main`), just fetched. A local branch never stands in for it.
+- A branch is never judged by its name. A `keep/...` branch can hold the only copy
+  of something.
+- Everything else counts as work: a commit whose patch was changed on its way
+  in, a merge commit, any commit when there is no remote trunk ref, and any commit
+  git could not compare (`trunkCompareProblem` says why).
+- A commit HEAD holds counts as before, whatever the trunk has. So do changed
+  files, worktrees and stashes.
+- Every commit passed over is named, with its branch and `same change already in
+  the trunk`, in the answer, in what `tc finalize` prints and in the audit event. A refusal names the commits in
+  its way in `commitsOnBranches` (the first 20; `unpushedOnBranches` is the total).
+- Nothing is deleted, and this check is no permission to delete anything.
+  `tc branch check` does not use it and still says `preserve` for such a branch.
+
+What git's comparison does not see, accepted because the branch stays and is
+named:
+- spaces: a commit that differs from the trunk's only in indentation reads as the
+  same change;
+- line numbers: the same lines changed in the same surroundings elsewhere in the
+  file read as the same change;
+- empty commits: one reads as the same as another;
+- what came later: a change the trunk took and then reverted is still in its
+  history, and reads as there.
+
+Changed binary files and file modes are told apart. A branch the trunk was merged
+into afterwards still counts as work, even for commits that landed.
+
+**If commits on another branch are in the way,** use the full wrap: it decides
+what happens to them. Pushing the branch is the second choice. It also ends the
+refusal, but it **publishes** those commits to everyone who can read the remote,
+and a kept branch can hold private work.
+
+**Squash-merged work.** After a squash merge (with `--delete-branch`), a session
+that is still on its branch holds commits no remote ref has, because the merge
+made a new commit instead. HEAD's commits are judged only by whether a remote has
+them, never by whether their content landed somewhere else, so finalize refuses,
+and the session goes through the full wrap. That is the fail-closed choice the
+Architect ruled for (A3). On another branch, a squashed commit is passed over only
+when its whole patch equals the trunk's: one commit squashed alone does, one of
+several does not.
 
 If the comparison cannot be made (no baseline, another repository at the path,
 `git` failing, a path that cannot be read), the request refuses. Files that were
@@ -226,6 +269,8 @@ they are.
    - the engine observation (`self-attested` for self)
    - how many paths were dirty at launch and left untouched
    - how many sent messages were still in flight
+   - the commits passed over because the trunk already has the same change
+     (`sameChangeInTrunk`: where, commit, reason)
    - the publication id
 
    The launch id is never recorded, because it is a bearer credential.
