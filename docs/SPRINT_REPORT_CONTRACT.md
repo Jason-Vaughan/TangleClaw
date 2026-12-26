@@ -245,3 +245,22 @@ changed are always visible before they land.
   mode, which then reports contamination as not-applicable rather than a vacuous pass).
 - Rule 10 checks the current ledger's own shape and banner only — it cannot detect a REMOVED or
   MUTATED prior entry without something to compare against.
+
+## Numbers across releases
+
+```
+node scripts/release-trends.js --reports <folder>          # one page of Markdown
+node scripts/release-trends.js --reports <folder> --json   # one row for each release and number
+```
+
+The folder holds `vX.Y.Z/index.html` for each release. The script reads these pages and the git
+history of this checkout. A number that a report does not hold is shown as "missing", never as 0.
+
+From a report it reads the fields `completion`, `diff` and `timestamps` of `#tc-canonical-metrics`,
+and one of these two sentences in the text, word for word:
+
+- `38 of the 42 were accepted without being sent back.`
+- `None of the 20 was sent back.`
+
+A report that says it in other words has no review number in the table. The definition of each
+number is in `lib/v6/release-trends.js` and is printed under the table.
