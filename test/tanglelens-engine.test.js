@@ -605,6 +605,7 @@ describe('tanglelens routes (#3428)', () => {
   it('registers the query routes and the stage relay, and none are a static export', () => {
     assert.deepEqual(operator.table.map((row) => `${row.method} ${row.pattern}`), [
       'GET /api/v6/tanglelens/reports',
+      'POST /api/v6/tanglelens/reports/load',
       'GET /api/v6/tanglelens/reports/:id/context',
       'POST /api/v6/tanglelens/query',
       'GET /api/v6/tanglelens/stage-state',

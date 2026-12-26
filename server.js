@@ -11296,14 +11296,19 @@ route('POST', '/api/v6/sprint-reports/validate', (req, res, _params, body) => {
 // Handlers live in lib/tanglelens-routes.js. The page path is outside `/api/`,
 // so handleRequest dispatches `GET /qa/:code` itself; the module exports the
 // path test that both that dispatch and the session-gate exemption share.
-// These paths are not staged into the static public export.
+// These paths are not staged into the static public export. The reports it
+// answers from are the ones the public site serves, and nothing else (#4340).
 const tanglelensRoutes = require('./lib/tanglelens-routes');
 tanglelensRoutes.register({
   route,
   jsonResponse,
   errorResponse,
   resolveAccess: (req) => sharedDocsAccess.resolveAccess(req),
-  reportsRoot: path.join(__dirname, 'docs', 'reports'),
+  published: require('./lib/tanglelens-reports').createPublishedReports({
+    repo: 'Jason-Vaughan/TangleClaw',
+    dir: () => path.join(tangleclawHome.baseDir(), 'tanglelens', 'reports'),
+    log
+  }),
   liveDemoToken: process.env.TANGLECLAW_LIVE_DEMO_TOKEN || '',
   repo: 'Jason-Vaughan/TangleClaw'
 });

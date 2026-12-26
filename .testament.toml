@@ -306,6 +306,7 @@ files = [
   "test/tanglelens-engine.test.js",
   "test/tanglelens-presenter-poll.test.js",
   "test/tanglelens-presenter-qa.test.js",
+  "test/tanglelens-reports.test.js",
   "test/tanglelens-stage-layout.test.js",
   "test/tanglelens-stage-qa.test.js",
   "test/tanglelens-stage-relay-races.test.js",
@@ -497,7 +498,7 @@ docs-manual = ["test/product*"]
 linux-systemd = ["test/linux*"]
 sprint-tracking = ["test/sprint-wave-routes*"]
 sprint-report-gate = ["test/kaizen*", "test/lane*", "test/sprint-dispatch*"]
-v6 = ["test/tanglelens-engine*", "test/ui-v6*", "test/v6*"]
+v6 = ["test/tanglelens-engine*", "test/tanglelens-reports*", "test/ui-v6*", "test/v6*"]
 
 [suites.medium]
 adapter = "files"

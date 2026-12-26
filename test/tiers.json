@@ -296,6 +296,7 @@
     "test/tanglelens-engine.test.js",
     "test/tanglelens-presenter-poll.test.js",
     "test/tanglelens-presenter-qa.test.js",
+    "test/tanglelens-reports.test.js",
     "test/tanglelens-stage-layout.test.js",
     "test/tanglelens-stage-qa.test.js",
     "test/tanglelens-stage-relay-races.test.js",
