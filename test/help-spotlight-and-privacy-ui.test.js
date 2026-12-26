@@ -474,6 +474,21 @@ describe('#3486 Show me', () => {
     assert.equal(p.log.pop(), 'tab security');
   });
 
+  it('turns to a tab of Project Settings only once the project has been read, and gives way to a newer request', async () => {
+    const p = page(); const draw = p.dash.openSettings; let read; const tab = p.$('[data-tc-tab="project.advanced"]');
+    p.dash.openSettings = (name) => { p.$('#settingsModal').classList.add('open'); tab.hidden = true; return new Promise((done) => { read = () => { tab.hidden = false; draw(name); done(); }; }); };
+    const shown = p.ui.spotlight.show('tab.project.advanced', { project: 'Beta' });
+    await p.settle();
+    assert.deepEqual(p.log, [], 'the tabs are not there yet');
+    read();
+    assert.deepEqual([await shown, p.log, tab.classList.contains('tc-spotlight')], [{ ok: true }, ['open Beta', 'tab advanced'], true]);
+    p.$('#settingsModal').classList.remove('open');
+    const older = p.ui.spotlight.show('tab.project.advanced', { project: 'Beta' }); p.$('#settingsModal').classList.remove('open');
+    await p.ui.spotlight.show('theme'); read();
+    assert.equal((await older).reason, 'replaced');
+    assert.equal(p.log.filter((l) => l === 'tab advanced').length, 1);
+  });
+
   it('will not replace a window that may hold unsaved typing', async () => {
     const p = page(); p.dash.openSettings('Alpha');
     assert.equal(p.ui.spotlight.plan('tags').alreadyOpen, true);

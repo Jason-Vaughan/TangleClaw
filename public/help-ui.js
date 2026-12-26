@@ -398,7 +398,8 @@
         const attr = p.scope === 'global' ? 'data-gs-category' : 'data-ps-category';
         if (!p.alreadyOpen) {
           if (p.scope === 'global') page.openGlobalSettings();
-          else page.openSettings(p.project);
+          else await page.openSettings(p.project); // its tabs and rows are there once the project has been read
+          if (mine !== run) return refuse('replaced', 'Something else was shown instead.');
         }
         const win = doc.getElementById(p.windowId);
         if (p.tab) {
