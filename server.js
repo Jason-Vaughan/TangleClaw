@@ -2584,7 +2584,8 @@ route('GET', '/api/auth/recovery-codes', (req, res) => {
 //
 // Requires the current password in the body: a session alone must not mint a
 // key that outlives a password change. Verified with the login route's
-// equal-cost `verifyAsync`, inside the same concurrency cap.
+// equal-cost `verifyAsync`, inside the same concurrency cap. A wrong password
+// is logged at warn under its own message, as a refused password change is.
 route('POST', '/api/auth/recovery-codes', async (req, res, _params, body) => {
   const session = _recoveryCodesSession(req, res);
   if (!session) return;
@@ -2597,6 +2598,7 @@ route('POST', '/api/auth/recovery-codes', async (req, res, _params, body) => {
   if (reauth.refused) return;
   const verified = reauth.value;
   if (!verified) {
+    log.warn('Refused new recovery codes: the password did not match', { username: session.username });
     return errorResponse(res, 403, 'That password did not match.', 'REAUTH_FAILED');
   }
   let codes;
