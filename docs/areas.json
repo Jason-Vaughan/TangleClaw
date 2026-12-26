@@ -519,6 +519,7 @@
         "lib/routes/v6-fleets.js",
         "lib/tanglelens-engine.js",
         "lib/tanglelens-qa.js",
+        "lib/tanglelens-reports.js",
         "lib/tanglelens-routes.js"
       ]
     }

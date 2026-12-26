@@ -86,6 +86,214 @@ function harness(options) {
   };
 }
 
+describe('a wrong number is never verified (#4341)', () => {
+  /** The published reports these questions are asked of, as sections of plain text. */
+  const REPORTS = {
+    'v6.8.25': {
+      overview: 'The sprint merged 12 pull requests and closed 11 issues.',
+      waves: 'Workers bypassed nine old locks.'
+    },
+    'v6.8.26': {
+      overview: 'The sprint closed 18 issues. It merged 20 pull requests.',
+      tests: 'In total 13,227 tests ran green.',
+      gates: 'Reviews were accepted for 60% of the changes.',
+      waves: 'Workers bypassed twenty-six stale locks.',
+      areas: 'The speed area has 18 accepted changes and 45k new lines.',
+      help: 'A day-one parity gate covers a bundle, which is a one-way, read-only export.',
+      passes: 'Every pass was granted.',
+      merge: 'PR #4275 landed after its review.',
+      ahead: 'Issue #4100 waits for #4275 and 105 more lines.'
+    }
+  };
+  let dir;
+  let index;
+  /**
+   * Write reports, each section as its own paragraph.
+   * @param {string} root
+   * @param {Object<string, Object<string, string>>} reports
+   * @returns {void}
+   */
+  const writeReports = (root, reports) => {
+    for (const [id, sections] of Object.entries(reports)) {
+      fs.mkdirSync(path.join(root, id), { recursive: true });
+      fs.writeFileSync(path.join(root, id, 'index.html'), Object.entries(sections)
+        .map(([key, text]) => `<section id="${key}"><p>${text}</p></section>`).join('\n'));
+    }
+  };
+  /**
+   * @param {string} question
+   * @param {object} [scope]
+   * @returns {object} The answer's body.
+   */
+  const ask = (question, scope = {}) => engine.query(index, { question, ...scope }).body;
+
+  before(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tanglelens-figures-'));
+    writeReports(dir, REPORTS);
+    index = engine.buildIndex(dir);
+  });
+  after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  it('verifies the right number and refuses a wrong one, without a citation', () => {
+    const right = ask('Were 18 issues closed in v6.8.26?');
+    assert.equal(right.epistemicStatus, 'verified');
+    assert.deepEqual(right.citations.map((cite) => cite.evidenceId), ['report_section:v6.8.26:overview']);
+    for (const question of ['Were 99 issues closed in v6.8.26?', 'Were 11 issues closed in v6.8.26?', 'Were 0 issues closed?']) {
+      const wrong = ask(question);
+      assert.equal(wrong.epistemicStatus, 'unverified', question);
+      assert.deepEqual(wrong.citations, [], question);
+    }
+    assert.equal(ask('Were 99 issues closed?', { reportId: 'v6.8.26' }).epistemicStatus, 'unverified');
+  });
+
+  it('does not take a number or a version for part of a longer one', () => {
+    for (const question of ['Were 8 issues closed?', 'Were 180 issues closed?', 'Did 13 tests run?', 'Did 227 tests run?',
+      'Were issues closed in v6.8.2?', 'Were issues closed in v6.8.261?', 'Were 6 issues closed in v6.8.26?', 'Were 26 issues closed in v6.8.26?', 'Were 45 new lines in the speed area?']) {
+      assert.equal(ask(question).epistemicStatus, 'unverified', question);
+    }
+  });
+
+  /**
+   * Ask an index of reports made for one test.
+   * @param {Object<string, Object<string, string>>} reports
+   * @param {function(function(string, object=): object): void} check - Gets a function that asks one question.
+   * @returns {void}
+   */
+  const withReports = (reports, check) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tanglelens-own-'));
+    try {
+      writeReports(root, reports);
+      const own = engine.buildIndex(root);
+      check((question, scope = {}) => engine.query(own, { question, ...scope }).body);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  };
+
+  it('reads what is written in one piece as that piece, not as its first digits', () => {
+    const pieces = [
+      ['4.02h', [4, 2]], ['13,227ms', [13, 227]], ['1,411ms', [1, 411]], ['13,227x', [13, 227]], ['1.4s', [1, 4]], ['12.5k', [12, 5]],
+      ['1.5M', [1, 5]], ['3.5x', [3, 5]], ['6.8.26a', [6, 26]], ['340µs', [340]], ['.5', [5]],
+      ['14:43Z', [14, 43]], ['10:27', [10, 27]], ['2026-12-26', [2026, 12, 26]], ['2026-12-26T14:43:06Z', [2026, 26, 14, 43, 6]],
+      ['18-20', [18, 20]], ['18–20', [18, 20]],
+      ["13'227", [13, 227]], ['13’227', [13, 227]], ['13_227', [13, 227]], ['4275,4276', [4275, 4276]], ['1,2,3', [1, 2, 3, 123]]
+    ];
+    const reports = Object.fromEntries(pieces.map(([piece], at) => [`r${at}`, { overview: `Builders closed 70 issues, marked ${piece} here.` }]));
+    withReports(reports, (own) => pieces.forEach(([piece, parts], at) => {
+      const scope = { reportId: `r${at}` };
+      for (const part of parts) assert.equal(own(`Were ${part} issues closed?`, scope).epistemicStatus, 'unverified', `${part} in ${piece}`);
+      assert.equal(own('Were 70 issues closed?', scope).epistemicStatus, 'verified', `70 beside ${piece}`);
+      assert.equal(own(`Were issues marked ${piece}?`, scope).epistemicStatus, 'verified', piece);
+    }));
+  });
+
+  it('compares short words too, as whole words, and leaves out only common ones', () => {
+    withReports({ 'v6.8.26': { overview: 'The sprint closed 18 issues after the decision.' }, 'v6.8.27': { overview: 'The QA group closed 12 issues.' } }, (own) => {
+      assert.equal(own('Were 12 QA issues closed?').epistemicStatus, 'verified');
+      for (const word of ['QA', 'UI', 'CI', 'PR']) assert.equal(own(`Were 18 ${word} issues closed?`).epistemicStatus, 'inferred', word);
+      assert.equal(own('CI?').epistemicStatus, 'unverified', '"ci" stands only in "decision"');
+      assert.equal(own('Is it so that a sprint closed 18 of the issues?').epistemicStatus, 'verified');
+    });
+  });
+
+  it('verifies a named version only by its own report, and cites that report first', () => {
+    const others = Object.fromEntries([22, 23, 24, 25].map((patch) => [`v6.8.${patch}`, { ahead: 'In v6.8.27 the sprint closed 3 issues.' }]));
+    withReports({ ...others, 'v6.8.27': { velocity: 'The sprint closed 3 issues.' }, 'v6.8.28': { velocity: 'The sprint closed 6 issues, against 3 in v6.8.27.' } }, (own) => {
+      assert.equal(own('Were 6 issues closed in v6.8.27?').epistemicStatus, 'inferred', 'the 6 belong to v6.8.28');
+      assert.equal(own('Were 6 issues closed in v6.8.28?').epistemicStatus, 'verified');
+      assert.equal(own('Were 3 issues closed in v6.8.27?', { reportId: 'v6.8.28' }).epistemicStatus, 'inferred', 'asked of another report');
+      const right = own('Were 3 issues closed in v6.8.27?');
+      assert.equal(right.epistemicStatus, 'verified');
+      assert.equal(right.citations[0].evidenceId, 'report_section:v6.8.27:velocity');
+    });
+  });
+
+  it('answers a named version from its own report and refuses an unknown one', () => {
+    for (const version of ['v6.8.25', '6.8.25']) {
+      const known = ask(`Were pull requests merged in ${version}?`);
+      assert.equal(known.epistemicStatus, 'verified', version);
+      assert.deepEqual(known.citations.map((cite) => cite.evidenceId), ['report_section:v6.8.25:overview'], version);
+    }
+    // The report's name stands for its version, never for a number.
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tanglelens-year-'));
+    try {
+      writeReports(root, { 2026: { overview: 'The sprint closed many issues.' } });
+      assert.equal(engine.query(engine.buildIndex(root), { question: 'Were 2026 issues closed?' }).body.epistemicStatus, 'unverified');
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+    const unknown = ask('Were issues closed in v7.4.1?');
+    assert.equal(unknown.epistemicStatus, 'unverified');
+    assert.deepEqual(unknown.citations, []);
+  });
+
+  it('reads one number in all its forms, in the question and in the report', () => {
+    for (const question of ['Were eighteen issues closed?', 'Were 13227 tests green?', 'Were 13,227 tests green?',
+      'Were 26 stale locks bypassed?', 'Were twenty six stale locks bypassed?', 'Were sixty percent accepted?', 'Were 60 % accepted?',
+      'An issue waits: one hundred and five more lines?']) {
+      assert.equal(ask(question).epistemicStatus, 'verified', question);
+    }
+    for (const question of ['Was one issue closed?', 'Were nineteen issues closed?', 'Were one hundred issues closed?',
+      'Were two hundred and five issues closed?', 'Were 60 accepted?', 'Were 18% closed?', 'Were 6 stale locks bypassed?']) {
+      assert.notEqual(ask(question).epistemicStatus, 'verified', question);
+    }
+    // "one" is read as a number also where it is a pronoun; that errs on the safe side.
+    assert.equal(ask('Which one closed issues?').epistemicStatus, 'unverified');
+  });
+
+  it('verifies only what one passage holds, and does not add up several', () => {
+    const mixed = ask('Were 18 pull requests accepted?');
+    assert.equal(mixed.epistemicStatus, 'inferred');
+    assert.deepEqual(mixed.citations.map((cite) => cite.evidenceId),
+      ['report_section:v6.8.26:overview', 'report_section:v6.8.26:areas'], 'both hold 18, each with a part of the words');
+    const words = ask('Were pull requests accepted?');
+    assert.equal(words.epistemicStatus, 'inferred', 'the same without a number');
+    assert.ok(words.citations.length > 1, 'an inferred answer keeps its citations');
+  });
+
+  it('verifies whole words only, and cites the passage that has them first', () => {
+    const older = { reportId: 'v6.8.25' };
+    assert.equal(ask('Were old locks bypassed?', older).epistemicStatus, 'verified');
+    assert.equal(ask('Were old locks given a pass?', older).epistemicStatus, 'inferred', '"pass" stands only in "bypassed"');
+    assert.equal(ask('old pass', older).epistemicStatus, 'inferred');
+    assert.equal(ask('pass').citations[0].evidenceId, 'report_section:v6.8.26:passes');
+    assert.equal(ask('Was the bundle a one-way, read-only export?').epistemicStatus, 'verified');
+    assert.equal(ask('Was the bundle read?').epistemicStatus, 'inferred', '"read" stands only in "read-only"');
+    assert.equal(ask('Was 1 parity bundle covered?', { reportId: 'v6.8.26' }).epistemicStatus, 'unverified', '"day-one" and "one-way" hold no number');
+  });
+
+  it('gives a question that only names a number the passage about it, at most as inferred', () => {
+    const named = ask('What is PR #4275?');
+    assert.equal(named.epistemicStatus, 'inferred');
+    assert.equal(named.citations[0].evidenceId, 'pr:v6.8.26:4275');
+    assert.equal(ask('What is PR #4276?').epistemicStatus, 'unverified');
+    assert.equal(ask('What is in v6.8.26?').epistemicStatus, 'unverified');
+  });
+
+  it('never cuts a passage inside a number', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tanglelens-cut-'));
+    try {
+      // The number starts right before each cut: the 240 characters of a section, and the 180 after a pull request.
+      const filler = (length) => 'word '.repeat(60).slice(0, length - 1) + ' ';
+      writeReports(root, { 'v6.8.26': {
+        long: `${filler(236)}13,227 tests`,
+        after: `PR #77 ${filler(170)}45,981 lines`,
+        whole: 'x'.repeat(300)
+      } });
+      const cut = engine.buildIndex(root);
+      const snippets = Object.fromEntries(cut.evidence.map((item) => [item.key, item.snippet]));
+      assert.match(snippets.long, /word…$/);
+      assert.match(snippets['77'], /word$/);
+      assert.equal(snippets.whole, `${'x'.repeat(239)}…`, 'one unbroken string is cut as it stands');
+      for (const question of ['Did 13 tests run?', 'What is word 13?', 'What is word 45?']) {
+        assert.equal(engine.query(cut, { question }).body.epistemicStatus, 'unverified', question);
+      }
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('tanglelens engine (#3428)', () => {
   let root;
   before(() => {
@@ -397,6 +605,7 @@ describe('tanglelens routes (#3428)', () => {
   it('registers the query routes and the stage relay, and none are a static export', () => {
     assert.deepEqual(operator.table.map((row) => `${row.method} ${row.pattern}`), [
       'GET /api/v6/tanglelens/reports',
+      'POST /api/v6/tanglelens/reports/load',
       'GET /api/v6/tanglelens/reports/:id/context',
       'POST /api/v6/tanglelens/query',
       'GET /api/v6/tanglelens/stage-state',
