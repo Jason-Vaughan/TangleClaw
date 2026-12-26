@@ -41,6 +41,24 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 <!-- Older entries live in .prawduct/change-log-archive/YYYY-MM.md, moved there verbatim by `prawduct-hook archive-change-log`. -->
 
+## 2026-12-26 — v6.8.28 is live, exit records
+
+<!-- prawduct: type=docs | scope=release-v6828 -->
+
+- Published at 16:25Z; the server restarted at 16:27:21Z and answers since 16:27:24Z on
+  `9b7d865ff7e8a01240d657d6a710fc0a47482b02`, the merge of #4358. The update held the server for 3.1 s.
+- The measured hour, 16:45Z to 17:45Z, had no server error (15,144 answers of the server, 12,890 of the proxy) and one
+  pause: 1.4 s at 16:47:25Z. The first project list after the restart came after 3.5 s, the longest in the hour took
+  1.9 s, and the usage totals took at most 0.3 s at the proxy.
+- One limit was not met: no pause of 1 s or more. The pause came when another session started a Codex session while the
+  machine was busy with tests. It was not the start of Codex, which took under half a second, but most likely the check
+  before a delegated launch, whose code is the same as in v6.8.27. Which of its calls took the time is not proven (#4359).
+- Load in the hour: four Builders brought the ten held v6.9.0 pull requests up to v6.8.28, each with a full Testament run
+  without a failure, and 13 local test runs. Nothing was merged.
+- Met: hands-free starts on Codex 0.180.0, Grok 1.0.116 and Claude in the launch mode Bypass, each woken by a message.
+- Accepted without going back to v6.8.27: no condition for that was reached. One hour with one pause does not show that
+  the pauses are gone; #4238, #4339 and #4359 stay open.
+
 ## 2026-12-26 — v6.8.28 release cut, W-REL
 
 <!-- prawduct: type=chore | scope=release-v6828 -->
