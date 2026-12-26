@@ -9060,7 +9060,7 @@
       const on = saving ? save.on : pr.acceptFolderTrust === true;
       const note = !save ? '' : save.state === 'error'
         ? `<span class="v6-folder-trust-note is-error" role="alert">Not saved: ${escapeHtml(save.message)}</span>`
-        : `<span class="v6-folder-trust-note" role="status">${saving ? 'Saving…' : `Saved${save.message ? `. ${escapeHtml(save.message)}` : ''}`}</span>`;
+        : `<span class="v6-folder-trust-hint v6-folder-trust-note" role="status">${saving ? 'Saving…' : `Saved${save.message ? `. ${escapeHtml(save.message)}` : ''}`}</span>`;
       return `<li class="v6-folder-trust-row"><label class="v6-folder-trust-label">
           <input type="checkbox" id="v6FolderTrust-${escapeHtml(pr.id)}"${on ? ' checked' : ''}${saving ? ' aria-busy="true"' : ''}>
           <span>${escapeHtml(pr.name || pr.id)}</span></label>${note}</li>`;

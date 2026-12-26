@@ -1460,7 +1460,9 @@ answer. Use this setting only for a folder whose contents you trust: accepting l
 servers and permission rules run.
 
 If the engine's file could not be written when you turned it on, the save says why. Turning it off
-stops TangleClaw from answering and leaves a record it already wrote in the engine's file.
+stops TangleClaw from answering and leaves a record it already wrote in the engine's file. Claude Code
+and Codex apply their own record for a repository to its subfolders and linked worktrees too, so a
+worktree seat may not be asked even with the setting off.
 
 - With the setting off, open the session and answer the dialog in the terminal. Choose "Yes, I trust
   this folder" only for a folder whose contents you trust.

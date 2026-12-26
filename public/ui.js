@@ -4123,10 +4123,10 @@ function renderFleetTrustConfirm(pending) {
   const n = pending.changes.length;
   const others = Object.keys(pending.config).length > 1;
   return `
-      <div class="fleet-trust-confirm" id="fleetTrustConfirm" role="group" aria-labelledby="fleetTrustConfirmTitle">
+      <div class="fleet-settings-section" id="fleetTrustConfirm" role="group" aria-labelledby="fleetTrustConfirmTitle">
         <p id="fleetTrustConfirmTitle"><strong>Turn folder trust ${on ? 'on' : 'off'} for ${n} seat${n === 1 ? '' : 's'}?</strong></p>
         <p>${esc(pending.changes.join(', '))}</p>
-        <p class="form-hint">${on
+        <p class="form-hint form-group">${on
     ? 'TangleClaw then answers the engine\'s "Do you trust this folder?" question for them. That lets each folder\'s own hooks, MCP servers and permission rules run.'
     : 'A launch then stops if the engine asks whether to trust the folder. A trust record already written stays in the engine\'s file.'}${others ? ` The other fields you filled in apply to all ${pending.memberIds.length} selected seats.` : ''}</p>
         <button type="button" class="btn btn-small btn-primary" data-action="fleet-trust-confirm">Turn ${on ? 'on' : 'off'} for ${n} seat${n === 1 ? '' : 's'}</button>

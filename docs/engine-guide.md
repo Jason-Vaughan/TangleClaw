@@ -661,6 +661,9 @@ says.
 
 - **Off:** TangleClaw types nothing into the dialog by itself, and writes nothing to the engine's
   own trust files. Turning it off removes nothing from them: a record already written stays.
+  Claude Code and Codex apply their own record for a repository to its subfolders and linked worktrees
+  too, so a worktree seat may not be asked even with the setting off (measured with Claude Code 2.1.358
+  and Codex 0.180.0).
 - **On:** the launch writes the engine's own trust record for the folder before the pane starts
   (#3702, `lib/folder-trust.js`, recorded as `launch.folder_trust_preseeded`). Saving the setting
   writes it too, at once (#3741, recorded as `project.folder_trust_preseeded`). If the dialog is
