@@ -1941,8 +1941,8 @@ backwards or out of a terminal outcome.
 `isolateLaunchAwaiting`** (#4150): the same four launch steps with the same arguments and answers, for a launch that does not hold the server's
 thread. Each returns a promise once it had to wait, or its answer directly when it did not. A launch from the
 launch route uses them where they exist and the plain ones where they do not; a launch inside a rotation, a
-model switch, a hand-off or a utility seat always uses the plain ones, because its caller needs the answer in
-the same piece of work. `prepareLaunchAwaiting` is also given `stopped()`: once it answers true, the adapter
+model switch, a hand-off or a utility seat, one through the operator bridge, and Restart and Swap in the box about a
+crashed engine always use the plain ones, because their callers need the answer in the same piece of work. `prepareLaunchAwaiting` is also given `stopped()`: once it answers true, the adapter
 ends what it started and returns `{ok: false}`. `stop()` must end every server that no channel row names yet.
 
 Checking a Codex version that is not on the verified list takes up to 25 seconds, once for each installed
