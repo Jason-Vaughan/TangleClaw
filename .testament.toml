@@ -137,6 +137,7 @@ files = [
   "test/launch-readiness-panel.test.js",
   "test/launch-refusal-toast.test.js",
   "test/launch-rule-drift.test.js",
+  "test/launch-waits.test.js",
   "test/launchagent-scan.test.js",
   "test/lift-helper.test.js",
   "test/linux-systemd-install.test.js",
