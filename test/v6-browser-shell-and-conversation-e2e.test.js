@@ -633,7 +633,9 @@ describe('v6 Stage 2 E2E: browser shell and conversation, against the live serve
       assert.ok(calls.some((c) => c === 'GET /api/sprint-waves' || c.startsWith('GET /api/sprint-waves?')), JSON.stringify(calls));
       assert.doesNotMatch(panel(), /Loading…/);
       assert.match(panel(), /<h2 class="v6-workspace-panel-title">Sprint &amp; Cars<\/h2>/);
-      assert.match(panel(), /Not available on this server yet\.|sprint-wave-board|v6-workspace-list|No cars are on the board yet\./);
+      // #4330: a project with no roadmap of its own reads an empty board that
+      // says why ("No cars are on the board for <name>: …"), never the host's cars.
+      assert.match(panel(), /Not available on this server yet\.|sprint-wave-board|v6-workspace-list|No cars are on the board( yet\.| for [^:<]+: )/);
     });
 
     it('the sidebar\'s four icons and fleet picker work over the real project list (#3068)', async () => {

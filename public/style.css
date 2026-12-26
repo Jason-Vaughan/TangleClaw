@@ -4582,6 +4582,27 @@ body::-webkit-scrollbar-thumb:active,
 }
 .v6-overview-member.is-live .v6-overview-member-status { color: #56d364; }
 .v6-overview-member.is-offline .v6-overview-member-status { opacity: 0.65; }
+/* #4312: a stopped wrap that waits for an answer, on the Overview, the lane's row and its chat. */
+.v6-overview-member.is-wrap-stopped .v6-overview-member-status { color: #f0883e; opacity: 1; overflow-wrap: anywhere; }
+.v6-resolve-wrap { flex: none; text-decoration: none; }
+.v6-chat-wrap-stop {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid #f0883e;
+  border-radius: 6px;
+}
+.v6-chat-wrap-stop-text {
+  flex: 1 1 200px;
+  min-width: 0;
+  margin: 0;
+  font-size: 0.9em;
+  color: #f0883e;
+  overflow-wrap: anywhere;
+}
 /* #3847: what a lane's Wrap, Kill or Relaunch came to, on a line of its own under its controls. */
 .v6-overview-lane-status {
   flex-basis: 100%;
@@ -5042,6 +5063,10 @@ p.v6-history-secret {
   flex: 1;
   min-width: 0;
 }
+/* #4312: "wrap blocked" gets a line of its own, so it does not take the width of the lane's name. */
+.v6-shell-member.is-wrap-stopped { flex-wrap: wrap; }
+.v6-shell-member.is-wrap-stopped::after { content: ''; flex: 0 0 100%; order: 1; }
+.v6-shell-member.is-wrap-stopped .v6-status-pill--wrap-stopped { order: 2; }
 .v6-member-glyph {
   display: inline-block;
   margin-right: 4px;
@@ -5127,6 +5152,7 @@ p.v6-history-secret {
 }
 .v6-status-pill--starting,
 .v6-status-pill--failed,
+.v6-status-pill--wrap-stopped,
 .v6-status-pill--offline {
   display: inline-flex;
   align-items: center;
@@ -5140,6 +5166,7 @@ p.v6-history-secret {
 }
 .v6-status-pill--starting { color: #d4a72c; }
 .v6-status-pill--failed { color: #f85149; }
+.v6-status-pill--wrap-stopped { color: #f0883e; }
 .v6-status-pill--offline { color: inherit; opacity: 0.6; }
 /* #3047: Project Delegate Chat. */
 .v6-chat {
@@ -5584,6 +5611,9 @@ p.v6-history-secret {
   color: #9A3412;  /* 7.3:1 on the white card, 4.7:1 on an orange tint over the elevated grey */
 }
 [data-theme="light"] .v6-shell-member-link.is-attention,
+[data-theme="light"] .v6-status-pill--wrap-stopped,
+[data-theme="light"] .v6-overview-member.is-wrap-stopped .v6-overview-member-status,
+[data-theme="light"] .v6-chat-wrap-stop-text,
 [data-theme="light"] .session-rule-badge--proposed,
 [data-theme="light"] .badge-engine.engine-pill-partial_outage {
   color: #9A3412;
@@ -7895,6 +7925,16 @@ p.v6-history-secret {
   font-size: 0.9em;
   color: var(--text-muted);
 }
+/* The stage counts sit in their own span, which the parent's gap never
+   reaches, so "Unassigned: 1" ran into "In Progress: 3" (#4330): the same
+   gap inside. A gap and no drawn separator, so a count that wraps onto a
+   second line at 320px starts clean. */
+.v6-sprint-cars-summary-stages {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
 /* A compact per-car row of gate pills — forward styling for whichever
    future markup embeds one (e.g. inside a .sprint-wave-card, Section 3's
    own "larger alternative" option). */
@@ -8155,6 +8195,30 @@ p.v6-history-secret {
   margin: 10px 0;
   padding: 0;
   list-style: none;
+}
+/* #4310: the reports list. One line per report, its version as a label of its
+   own beside the title; on a narrow screen the label goes under a long title. */
+.sprint-report-cards {
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.sprint-report-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--v6-outline, #3d444d);
+  overflow-wrap: anywhere;
+}
+.sprint-report-version {
+  flex: none;
+  padding: 1px 8px;
+  border: 1px solid var(--v6-outline, #3d444d);
+  border-radius: 999px;
+  font-size: 0.85em;
+  white-space: nowrap;
 }
 .sprint-kaizen-items,
 .sprint-kaizen-gate0-feed {

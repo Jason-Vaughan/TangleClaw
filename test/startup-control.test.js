@@ -373,6 +373,26 @@ describe('startupControl resolve', () => {
     assert.equal(r.compatibility.reasonCode, 'probe_config_schema_unknown');
   });
 
+  it('a launch that does not hold the thread waits for the check the same way, where the adapter can', async () => {
+    const b = block();
+    b.compatibilityProbe = { probeSchemaVersion: 1, receiptKind: 'digest-bound compatibility receipt' };
+    b.evidence.compatibilityProbe = { verifiedOn: '2026-12-15', source: 'bounded digest-bound live probe contract' };
+    const receipt = { id: 'r' };
+    const onThread = {
+      installedVersion: () => '1.0.1',
+      probeForLaunch: () => ({ version: '1.0.1', enginePath: '/opt/fake' }),
+      compatibilityStatus: () => ({ compatible: false }),
+      compatibilityForLaunch: () => ({ compatible: false, reasonCode: 'on_the_thread', reason: 'x' })
+    };
+    const ask = (adapter) => sc.resolveForLaunchAwaiting('fake-engine', () => profile(b), { fake: adapter }, { enginePath: '/opt/fake' });
+    assert.equal((await ask(onThread)).compatibility.reasonCode, 'on_the_thread');
+    const waited = ask({ ...onThread, compatibilityForLaunchAwaiting: async () => ({ compatible: true, receipt }) });
+    assert.ok(waited instanceof Promise);
+    assert.deepEqual([(await waited).supported, (await waited).compatibilityReceipt], [true, receipt]);
+    const failed = await ask({ ...onThread, compatibilityForLaunchAwaiting: async () => { throw new Error('broke'); } });
+    assert.deepEqual([failed.supported, failed.compatibility.reason], [false, 'broke']);
+  });
+
   it('is unsupported when the adapter cannot say its version, or throws', () => {
     for (const adapter of [{}, { installedVersion: () => null }, { installedVersion: () => { throw new Error('probe'); } }]) {
       const r = sc.resolve(profile(block()), { fake: adapter });

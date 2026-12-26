@@ -12801,6 +12801,7 @@ async function refreshMasterDot() {
       if (!session.active) return { state: 'offline', color: COLORS.offline, label: 'offline' };
       if (session.wrapping && session.wrapping.stale) return { state: 'error', color: COLORS.error, label: 'wrap stalled' };
       if (session.wrapping) return { state: 'wrapping', color: COLORS.wrapping, label: 'wrapping' };
+      if (session.wrapBlocked) return { state: 'error', color: COLORS.error, label: session.wrapBlocked.failed ? 'wrap failed' : 'wrap blocked' };
       // No finer-grained activity signal exists on this payload: `GET
       // /api/projects`'s real projection (`lib/projects.js#_liveSession`)
       // carries `active`/`wrapping` and nothing like `idle` — that field

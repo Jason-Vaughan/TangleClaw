@@ -156,6 +156,10 @@ describe('api wrap-run status + single-flight (#583)', () => {
         interruptedStepId: null,
         interruptedCommitStarted: false,
         interruptedAt: null,
+        // #4312 — and nothing that waits for an answer.
+        outcome: null,
+        setAside: false,
+        wrapBlocked: null,
         handback: null
       });
     });
@@ -391,7 +395,7 @@ describe('api wrap-run status + single-flight (#583)', () => {
         assert.deepEqual(Object.keys(live.body).sort(),
           ['cancelRequested', 'cancellable', 'currentStepId', 'currentStepStartedAt', 'finishedAt', 'handback',
             'interrupted', 'interruptedAt', 'interruptedCommitStarted', 'interruptedStepId',
-            'keepSource', 'options', 'project', 'result', 'runId', 'running', 'sessionId', 'sessionOutcomePlanned', 'stale', 'startedAt'],
+            'keepSource', 'options', 'outcome', 'project', 'result', 'runId', 'running', 'sessionId', 'sessionOutcomePlanned', 'setAside', 'stale', 'startedAt', 'wrapBlocked'],
           'the route\'s key set is the contract docs/configuration-reference.md describes');
         assert.equal(live.body.running, true);
         assert.equal(live.body.stale, false);
