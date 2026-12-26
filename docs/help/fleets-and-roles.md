@@ -2,9 +2,9 @@
 
 How a set of projects becomes a fleet, who coordinates it, and which roles carry authority.
 
-## The Admin Fleet
+## Admin-PM
 
-The Admin Fleet is the one global session above every project, led by its Admin-PM seat. Its `master` settings (Admin Fleet Settings in the dashboard) choose its access level (`read-only`, `suggest` or `write`), an optional pinned engine, model and effort, its launch mode, its scope and whether it starts at boot. The access level is the switch that grants a persistent fleet-wide agent write access; raise it deliberately.
+Admin-PM leads the Admin Fleet and is the one global session above every project. Older texts call it the Project Master. Its settings, under Admin Fleet Settings, choose its access level (`read-only`, `suggest` or `write`), an optional pinned engine, model and effort, its launch mode, its scope and whether it starts at boot. The access level is the switch that grants a persistent fleet-wide agent write access; raise it deliberately.
 
 ## Fleet coordinators
 
