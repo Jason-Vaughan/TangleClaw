@@ -41,7 +41,7 @@
   const SETTINGS_MODAL = Object.freeze({ global: 'globalSettingsModal', project: 'settingsModal' });
 
   /**
-   * Header panels "Show me" may open. The Project Master and the Advisor are
+   * Header panels "Show me" may open. The Admin Fleet and the Advisor are
    * left out on purpose: opening either one starts its session, so for them it
    * only points at the button.
    */
@@ -415,7 +415,8 @@
       if (!drawn(el)) return refuse('not-on-page', 'That control is not on the page right now, so there is nothing to point at.');
       el.scrollIntoView({ block: p.kind === 'panel' ? 'nearest' : 'center', behavior: env.reducedMotion && env.reducedMotion() ? 'auto' : 'smooth' });
       el.classList.add('tc-spotlight');
-      const caption = (opts && opts.caption) || `Here it is: ${(name || (labelOf(el) || el).textContent || '').trim().replace(/\s+/g, ' ').slice(0, 60)}`;
+      // Without a label, as where a fleet decides the value, the first term names it: all the text at once would run together.
+      const caption = (opts && opts.caption) || `Here it is: ${(name || (labelOf(el) || el.querySelector('dt') || el).textContent || '').trim().replace(/\s+/g, ' ').slice(0, 60)}`;
       current = { el, bar: captionBar(el, caption) };
       const control = [el, ...Array.from(el.querySelectorAll('select, input, textarea, button'))]
         .find((c) => /^(SELECT|INPUT|TEXTAREA|BUTTON)$/.test(c.tagName) && !c.disabled && drawn(c));

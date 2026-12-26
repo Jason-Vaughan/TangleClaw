@@ -491,6 +491,16 @@ describe('#3486 Show me', () => {
     assert.equal(p.log.filter((l) => l === 'tab advanced').length, 1);
   });
 
+  it('names one thing where a fleet decides the engine and the row has terms instead of a label', async () => {
+    const p = page();
+    p.dash.openSettings = (name) => {
+      p.dash.current = name; p.$('#settingsModal').classList.add('open');
+      p.$('#settingsBody').innerHTML = '<section data-ps-category="engine"><div class="form-group" data-tc-setting="engine"><dl><div><dt>Engine</dt><dd>Claude Code</dd></div><div><dt>Model</dt><dd>Engine default</dd></div></dl></div></section>';
+    };
+    assert.deepEqual(await p.ui.spotlight.show('project.engine', { project: 'Beta' }), { ok: true });
+    assert.equal(p.$('.tc-spotlight-caption span').textContent, 'Here it is: Engine');
+  });
+
   it('will not replace a window that may hold unsaved typing', async () => {
     const p = page(); p.dash.openSettings('Alpha');
     assert.equal(p.ui.spotlight.plan('tags').alreadyOpen, true);

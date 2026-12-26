@@ -29,7 +29,7 @@ ring around it. Press **Done** or Escape to take the ring away.
 - If another window is open, Show me asks you to close it first, so nothing you
   typed there is lost.
 - For a project setting it asks which project, unless you have only one.
-- For the Project Master and the Advisor it points at the button and does not
+- For the Admin Fleet and the Advisor it points at the button and does not
   press it, because opening either one starts a session.
 
 Page code can use the same action:
