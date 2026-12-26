@@ -5076,6 +5076,8 @@ p.v6-history-secret {
 .v6-member-link-status.is-on { opacity: 1; }
 .v6-member-link-status.is-wake-off { opacity: 0.75; filter: sepia(1) saturate(4) hue-rotate(5deg); }
 .v6-member-link-status.is-off { opacity: 0.35; filter: grayscale(1); }
+/* Not known yet (#4319): the row's settings have not been read. Dimmer than off, never grey like it; the title carries the words. */
+.v6-member-link-status.is-unknown { opacity: 0.25; filter: blur(0.4px); }
 .v6-member-ai-status {
   padding: 0 4px;
   border-radius: 3px;

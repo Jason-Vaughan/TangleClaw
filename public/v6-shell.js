@@ -8646,7 +8646,11 @@
       state = 'failed';
       launchFailureMessage = String(launchStatus.message || 'Launch failed');
     }
-    const medusa = r.medusaEnabled === true ? (r.medusaWake === true ? 'on' : 'wake-off') : 'off';
+    // A row whose settings were not read carries the defaults (#4300), which
+    // would show every seat's link as off for a moment after a server restart
+    // (#4306, #4319); it is not known yet, and says so.
+    const medusa = r.settingsUnread === true ? 'unknown'
+      : r.medusaEnabled === true ? (r.medusaWake === true ? 'on' : 'wake-off') : 'off';
     // The engine the member is really on (#3094, Rulings A767/A768): its live
     // session's, else its last session's, else the one configured for it.
     const idOf = (v) => (typeof v === 'string' && v ? v : null);
@@ -8698,7 +8702,10 @@
   }
 
   /** The Medusa link symbol's title, by state. */
-  const MEDUSA_TITLES = Object.freeze({ on: 'Medusa link and wake on', 'wake-off': 'Medusa link on, wake off', off: 'Medusa link off' });
+  const MEDUSA_TITLES = Object.freeze({
+    on: 'Medusa link and wake on', 'wake-off': 'Medusa link on, wake off', off: 'Medusa link off',
+    unknown: 'Medusa link not known yet: this project\'s settings have not been read'
+  });
 
   /**
    * The right-hand symbols beside a sidebar member (#3053 item 4). With

@@ -3234,7 +3234,8 @@
    *
    * @param {object|null} scan - The `scan` block from `GET /api/projects`.
    * @returns {{known: false, why: string, remedy: string|null, kind: 'warn'|'info',
-   *   listed: number|null}|null} Null when the list is complete.
+   *   pending: boolean, listed: number|null}|null} Null when the list is complete. `pending`:
+   *   the first walk since the server started has not ended yet (#4319).
    */
   function tcScanNotice(scan) {
     if (!scan || scan.complete !== false) return null;
@@ -3247,9 +3248,12 @@
     // Spread rather than re-listing the fields: a field added to the shared
     // record must reach this source too, and copying `known`/`why`/`remedy` by
     // hand is exactly how it would silently not.
+    // A walk that has not ended yet (#4319) is no more a fault than one that
+    // was cut off: the folders are on their way, and nothing needs fixing.
     return {
       ...tcDegradedRead(false, why, tcSentence(scan.hint) || TC_CODE_REMEDY[code] || null),
-      kind: code === 'SCAN_TRUNCATED' ? 'info' : 'warn',
+      kind: code === 'SCAN_TRUNCATED' || code === 'SCAN_PENDING' ? 'info' : 'warn',
+      pending: code === 'SCAN_PENDING',
       listed: Number.isFinite(scan.listed) ? scan.listed : null
     };
   }

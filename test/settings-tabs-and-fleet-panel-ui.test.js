@@ -992,6 +992,21 @@ describe('Fleet Settings decides a seat\'s engine, model, effort and launch mode
     assert.equal(p.fns.getState().status, 'Not applied: Lane 11: no such mode', 'nothing to confirm while another seat is refused');
   });
 
+  it('a ticked seat whose settings were not read counts for nothing in the pickers, and the panel says so (#4306, #4319)', async () => {
+    const p = await open({ projects: [seat(11, 'claude', { model: 'opus', settingsUnread: true }), seat(12, 'claude', { model: 'opus' })] });
+    await p.tick(12);
+    assert.ok(p.offers('fleetBulkModel').includes('opus'), 'a read seat gives its lists');
+    assert.equal(p.at('fleetBulkNotes').innerHTML, '');
+    await p.tick(11);
+    assert.deepEqual(p.offers('fleetBulkModel'), ['', p.fns.FLEET_BULK_DEFAULT], 'a seat not read is not taken as Claude on opus');
+    assert.match(p.at('fleetBulkNotes').innerHTML, /Not known yet: the settings of Lane 11 have not been read, so the lists here do not start from them\./);
+    await p.pick('fleetBulkEngine', 'claude');
+    assert.ok(p.offers('fleetBulkModel').includes('opus'), 'a chosen engine lists its models');
+    assert.deepEqual(p.offers('fleetBulkEffort').slice(2), ['high'], 'the efforts are the engine default\'s, not those of a model the seat is only assumed to have');
+    await p.tick(11);
+    assert.equal(p.at('fleetBulkNotes').innerHTML, '', 'unticked, it is no longer mentioned');
+  });
+
   it('names the other fleet of a ticked seat before anything is applied', async () => {
     const both = [{ id: 'g1', name: 'Core', governed: true }, { id: 'g2', name: 'Site <B>', governed: true }, { id: 'g3', name: 'Papers', governed: false }];
     const projects = () => [seat(11, 'claude', { groups: both }), seat(12, 'claude')];
