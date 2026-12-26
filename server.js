@@ -159,6 +159,7 @@ const evalAudit = require('./lib/eval-audit');
 const pidfile = require('./lib/pidfile');
 const sidecar = require('./lib/sidecar');
 const openclawHtml = require('./lib/openclaw-html');
+const { watchUpstream, relayResponse } = require('./lib/http-settle');
 const tunnelMonitor = require('./lib/tunnel-monitor');
 const net = require('node:net');
 const dns = require('node:dns');
@@ -8393,11 +8394,15 @@ function proxyToTtyd(req, res, pathname) {
   }
 
   const proxyReq = http.request(reqOptions, (proxyRes) => {
-    res.writeHead(proxyRes.statusCode, proxyRes.headers);
-    proxyRes.pipe(res);
+    relayResponse(proxyRes, res, {
+      status: proxyRes.statusCode,
+      headers: proxyRes.headers,
+      message: 'Terminal service unavailable',
+      onCut: (reason) => log.warn('ttyd answer cut off', { reason })
+    });
   });
 
-  proxyReq.on('error', (err) => {
+  watchUpstream(proxyReq, res, (err) => {
     log.warn('ttyd proxy error', { error: err.message });
     errorResponse(res, 502, 'Terminal service unavailable', 'BAD_GATEWAY');
   });
@@ -9701,7 +9706,7 @@ async function _dispatchRequest(req, res, urlObj) {
           `/openclaw-direct/${parts[2]}`, log);
       });
 
-      proxyReq.on('error', (err) => {
+      watchUpstream(proxyReq, res, (err) => {
         log.warn('OpenClaw direct proxy error', { error: err.message, connId });
         errorResponse(res, 502, 'OpenClaw service unavailable', 'BAD_GATEWAY');
       });
