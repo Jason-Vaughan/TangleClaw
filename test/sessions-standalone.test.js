@@ -1151,8 +1151,8 @@ describe('stored launch blockers are kept true when nothing reads them (#2451)',
       enginesModule = require('../lib/engines');
       // Ubuntu CI (check run 137499825988): no real claude/codex CLI on
       // PATH — see the identical note on `describe('preflightSessionLaunch')`.
-      origDetectEngine = enginesModule.detectEngine;
-      enginesModule.detectEngine = () => ({ available: true, path: '/fake/bin/engine' });
+      origDetectEngine = enginesModule.detectEngineAsync;
+      enginesModule.detectEngineAsync = async () => ({ available: true, path: '/fake/bin/engine' });
       projectsDir = path.join(store._getBasePath(), 'projects');
 
       const dir = path.join(projectsDir, 'preflight-route-test');
@@ -1164,7 +1164,7 @@ describe('stored launch blockers are kept true when nothing reads them (#2451)',
     });
 
     after(async () => {
-      enginesModule.detectEngine = origDetectEngine;
+      enginesModule.detectEngineAsync = origDetectEngine;
       await new Promise((resolve) => server.close(resolve));
     });
 
@@ -1200,6 +1200,7 @@ describe('stored launch blockers are kept true when nothing reads them (#2451)',
     let projectsDir;
     let enginesModule;
     let origDetectEngine;
+    let origDetectEngineAsync;
 
     function request(method, urlPath, body) {
       return new Promise((resolve, reject) => {
@@ -1234,7 +1235,9 @@ describe('stored launch blockers are kept true when nothing reads them (#2451)',
       // check sits after the engine checks in preflightSessionLaunch's own
       // order.
       origDetectEngine = enginesModule.detectEngine;
+      origDetectEngineAsync = enginesModule.detectEngineAsync;
       enginesModule.detectEngine = () => ({ available: true, path: '/fake/bin/engine' });
+      enginesModule.detectEngineAsync = async () => ({ available: true, path: '/fake/bin/engine' });
       projectsDir = path.join(store._getBasePath(), 'projects');
       server = createServer();
       await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -1242,6 +1245,7 @@ describe('stored launch blockers are kept true when nothing reads them (#2451)',
 
     after(async () => {
       enginesModule.detectEngine = origDetectEngine;
+      enginesModule.detectEngineAsync = origDetectEngineAsync;
       await new Promise((resolve) => server.close(resolve));
     });
 

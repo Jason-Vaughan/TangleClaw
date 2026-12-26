@@ -191,7 +191,9 @@ That line also says what the server was doing, for example
   that the server had nothing to do because its process or the computer stood still, and `unknown`
   that the pause could not be matched to its work.
 - `step` is there when most of the pause was the launch of a session: the step that took longest.
-  Time that a launch spends waiting for its engine without holding up the server belongs to no step.
+  `check before the launch` is the check that runs first, which looks at the folder, tmux, the engine
+  and its login. Time that a launch spends waiting for an answer without holding up the server
+  belongs to no step.
 - `databaseMs` is how long the server waited for its database, and `databaseCall` the kind of the
   longest call: `begin`, `commit`, `read`, `write` or `other`. A long `begin` points to another
   program that has the database locked. A long `commit` is either the disk or another program that
