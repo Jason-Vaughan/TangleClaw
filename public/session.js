@@ -1466,7 +1466,7 @@ function noteServerVersion(version) {
     text.id = 'reloadPageBannerText';
     const btn = document.createElement('button');
     btn.type = 'button';
-    btn.className = 'banner-btn';
+    btn.className = 'btn btn-small'; // 44px high; `banner-btn` is smaller in this banner
     btn.textContent = 'Reload';
     btn.addEventListener('click', () => window.location.reload());
     el.appendChild(text);

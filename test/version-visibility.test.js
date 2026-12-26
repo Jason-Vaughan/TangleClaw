@@ -974,6 +974,25 @@ describe('#4242 a page left open across an update offers a reload, and never rel
     });
   }
 
+  it('session: the page\'s own update check brings the banner up', async () => {
+    const page = mountPage('session');
+    let running = '6.8.25';
+    const asked = [];
+    // Only the route the page is meant to ask knows the running version.
+    const apiMutate = async (url, method) => { asked.push(`${method} ${url}`); return url === '/api/update/check' ? { currentVersion: running } : null; };
+    const check = new Function('api', 'apiMutate', 'updateBeacon', 'noteServerVersion', 'window',
+      `let _lastUpdateCheckAt = 0, _updateIntervalMs = 0; const UPDATE_CHECK_INTERVAL_MS = 2, UPDATE_RETRY_INTERVAL_MS = 1;
+      ${liftDeclaration(SESSION_SRC, 'async function loadUpdateStatus(')}\nreturn loadUpdateStatus;`
+    )(async () => null, apiMutate, { render() {} }, page.note, { tcIsUpdateAnswer: () => true });
+    await check();
+    await check();
+    assert.equal(shown(page), false, 'the same version twice');
+    running = '6.8.26';
+    await check();
+    assert.equal(shown(page), true, asked.join(', '));
+    assert.equal(page.button().className, 'btn btn-small', 'the 44px button');
+  });
+
   it('the banner is in the dashboard page outside both views, and starts hidden', () => {
     const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
     const places = ['</header>', '<div id="reloadPageBanner" class="orphan-banner hidden" role="status">', 'id="reloadPageBannerText"',
