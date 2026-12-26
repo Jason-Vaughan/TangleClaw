@@ -626,7 +626,7 @@
         <div class="card">
           <h3>5-Lane Strike Fleet &amp; Role Separation (<code>Charter SGM-01</code>)</h3>
           <p style="font-size:0.87rem;color:var(--text-muted);margin-top:0;">
-            To ensure zero noise on <code>tonydzi/sqlite-graph-memory</code>, all 5 lanes operated over isolated git worktrees sharing a single Python 3.14 test environment (<code>/Users/jasonvaughan/Documents/Projects/Shared/SGM-Strike/.venv</code>) and staging against <code>Jason-Vaughan/sqlite-graph-memory</code>:
+            To ensure zero noise on <code>tonydzi/sqlite-graph-memory</code>, all 5 lanes operated over isolated git worktrees sharing a single Python 3.14 test environment (<code>SGM-Strike/.venv</code>) and staging against <code>Jason-Vaughan/sqlite-graph-memory</code>:
           </p>
           <div class="table-wrap">
             <table class="pr-table">
@@ -1353,7 +1353,7 @@
               <tr><td>12</td><td><strong>Unlabelled PRs, Dirty Clones &amp; Worktrees</strong></td><td>Zero tracked <code>.tangleclaw</code>, <code>.testament.toml</code>, or <code>CLAUDE.md</code> files committed on any branch; <code>.git/info/exclude</code> configured across worktrees</td><td>0 leaked files</td><td><span class="badge badge-green">PASS</span></td><td>Land <code>#2826</code> so TangleClaw suppresses untracked <code>CLAUDE.md</code> on 3rd-party repos</td></tr>
               <tr><td>13</td><td><strong>Release-Status Lag &amp; Finish-Line Honesty</strong></td><td>100% honest reporting of staging vs upstream status, R-Gate HOLD → PASS remediations, and local-fallback Testament receipts</td><td>100% honesty</td><td><span class="badge badge-green">PASS</span></td><td>Report both initial build time and R-Gate remediation rounds transparently</td></tr>
               <tr><td>14</td><td><strong>Conflict Resolution Time</strong></td><td><code>0.0m</code> conflict resolution time across all 4 PRs</td><td>0m conflict time</td><td><span class="badge badge-green">PASS</span></td><td>Keep upstream PR branches independent off upstream <code>main</code></td></tr>
-              <tr><td>15</td><td><strong>Wakes, Tokens &amp; Turns by Role &amp; Model</strong></td><td>Shared Python venv (<code>/Users/jasonvaughan/Documents/Projects/Shared/SGM-Strike/.venv</code>) eliminated redundant dependency installs across all 5 lanes</td><td>Shared venv reuse</td><td><span class="badge badge-green">PASS</span></td><td>Pre-provision a shared language venv in <code>/Projects/Shared/</code> for external sprints</td></tr>
+              <tr><td>15</td><td><strong>Wakes, Tokens &amp; Turns by Role &amp; Model</strong></td><td>Shared Python venv (<code>SGM-Strike/.venv</code>) eliminated redundant dependency installs across all 5 lanes</td><td>Shared venv reuse</td><td><span class="badge badge-green">PASS</span></td><td>Pre-provision a shared language venv in <code>/Projects/Shared/</code> for external sprints</td></tr>
               <tr><td>16</td><td><strong>4 End-of-Sprint Maintenance Gates</strong></td><td>All 4 Maintenance Gates (Charter/Hygiene, Codex R-Gate Audit, Credit/Upstream Readiness, Canonical HTML Report on GitHub Pages) verified green</td><td>4 / 4 Gates green</td><td><span class="badge badge-green">PASS</span></td><td>Run <code>validate-sprint-report.py</code> before publishing any sprint report</td></tr>
             </tbody>
           </table>

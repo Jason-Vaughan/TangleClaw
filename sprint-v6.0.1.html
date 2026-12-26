@@ -1167,7 +1167,7 @@
         </div>
         <ul style="margin:0;padding-left:18px;font-size:0.86rem;line-height:1.62;color:var(--text);">
           <li><strong>Finding KZ-V601-01 (Test Synthesized Logical-Project & Fleet Hash Routes End-to-End Against Member Project Resolution · PR #3023 R1 [C2]):</strong> In `PR #3023` Round 1 (`9e2e4306`), `buildLogicalProjects` synthesized group cards (`id: 'tc-lane'`) and `#v6ViewToggleBtn` navigated to `#/projects/tc-lane` while fleet links navigated to `#/projects/tc-lane/fleets/tc-lane`, which `resolveProject` did not map to a concrete numeric member project until `TC-Lane-PRR-B` (`#1655`) caught `[C2]`. **Guardrail:** Require every `v6` shell route test to exercise synthesized group slugs (`#/projects/<logicalId>` and `#/projects/<logicalId>/fleets/<fleetId>`) through `tcV6ResolveRouteProject`.</li>
-          <li><strong>Finding KZ-V601-02 (Fast-Forward Production Checkout Before Invoking launchctl kickstart · Deploy Hygiene):</strong> During initial `v6.0.1` deploy, `launchctl kickstart -k gui/$(id -u)/com.tangleclaw.server` was invoked before `/Users/jasonvaughan/Documents/Projects/TangleClaw-Builder1` (the `launchdWorkingDirectory`) was fast-forwarded from detached `5d26085c` to `main @ 4a0d2e90`. **Guardrail:** Always run `git -C <launchdWorkingDirectory> checkout -B main origin/main` and verify `git rev-parse HEAD` matches the release merge SHA before running `launchctl kickstart -k`.</li>
+          <li><strong>Finding KZ-V601-02 (Fast-Forward Production Checkout Before Invoking launchctl kickstart · Deploy Hygiene):</strong> During initial `v6.0.1` deploy, `launchctl kickstart -k gui/$(id -u)/com.tangleclaw.server` was invoked before `TangleClaw-Builder1` (the `launchdWorkingDirectory`) was fast-forwarded from detached `5d26085c` to `main @ 4a0d2e90`. **Guardrail:** Always run `git -C <launchdWorkingDirectory> checkout -B main origin/main` and verify `git rev-parse HEAD` matches the release merge SHA before running `launchctl kickstart -k`.</li>
         </ul>
       </div>
 
@@ -1297,7 +1297,7 @@
             </div>
             <div class="pm-item warn">
               <h4>3. Production Checkout (`TangleClaw-Builder1`) Was Initially on Detached HEAD `5d26085c` During First Kickstart (Fix / Guardrail KZ-V601-02)</h4>
-              <p>Checked out `main` tracking `origin/main` at `4a0d2e902d581565a2b47f108e59a51fe9006b37` in `/Users/jasonvaughan/Documents/Projects/TangleClaw-Builder1` and restarted `com.tangleclaw.server` (`runningVersion: 6.0.1, isStale: false`).</p>
+              <p>Checked out `main` tracking `origin/main` at `4a0d2e902d581565a2b47f108e59a51fe9006b37` in `TangleClaw-Builder1` and restarted `com.tangleclaw.server` (`runningVersion: 6.0.1, isStale: false`).</p>
             </div>
             <div class="pm-item warn">
               <h4>4. Two Stale Background Tasks (`task-4571` & `task-5796`) From Prior Session Needed Explicit Cleanup (Fix / Guardrail)</h4>

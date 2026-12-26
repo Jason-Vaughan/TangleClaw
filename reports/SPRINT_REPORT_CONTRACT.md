@@ -8,7 +8,7 @@
 - `/tmp/tc-sprint-reports/generators/gen_v5650.py` (`v5.65.0/index.html`)
 - `/tmp/tc-sprint-reports/generators/gen_v5660.py` (`v5.66.0/index.html`)
 - `/tmp/tc-sprint-reports/generators/gen_v5650_v5660_retro.py` (`v5.65.0-v5.66.0-retrospective/index.html`)  
-**Pre-Publish Gate:** Wired into `/Users/jasonvaughan/Documents/Projects/Shared/TangleClaw-Shared/roadmap-board/publish-public-roadmap.sh`
+**Pre-Publish Gate:** Wired into `TangleClaw-Shared/roadmap-board/publish-public-roadmap.sh`
 
 ---
 
