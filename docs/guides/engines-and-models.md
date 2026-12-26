@@ -43,7 +43,8 @@ list, each of which gives its reason.
 CLI's own cannot be read, each entry marked as not confirmed, and it makes no
 model launchable, with one exception: as long as there is no list at all from
 `agy` or from Grok, a stored model in that engine's `offered` launches, and is
-checked right after the launch.
+checked right after the launch. For Antigravity that also holds for a new choice.
+A list that is too old is a list: it lets no new choice pass.
 
 Every save and every launch asks the list. How old it may be depends on whether
 somebody chooses now:
@@ -121,8 +122,9 @@ not read it directly):
   not offered. `stays: true` at a model that is not available says that a launch
   with it goes on where it is stored.
 - `POST /api/engines/:id/models/refresh` — the same answer after another read.
-  For Antigravity it runs `agy models`, at most once in ten seconds. A failed
-  read is not an error: the last good list comes back with the `reason`.
+  For Antigravity it runs `agy models`, at most once in ten seconds, and stops
+  one that runs longer than that. A failed read is not an error: the last good
+  list comes back with the `reason`.
 - `GET /api/engines/:id/effort?model=<id>` — `engineModels.offeredEffortsWithAvailabilityAsync`.
   `model` is required to get anything back from a `perModel` engine, and
   ignored otherwise.

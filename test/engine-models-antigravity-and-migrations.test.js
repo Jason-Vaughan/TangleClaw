@@ -324,8 +324,22 @@ describe('the last list agy gave (#4265)', () => {
   it('is only passed by for a bundled model while there is none yet: that one is checked after the launch', () => {
     for (const [id, passes] of [['gemini-4-neon-high', true], ['gemini-5-brand-new', false]]) {
       assert.equal(models.checkSelection(PROFILE, id, deps).code, 'ROSTER_UNAVAILABLE');
-      assert.equal(models.needsAsyncConfirmation(PROFILE, id), passes);
+      assert.equal(models.needsAsyncConfirmation(PROFILE, id, deps), passes);
     }
+  });
+
+  it('is not passed by once there is one, however old it is', async () => {
+    await models.asyncRoster(PROFILE, deps);
+    const refusal = () => models.checkSelection(PROFILE, 'gemini-4-neon-high', { ...deps, newChoice: true }).reason;
+    for (const [time, says] of [[0, undefined], [169 * HOUR, /last read 7 day\(s\) ago \(press Refresh/], [-2 * 169 * HOUR, /dated in the future.*clock, then press Refresh/]]) {
+      clock += time;
+      assert.equal(models.needsAsyncConfirmation(PROFILE, 'gemini-4-neon-high', deps), false);
+      if (says) assert.match(refusal(), says); else assert.equal(refusal(), says);
+    }
+    answer = new Error('no network');
+    await models.asyncRoster(PROFILE, { ...deps, forceRefresh: true });
+    assert.equal(models.needsAsyncConfirmation(PROFILE, 'gemini-4-neon-high', deps), false);
+    assert.match(refusal(), /it failed \(no network\) \(press Refresh/);
   });
 
   it('is what a hundred polls get, without waiting; the first one has it read, once', async () => {
@@ -410,6 +424,56 @@ describe('the last list agy gave (#4265)', () => {
     fs.writeFileSync(agy, '#!/bin/sh\necho marked-secret >&2\nexit 3\n', { mode: 0o755 });
     clock += HOUR;
     assert.match(await reason(), /could not be read: it failed \(3\)$/);
+  });
+});
+
+describe('a read of agy\'s list that hangs (#4265)', () => {
+  let dir;
+  let deps;
+  const left = path.join(os.tmpdir(), `tc-agy-left-${process.pid}`);
+  const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+  const pidIn = () => Number(fs.readFileSync(left, 'utf8'));
+
+  /** Install an agy that does this. */
+  const install = (lines) => fs.writeFileSync(path.join(dir, 'agy'), `#!/bin/sh\n${lines}\n`, { mode: 0o755 });
+  const profile = () => ({ id: 'antigravity', name: 'Antigravity', models: { flag: '--model', offered: ['gemini-4-neon-high'], roster: { source: 'agy-models-cli', maxAgeHours: 168, command: path.join(dir, 'agy') } } });
+  const read = () => models.asyncRoster(profile(), { ...deps, forceRefresh: true });
+
+  beforeEach(async () => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-agy-hangs-'));
+    deps = { savedList: path.join(dir, 'agy-model-list.json') };
+    install("printf 'gemini-4-neon-high\\tNeon\\n'");
+    assert.deepEqual((await read()).models.map((m) => m.id), ['gemini-4-neon-high']);
+    deps.readLimitMs = 700;
+  });
+  afterEach(() => {
+    if (fs.existsSync(left) && alive(pidIn())) process.kill(pidIn(), 'SIGKILL');
+    fs.rmSync(left, { force: true });
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  /** A later read works. */
+  const goesOn = async () => {
+    install("printf 'gemini-5-after\\tNew\\n'");
+    delete deps.readLimitMs;
+    assert.deepEqual((await read()).models.map((m) => m.id), ['gemini-5-after']);
+  };
+
+  it('ends as a failed one when agy ignores a request to stop, and that agy is gone', { timeout: 20000 }, async () => {
+    install(`trap '' TERM\necho $$ > '${left}'\nexec sleep 60`);
+    const failed = await read();
+    assert.deepEqual([failed.models.map((m) => m.id), failed.failed], [['gemini-4-neon-high'], 'the installed Antigravity CLI\'s model list could not be read: it did not answer in time'], 'the last list stands');
+    assert.equal(alive(pidIn()), false);
+    await goesOn();
+  });
+
+  it('ends when a process that agy left behind keeps the output open, and leaves that process alone', { timeout: 20000 }, async () => {
+    const pipes = () => process.getActiveResourcesInfo().filter((kind) => kind === 'PipeWrap').length;
+    const before = pipes();
+    install(`printf 'gemini-9-whole\\tWhole\\n'\nsleep 60 &\necho $! > '${left}'`);
+    assert.deepEqual((await read()).models.map((m) => m.id), ['gemini-9-whole'], 'agy itself finished, so its list counts');
+    assert.deepEqual([pipes() <= before, alive(pidIn())], [true, true], 'our ends are closed, and that process is not ours to stop');
+    await goesOn();
   });
 });
 
