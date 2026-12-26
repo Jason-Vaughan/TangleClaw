@@ -15459,6 +15459,7 @@ if (require.main === module) {
     medusaWatchdog.stop();
     launchUnready.stop();
     sessions.stopLaunchBlockerSweep();
+    sessions.stopWaitingLaunches('TangleClaw is shutting down');
     require('./lib/routes/engine-health-routes').stopEngineHealthProbeLoop();
     workloadNudge.stop();
     coordinatorRotation.stopRefreshMonitor();

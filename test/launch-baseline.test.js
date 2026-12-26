@@ -539,7 +539,7 @@ describe('launchSession stamps the baseline taken before the launch writes anyth
       assert.ok(result.session, `launch must succeed: ${result.error}`);
       store.sessions.kill(result.session.id, 'test cleanup');
       assert.deepEqual(steps, ['checks', 'preflight', 'baseline and heal', 'settings and model', 'prime and rules',
-        'engine config and hooks', 'snapshot', 'engine admission and channel', 'tmux check',
+        'engine config and hooks', 'snapshot', 'engine admission', 'channel version', 'isolation check', 'tmux check',
         'engine session files and folder trust', 'tmux create', 'session row', 'after create', null]);
       assert.deepEqual(at, { capture: 'baseline and heal', createSession: 'tmux create' });
 
