@@ -1,8 +1,8 @@
 # Release notes
 
-Known issue in v6.8.26: a Codex 0.180.0 session whose status line shows "Approve for me" (Interactive mode, in a folder that Codex trusts) does not start by itself: press **Fire startup prompt** in its Launch readiness panel. That is fixed in the next patch. In a folder that Codex's `config.toml` marks as untrusted, a session does not start by itself either, and that stays so on purpose: set the folder to trusted there first, then press it ([#4317](https://github.com/Jason-Vaughan/TangleClaw/issues/4317)).
-
 ## Current release
+
+- [v6.8.27 — Codex 0.180.0 Starts by Itself in Trusted Folders, a Faster First Project List, and Clear Answers About Launch Modes](v6.8.27.md)
 
 - [v6.8.26 — Codex 0.180.0 and Grok 1.0.116 Start by Themselves, Model Lists From the Installed Engines, and Named Pauses](v6.8.26.md)
 
