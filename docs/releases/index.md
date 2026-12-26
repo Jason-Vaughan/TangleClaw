@@ -1,8 +1,6 @@
 # Release notes
 
-## Known issues in v6.8.26
-
-- Known issue: a Codex 0.180.0 session whose status line shows "Approve for me" (seen in Interactive mode) does not start by itself. Press **Fire startup prompt** in its Launch readiness panel; this has not been tested on such a session yet ([#4317](https://github.com/Jason-Vaughan/TangleClaw/issues/4317)).
+Known issue: a Codex 0.180.0 session whose status line shows "Approve for me" (seen in Interactive mode) does not start by itself. Press **Fire startup prompt** in its Launch readiness panel; this has not been tested on such a session yet ([#4317](https://github.com/Jason-Vaughan/TangleClaw/issues/4317)).
 
 ## Current release
 
