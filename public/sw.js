@@ -64,6 +64,9 @@ const STATIC_ASSETS = [
   // ui.js throws while drawing the first project card — a blank dashboard
   // rather than a card without its next action.
   '/next-markdown.js',
+  // help-ui.js (#3486) is dual-listed the same way: precached for offline
+  // coherence of '/', network-first below because its anchors live in ui.js.
+  '/help-ui.js',
   // session-relaunch.js (#1637) is a plain `<script src>` on session.html that
   // session.js calls into from the ended bar. Precached for the reason above —
   // an offline network-first miss would serve a 503 in its place — and
@@ -238,6 +241,8 @@ const NETWORK_FIRST_PATHS = new Set([
   // rendering. Network-first rather than a CACHE_NAME bump — a bump tears down
   // and reinstalls the worker in every browser (#710).
   '/next-markdown.js',
+  // help-ui.js -- see the matching comment in STATIC_ASSETS above.
+  '/help-ui.js',
   // setup.js runs the first-run wizard, including the terminal screens that tell an
   // operator whether a login is in force. It was cache-first with no carve-out, so a
   // browser with an active worker kept serving whatever copy it fetched first and any

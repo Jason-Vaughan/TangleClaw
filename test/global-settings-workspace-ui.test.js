@@ -596,7 +596,7 @@ describe('Escape and the dedicated close button (#3319)', () => {
  * against a minimal hand-built fake document/window — NOT a full mini-DOM.
  * Every fake element implements only what these functions actually call
  * (getAttribute/setAttribute/classList.toggle/querySelectorAll on `.form-
- * group`/textContent/hidden), listed explicitly below so a future change
+ * group`/textContent/hidden/dataset), listed explicitly below so a future change
  * that starts calling something new fails loudly here instead of silently
  * no-op'ing on an unimplemented fake method.
  */
@@ -621,7 +621,7 @@ describe('Global Settings rail/search/hash behavior (#3319)', () => {
   }
 
   function makeGroup(text) {
-    return { textContent: text, hidden: false };
+    return { textContent: text, hidden: false, dataset: {} };
   }
 
   function makeSection(category, groups) {

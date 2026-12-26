@@ -79,7 +79,7 @@
            toolbar hides while the Fleet View shows; ui.js wires the click and
            keeps the label in step with the route. -->
       <button type="button" class="dash-action v6-view-toggle" id="v6ViewToggleBtn" aria-label="Switch between Fleet Shell (v6) and Classic View">Fleet Shell (v6)</button>
-      <button class="dash-action" id="masterToggle" aria-expanded="false" aria-controls="masterPanel"
+      <button class="dash-action" id="masterToggle" aria-expanded="false" aria-controls="masterPanel" data-tc-panel="master"
               title="Project Master — the global assistant above all projects; what it may write is the access level on its control bar">
         &#129504; Master <span class="master-dot" id="masterDot" aria-hidden="true"></span>
       </button>
@@ -87,7 +87,7 @@
            nose mark) plus a bald-dome head arc and a jaw/collar arc beneath —
            the plain two-circle glyph (#2819) read as generic at banner-button
            size with no head context around it. -->
-      <button class="dash-action" id="advisorToggle" aria-expanded="false" aria-controls="advisorPanel"
+      <button class="dash-action" id="advisorToggle" aria-expanded="false" aria-controls="advisorPanel" data-tc-panel="advisor"
               title="Advisor (Morpheus) — a second global role, always zero-privilege: tool-stripped at launch, its own filesystem sandbox, never session launch/kill/wrap or any route outside its own API (#2819)">
         <svg class="advisor-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
           <path d="M4.5 14.5C4.5 8 7.6 3 12 3c4.4 0 7.5 5 7.5 11.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
@@ -99,29 +99,30 @@
         </svg>
         Advisor <span class="master-dot" id="advisorDot" aria-hidden="true"></span>
       </button>
-      <button class="dash-action" id="portsToggle" aria-expanded="false" aria-controls="portsGrid">
+      <button class="dash-action" id="portsToggle" aria-expanded="false" aria-controls="portsGrid" data-tc-panel="ports">
         Ports <span class="dash-badge" id="portsCount">0</span>
       </button>
-      <button class="dash-action" id="usageToggle" aria-expanded="false" aria-controls="usagePanel"
+      <button class="dash-action" id="usageToggle" aria-expanded="false" aria-controls="usagePanel" data-tc-panel="usage"
               title="Multi-provider usage &amp; quota window telemetry, the weekly reset schedule, and the recommended Builder model-tier policy">
         Usage
       </button>
-      <button class="dash-action" id="groupsToggle" aria-expanded="false" aria-controls="groupsPanel">
+      <button class="dash-action" id="groupsToggle" aria-expanded="false" aria-controls="groupsPanel" data-tc-panel="groups">
         Groups <span class="dash-badge" id="groupsCount">0</span>
       </button>
-      <button class="dash-action" id="openclawToggle" aria-expanded="false" aria-controls="openclawPanel">
+      <button class="dash-action" id="openclawToggle" aria-expanded="false" aria-controls="openclawPanel" data-tc-panel="openclaw">
         OpenClaw <span class="dash-badge" id="openclawCount">0</span>
       </button>
-      <button class="dash-action" id="auditToggle" aria-expanded="false" aria-controls="auditPanel">
+      <button class="dash-action" id="auditToggle" aria-expanded="false" aria-controls="auditPanel" data-tc-panel="audit">
         Audit <span class="dash-badge" id="auditIncidentCount">0</span>
       </button>
-      <button class="dash-action" id="fleetRecoveryToggle" aria-expanded="false" aria-controls="fleetRecoveryPanel"
+      <button class="dash-action" id="fleetRecoveryToggle" aria-expanded="false" aria-controls="fleetRecoveryPanel" data-tc-panel="recovery"
               title="Launches held until an operator clears their recovery, across every project">
         Recovery
       </button>
-      <button class="dash-action" id="rulesToggle" aria-expanded="false" aria-controls="rulesPanel">
+      <button class="dash-action" id="rulesToggle" aria-expanded="false" aria-controls="rulesPanel" data-tc-panel="rules">
         Global Rules
       </button>
+      <button class="dash-action dash-help" id="helpBtn" data-tc-panel="help" aria-label="Help" aria-haspopup="dialog" title="Help">?</button>
       <button class="dash-action dash-gear" id="gearBtn" aria-label="Settings" title="Settings">&#9881;&#65039;</button>
     </div>
   </header>
@@ -194,12 +195,12 @@
       </div>
       <div class="form-group">
         <label class="form-label" for="ocHost">Host</label>
-        <input type="text" class="form-input" id="ocHost" autocomplete="off" spellcheck="false" placeholder="198.51.100.10">
+        <input type="text" class="form-input" id="ocHost" data-tc-private autocomplete="off" spellcheck="false" placeholder="198.51.100.10">
       </div>
       <div class="form-row">
         <div class="form-group form-group-half">
           <label class="form-label" for="ocSshUser">SSH User</label>
-          <input type="text" class="form-input" id="ocSshUser" autocomplete="off" spellcheck="false" placeholder="admin">
+          <input type="text" class="form-input" id="ocSshUser" data-tc-private autocomplete="off" spellcheck="false" placeholder="admin">
         </div>
         <div class="form-group form-group-half">
           <label class="form-label" for="ocPort">Gateway Port</label>
@@ -208,7 +209,7 @@
       </div>
       <div class="form-group">
         <label class="form-label" for="ocSshKeyPath">SSH Key Path</label>
-        <input type="text" class="form-input" id="ocSshKeyPath" autocomplete="off" spellcheck="false" placeholder="~/.ssh/id_rsa">
+        <input type="text" class="form-input" id="ocSshKeyPath" data-tc-private autocomplete="off" spellcheck="false" placeholder="~/.ssh/id_rsa">
       </div>
       <div class="form-group">
         <label class="form-label" for="ocGatewayToken">Gateway Token <span style="color:var(--text-muted);font-weight:normal">(optional)</span></label>
@@ -240,7 +241,7 @@
       <div class="form-group">
         <label class="form-label" for="ocInstanceDir">Instance Dir <span style="opacity:0.6;font-weight:normal">(recommended — absolute host path of the OpenClaw stack; enables the version display. See Read Me.)</span></label>
         <div class="oc-detect-row">
-          <input type="text" class="form-input" id="ocInstanceDir" autocomplete="off" spellcheck="false" placeholder="e.g. ~/openclaw-tilt">
+          <input type="text" class="form-input" id="ocInstanceDir" data-tc-private autocomplete="off" spellcheck="false" placeholder="e.g. ~/openclaw-tilt">
           <button type="button" class="btn btn-small" id="ocDetectBtn" title="SSH to the host and auto-discover the OpenClaw stack directory (fill Host, SSH User, and SSH Key Path first)">Detect</button>
         </div>
       </div>
@@ -342,7 +343,7 @@ Print the Instance Dir explicitly as an absolute path. Prefer a pinned image tag
       <div class="form-group">
         <label class="form-label" for="groupSharedDir">Shared Directory (optional)</label>
         <div style="display:flex;gap:4px">
-          <input type="text" class="form-input" id="groupSharedDir" autocomplete="off" placeholder="/path/to/shared-docs/" style="flex:1">
+          <input type="text" class="form-input" id="groupSharedDir" data-tc-private autocomplete="off" placeholder="/path/to/shared-docs/" style="flex:1">
           <button class="btn btn-small" id="groupSyncBtn" title="Sync now" style="white-space:nowrap" onclick="syncGroupDir()">Sync</button>
         </div>
         <div id="groupSyncStatus" class="form-hint hidden" style="margin-top:4px"></div>
@@ -381,7 +382,7 @@ Print the Instance Dir explicitly as an absolute path. Prefer a pinned image tag
       </div>
       <div class="form-group">
         <label class="form-label" for="docFilePath">File path</label>
-        <input type="text" class="form-input" id="docFilePath" autocomplete="off" spellcheck="false" placeholder="/path/to/shared-doc.md">
+        <input type="text" class="form-input" id="docFilePath" data-tc-private autocomplete="off" spellcheck="false" placeholder="/path/to/shared-doc.md">
         <div class="form-hint">Absolute path to the document file</div>
       </div>
       <div class="form-group">
@@ -771,10 +772,10 @@ Print the Instance Dir explicitly as an absolute path. Prefer a pinned image tag
       </h3>
       <div class="ps-workspace-row">
         <nav class="ps-category-rail" id="settingsCategoryRail" role="tablist" aria-orientation="vertical" aria-label="Project settings categories">
-          <button type="button" class="ps-category-rail-item" role="tab" data-ps-category="engine" id="psRailEngine" aria-controls="psPanel-engine">Engine &amp; Launch</button>
-          <button type="button" class="ps-category-rail-item" role="tab" data-ps-category="fleet" id="psRailFleet" aria-controls="psPanel-fleet">Fleet &amp; Authority</button>
-          <button type="button" class="ps-category-rail-item" role="tab" data-ps-category="rules" id="psRailRules" aria-controls="psPanel-rules">Rules &amp; Wrap</button>
-          <button type="button" class="ps-category-rail-item" role="tab" data-ps-category="advanced" id="psRailAdvanced" aria-controls="psPanel-advanced">Advanced</button>
+          <button type="button" class="ps-category-rail-item" role="tab" data-ps-category="engine" data-tc-tab="project.engine" id="psRailEngine" aria-controls="psPanel-engine">Engine &amp; Launch</button>
+          <button type="button" class="ps-category-rail-item" role="tab" data-ps-category="fleet" data-tc-tab="project.fleet" id="psRailFleet" aria-controls="psPanel-fleet">Fleet &amp; Authority</button>
+          <button type="button" class="ps-category-rail-item" role="tab" data-ps-category="rules" data-tc-tab="project.rules" id="psRailRules" aria-controls="psPanel-rules">Rules &amp; Wrap</button>
+          <button type="button" class="ps-category-rail-item" role="tab" data-ps-category="advanced" data-tc-tab="project.advanced" id="psRailAdvanced" aria-controls="psPanel-advanced">Advanced</button>
         </nav>
         <div class="ps-workspace-content" id="settingsBody"></div>
       </div>
@@ -835,12 +836,12 @@ Print the Instance Dir explicitly as an absolute path. Prefer a pinned image tag
       </h3>
       <div class="gs-workspace-row">
         <nav class="gs-category-rail" id="gsCategoryRail" aria-label="Settings categories">
-          <button type="button" class="gs-category-rail-item" data-gs-category="general" id="gsRailGeneral">General &amp; Server</button>
-          <button type="button" class="gs-category-rail-item" data-gs-category="storage" id="gsRailStorage">Storage &amp; System Health</button>
-          <button type="button" class="gs-category-rail-item" data-gs-category="engines" id="gsRailEngines">Engines &amp; Quotas</button>
-          <button type="button" class="gs-category-rail-item" data-gs-category="security" id="gsRailSecurity">Security &amp; Auth</button>
-          <button type="button" class="gs-category-rail-item" data-gs-category="backups" id="gsRailBackups">Backups &amp; Maintenance</button>
-          <button type="button" class="gs-category-rail-item" data-gs-category="bridge" id="gsRailBridge">Bridge &amp; Notifications</button>
+          <button type="button" class="gs-category-rail-item" data-gs-category="general" data-tc-tab="global.general" id="gsRailGeneral">General &amp; Server</button>
+          <button type="button" class="gs-category-rail-item" data-gs-category="storage" data-tc-tab="global.storage" id="gsRailStorage">Storage &amp; System Health</button>
+          <button type="button" class="gs-category-rail-item" data-gs-category="engines" data-tc-tab="global.engines" id="gsRailEngines">Engines &amp; Quotas</button>
+          <button type="button" class="gs-category-rail-item" data-gs-category="security" data-tc-tab="global.security" id="gsRailSecurity">Security &amp; Auth</button>
+          <button type="button" class="gs-category-rail-item" data-gs-category="backups" data-tc-tab="global.backups" id="gsRailBackups">Backups &amp; Maintenance</button>
+          <button type="button" class="gs-category-rail-item" data-gs-category="bridge" data-tc-tab="global.bridge" id="gsRailBridge">Bridge &amp; Notifications</button>
         </nav>
         <div class="gs-workspace-content" id="globalSettingsBody"></div>
       </div>
@@ -954,6 +955,9 @@ Print the Instance Dir explicitly as an absolute path. Prefer a pinned image tag
   <script src="/bridge-settings-ui.js"></script>
   <script src="/fleet-recovery-panel.js"></script>
   <script src="/release-leases.js"></script>
+  <!-- Loaded before ui.js: its Escape handler must run ahead of the settings
+       windows' own, so closing Help never also closes them (#3486). -->
+  <script src="/help-ui.js"></script>
   <script src="/sw-register.js"></script>
   <script src="/landing.js"></script>
   <!-- Loaded before ui.js: renderCardDetail calls renderNextMarkdown at render time. -->

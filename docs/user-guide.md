@@ -149,6 +149,8 @@ The landing page is your dashboard for managing projects and launching sessions.
 
 The header shows the TangleClaw logo (served from `public/logo.png`, with app icons in `public/icons/`), version, and a collapsible system stats panel (CPU, Memory, Disk, Uptime). Tap the stats area to expand or collapse it.
 
+The **?** button opens [Help](in-app-help.md): search, an explanation beside each setting, and a switch that hides private details while you share your screen.
+
 ### System Health Panel
 
 Directly under the header, above the project list, TangleClaw shows a **System health** panel

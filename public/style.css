@@ -8648,6 +8648,176 @@ p.v6-history-secret {
   }
 }
 
+/* ── In-app help (#3486), drawn by public/help-ui.js ──
+   The Help drawer, the `?` beside a setting, "Show me", and the screen-share
+   privacy mask. */
+:root { --tc-help-ring: var(--primary); }
+/* The brand green is 2.1:1 on a white card; the ring needs 3:1. */
+[data-theme="light"] { --tc-help-ring: var(--primary-dark); }
+
+.dash-help { font-weight: 700; }
+.dash-help.is-private { border-color: var(--tc-help-ring); box-shadow: 0 0 0 1px var(--tc-help-ring); }
+
+.tc-help-backdrop { align-items: stretch; justify-content: flex-end; }
+.tc-help-drawer {
+  display: flex;
+  flex-direction: column;
+  width: min(440px, 100%);
+  min-width: 0;
+  padding: calc(env(safe-area-inset-top, 0px) + 12px) 16px calc(env(safe-area-inset-bottom, 0px) + 12px);
+  background: var(--card-bg);
+  border-left: 1px solid var(--elevated-bg);
+  color: var(--text);
+}
+.tc-help-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.tc-help-head h2 { margin: 0; font-size: 18px; }
+.tc-help-head .btn { min-width: 44px; min-height: 44px; }
+.tc-help-view { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+.tc-help-view > .form-input { flex-shrink: 0; margin: 8px 0; }
+.tc-help-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.tc-help-body h3, .tc-help-body h4, .tc-help-body h5 { margin: 14px 0 4px; }
+.tc-help-body h3 { font-size: 17px; }
+.tc-help-body h4 { font-size: 15px; }
+.tc-help-body h5 { font-size: 14px; }
+.tc-help-body p { margin: 0 0 8px; }
+.tc-help-body a { color: inherit; text-decoration: underline; }
+.tc-help-body pre { overflow-x: auto; padding: 8px; background: var(--bg); border-radius: var(--radius-btn); font-size: 12px; }
+.tc-help-body .btn { min-height: 44px; }
+.tc-help-body section:focus, .tc-help-body h3:focus { outline: none; }
+.tc-help-body section:focus-visible { outline: 2px solid var(--tc-help-ring); outline-offset: -2px; }
+.tc-help-body section ul, .tc-help-body section ol, .tc-help-body details ul, .tc-help-body details ol { margin: 0 0 8px; padding-left: 20px; }
+.tc-help-body summary { min-height: 44px; padding: 10px 0; cursor: pointer; }
+.tc-help-table { overflow-x: auto; }
+.tc-help-table th, .tc-help-table td { padding: 4px 8px; border: 1px solid var(--elevated-bg); text-align: left; vertical-align: top; overflow-wrap: normal; }
+.tc-help-topics, .tc-help-results { margin: 0; padding: 0; list-style: none; }
+.tc-help-topics > li, .tc-help-results > li { border-bottom: 1px solid var(--elevated-bg); }
+.tc-help-topics button, .tc-help-results li > button {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 4px;
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.tc-help-topics span, .tc-help-results li > button > span { display: block; font-size: 13px; color: var(--text-muted); }
+.tc-help-from { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 0 4px 8px; font-size: 12px; color: var(--text-muted); }
+.tc-help-pick { flex-basis: 100%; margin-top: 8px; }
+.tc-help-pick .btn { margin-top: 8px; }
+.tc-help-note { margin: 4px 0; font-size: 12px; color: var(--text-muted); }
+.tc-help-error { color: var(--danger); }
+/* In the workspace's Help tab the panel scrolls, not the results. */
+#v6HelpTab .tc-help-view { max-width: 760px; }
+#v6HelpTab .tc-help-body { overflow-y: visible; }
+.tc-help-foot { flex-shrink: 0; border-top: 1px solid var(--elevated-bg); padding-top: 4px; }
+.tc-help-switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+.tc-help-switch .toggle-switch { position: relative; flex-shrink: 0; width: 44px; height: 26px; border-radius: 13px; background: var(--elevated-bg); border: 1px solid var(--text-muted); }
+.tc-help-switch .toggle-switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 20px; height: 20px; border-radius: 50%; background: var(--text); }
+.tc-help-switch[aria-checked="true"] .toggle-switch { background: var(--tc-help-ring); }
+.tc-help-switch[aria-checked="true"] .toggle-switch::after { transform: translateX(18px); }
+
+/* The `?` sits at the end of its setting's label row. The group becomes a grid
+   for that, so `hidden` (the settings search uses it) has to be restated. */
+.tc-help-group { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+.tc-help-group[hidden] { display: none; }
+.tc-help-group > * { grid-column: 1 / -1; min-width: 0; }
+.tc-help-group > .form-label:has(+ .tc-help-btn), .tc-help-group > .gs-toggle-label:has(+ .tc-help-btn) { grid-column: 1; }
+.tc-help-group > .tc-help-btn { grid-column: 2; }
+.tc-help-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+/* Beside a one-line label the 44px target would push the field down, so it
+   overlaps the gap above and the row below, where the field stays on top. */
+.tc-help-group > .form-label + .tc-help-btn { margin: -17px 0 -11px; }
+.tc-help-group > .form-input, .tc-help-group > .form-select { position: relative; }
+.tc-help-btn > span { display: flex; align-items: center; justify-content: center; width: 22px; height: 22px; border: 1px solid currentColor; border-radius: 50%; font-size: 13px; font-weight: 700; }
+.tc-help-btn:hover, .tc-help-btn[aria-expanded="true"] { color: var(--text); }
+.tc-help-btn:focus-visible { outline: none; }
+.tc-help-btn:focus-visible > span { outline: 2px solid var(--tc-help-ring); outline-offset: 2px; }
+
+.tc-help-pop {
+  position: fixed;
+  z-index: var(--z-toast);
+  width: min(340px, calc(100vw - 16px));
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
+  padding: 4px 12px 12px;
+  background: var(--card-bg);
+  border: 1px solid var(--text-muted);
+  border-radius: var(--radius-card);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.tc-help-pop p { margin: 0 0 8px; }
+.tc-help-pop dl { margin: 0 0 8px; }
+.tc-help-pop dl > div { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 8px; padding: 4px 0; border-top: 1px solid var(--elevated-bg); }
+.tc-help-pop dt { color: var(--text-muted); }
+.tc-help-pop dd { margin: 0; }
+.tc-help-pop .btn { min-height: 44px; }
+
+.tc-spotlight { outline: 3px solid var(--tc-help-ring) !important; outline-offset: 3px; border-radius: var(--radius-btn); }
+/* Inside a scrolling settings pane an outside ring is cut off at the edges. */
+[data-tc-setting].tc-spotlight { outline-offset: -3px; padding: 8px; }
+.tc-spotlight-caption {
+  position: fixed;
+  left: 50%;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 76px);
+  z-index: var(--z-toast);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: max-content;
+  max-width: calc(100vw - 16px);
+  padding: 8px 8px 8px 14px;
+  transform: translateX(-50%);
+  background: var(--card-bg);
+  border: 2px solid var(--tc-help-ring);
+  border-radius: var(--radius-card);
+  color: var(--text);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.tc-spotlight-caption .btn { flex-shrink: 0; min-height: 44px; }
+
+/* The mask covers rather than blurs: a blurred path can still be made out.
+   Custom highlights take plain colours, so one grey serves all three themes. */
+::highlight(tc-private) { color: transparent; background-color: #7a7a7a; }
+.tc-privacy-blur .tc-private-text,
+.tc-privacy-blur [data-tc-private]:not(input) { color: transparent !important; background: #7a7a7a !important; }
+.tc-privacy-blur .tc-private-field,
+.tc-privacy-blur input[data-tc-private] { -webkit-text-security: disc; }
+.tc-privacy-blur select.tc-private-field { color: transparent; }
+
 /* #3580: the pre-existing Charter-document section renderer (#3275), styled
    for the first time now that the Docs tab actually mounts it. */
 .v6-charter-sections { margin: 0; padding: 0; }

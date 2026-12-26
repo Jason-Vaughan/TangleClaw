@@ -1346,7 +1346,7 @@ function renderAuthUser(user) {
   const signedIn = typeof user === 'string' && user.length > 0;
   if (el) {
     if (signedIn) {
-      el.innerHTML = `&#128100; ${esc(user)}`;  // 👤 logged-in user
+      el.innerHTML = `&#128100; <span data-tc-private="name">${esc(user)}</span>`;  // 👤 logged-in user
       el.classList.remove('hidden');
     } else {
       el.textContent = '';
@@ -1883,6 +1883,7 @@ async function loadGlobalRules() {
     state.globalRulesContent = data.content || '';
     const editor = document.getElementById('rulesEditor');
     if (editor) editor.value = state.globalRulesContent;
+    announceFilled(editor);
   }
 }
 
@@ -1930,6 +1931,7 @@ async function loadStartupPrompt() {
   const revision = document.getElementById('startupPromptRevision');
   const firers = document.getElementById('startupPromptFirers');
   if (editor) editor.value = prompt.text;
+  announceFilled(editor);
   if (revision) revision.textContent = `(revision ${prompt.revision})`;
   if (!firers) return;
   const projects = ((projectsData && projectsData.projects) || [])
@@ -3436,6 +3438,16 @@ function applyTheme() {
 }
 
 // ── Utilities ──
+
+/**
+ * Tell the screen-share mask (`public/help-ui.js`) that a script has filled
+ * fields: setting `.value` changes no attribute and sends no event (#3486).
+ * @param {HTMLElement|null} el - The field, or what holds the fields
+ * @returns {void}
+ */
+function announceFilled(el) {
+  if (el) el.dispatchEvent(new CustomEvent('tc:filled'));
+}
 
 /**
  * Escape HTML special characters to prevent XSS, rendering the value as text.

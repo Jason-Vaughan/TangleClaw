@@ -110,6 +110,7 @@ files = [
   "test/handoff-lockfile.test.js",
   "test/handoff-publication.test.js",
   "test/health-panel.test.js",
+  "test/help-spotlight-and-privacy-ui.test.js",
   "test/history-drawer-transcript-badge.test.js",
   "test/history-drawer-uploads.test.js",
   "test/host-gui-dialog-probe.test.js",

@@ -966,7 +966,9 @@
     // manifest Charter concept. No relationship between the two. Grouped
     // with the other data tabs, before Wizard (which is not a data tab).
     Object.freeze({ key: 'docs', glyph: '📚', label: 'Docs' }),
-    Object.freeze({ key: 'wizard', glyph: '🧙', label: 'Wizard' })
+    Object.freeze({ key: 'wizard', glyph: '🧙', label: 'Wizard' }),
+    // #3486: the same Help as the header's `?`, drawn by public/help-ui.js.
+    Object.freeze({ key: 'help', glyph: '❓', label: 'Help' })
   ]);
 
   /** @param {*} v @returns {boolean} Whether `v` names a workspace mode. */
@@ -1033,6 +1035,7 @@
   function workspacePanelMarkup(mode, content, extra) {
     const m = WORKSPACE_MODES.find((x) => x.key === mode);
     if (!m || mode === 'chat' || mode === 'wizard') return '';
+    if (mode === 'help') return '<h2 class="v6-workspace-panel-title">Help</h2><div id="v6HelpTab"><p class="v6-workspace-empty">Help did not load. Reload the page to try again.</p></div>';
     return `<h2 class="v6-workspace-panel-title">${escapeHtml(m.label)}</h2>
       ${typeof content === 'string' && content ? content : `<p class="v6-workspace-empty" role="status" data-loading-text="Loading…">${v6EllipsisLoadingMarkup('Loading')}</p>`}${typeof extra === 'string' ? extra : ''}`;
   }
@@ -2962,7 +2965,7 @@
     return `<form id="v6WizardStandaloneForm" class="v6-wizard-form" aria-label="Create a standalone workspace project">
       <label class="v6-wizard-field">Project name<input type="text" id="v6WizardStandaloneName" class="filter-input" value="${escapeHtml(f.name || '')}" maxlength="64" required></label>
       <label class="v6-wizard-field">AI Engine<select id="v6WizardStandaloneEngine" class="filter-input">${engineOptions}</select></label>
-      <label class="v6-wizard-field">Workspace path <span class="v6-wizard-hint">(optional — attaches an existing directory instead of creating one)</span><input type="text" id="v6WizardStandalonePath" class="filter-input" value="${escapeHtml(f.path || '')}" placeholder="/path/to/existing/repo"></label>
+      <label class="v6-wizard-field">Workspace path <span class="v6-wizard-hint">(optional — attaches an existing directory instead of creating one)</span><input type="text" id="v6WizardStandalonePath" data-tc-private class="filter-input" value="${escapeHtml(f.path || '')}" placeholder="/path/to/existing/repo"></label>
       <button type="submit" id="v6WizardStandaloneSubmit" class="btn btn-primary btn-small">Create Workspace Project</button>
     </form>`;
   }
@@ -12363,6 +12366,7 @@
       } else {
         cancelSprintEmptyRetry();
       }
+      if (mode === 'help') return; // help-ui.js reads its own (#3486)
       // #3114 (PRR-A R1 C2a): the Wizard has no /api/v6/fleet-templates read
       // of its own anywhere else except handleRoute's startup waterfall —
       // this is the one other place that's allowed to retry it, when the
@@ -14664,6 +14668,8 @@
      */
     function wireWorkspacePanel(mode) {
       if (typeof workspacePanelWireHook === 'function') workspacePanelWireHook(mode, workspacePanels.get(mode));
+      const helpTab = mode === 'help' ? doc.getElementById('v6HelpTab') : null;
+      if (helpTab && win && typeof win.tcMountHelpTab === 'function') win.tcMountHelpTab(helpTab);
       if (mode !== 'charter') return;
       const cars = doc.getElementById('v6TrainCars');
       if (cars) cars.addEventListener('input', () => { train.cars = String(cars.value || ''); });

@@ -183,6 +183,7 @@ function browserSandbox() {
     disabled: false,
     classList: { add() {}, remove() {}, toggle() {} },
     setAttribute() {},
+    dispatchEvent() {},
     contains: () => false,
     querySelectorAll: () => []
   });
@@ -234,7 +235,8 @@ function browserSandbox() {
     Array,
     Promise,
     String,
-    encodeURIComponent
+    encodeURIComponent,
+    CustomEvent
   };
   vm.createContext(ctx);
   vm.runInContext([
@@ -245,6 +247,7 @@ function browserSandbox() {
     liftDeclaration(LANDING_SRC, 'async function _checkOpenclawUpdatesAvailable('),
     liftDeclaration(LANDING_SRC, 'async function loadOpenclawConnections('),
     liftDeclaration(UI_SRC, 'function toggleOpenclaw('),
+    liftDeclaration(LANDING_SRC, 'function announceFilled('),
     liftDeclaration(LANDING_SRC, 'async function loadStartupPrompt(')
   ].join('\n'), ctx);
   return ctx;

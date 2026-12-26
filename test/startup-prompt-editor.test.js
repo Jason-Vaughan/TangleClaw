@@ -35,7 +35,7 @@ function sandbox(prompt, projects, { putAnswer = null, openToken = 'tok', putRef
   for (const id of ['startupPromptEditor', 'startupPromptRevision', 'startupPromptFirers', 'startupPromptStatus', 'startupPromptSaveBtn']) {
     els[id] = {
       id, value: '', textContent: '', innerHTML: '', className: '', disabled: false,
-      classList: { remove() {}, add() {} }
+      classList: { remove() {}, add() {} }, dispatchEvent() {}
     };
   }
   const calls = [];
@@ -72,11 +72,12 @@ function sandbox(prompt, projects, { putAnswer = null, openToken = 'tok', putRef
         .map((m) => ({ value: m[1] }));
     }
   };
-  const ctx = { state: {}, api, document, calls, els, JSON, Number, Set, Array, Promise };
+  const ctx = { state: {}, api, document, calls, els, JSON, Number, Set, Array, Promise, CustomEvent };
   vm.createContext(ctx);
   vm.runInContext([
     liftDeclaration(LANDING_SRC, 'function esc('),
     liftDeclaration(API_HELPER_SRC, 'async function tcOperatorProofHeaders'),
+    liftDeclaration(LANDING_SRC, 'function announceFilled('),
     liftDeclaration(LANDING_SRC, 'async function loadStartupPrompt('),
     liftDeclaration(LANDING_SRC, 'async function saveStartupPrompt(')
   ].join('\n'), ctx);
