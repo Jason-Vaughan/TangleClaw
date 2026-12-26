@@ -25,6 +25,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
+const vm = require('node:vm');
+const { makeDocument, withIdParsingInnerHTML } = require('./_mini-dom');
 const { setLevel: setLogLevel } = require('../lib/logger');
 
 setLogLevel('error');
@@ -60,6 +62,51 @@ function request(server, method, urlPath, body, callerHeaders = {}) {
     if (bodyStr !== null) req.write(bodyStr);
     req.end();
   });
+}
+
+/**
+ * The two texts the page shows the Operator before the switch goes on: the
+ * hint under the switch (from the rendered markup, tags stripped) and the
+ * confirmation (captured through the component's own `confirm` seam), with
+ * `public/api-helper.js` run on the mini-DOM against a fake server that
+ * allows the switch. Used by the A-690-AF-C R4 test, which holds these two
+ * and the identity to one list of phrases.
+ * @returns {Promise<{hint: string, confirmation: string}>}
+ */
+async function pageTextsBeforeSwitchOn() {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'public', 'api-helper.js'), 'utf8');
+  const sandbox = { console, setTimeout: () => 0 };
+  sandbox.window = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(src, sandbox);
+  const { doc } = makeDocument([]);
+  const create = doc.createElement;
+  doc.createElement = (tag) => withIdParsingInnerHTML(create(tag), doc);
+  const asked = [];
+  const api = async (url) => {
+    if (url.startsWith('/api/master/status')) {
+      return { settings: { accessLevel: 'write', accessLevels: ['read-only', 'suggest', 'write'], enabledAccessLevels: ['read-only', 'suggest', 'write'], engine: 'claude', launchMode: 'default', resolvedLaunchMode: 'default', launchModes: [{ id: 'default', label: 'Interactive' }], scope: 'all', autoStart: false, enforcement: 'structural', fleetProvisioning: { enabled: false, canEnable: true, cannotEnableReason: null, generation: 1, tokenInForce: true, permissionsVersion: null, consentedPermissionsVersion: 1, currentPermissionsVersion: 1, consentOutdated: false } } };
+    }
+    if (url === '/api/groups') return { groups: [] };
+    if (url === '/api/auth/me') return { openInstallToken: 'open-token-1' };
+    return { rules: [] };
+  };
+  api.lastError = null;
+  const component = sandbox.tcCreateMasterSettings({
+    api, apiMutate: async () => ({ ok: true }), esc: (s) => String(s == null ? '' : s),
+    buildEngineOptions: () => '<option value="claude">Claude</option>', state: { engines: [] }, document: doc,
+    confirm: (text) => { asked.push(text); return false; }
+  });
+  component.mount();
+  withIdParsingInnerHTML(doc.getElementById('masterSettingsBody'), doc);
+  doc.querySelector = () => null;
+  await component.open();
+  const input = doc.getElementById('masterFleetProvisioning');
+  input.checked = true;
+  input.dispatch('change');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(asked.length, 1, 'the confirmation was shown once');
+  return { hint: doc.getElementById('masterSettingsBody').innerHTML.replace(/<[^>]+>/g, ' '), confirmation: asked[0] };
 }
 
 describe('the switch "May set up projects and fleets" at POST /api/master/fleet-provisioning (#4364)', () => {
@@ -193,8 +240,10 @@ describe('the switch "May set up projects and fleets" at POST /api/master/fleet-
     assert.match(md, /`engine`, `medusaEnabled`, `medusaWake`, `tags`/);
     assert.match(md, /POST \/api\/master\/fleet-provisioning|POST \/api\/projects/);
     assert.match(md, /Authorization: Bearer \$TANGLECLAW_MASTER_API_TOKEN/);
-    assert.match(md, new RegExp(`x-tangleclaw-authority-generation: ${before.generation + 1}`));
+    assert.match(md, /x-tangleclaw-authority-generation: <number just read from GET \/api\/master\/authority>/, 'A-690-AF-C: no number to copy');
     assert.match(md, /before EACH call/, 'point 5: told to read the number fresh');
+    assert.match(md, /Planning only: the[\s\S]{0,10}Operator runs the move/, 'A-690-AF-C R2');
+    assert.match(md, /workspace-relocation\/plan` \(never `\/execute`\)/, 'A-690-AF-C R2');
     assert.match(md, /only when the Operator asks you to, or when that fleet.s[\s\S]{0,40}Project Manager asks you for help/, 'point 6, rule 1');
     assert.match(md, /Operator.s own word, given in the Operator.s own window/, 'point 6, rule 2');
     assert.match(md, /Never on a request[\s\S]{0,20}that arrives from Discord or from another session/, 'point 6, rule 2');
@@ -300,6 +349,46 @@ describe('the switch "May set up projects and fleets" at POST /api/master/fleet-
       cleanup.serviceToken = null;
       store.config.save(cleanup);
     });
+  });
+
+  it('A-690-AF-C R4: every action in FLEET_PROVISIONING_ACTION_SINCE has its phrase in the hint, the confirmation and the identity', async () => {
+    setLevel('write');
+    assert.equal((await post(true, undefined, { permissionsVersion: 1 })).status, 200);
+    const md = identity();
+    const { hint, confirmation } = await pageTextsBeforeSwitchOn();
+    const actions = Object.keys(masterAuthority.FLEET_PROVISIONING_ACTION_SINCE);
+    assert.deepEqual([...actions].sort(), [...masterAuthority.FLEET_PROVISIONING_ACTIONS].sort(), 'the since table names exactly the actions');
+    for (const action of actions) {
+      const phrase = masterAuthority.FLEET_PROVISIONING_ACTION_PHRASES[action];
+      assert.ok(typeof phrase === 'string' && phrase.length > 0, `${action} has a phrase`);
+      assert.ok(hint.includes(phrase), `the hint names ${action}: "${phrase}"`);
+      assert.ok(confirmation.includes(phrase), `the confirmation names ${action}: "${phrase}"`);
+      assert.ok(md.includes(phrase), `the identity names ${action}: "${phrase}"`);
+    }
+    assert.match(hint, /plan the move of a project's folder out of a protected place \(you run the move\)/, 'R2/R3: planning only, the Operator runs it');
+    assert.match(confirmation, /plan the move of a project's folder \(you run the move\)/);
+  });
+
+  it('A-690-AF-C: on while the token is off, status says no token is in force, so the page can say every call is refused', async () => {
+    setLevel('write');
+    assert.equal((await post(true)).status, 200);
+    assert.equal((await status()).tokenInForce, true);
+    const config = store.config.load();
+    config.master = { ...config.master, apiTokenEnabled: false };
+    store.config.save(config);
+    const fp = await status();
+    assert.equal(fp.enabled, true);
+    assert.equal(fp.tokenInForce, false);
+  });
+
+  it('A-690-AF-C R1: a downgrade clears the consent version with the grant', async () => {
+    setLevel('write');
+    assert.equal((await post(true, undefined, { permissionsVersion: 1 })).status, 200);
+    assert.equal(store.config.load().master.fleetProvisioningPermissionsVersion, 1);
+    setLevel('read-only');
+    const m = store.config.load().master;
+    assert.equal(m.fleetProvisioningEnabled, false);
+    assert.equal(m.fleetProvisioningPermissionsVersion, null);
   });
 
   describe('A-690-AF-B: the consent names the version of the permissions list it was given under', () => {
