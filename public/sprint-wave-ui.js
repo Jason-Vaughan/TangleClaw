@@ -61,6 +61,49 @@
   let _roadmapFeedInflight = false;
 
   /**
+   * Whether the live feed this page fetches (`GET /api/roadmap-feed`, the
+   * HOST's own repository, with no scope) may be drawn under a given board
+   * at all (#4330, PRR-B early reading BLOCKING 1). The server's answer says
+   * whose feed reached that board (`feed.reason`, a closed list in
+   * `lib/routes/sprint-wave-routes.js`): `same-repo` and `install-own` mean
+   * the host's feed IS this board's; `not-read` means it would be, if the
+   * document's own `repo` turns out to be the roadmap's (checked once it is
+   * cached, see {@link _allowedFeedDoc}); every other reason, and an answer
+   * that says nothing, means the host's issues are another fleet's, so no
+   * section, no fallback cars and no fallback counts are drawn from it.
+   * @param {object} data - `GET /api/sprint-waves`'s body (or its `snapshot`
+   *   with `feed` carried on, as `public/v6-shell.js`'s Roadmap tab does).
+   * @returns {{draw: boolean, repo: (string|null)}} `repo` is the roadmap's
+   *   own slug the cached document must carry, lower-cased, or null when any
+   *   document will do.
+   */
+  function _liveFeedAllowance(data) {
+    const feed = data && data.feed && typeof data.feed === 'object' ? data.feed : null;
+    if (!feed) return { draw: false, repo: null };
+    if (feed.reason === 'same-repo' || feed.reason === 'install-own') return { draw: true, repo: null };
+    if (feed.reason === 'not-read' && typeof feed.repo === 'string' && feed.repo.trim()) {
+      return { draw: true, repo: feed.repo.trim().toLowerCase() };
+    }
+    return { draw: false, repo: null };
+  }
+
+  /**
+   * The cached feed document, if the allowance lets this board use it: none
+   * while the cache is cold, none when `allow.repo` names a repository the
+   * document does not carry as its own (#4330).
+   * @param {{draw: boolean, repo: (string|null)}} allow
+   * @returns {object|null}
+   */
+  function _allowedFeedDoc(allow) {
+    if (!allow || !allow.draw || !_roadmapFeedCache || !_roadmapFeedCache.doc) return null;
+    if (allow.repo) {
+      const own = typeof _roadmapFeedCache.doc.repo === 'string' ? _roadmapFeedCache.doc.repo.trim().toLowerCase() : '';
+      if (own !== allow.repo) return null;
+    }
+    return _roadmapFeedCache.doc;
+  }
+
+  /**
    * Repaint whichever live-feed section is CURRENTLY attached to the real
    * page (#3732 PRR-A Round 1 BLOCKING 1): a background fetch resolving
    * while the Roadmap/Sprint & Cars tab is still open must update that
@@ -91,10 +134,13 @@
       return;
     }
     if (!nodes || !nodes.length) return;
-    const html = _roadmapRenderLiveFeedSection();
     for (let i = 0; i < nodes.length; i++) {
       const node = nodes[i];
-      if (node && 'outerHTML' in node) node.outerHTML = html;
+      if (!node || !('outerHTML' in node)) continue;
+      // #4330: a mount painted under `not-read` carries the repository the
+      // document must be for; a document for another one removes the mount.
+      const repo = typeof node.getAttribute === 'function' ? node.getAttribute('data-feed-repo') : null;
+      node.outerHTML = _roadmapRenderLiveFeedSection({ draw: true, repo: repo || null });
     }
   }
 
@@ -317,13 +363,19 @@
    * the FEED DOCUMENT's own `generatedAt` -- never `fetchedAt`, the time
    * THIS CLIENT happened to receive it -- whenever the cached document came
    * from a stale server-side fallback, so a days-old cache is labeled with
-   * its real age, not "now".
+   * its real age, not "now". #4330: drawn only under {@link
+   * _liveFeedAllowance}; a board the host's feed is not for gets `''`, so
+   * {@link _repaintLiveFeedSectionsInPlace} finds nothing there to fill.
+   * @param {{draw: boolean, repo: (string|null)}} allow
    * @returns {string} HTML.
    */
-  function _roadmapRenderLiveFeedSection() {
+  function _roadmapRenderLiveFeedSection(allow) {
+    if (!allow || !allow.draw) return '';
     if (!_roadmapFeedCache) {
-      return '<section class="sprint-roadmap-live-feed" aria-label="GitHub roadmap status" data-state="loading"></section>';
+      return '<section class="sprint-roadmap-live-feed" aria-label="GitHub roadmap status" data-state="loading"'
+        + (allow.repo ? ` data-feed-repo="${_escapeHtml(allow.repo)}"` : '') + '></section>';
     }
+    if (!_allowedFeedDoc(allow)) return '';
     const generatedAt = _roadmapFeedCache.doc && Number.isFinite(_roadmapFeedCache.doc.generatedAt)
       ? _roadmapFeedCache.doc.generatedAt : _roadmapFeedCache.fetchedAt;
     const heading = _roadmapFeedCache.stale
@@ -482,8 +534,10 @@
    */
   function renderSprintWaveBoard(container, data) {
     let dispatch = (data && data.dispatch) || {};
-    if (!Object.keys(dispatch).length && _roadmapFeedCache && _roadmapFeedCache.doc) {
-      const fallback = _fallbackDispatchFromFeed(_roadmapFeedCache.doc);
+    const allow = _liveFeedAllowance(data); // #4330: whose feed this board may show
+    const allowedDoc = _allowedFeedDoc(allow);
+    if (!Object.keys(dispatch).length && allowedDoc) {
+      const fallback = _fallbackDispatchFromFeed(allowedDoc);
       if (Object.keys(fallback).length) dispatch = fallback;
     }
     const rows = Object.keys(dispatch).map((carId) => Object.assign({ carId }, dispatch[carId]));
@@ -523,14 +577,15 @@
     // inside `.sprint-wave-board`/`.sprint-gate-matrix`, so the existing
     // `:has(> .sprint-wave-board)` CSS grid rule those two classes depend
     // on (#3667) is untouched. Fire-and-forget, same as that function; see
-    // {@link _refreshRoadmapFeedInBackground}.
-    _refreshRoadmapFeedInBackground();
+    // {@link _refreshRoadmapFeedInBackground}. #4330: not fetched at all for
+    // a board the host's feed is not for.
+    if (allow.draw) _refreshRoadmapFeedInBackground();
     // #3749 follow-up: the gate matrix reads the SAME (possibly fallback)
     // `dispatch` the columns above just used, not the raw `data.dispatch`,
     // so a fallback car shows there too -- `data.waves` is left exactly as
     // the caller supplied it (the synthetic GH cars belong to no wave).
     const html = `<div class="sprint-wave-board">${columns}</div>`
-      + `${_gateMatrix({ ...(data || {}), dispatch })}${_roadmapRenderLiveFeedSection()}`;
+      + `${_gateMatrix({ ...(data || {}), dispatch })}${_roadmapRenderLiveFeedSection(allow)}`;
     if (container && typeof container === 'object') container.innerHTML = html;
     return html;
   }
@@ -984,8 +1039,12 @@
     // #3665: fire-and-forget -- never awaited, never changes what THIS call
     // returns. A cold cache renders with no live-feed section below; once a
     // background fetch resolves, the NEXT call (the operator revisiting
-    // this tab) picks it up.
-    _refreshRoadmapFeedInBackground();
+    // this tab) picks it up. #4330: only when the host's feed is this
+    // roadmap's own (`feed` rides on the snapshot, see
+    // `public/v6-shell.js#roadmapPanelMarkup`).
+    const allow = _liveFeedAllowance(snapshotData);
+    const allowedDoc = _allowedFeedDoc(allow);
+    if (allow.draw) _refreshRoadmapFeedInBackground();
     const d = snapshotData && typeof snapshotData === 'object' ? snapshotData : {};
     const releases = d.releases && typeof d.releases === 'object' ? d.releases : {};
     const rawSummary = d.summary && typeof d.summary === 'object' ? d.summary : {};
@@ -996,8 +1055,8 @@
     // rather than showing 4 stale, permanently-empty KPI cards.
     const summaryIsEmpty = !rawSummary.plannedVersions && !rawSummary.releasedVersions && !rawSummary.scheduledItems
       && !(rawSummary.activeSprintProgress && rawSummary.activeSprintProgress.total);
-    const summary = (summaryIsEmpty && _roadmapFeedCache && _roadmapFeedCache.doc)
-      ? _feedSummaryFallback(_roadmapFeedCache.doc) : rawSummary;
+    // #4330: never the host's counts under another fleet's heading.
+    const summary = (summaryIsEmpty && allowedDoc) ? _feedSummaryFallback(allowedDoc) : rawSummary;
     const progress = summary.activeSprintProgress && typeof summary.activeSprintProgress === 'object' ? summary.activeSprintProgress : {};
     const cars = Array.isArray(d.cars) ? d.cars : [];
     // #3345 (#3325 fast-follow): the fleet/project this roadmap is actually
@@ -1071,7 +1130,7 @@
         : '')
       + metricsBar
       + (groupsHtml || '<p class="sprint-panel-empty">No releases to show yet.</p>')
-      + _roadmapRenderLiveFeedSection()
+      + _roadmapRenderLiveFeedSection(allow)
       + '</section>';
     if (container && typeof container === 'object') container.innerHTML = html;
     return html;

@@ -31,7 +31,7 @@ describe('an empty Sprint & Cars board says why (#4330)', () => {
       '<p class="v6-workspace-empty" data-feed-reason="no-repo-named">No cars are on the board for Solo &lt;b&gt;: its roadmap names no repository, so nothing from another repository is shown.</p>');
     assert.match(empty({ repo: 'acme/widgets', reason: 'other-repo' }, { groupName: 'Acme' }),
       /for Acme: this server reads live issues only for its own repository, not for the one its roadmap names \(acme\/widgets\)\.<\/p>$/);
-    assert.match(empty({ repo: 'acme/widgets', reason: 'not-read' }, { groupName: 'Acme' }), /the live feed of its repository \(acme\/widgets\) has not been read yet\./);
+    assert.match(empty({ repo: 'acme/widgets', reason: 'not-read' }, { groupName: 'Acme' }), /the live feed \(acme\/widgets\) has not been read yet\./);
     assert.match(empty({ repo: null, reason: 'repo-unreadable' }), /^<p class="v6-workspace-empty" data-feed-reason="repo-unreadable">No cars are on the board: its roadmap names something that is not a repository/);
     assert.match(empty({ repo: null, reason: 'no-feed' }), /: this server reads no live feed\.<\/p>$/);
     assert.match(empty({ repo: null, reason: 'scope-unresolved' }), /: this fleet or project was not found\.<\/p>$/);
@@ -49,5 +49,18 @@ describe('an empty Sprint & Cars board says why (#4330)', () => {
     assert.match(rule('.v6-sprint-cars-summary-stages'), /display: inline-flex;/);
     assert.match(rule('.v6-sprint-cars-summary-stages'), /gap: 8px;/);
     assert.equal(rule('.v6-sprint-cars-summary-stage + .v6-sprint-cars-summary-stage::before'), '', 'no separator is drawn');
+  });
+});
+
+describe('the Roadmap tab hands the feed decision on to the roadmap builder (#4330, PRR-B early reading)', () => {
+  const G = loadV6Shell();
+  it('roadmapPanelMarkup carries `feed` onto the snapshot it renders', () => {
+    const seen = [];
+    const ui = { renderReleaseRoadmap: (snapshot) => { seen.push(snapshot); return '<section class="sprint-roadmap-panel"></section>'; } };
+    const feed = { repo: null, reason: 'no-repo-named' };
+    G.tcV6WorkspacePanelContent('roadmap', { ok: true, data: { snapshot: { releases: { active: [], planned: [], shipped: [] }, summary: {}, cars: [] }, waves: [], groupName: 'Docs', feed } }, ui);
+    assert.equal(seen.length, 1);
+    assert.deepEqual(seen[0].feed, feed);
+    assert.equal(seen[0].groupName, 'Docs');
   });
 });

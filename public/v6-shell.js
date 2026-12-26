@@ -1703,7 +1703,7 @@
       'no-repo-named': 'its roadmap names no repository, so nothing from another repository is shown.',
       'repo-unreadable': 'its roadmap names something that is not a repository, so no live issues are shown.',
       'other-repo': `this server reads live issues only for its own repository, not for the one its roadmap names${repo}.`,
-      'not-read': `the live feed of its repository${repo} has not been read yet.`,
+      'not-read': `the live feed${repo} has not been read yet.`,
       'no-feed': 'this server reads no live feed.',
       'scope-unresolved': 'this fleet or project was not found.'
     };
@@ -2103,7 +2103,7 @@
   function roadmapPanelMarkup(data, ui) {
     const d = data && typeof data === 'object' ? data : {};
     const snapshot = d.snapshot && typeof d.snapshot === 'object'
-      ? Object.assign({}, d.snapshot, { projectName: d.projectName, groupName: d.groupName, roadmapUrl: d.roadmapUrl })
+      ? Object.assign({}, d.snapshot, { projectName: d.projectName, groupName: d.groupName, roadmapUrl: d.roadmapUrl, feed: d.feed })
       : null;
     // #3747: Released Versions newest first. Active and planned releases
     // keep the read's own order: the next release to ship leads those.
