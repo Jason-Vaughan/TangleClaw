@@ -3017,6 +3017,9 @@ function openLaunchModeModal(name, engine, continuityMode = null, project = null
   for (const [key, mode] of tcHonoredLaunchModes(engine)) {
     const checked = key === selectedLaunchMode ? 'checked' : '';
     const warning = mode.warning ? `<span class="launch-mode-warning">${esc(mode.warning)}</span>` : '';
+    // Not `warning`: that one also asks for a confirmation wherever the picker is hidden (#4344).
+    const notice = mode.sandboxBlocksLoopback === true && mode.sandboxNotice
+      ? `<span class="launch-mode-notice">Note: ${esc(mode.sandboxNotice)}</span>` : '';
     html += `
       <label class="launch-mode-option">
         <input type="radio" name="launchMode" value="${esc(key)}" ${checked}
@@ -3025,6 +3028,7 @@ function openLaunchModeModal(name, engine, continuityMode = null, project = null
           <span class="launch-mode-label">${esc(mode.label)}</span>
           <span class="launch-mode-desc">${esc(mode.description || '')}</span>
           ${warning}
+          ${notice}
         </div>
       </label>`;
   }

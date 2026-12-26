@@ -898,7 +898,7 @@ config (none, trusted, untrusted), and `approvals_reviewer = "auto_review"` draw
 as well (#4317). A recognised row does not mean that the session can reach TangleClaw: in a trusted
 folder, with Codex's standard settings, Interactive runs in the `workspace-write` sandbox with
 `network_access` false, so `tc start next` ends with `API_UNREACHABLE_FROM_CONTEXT` and the launch does not become READY. The
-profile declares `sandboxBlocksLoopback` for Full Auto only so far (#4344). A status row with any other word is held as `pane_not_ready`, and the reason names
+profile declares `sandboxBlocksLoopback` for Interactive and Full Auto (#4344); see *A sandbox that blocks TangleClaw* below. A status row with any other word is held as `pane_not_ready`, and the reason names
 that row, without the account's shares.
 
 An entry may hold nothing but `footerPattern`, `borderPattern`, `statusPatterns`, `efforts`,
@@ -1448,6 +1448,31 @@ ready, the prime is refused as an unrecognised screen. A pre-key is still sent i
 startup-dialog check reads the pane as the empty composer, and the guarded-dialog check withholds a
 key only from a declared prompt or an unreadable pane. No bundled profile declares both
 (Claude Code: `startupDialogs`; Codex: `guardedDialogs`).
+
+#### A sandbox that blocks TangleClaw (`launchModes.<mode>.sandboxBlocksLoopback`)
+
+Every `tc` command is an HTTP request to this machine. A launch mode whose sandbox has no network keeps
+it out, and the session then never reads its launch steps. A mode declares that with
+`sandboxBlocksLoopback: true` and:
+
+| Field | Where it is shown |
+|---|---|
+| `sandboxNotice` | One line in the launch mode picker, before the start. It is not `warning`: a warning also asks for a confirmation wherever the picker is hidden |
+| `sandboxNote`, `sandboxRemedy` | `tc start status`, as the likely cause, once a launch has sat unread too long |
+| `sandboxEvidence` | Nowhere: when and how it was measured |
+
+Codex declares it for Interactive and Full Auto. Measured with Codex 0.180.0 on macOS: `read-only` and
+`workspace-write` refuse connections to this machine, the local network and the internet alike.
+
+**What Codex says about the session comes before the declaration.** After the start text went in,
+the adapter reads the sandbox from Codex's answer to `thread/resume` and keeps two words on the channel,
+once: `startSandbox` (`none`, `read-only`, `workspace-write`, `unknown`) and `startNetwork` (`on`, `off`,
+`unknown`). With the network off, `tc start status` names that sandbox. With the network on, or no
+sandbox, it names none. The two words say how the session started; its mode can be changed in the pane later.
+
+Each remedy says what it costs. Bypass has no sandbox and asks no questions. `network_access = true` opens
+the whole network, and it belongs to `workspace-write`: a session that starts `read-only`, as in a folder
+Codex's config has no entry for, is not changed by it.
 
 #### `wake.pasteRejectedMarker`
 
