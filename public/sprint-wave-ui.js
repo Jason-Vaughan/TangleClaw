@@ -1244,7 +1244,9 @@
         + (href
           ? `<a href="${_escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${_escapeHtml(title)}</a>`
           : `<span>${_escapeHtml(title)}</span>`)
-        + (r && r.version ? `<span class="sprint-report-version">${_escapeHtml(r.version)}</span>` : '')
+        // #4310: the space keeps the two apart where no style does (a copied
+        // line, a screen reader). A title that is only the version needs no label.
+        + (r && r.version && r.version !== title ? ` <span class="sprint-report-version">${_escapeHtml(r.version)}</span>` : '')
         + '</li>';
     }).join('');
     const html = `<ul class="sprint-report-cards">${cards}</ul>`;
