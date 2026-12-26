@@ -339,6 +339,45 @@ describe('startupControl at launch and teardown (codex)', () => {
     assert.equal(store.startupControlChannels.getOpenBySession(l.session.id), null);
   });
 
+  it('looks for the socket every 10 ms, attaches as soon as it is there, and gives up after 5 s as before (#4150)', () => {
+    /** A clock that only the waits move, so what is counted is the waiting itself. */
+    const clocked = (opensAtMs) => {
+      const waits = [];
+      const now = () => waits.reduce((sum, ms) => sum + ms, 0);
+      healthySeams({
+        now,
+        sleep: (ms) => { waits.push(ms); },
+        resolveSocket: (requested) => (now() >= opensAtMs ? `/private/tmp/fake-daemon/${path.basename(requested, '.sock')}` : null)
+      });
+      return waits;
+    };
+
+    let waits = clocked(95);
+    let l = launched();
+    assert.ok(l.command.includes('--remote unix:///private/tmp/fake-daemon/'));
+    assert.deepEqual(waits, Array(10).fill(10), 'a socket that opens after 95 ms is seen at 100 ms');
+
+    waits = clocked(Infinity);
+    l = launched();
+    assert.ok(!l.command.includes('--remote'), 'a socket that never appears means no channel');
+    assert.equal(waits.reduce((sum, ms) => sum + ms, 0), 5000, 'the limit is the same');
+    assert.deepEqual(calls.kills, [[-calls.spawn[0].pid, 'SIGTERM']], 'the server that never opened its socket is stopped');
+  });
+
+  it('waits without the help of a program (#4150)', () => {
+    // With no program to be found, a wait that starts one returns at once.
+    const before = process.env.PATH;
+    process.env.PATH = path.join(tempDir, 'no-such-directory');
+    try {
+      const began = process.hrtime.bigint();
+      realSeams.sleep(50);
+      const ms = Number(process.hrtime.bigint() - began) / 1e6;
+      assert.ok(ms >= 45, `waited ${ms} ms of 50`);
+    } finally {
+      process.env.PATH = before;
+    }
+  });
+
   /**
    * Launch a codex project that is expected to be refused. tmux creation is
    * booby-trapped: a regressed guard fails loudly here instead of the test
