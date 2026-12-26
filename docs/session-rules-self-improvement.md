@@ -516,6 +516,41 @@ the restore window is deep; an operator who needs unbounded audit sets `N=0`. Gi
 Age-based or configurable-via-UI retention; pruning across rules (the bound is intentionally
 per-rule); recovering pruned versions.
 
+## A checkout's own lessons files (#4365)
+
+These are a third thing beside `session_rules` and the `learnings` table: short rules that a
+checkout keeps for its own Claude sessions in `.claude/rules/learnings/`. The folder is git-ignored,
+and nothing in it may ever be tracked: a merge that brings a tracked file of the same name overwrites
+the ignored one without a word. Claude loads `core.md` into every session, and any other file only
+when it reads a file that the `paths:` globs at its top match. A file without `paths:` is always
+loaded.
+
+Because every session pays for these files, `scripts/lessons-check.js` holds them to a shape:
+
+| What | Limit |
+|---|---|
+| `core.md` | 12 KB, and no `paths:` |
+| any other file | 16 KB, and every glob in `paths:` matches a tracked file |
+| a rule | one line, `- **L-<number>** <text>`, at most 250 characters |
+| a number | one rule, and one detail |
+
+The detail is the text behind a rule: what happened, and why the rule says what it says. It stands
+under `## L-<number> <title>` in a folder outside the repository, which `core.md` names in a line
+`Detail folder: <path>`. That folder can serve several checkouts, so a new number is the highest one
+in the folder plus one, and the detail is written there before the rule.
+
+The check is the first step of the push gate (`scripts/pre-push-gate.js`), the only place that sees
+the checkout itself; CI never has these files.
+
+- **No lessons, or a detail folder that is not named or not on this machine:** it says so and passes.
+  Without the folder, everything else is still checked.
+- **Details whose rule is not in this checkout:** it says how many, and passes.
+- **Faults in a checkout that was never in order:** it warns.
+- **Faults in a checkout that was in order once:** it blocks the push. The first run without a fault
+  leaves the file `.within-limits` beside the lessons, and that is how it knows.
+
+It never prints the text of a rule. To run it by hand: `node scripts/lessons-check.js`.
+
 ## Known upstream gaps (escalated to the Prawduct developer)
 
 The Critic is git-anchored (no inline/DB artifact-review mode) and writes to a single fixed
