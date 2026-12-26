@@ -62,6 +62,7 @@ function fakeServer({ fleet, refuse } = {}) {
     : {
       enabled: false, canEnable: true, cannotEnableReason: null, generation: 1,
       permissionsVersion: null, consentedPermissionsVersion: 1, currentPermissionsVersion: 1, consentOutdated: false,
+      tokenInForce: true,
       ...(fleet || {})
     };
   const posts = [];
@@ -145,7 +146,7 @@ describe('#4364 — the switch "May set up projects and fleets" in Admin Fleet S
     for (const words of [
       'create, import, archive and unregister projects (never delete files)',
       'engine, Medusa, Medusa wake, tags, default launch mode and launch-mode picker',
-      'create groups and add or remove members', 'register shared documents',
+      'create groups; change a group\'s name, description and shared folder; add or remove members; sync a group\'s shared folder', 'register shared documents',
       'propose rules (you still activate them)', 'open a new seat\'s first assignment',
       'start with folder trust', 'a lower access level switches it off', 'not on Save'
     ]) {
@@ -270,6 +271,18 @@ describe('#4364 — the switch "May set up projects and fleets" in Admin Fleet S
       await flip(page, true);
       assert.equal(page.server.posts.length, 0, 'no version to consent to: refused, not guessed');
       assert.match(page.status.textContent, /^Not switched on:/);
+    });
+  });
+
+  describe('A-690-AF-C: what the page says about the grant\'s state', () => {
+    it('a grant that is on while no token is in force says that every call is refused', async () => {
+      const on = await openModal({ fleet: { enabled: true, canEnable: false, tokenInForce: false } });
+      assert.match(on.markup, /class="form-hint" id="masterFleetProvisioningNoToken"/);
+      assert.match(on.markup, /every call under this grant is refused/);
+      const fine = await openModal({ fleet: { enabled: true, canEnable: true, tokenInForce: true } });
+      assert.match(fine.markup, /class="form-hint hidden" id="masterFleetProvisioningNoToken"/);
+      const off = await openModal({ fleet: { enabled: false, canEnable: false, tokenInForce: false } });
+      assert.match(off.markup, /class="form-hint hidden" id="masterFleetProvisioningNoToken"/, 'off: nothing to say');
     });
   });
 

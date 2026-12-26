@@ -5975,6 +5975,36 @@ const COORDINATOR_RECONFIGURE_ALLOWLIST = Object.freeze(['engine', 'model', 'eff
  * it is present.
  * @type {ReadonlyArray<string>}
  */
+/**
+ * The group fields the grant covers are listed (#4364, A-690-AF-C): what an
+ * Admin-PM session may send to `POST /api/groups` and `PUT /api/groups/:id`
+ * under its fleet-provisioning grant. Any other field refuses the WHOLE
+ * request, as `MASTER_PROVISIONING_PATCH_ALLOWLIST` does for a project; the
+ * Operator's own calls are not narrowed.
+ * @type {ReadonlyArray<string>}
+ */
+const MASTER_PROVISIONING_GROUP_FIELDS = Object.freeze(['name', 'description', 'sharedDir']);
+
+/**
+ * Refuse an Admin-PM group request that carries a field outside
+ * `MASTER_PROVISIONING_GROUP_FIELDS`; the Operator's requests pass untouched.
+ * @param {{actor: string}} admission - From `masterProvisioningOrOperatorSharedDocsCaller`.
+ * @param {*} body - The request body.
+ * @param {import('http').ServerResponse} res
+ * @returns {boolean} True when the request was refused and answered.
+ */
+function _refuseGroupFieldsOutsideGrant(admission, body, res) {
+  if (admission.actor !== 'master') return false;
+  const keys = body && typeof body === 'object' && !Array.isArray(body) ? Object.keys(body) : [];
+  const outside = keys.filter((k) => !MASTER_PROVISIONING_GROUP_FIELDS.includes(k));
+  if (outside.length === 0) return false;
+  errorResponse(res, 403,
+    `Admin-PM may send only ${MASTER_PROVISIONING_GROUP_FIELDS.join(', ')} for a group under its `
+    + 'fleet-provisioning grant; every other field requires the operator, and the whole request was refused.',
+    'FORBIDDEN');
+  return true;
+}
+
 const MASTER_PROVISIONING_PATCH_ALLOWLIST = Object.freeze([
   'engine', 'medusaEnabled', 'medusaWake', 'tags', 'defaultLaunchMode', 'showLaunchModePicker'
 ]);
@@ -7818,6 +7848,7 @@ route('POST', '/api/groups', (req, res, _params, body) => {
   // #3738 Part 2: Admin-PM may create a group under its fleet-provisioning grant.
   const admission = masterProvisioningOrOperatorSharedDocsCaller(req, res, 'create a group', 'group-create');
   if (!admission.admitted) return;
+  if (_refuseGroupFieldsOutsideGrant(admission, body, res)) return;
   if (!body || !body.name) {
     return errorResponse(res, 400, 'name is required', 'BAD_REQUEST');
   }
@@ -7860,6 +7891,7 @@ route('PUT', '/api/groups/:id', (req, res, params, body) => {
   // under its fleet-provisioning grant.
   const admission = masterProvisioningOrOperatorSharedDocsCaller(req, res, 'change a group', 'group-update');
   if (!admission.admitted) return;
+  if (_refuseGroupFieldsOutsideGrant(admission, body, res)) return;
   if (!body || typeof body !== 'object') {
     return errorResponse(res, 400, 'Request body must be a JSON object', 'BAD_REQUEST');
   }

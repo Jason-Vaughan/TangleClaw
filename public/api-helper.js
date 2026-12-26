@@ -3871,7 +3871,8 @@
         <input type="checkbox" id="masterFleetProvisioning"${fleet.enabled ? ' checked' : ''}${fleet.enabled || fleet.canEnable ? '' : ' disabled'}>
         <span class="toggle-switch"></span>
       </label>
-      <div class="form-hint">Lets Admin-PM create, import, archive and unregister projects (never delete files); change a project's engine, Medusa, Medusa wake, tags, default launch mode and launch-mode picker; create groups and add or remove members; register shared documents; propose rules (you still activate them); and open a new seat's first assignment. Projects created this way start with folder trust. Needs access level write and an API token; a lower access level switches it off. Takes effect at once, after a confirmation, not on Save. This is version ${esc(String(fleet.currentPermissionsVersion || 1))} of the list above: anything added to it later stays refused until you switch it off and on again under the new text.</div>
+      <div class="form-hint">Lets Admin-PM create, import, archive and unregister projects (never delete files); change a project's engine, Medusa, Medusa wake, tags, default launch mode and launch-mode picker; plan the move of a project's folder out of a protected place (you run the move); create groups; change a group's name, description and shared folder; add or remove members; sync a group's shared folder; register shared documents; propose rules (you still activate them); and open a new seat's first assignment. Projects created this way start with folder trust. Needs access level write and an API token; a lower access level switches it off. Takes effect at once, after a confirmation, not on Save. This is version ${esc(String(fleet.currentPermissionsVersion || 1))} of the list above: anything added to it later stays refused until you switch it off and on again under the new text.</div>
+      <div class="form-hint${fleet.enabled && fleet.tokenInForce === false ? '' : ' hidden'}" id="masterFleetProvisioningNoToken">Switched on, but Admin-PM has no API token in force, so every call under this grant is refused until a token is in force again or the switch is turned off.</div>
       <div class="form-hint${fleet.enabled && fleet.consentOutdated ? '' : ' hidden'}" id="masterFleetProvisioningOutdated">Switched on under version ${esc(String(fleet.consentedPermissionsVersion || 1))} of this list; the current list is version ${esc(String(fleet.currentPermissionsVersion || 1))}. Actions added since are refused until you switch it off and on again.</div>
       <div class="form-hint${fleet.enabled || fleet.canEnable ? ' hidden' : ''}" id="masterFleetProvisioningWhy">Unavailable: ${esc(fleet.cannotEnableReason || 'the server did not report whether it can be switched on.')}</div>
       <div id="masterFleetProvisioningStatus" class="rules-status hidden" role="status"></div>
@@ -4134,10 +4135,12 @@
     let shownFleetPermissionsVersion = null;
 
     const TC_FLEET_PROVISIONING_CONFIRM = 'Switch on "May set up projects and fleets"?\n\n'
-      + 'Admin-PM may then create, import, archive and unregister projects (never delete files), '
-      + 'change six project settings, create groups and change their members, register shared '
-      + 'documents, propose rules and open a new seat\u2019s first assignment, across this whole '
-      + 'install, without asking you each time. Projects it creates start with folder trust.\n\n'
+      + 'Admin-PM may then create, import, archive and unregister projects (never delete files); '
+      + 'change a project\'s engine, Medusa, Medusa wake, tags, default launch mode and launch-mode picker; '
+      + 'plan the move of a project\'s folder (you run the move); create groups; change a group\'s name, '
+      + 'description and shared folder; add or remove members; sync a group\'s shared folder; register shared '
+      + 'documents; propose rules (you still activate them); and open a new seat\'s first assignment, '
+      + 'across this whole install, without asking you each time. Projects it creates start with folder trust.\n\n'
       + 'You can switch it off here at any time; lowering the access level also switches it off.';
 
     /**
@@ -4157,6 +4160,8 @@
         why.textContent = `Unavailable: ${state.cannotEnableReason || 'the server did not report whether it can be switched on.'}`;
         why.classList.toggle('hidden', !input.disabled);
       }
+      const noToken = document.getElementById('masterFleetProvisioningNoToken');
+      if (noToken) noToken.classList.toggle('hidden', !(state.enabled === true && state.tokenInForce === false));
       const outdated = document.getElementById('masterFleetProvisioningOutdated');
       if (outdated) {
         const stale = state.enabled === true && state.consentOutdated === true;
