@@ -689,3 +689,476 @@ describe('a row says when its settings were not read (#4300)', () => {
     assert.equal(fs.readFileSync(configOf('P21'), 'utf8'), once, 'tags are not kept in the file');
   });
 });
+
+describe('the registered list on a cold server (#4319)', () => {
+  const { mock } = require('node:test');
+  let tmpDir;
+  let projectsDir;
+  const NAMES = Array.from({ length: 6 }, (_, i) => `Cold-${i}`);
+  const dirOf = (name) => path.join(projectsDir, name);
+  const FACTS = { exists: true, governanceState: 'ungoverned', git: null, version: null, config: { engine: 'claude', acceptFolderTrust: true } };
+  const flush = async (n = 4) => { for (let i = 0; i < n; i += 1) await new Promise((r) => setImmediate(r)); };
+  let realRequest;
+
+  /**
+   * A scanner stand-in whose answers the test releases by hand: `seen` is the
+   * order the requests reached it, `release(dir)` answers one project's read,
+   * `releaseWalk(result)` the folder walk. A read is answered at once when its
+   * dir is in `immediate`.
+   * @param {string[]} [immediate]
+   * @returns {{seen: string[], release: Function, releaseWalk: Function, walkRequests: number}}
+   */
+  function handScanner(immediate = []) {
+    const pending = new Map();
+    const h = { seen: [], walkRequests: 0, immediate };
+    dirScanner.request = (op, payload) => {
+      if (op === 'listUnregistered') {
+        h.walkRequests += 1;
+        return new Promise((resolve, reject) => { pending.set('walk', { resolve, reject }); });
+      }
+      h.seen.push(payload.dir);
+      if (h.immediate.includes(payload.dir)) return Promise.resolve({ ...FACTS });
+      return new Promise((resolve) => { pending.set(payload.dir, { resolve }); });
+    };
+    h.release = (dir) => { const p = pending.get(dir); if (p) { pending.delete(dir); p.resolve({ ...FACTS }); } };
+    h.releaseWalk = (result, err) => { const p = pending.get('walk'); pending.delete('walk'); if (err) p.reject(err); else p.resolve(result); };
+    h.walkPending = () => pending.has('walk');
+    /** Answer the reads one after another, in the order the queue issues them, until every project was read. */
+    h.drain = async () => {
+      for (let guard = 0; guard < NAMES.length * 2; guard += 1) {
+        const last = h.seen[h.seen.length - 1];
+        if (last) h.release(last);
+        await flush();
+        if (h.seen.length === NAMES.length && !pending.has(last)) return;
+      }
+    };
+    return h;
+  }
+
+  before(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-registered-cold-4319-'));
+    projectsDir = path.join(tmpDir, 'projects');
+    store._setBasePath(path.join(tmpDir, 'tangleclaw'));
+    store.init();
+    const config = store.config.load();
+    config.projectsDir = projectsDir;
+    store.config.save(config);
+    for (const name of NAMES) {
+      fs.mkdirSync(dirOf(name), { recursive: true });
+      store.projects.create({ name, path: dirOf(name), engine: 'claude' });
+    }
+    realRequest = dirScanner.request;
+  });
+
+  after(() => {
+    dirScanner.request = realRequest;
+    store.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  beforeEach(() => { projects._resetFactsCache(); });
+  afterEach(() => { dirScanner.request = realRequest; mock.timers.reset(); mock.restoreAll(); });
+
+  it('hands the list on at its bound: the rows read in time are real, the rest are marked, and every read goes on', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    const h = handScanner([dirOf('Cold-0'), dirOf('Cold-1')]);
+    const listing = projects._listProjectsWithMeta({});
+    await flush();
+    // One at a time: the third read is not issued while the second one... is
+    // answered at once, so it is the third that stands pending, alone.
+    assert.deepEqual(h.seen, [dirOf('Cold-0'), dirOf('Cold-1'), dirOf('Cold-2')], 'reads are issued one at a time');
+    let settled = false;
+    listing.then(() => { settled = true; });
+    await flush();
+    assert.equal(settled, false, 'the list waits for the reads it can still get');
+    mock.timers.tick(projects.REGISTERED_COLD_WAIT_MS);
+    const { list, unsettled } = await listing;
+    assert.equal(list.length, NAMES.length);
+    const marked = list.filter((p) => p.settingsUnread);
+    assert.deepEqual(marked.map((p) => p.name), NAMES.slice(2), 'the rows whose read did not finish in time are marked');
+    assert.ok(marked.every((p) => p.governanceState === 'not-applicable' && p.git === null), 'a marked row is the placeholder');
+    assert.ok(list.slice(0, 2).every((p) => p.settingsUnread === false && p.acceptFolderTrust === true), 'the rows read in time are real');
+    assert.equal(unsettled, NAMES.length - 2);
+    for (const name of NAMES.slice(2)) { h.release(dirOf(name)); await flush(); }
+    assert.deepEqual(h.seen, NAMES.map(dirOf), 'every cold project is still read');
+    const again = await projects._listProjectsWithMeta({});
+    assert.deepEqual([again.unsettled, again.list.filter((p) => p.settingsUnread).length, h.seen.length], [0, 0, NAMES.length], 'the next list is whole, from the cache');
+  });
+
+  it('reads the projects with an active session first, so their rows are real in the first list', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    const live = store.projects.getByName ? store.projects.getByName('Cold-4') : store.projects.list({}).find((p) => p.name === 'Cold-4');
+    const session = store.sessions.start({ projectId: live.id, engineId: 'claude', tmuxSession: 'tc-4319-x' });
+    try {
+      const h = handScanner([dirOf('Cold-4')]);
+      const listing = projects._listProjectsWithMeta({});
+      await flush();
+      assert.equal(h.seen[0], dirOf('Cold-4'), 'the live project is read first');
+      mock.timers.tick(projects.REGISTERED_COLD_WAIT_MS);
+      const { list } = await listing;
+      const row = list.find((p) => p.name === 'Cold-4');
+      assert.equal(row.settingsUnread, false, 'its row is real');
+      assert.equal(list.filter((p) => p.settingsUnread).length, NAMES.length - 1);
+    } finally {
+      store.sessions.kill(session.id, 'test over', 'api');
+    }
+  });
+
+  it('the archived list a boot pass asks for reads a running project first as well (PRR-A W1 of #4326)', async () => {
+    // At every boot the Master's fleet map asks for the archived list before
+    // the server listens, so the order of that list is the order of the queue.
+    mock.timers.enable({ apis: ['setTimeout'] });
+    const live = store.projects.list({}).find((p) => p.name === 'Cold-5');
+    const session = store.sessions.start({ projectId: live.id, engineId: 'claude', tmuxSession: 'tc-4319-boot0' });
+    try {
+      const h = handScanner();
+      const bootPass = projects._listProjectsWithMeta({ archived: true });
+      await flush();
+      assert.deepEqual(h.seen, [dirOf('Cold-5')], 'the live project, last by name, is read first');
+      mock.timers.tick(projects.ARCHIVED_COLD_WAIT_MS);
+      await bootPass;
+      await h.drain();
+      assert.equal(h.seen.length, NAMES.length);
+    } finally {
+      store.sessions.kill(session.id, 'test over', 'api');
+    }
+  });
+
+  it('a read the boot pass queued as an ordinary cold read moves ahead when a list finds its project running (PRR-A W1 of #4326)', async () => {
+    // The session starts between the boot pass and the first GET, which then
+    // only joins the reads already waiting: joining must move the read ahead.
+    mock.timers.enable({ apis: ['setTimeout'] });
+    const h = handScanner();
+    const bootPass = projects._listProjectsWithMeta({ archived: true });
+    await flush();
+    assert.deepEqual(h.seen, [dirOf('Cold-0')], 'the boot pass has the first project by name in the scanner, the rest queued');
+    const live = store.projects.list({}).find((p) => p.name === 'Cold-5');
+    const session = store.sessions.start({ projectId: live.id, engineId: 'claude', tmuxSession: 'tc-4319-boot1' });
+    try {
+      const listing = projects._listProjectsWithMeta({});
+      await flush();
+      h.release(dirOf('Cold-0'));
+      await flush();
+      assert.equal(h.seen[1], dirOf('Cold-5'), 'the live project, queued last by name, is read next: the list moved it ahead');
+      h.release(dirOf('Cold-5'));
+      await flush();
+      mock.timers.tick(projects.REGISTERED_COLD_WAIT_MS);
+      const { list } = await listing;
+      assert.deepEqual([list.find((p) => p.name === 'Cold-5').settingsUnread, list.find((p) => p.name === 'Cold-0').settingsUnread], [false, false]);
+      await bootPass;
+      await h.drain();
+      assert.equal(h.seen.length, NAMES.length, 'every project is read once');
+    } finally {
+      store.sessions.kill(session.id, 'test over', 'api');
+    }
+  });
+
+  it('on a warm server a project just saved stands ahead of the background refreshes, so its row is real in the next list (PRR-B W1 of #4326)', async () => {
+    const warm = handScanner(NAMES.map(dirOf));
+    await projects._listProjectsWithMeta({});
+    assert.equal(warm.seen.length, NAMES.length, 'precondition: every project has a facts entry');
+    // Every entry expired, and one project's entry dropped, as an accepted save does.
+    const start = Date.now();
+    mock.method(Date, 'now', () => start + projects.FACTS_CACHE_TTL_MS + 1);
+    const saved = store.projects.list({}).find((p) => p.name === 'Cold-3');
+    projects._invalidateFactsCache(saved.id);
+    mock.timers.enable({ apis: ['setTimeout'] });
+    const h = handScanner();
+    const listing = projects._listProjectsWithMeta({});
+    await flush();
+    assert.deepEqual(h.seen, [dirOf('Cold-0')], 'the first stale entry\'s refresh was already running when the saved project was queued');
+    h.release(dirOf('Cold-0'));
+    await flush();
+    assert.equal(h.seen[1], dirOf('Cold-3'), 'the saved project is read next, ahead of the refreshes queued before it');
+    h.release(dirOf('Cold-3'));
+    await flush();
+    mock.timers.tick(projects.REGISTERED_COLD_WAIT_MS);
+    const { list, unsettled } = await listing;
+    assert.deepEqual([list.find((p) => p.name === 'Cold-3').settingsUnread, unsettled], [false, 0], 'its row is real');
+    await h.drain();
+  });
+
+  it('a project just saved is read before a running one, and that before the rest, however the reads were queued (A-6827-W1C2-3)', async () => {
+    // A boot pass has queued every project by name (nothing saved, nothing
+    // running); then a save and a session start, and a list joins the reads.
+    mock.timers.enable({ apis: ['setTimeout'] });
+    const h = handScanner();
+    const bootPass = projects._listProjectsWithMeta({ archived: true });
+    await flush();
+    assert.deepEqual(h.seen, [dirOf('Cold-0')]);
+    const byName = (name) => store.projects.list({}).find((p) => p.name === name);
+    projects._invalidateFactsCache(byName('Cold-3').id);
+    const session = store.sessions.start({ projectId: byName('Cold-5').id, engineId: 'claude', tmuxSession: 'tc-4319-order' });
+    try {
+      const listing = projects._listProjectsWithMeta({});
+      await flush();
+      h.release(dirOf('Cold-0'));
+      await flush();
+      h.release(dirOf('Cold-3'));
+      await flush();
+      h.release(dirOf('Cold-5'));
+      await flush();
+      // Four reads issued so far: the fourth is running, the rest still wait.
+      assert.deepEqual(h.seen.map((d) => path.basename(d)), ['Cold-0', 'Cold-3', 'Cold-5', 'Cold-1'],
+        'saved, then running, then the rest by name');
+      mock.timers.tick(projects.REGISTERED_COLD_WAIT_MS);
+      await listing;
+      await bootPass;
+      await h.drain();
+    } finally {
+      store.sessions.kill(session.id, 'test over', 'api');
+    }
+  });
+
+  it('a project just saved is read before running projects whose reads are already waiting (A-6827-W1C2-3)', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    const byName = (name) => store.projects.list({}).find((p) => p.name === name);
+    const sessions = ['Cold-4', 'Cold-5'].map((name) => store.sessions.start({ projectId: byName(name).id, engineId: 'claude', tmuxSession: `tc-4319-${name}` }));
+    try {
+      const h = handScanner();
+      const first = projects._listProjectsWithMeta({});
+      await flush();
+      assert.deepEqual(h.seen.map((d) => path.basename(d)), ['Cold-4'], 'one running project is read, the other waits at the head of the queue');
+      projects._invalidateFactsCache(byName('Cold-3').id);
+      const second = projects._listProjectsWithMeta({});
+      await flush();
+      h.release(dirOf('Cold-4'));
+      await flush();
+      h.release(dirOf('Cold-3'));
+      await flush();
+      assert.deepEqual(h.seen.map((d) => path.basename(d)), ['Cold-4', 'Cold-3', 'Cold-5'], 'the saved project goes ahead of the running one still waiting');
+      mock.timers.tick(projects.REGISTERED_COLD_WAIT_MS);
+      await Promise.all([first, second]);
+      await h.drain();
+    } finally {
+      for (const session of sessions) store.sessions.kill(session.id, 'test over', 'api');
+    }
+  });
+
+  it('a save in the middle of a round whose waiting refreshes are all past FACTS_REFRESH_MAX_WAIT_MS is still read next, and its row is real in the next list', async () => {
+    const warm = handScanner(NAMES.map(dirOf));
+    await projects._listProjectsWithMeta({});
+    assert.equal(warm.seen.length, NAMES.length, 'precondition: every project has a facts entry');
+    const start = Date.now();
+    let now = start + projects.FACTS_CACHE_TTL_MS + 1;
+    mock.method(Date, 'now', () => now);
+    const h = handScanner();
+    const round = projects._listProjectsWithMeta({});
+    await flush();
+    assert.deepEqual(h.seen.map((d) => path.basename(d)), ['Cold-0'], 'the round has begun: one refresh runs, the rest wait');
+    now += projects.FACTS_REFRESH_MAX_WAIT_MS + 1000;
+    const saved = store.projects.list({}).find((p) => p.name === 'Cold-3');
+    projects._invalidateFactsCache(saved.id);
+    mock.timers.enable({ apis: ['setTimeout'] });
+    const listing = projects._listProjectsWithMeta({});
+    await flush();
+    h.release(dirOf('Cold-0'));
+    await flush();
+    assert.equal(path.basename(h.seen[1]), 'Cold-3', 'the saved project is next, though every waiting refresh is older than the limit');
+    h.release(dirOf('Cold-3'));
+    await flush();
+    mock.timers.tick(projects.REGISTERED_COLD_WAIT_MS);
+    const { list, unsettled } = await listing;
+    assert.deepEqual([list.find((p) => p.name === 'Cold-3').settingsUnread, unsettled], [false, 0], 'its row is real in the next list');
+    await round;
+    await h.drain();
+  });
+
+  it('a queued refresh that has waited FACTS_REFRESH_MAX_WAIT_MS goes next, ahead of newer cold reads: nothing waits for ever', async () => {
+    const order = [];
+    const holds = [];
+    const task = (name) => () => new Promise((resolve) => { order.push(name); holds.push(resolve); });
+    const t0 = Date.now();
+    let now = t0;
+    mock.method(Date, 'now', () => now);
+    const all = [
+      projects._enqueueFactsRefresh(task('running')),
+      projects._enqueueFactsRefresh(task('refresh'))
+    ];
+    now = t0 + 1000;
+    all.push(projects._enqueueFactsRefresh(task('cold-1'), { priority: projects.FACTS_READ_COLD }));
+    now = t0 + projects.FACTS_REFRESH_MAX_WAIT_MS;
+    all.push(projects._enqueueFactsRefresh(task('cold-2'), { priority: projects.FACTS_READ_COLD }));
+    holds.shift()();
+    await flush();
+    assert.deepEqual(order, ['running', 'refresh'], 'the refresh that waited its fill goes before the cold reads');
+    // Two more aged refreshes behind two fresh cold reads: by age one would go
+    // now, but an aged task goes at most every second time.
+    now = t0;
+    all.push(projects._enqueueFactsRefresh(task('refresh-2')), projects._enqueueFactsRefresh(task('refresh-3')));
+    now = t0 + 2 * projects.FACTS_REFRESH_MAX_WAIT_MS;
+    all.push(projects._enqueueFactsRefresh(task('cold-3'), { priority: projects.FACTS_READ_COLD }));
+    holds.shift()();
+    await flush();
+    assert.deepEqual(order.slice(2), ['cold-1'], 'then the order resumes for one turn');
+    holds.shift()();
+    await flush();
+    assert.deepEqual(order.slice(3), ['refresh-2'], 'then the oldest aged task again');
+    while (holds.length) { holds.shift()(); await flush(); }
+    await Promise.all(all);
+    assert.deepEqual(order, ['running', 'refresh', 'cold-1', 'refresh-2', 'cold-2', 'refresh-3', 'cold-3']);
+  });
+
+  it('a warm list with one row not read in time is kept as a snapshot for LIST_SNAPSHOT_FRESH_MS only, even with its walk complete (PRR-B N1 of #4326)', async () => {
+    // The first walk has ended and is cached; only `unsettled > 0` can make
+    // this list provisional.
+    // One scanner stand-in for both phases: the walk cache keys on the
+    // function, so a second stand-in would make the walk a miss again.
+    const h = handScanner(NAMES.map(dirOf));
+    const whole = projects.listAllProjects({});
+    await flush();
+    h.releaseWalk({ unregistered: [], truncated: false });
+    assert.equal((await whole).scan.complete, true, 'precondition: the first walk has ended');
+    const late = store.projects.list({}).find((p) => p.name === 'Cold-5');
+    projects._invalidateFactsCache(late.id);
+    projects.invalidateProjectListSnapshots();
+    h.immediate = NAMES.slice(0, 5).map(dirOf);
+    mock.timers.enable({ apis: ['setTimeout'] });
+    const listing = projects.listAllProjects({});
+    await flush();
+    mock.timers.tick(projects.REGISTERED_COLD_WAIT_MS);
+    const first = await listing;
+    assert.deepEqual([first.scan.complete, first.scan.code, first.unsettled, first.projects.find((p) => p.name === 'Cold-5').settingsUnread], [true, null, 1, true],
+      'one row not read in time, no SCAN_PENDING');
+    mock.timers.reset();
+    h.release(dirOf('Cold-5'));
+    await flush();
+    const built = Date.now();
+    mock.method(Date, 'now', () => built + projects.LIST_SNAPSHOT_FRESH_MS + 500);
+    const second = await projects.listAllProjects({});
+    assert.equal(second.projects.find((p) => p.name === 'Cold-5').settingsUnread, false,
+      'past LIST_SNAPSHOT_FRESH_MS the list is built again instead of being served marked while a refresh runs');
+  });
+
+  it('a list whose reads all finish in time has no marked row and is kept as any other', async () => {
+    const h = handScanner(NAMES.map(dirOf));
+    const { list, unsettled } = await projects._listProjectsWithMeta({});
+    assert.deepEqual([unsettled, list.filter((p) => p.settingsUnread).length, h.seen.length], [0, 0, NAMES.length]);
+  });
+
+  /**
+   * A cold list with one read left running ahead of the walk: the scanner
+   * answers every project but the last at once, and the list's wait is run
+   * out under mocked timers.
+   * @param {ReturnType<typeof handScanner>} h
+   * @returns {Promise<object>} What `listAllProjects` answered.
+   */
+  async function coldListAhead(h) {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    const listing = projects.listAllProjects({});
+    await flush();
+    mock.timers.tick(projects.REGISTERED_COLD_WAIT_MS);
+    await flush();
+    // What the cold reads left of the first list's one limit goes to the walk;
+    // its timer is set from the real clock, so the tick covers the whole limit.
+    mock.timers.tick(projects.FIRST_LIST_LIMIT_MS);
+    const value = await listing;
+    mock.timers.reset();
+    return value;
+  }
+
+  it('with reads still running ahead of it, the first list since the start goes out before its folder walk, says so, and is not kept beyond LIST_SNAPSHOT_FRESH_MS', async () => {
+    const h = handScanner(NAMES.slice(0, -1).map(dirOf));
+    const start = Date.now();
+    let now = start;
+    mock.method(Date, 'now', () => now);
+    const first = await coldListAhead(h);
+    assert.deepEqual([first.scan.complete, first.scan.code, first.unsettled, first.projects.length], [false, projects.SCAN_PENDING, 1, NAMES.length]);
+    assert.match(first.scan.reason, /still being read for the first time/);
+    assert.strictEqual(await projects.listAllProjects({}), first, 'served as-is while fresh');
+    // The walk stands behind the held read in the serial queue; once that read
+    // ends, the walk goes on in the background.
+    assert.equal(h.walkRequests, 0, 'the walk waits its turn behind the read');
+    h.release(dirOf(NAMES.at(-1)));
+    await flush();
+    assert.equal(h.walkRequests, 1, 'the walk goes on in the background');
+    h.releaseWalk({ unregistered: [{ name: 'Zeta', path: path.join(projectsDir, 'Zeta'), registered: false }], truncated: false });
+    await flush();
+    now = start + projects.LIST_SNAPSHOT_FRESH_MS + 1;
+    const second = await projects.listAllProjects({});
+    assert.notStrictEqual(second, first, 'a provisional list is rebuilt, not served stale while a refresh runs');
+    assert.deepEqual([second.scan.complete, second.scan.code, second.projects.some((p) => p.name === 'Zeta')], [true, null, true]);
+    assert.equal(h.walkRequests, 1, 'the finished walk is served from its cache');
+  });
+
+  it('a first walk that outlasts the shared limit leaves the list pending, within the limit, and the next list has the folders (A-6827-W1C2-2)', async () => {
+    // Few projects, quick reads, a walk of more than the limit: the list must
+    // not wait the walk's own budget (about 4.75 s) on top of its reads.
+    mock.timers.enable({ apis: ['setTimeout'] });
+    const h = handScanner(NAMES.map(dirOf));
+    const listing = projects.listAllProjects({});
+    await flush();
+    assert.ok(h.walkPending(), 'the walk was requested at once, nothing ahead of it');
+    let settled = false;
+    listing.then(() => { settled = true; });
+    // The limit is measured from the real clock; the reads above took a few ms of it.
+    mock.timers.tick(projects.FIRST_LIST_LIMIT_MS - 200);
+    await flush();
+    assert.equal(settled, false, 'inside the limit the list still waits for the walk');
+    mock.timers.tick(200);
+    const first = await listing;
+    assert.deepEqual([first.scan.code, first.unsettled, first.projects.length], [projects.SCAN_PENDING, 0, NAMES.length]);
+    mock.timers.reset();
+    h.releaseWalk({ unregistered: [{ name: 'Iota', path: path.join(projectsDir, 'Iota'), registered: false }], truncated: false });
+    await flush();
+    projects.invalidateProjectListSnapshots();
+    const second = await projects.listAllProjects({});
+    assert.deepEqual([second.scan.complete, second.projects.some((p) => p.name === 'Iota'), h.walkRequests], [true, true, 1]);
+  });
+
+  it('with nothing ahead of it, a first walk that answers in time is in the list as before', async () => {
+    const h = handScanner(NAMES.map(dirOf));
+    const listing = projects.listAllProjects({});
+    await flush();
+    assert.ok(h.walkPending(), 'the walk was requested');
+    h.releaseWalk({ unregistered: [{ name: 'Theta', path: path.join(projectsDir, 'Theta'), registered: false }], truncated: false });
+    const value = await listing;
+    assert.deepEqual([value.scan.complete, value.unsettled, value.projects.some((p) => p.name === 'Theta')], [true, 0, true]);
+  });
+
+  it('once the first walk has ended, a walk the cache does not hold is awaited, so no folder vanishes for a poll', async () => {
+    const h = handScanner(NAMES.slice(0, -1).map(dirOf));
+    const first = coldListAhead(h);
+    await flush();
+    h.release(dirOf(NAMES.at(-1)));
+    await flush();
+    h.releaseWalk({ unregistered: [], truncated: false });
+    assert.equal((await first).scan.code, projects.SCAN_PENDING);
+    // A new registered project changes the walk's key: a genuine miss, after the first walk ended.
+    fs.mkdirSync(dirOf('Cold-late'), { recursive: true });
+    const late = store.projects.create({ name: 'Cold-late', path: dirOf('Cold-late'), engine: 'claude' });
+    try {
+      dirScanner.request = ((inner) => (op, payload) => (op === 'projectFacts' ? Promise.resolve({ ...FACTS }) : inner(op, payload)))(dirScanner.request);
+      projects.invalidateProjectListSnapshots();
+      let settled = false;
+      const listing = projects.listAllProjects({}).then((v) => { settled = true; return v; });
+      await flush(8);
+      assert.equal(settled, false, 'the list waits for the walk');
+      assert.ok(h.walkPending(), 'the walk was requested');
+      h.releaseWalk({ unregistered: [{ name: 'Eta', path: path.join(projectsDir, 'Eta'), registered: false }], truncated: false });
+      const value = await listing;
+      assert.deepEqual([value.scan.complete, value.projects.some((p) => p.name === 'Eta')], [true, true]);
+    } finally {
+      store.projects.delete(late.id);
+    }
+  });
+
+  it('a failed first walk is not lost: the next list reports it as before', async () => {
+    const h = handScanner(NAMES.slice(0, -1).map(dirOf));
+    const first = coldListAhead(h);
+    await flush();
+    h.release(dirOf(NAMES.at(-1)));
+    await flush();
+    const err = Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+    h.releaseWalk(null, err);
+    assert.equal((await first).scan.code, projects.SCAN_PENDING);
+    await flush();
+    projects.invalidateProjectListSnapshots();
+    const listing = projects.listAllProjects({});
+    await flush();
+    if (h.walkPending()) h.releaseWalk(null, err);
+    const value = await listing;
+    assert.equal(value.scan.complete, false);
+    assert.notEqual(value.scan.code, projects.SCAN_PENDING, 'the failure, not a pending state, once the first walk has ended');
+  });
+});

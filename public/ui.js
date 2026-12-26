@@ -201,8 +201,18 @@ function renderProjects() {
     // Only the emptiness is in doubt, and only when the scan came up short.
     // With a complete scan this is still a genuinely empty machine and the
     // original invitation is exactly right.
-    const listIsShort = tcScanNotice(state.projectsScan) !== null;
-    grid.innerHTML = rootHtml + (listIsShort
+    const scanNotice = tcScanNotice(state.projectsScan);
+    const listIsShort = scanNotice !== null;
+    grid.innerHTML = rootHtml + (listIsShort && scanNotice.pending
+      // The first read since the server started is still under way (#4319):
+      // not a failure, so no claim that the directory could not be read.
+      ? `<div class="empty-state">
+      <h2>Reading the projects directory</h2>
+      <p>Nothing is registered yet, and the projects directory is still being read for the
+      first time — its folders appear here when the read has finished.</p>
+      <button class="btn btn-primary" onclick="openCreateModal()">+ Create Project</button>
+    </div>`
+      : listIsShort
       ? `<div class="empty-state">
       <h2>No projects could be listed</h2>
       <p>Nothing is registered yet, and the projects directory could not be read — so this
@@ -4592,20 +4602,26 @@ function _tickedFleetSeats() {
 /**
  * The engine and model the bulk form is about (#4264): what was chosen, else
  * what all ticked seats have in common, else null.
- * @returns {{engineId: (string|null), modelId: (string|null), engine: (object|null)}} `engine` is a ticked seat's own
- *   profile, for an engine that the picker roster leaves out.
+ * @returns {{engineId: (string|null), modelId: (string|null), engine: (object|null), unread: string[]}} `engine` is a
+ *   ticked seat's own profile, for an engine that the picker roster leaves out; `unread` names the ticked seats whose
+ *   settings have not been read, which count for nothing here.
  */
 function _fleetBulkTarget() {
   const chosen = _readFleetForm().bulk;
   const seats = _tickedFleetSeats();
+  // A seat whose settings were not read carries defaults, not its values
+  // (#4300); they are not what the seats have in common, and after a server
+  // restart every seat is such a one for a moment (#4306, #4319).
+  const unread = seats.filter((p) => p.settingsUnread === true).map((p) => p.name || `Project ${p.id}`);
+  const known = seats.filter((p) => p.settingsUnread !== true);
   const common = (values) => (values.length && values.every((v) => v === values[0]) ? values[0] : null);
   const engineOf = (p) => (p.engine && p.engine.id) || null;
-  const engineId = chosen.engine || common(seats.map(engineOf));
-  const same = seats.find((p) => engineOf(p) === engineId);
+  const engineId = chosen.engine || (unread.length ? null : common(known.map(engineOf)));
+  const same = known.find((p) => engineOf(p) === engineId);
   // A seat that changes engine starts with the new one's default model.
-  const stays = common(seats.map((p) => (engineOf(p) === engineId ? p.model || null : null)));
+  const stays = unread.length ? null : common(known.map((p) => (engineOf(p) === engineId ? p.model || null : null)));
   const modelId = chosen.model === FLEET_BULK_DEFAULT ? null : chosen.model || stays;
-  return { engineId, modelId, engine: same ? same.engine : null };
+  return { engineId, modelId, engine: same ? same.engine : null, unread };
 }
 
 /**
@@ -4703,9 +4719,15 @@ function paintFleetBulkNotes() {
   const notes = [...others.values()].map((o) => (governed
     ? `Also a seat of the fleet "${o.name}": ${o.seats.join(', ')}. Both fleets can set these values, and the last change counts.`
     : `The Fleet Settings of "${o.name}" decide the engine, model, effort and launch mode of ${o.seats.join(', ')}. Change them there.`));
+  // A seat's engine comes from the database, so it is known for a seat whose
+  // settings were not read too, and the note holds for it as well (#4319).
   const { engine } = _readFleetForm().bulk;
   if (engine && seats.some((p) => ((p.engine && p.engine.id) || null) !== engine)) {
     notes.push('A seat that changes its engine starts with that engine\'s own model, effort and launch mode, unless you choose them here.');
+  }
+  const { unread } = _fleetBulkTarget();
+  if (unread.length) {
+    notes.push(`Not known yet: the settings of ${unread.join(', ')} have not been read, so the lists here do not start from them. They are read in the background; open this panel again in a moment.`);
   }
   slot.innerHTML = notes.map((n) => `<div>${esc(n)}</div>`).join('');
 }
