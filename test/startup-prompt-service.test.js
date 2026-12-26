@@ -387,6 +387,15 @@ describe('startup prompt service: fire', () => {
     const op = await svc.fire(req(OPERATOR, { paneGate: { ready: false, reason: 'spoofed' } }), d);
     assert.equal(op.status, 200, 'the operator\'s fire has no pane gate; the field is the launch caller\'s alone');
     assert.equal(adapterCalls, 2);
+
+    // A person's fire goes out after a turn that was stopped in the pane, with the recovery's own row on top (#4317).
+    d = deps({ adapters: { fake: adapter }, getEngine: (id) => ({ id, capabilities: { startupControl: block } }) });
+    d._fires.push(
+      { id: 90, idempotencyKey: 'launch-100-r1', sequenceId: 100, promptRevision: 1, outcome: 'interrupted', reasonCode: 'turn_interrupted', sessionId: 10 },
+      { id: 91, idempotencyKey: 'launch-100-waiting-1-0a-end', sequenceId: 100, promptRevision: 1, outcome: 'blocked', reasonCode: 'turn_interrupted', sessionId: 10 }
+    );
+    assert.equal((await svc.fire(req(OPERATOR), d)).status, 200);
+    assert.equal(adapterCalls, 3);
   });
 
   describe('what the adapter is given for a folder with no trust entry (#2186)', () => {
@@ -1117,6 +1126,38 @@ describe('startup prompt service: the launch gate, its sentence and the automati
       } finally {
         Object.assign(launchBootstrap._internal, REAL);
         launchBootstrap.reset();
+      }
+    });
+  });
+
+  it('a gate that names its own blocker has that reason code on the row, and nothing is sent (#4317)', async () => {
+    const { r, row, w } = await settle({ ready: false, proof: 'adapter', reasonCode: 'trust_required', whole: 'The folder is not trusted.' });
+    assert.deepEqual([r.status, row.outcome, row.reasonCode, row.reason, w.fires.length], [409, 'blocked', 'trust_required', 'The folder is not trusted.', 0]);
+  });
+
+  describe('sendBlocker: what would refuse a fire, asked without one (#4317)', () => {
+    const LAUNCH = { sessionId: 10, sequenceId: 100 };
+
+    it('hands the adapter what a fire hands it, and gives its blocker on; no row is written and nothing is sent', async () => {
+      const asked = [];
+      let found = { reasonCode: 'auth_required', reason: 'Codex is signed out', extra: 1 };
+      const w = world({ adapterDeps: { pollMs: 1 } }, { sendBlocker: async (...args) => { asked.push(args); return found; } });
+      assert.deepEqual(await svc.sendBlocker(LAUNCH, w.d), { reasonCode: 'auth_required', reason: 'Codex is signed out' });
+      found = null;
+      assert.equal(await svc.sendBlocker(LAUNCH, w.d), null);
+      const [input, adapterDeps] = asked[0];
+      assert.equal(input.session, SESSION);
+      assert.equal(input.sequenceId, 100);
+      assert.equal(typeof input.trustException.witness, 'function');
+      assert.ok(Array.isArray(input.trustException.absentOn));
+      assert.deepEqual(adapterDeps, { pollMs: 1 });
+      assert.deepEqual([w.fires.length, w.d._fires.length], [0, 0]);
+    });
+
+    it('an adapter without the read, a session that is gone and a read that fails block nothing: the fire checks for itself', async () => {
+      const boom = () => { throw new Error('gone'); };
+      for (const w of [world(), world({ getSession: () => null }, { sendBlocker: boom }), world({ getSession: boom }), world({}, { sendBlocker: boom }), world({}, { sendBlocker: async () => ({}) })]) {
+        assert.equal(await svc.sendBlocker(LAUNCH, w.d), null);
       }
     });
   });

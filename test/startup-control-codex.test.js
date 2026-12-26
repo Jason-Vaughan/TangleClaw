@@ -425,6 +425,120 @@ describe('Codex startupControl adapter', () => {
         assert.match(settled.dispatchNote, /Sent without a trust entry in Codex's config/);
       });
 
+      it('a status row that is not known holds the fire, names the row without the account\'s shares, and says how to get past it (#4317)', async () => {
+        await serve(NO_ENTRY);
+        channel(LAUNCH_PANE);
+        const row = '  GPT-6-Astra medium · Ready · Some new word · Context 100% left · weekly 42% left';
+        const settled = await fireWith(pendingFire(), { absentOn: ['0.156.1'], witness: async () => ({ shown: false, dialog: null, why: 'rows', row }) }).settled;
+        assert.deepEqual([settled.outcome, settled.reasonCode], ['blocked', 'pane_not_ready']);
+        assert.ok(settled.reason.includes('(GPT-6-Astra medium · Ready · Some new word · Context …% left · weekly …% left)'), settled.reason);
+        assert.match(settled.reason, /trust_level = "trusted", then press Fire startup prompt\.$/);
+        assert.doesNotMatch(settled.reason, /Fire again once it is/);
+        assert.equal(server.calls('turn/start').length, 0);
+      });
+
+      describe('sendBlocker: the same answer without a fire (#4317)', () => {
+        const ask = (trustException, over = {}) => codex.sendBlocker({ session, project, sequenceId: 100, trustException, ...over }, { reconnectPauseMs: 10 });
+        const trust = (level) => ({ 'config/read': () => ({ config: { projects: { [PROJECT_PATH]: { trust_level: level } } } }) });
+
+        it('names what a fire would be refused for, and nothing when it would be sent; it never starts a turn', async () => {
+          const cases = [
+            [trust('trusted'), null], [trust('untrusted'), 'trust_required'],
+            [{ 'account/read': () => ({ account: null, requiresOpenaiAuth: true }) }, 'auth_required']
+          ];
+          for (const [over, reasonCode] of cases) {
+            await serve(over);
+            store.getDb().prepare('DELETE FROM startup_control_channels').run();
+            channel(LAUNCH_PANE);
+            const found = await ask({ absentOn: ['0.156.1'], witness: SHOWN });
+            assert.equal(found && found.reasonCode, reasonCode);
+            if (found) assert.equal(typeof found.reason, 'string');
+            const settled = reasonCode && (await fireWith(pendingFire(), { absentOn: ['0.156.1'], witness: SHOWN }).settled);
+            if (settled) assert.deepEqual([settled.reasonCode, settled.reason], [found.reasonCode, found.reason], 'word for word what the fire says');
+            assert.equal(server.calls('turn/start').length, 0);
+            server.close();
+            server = null;
+          }
+        });
+
+        it('a folder with no entry asks the pane, as a fire does', async () => {
+          await serve(NO_ENTRY);
+          channel(LAUNCH_PANE);
+          assert.equal(await ask({ absentOn: ['0.156.1'], witness: SHOWN }), null);
+          assert.equal((await ask({ absentOn: ['0.156.1'], witness: async () => ({ shown: false, dialog: null, why: 'typed text' }) })).reasonCode, 'pane_not_ready');
+          assert.equal((await ask({ absentOn: [], witness: SHOWN })).reasonCode, 'trust_required');
+        });
+
+        it('what the operator does about a refusal is said in full, in any folder, and stays whole in the launch panel', async () => {
+          const { _waitingText } = require('../lib/launch-bootstrap');
+          const realProfile = codex._seams.wakeProfile;
+          const NOT_SHOWN = { shown: false, dialog: null, why: 'the composer holds typed text' };
+          const MEASURED = { absentOn: ['0.156.1'] };
+          const dialogs = require('../data/engines/codex.json').launch.guardedDialogs;
+          assert.ok(dialogs.length >= 3);
+          // Name, whether the folder is marked untrusted or has no entry, what the pane is asked with, where the way out begins.
+          const cases = [
+            ['marked untrusted', true, { ...MEASURED, witness: SHOWN }, 'To change that, set trust_level'],
+            ['a version on which no prompt is established', false, { absentOn: [], witness: SHOWN }, 'To grant trust, add this folder'],
+            ['no way to look at the pane', false, MEASURED, 'To grant trust, add this folder'],
+            ['no pane on record', false, { ...MEASURED, witness: SHOWN, state: {} }, 'To grant trust, add this folder'],
+            ['no starting patterns', false, { ...MEASURED, witness: SHOWN, profile: () => undefined }, 'This does not clear by itself: restore those two fields'],
+            ['a witness that fails', false, { ...MEASURED, witness: async () => { throw new Error('tmux'); } }, 'Fire again once the pane shows'],
+            ['typed text', false, { ...MEASURED, witness: async () => NOT_SHOWN }, 'Fire again once it is.'],
+            ['a pane of another launch', false, { ...MEASURED, witness: async () => ({ ...NOT_SHOWN, lasting: true }) }, 'This does not clear by itself: relaunch the session.'],
+            ['an unknown status row', false, { ...MEASURED, witness: async () => ({ ...NOT_SHOWN, row: 'w'.repeat(300) }) }, 'If the composer is empty: Add this folder'],
+            ...dialogs.map((d) => [`the ${d.id} dialog`, false, { ...MEASURED, witness: async () => ({ shown: false, dialog: d }) }, d.humanAction])
+          ];
+          const folders = [PROJECT_PATH, `/private/tmp/${'a-long-folder/'.repeat(9)}project`, `/private/tmp/${'a-very-long-folder/'.repeat(24)}project`];
+          assert.deepEqual(folders.map((f) => f.length), [26, 146, 476]);
+          try {
+            for (const [name, untrusted, { state = LAUNCH_PANE, profile = realProfile, ...exception }, begins] of cases) {
+              const said = new Set();
+              for (const folder of folders) {
+                const thread = { id: THREAD, cwd: folder, status: { type: 'idle' }, path: '/x/rollout.jsonl' };
+                await serve({ ...(untrusted ? { 'config/read': () => ({ config: { projects: { [folder]: { trust_level: 'untrusted' } } } }) } : NO_ENTRY), 'thread/read': () => ({ thread }) });
+                store.getDb().prepare('DELETE FROM startup_control_channels').run();
+                channel(state);
+                codex._seams.wakeProfile = profile;
+                const { reason } = await ask(exception, { project: { ...project, path: folder } });
+                server.close();
+                server = null;
+                assert.ok(reason.includes(begins), `${name}, ${folder.length}: ${reason}`);
+                assert.match(reason, /\.$/, `${name}, ${folder.length}: ends with a whole sentence`);
+                const wayOut = reason.slice(reason.indexOf(begins));
+                said.add(wayOut);
+                for (const gaveUp of [false, true]) {
+                  const text = _waitingText(reason, null, gaveUp);
+                  assert.ok(text.length <= 500, `${name}, ${folder.length}`);
+                  assert.ok(text.includes(` ${wayOut} It `), `${name}, ${folder.length}: ${text}`);
+                }
+              }
+              assert.equal(said.size, 1, `${name}: the same way out, however long the folder's path is`);
+            }
+          } finally {
+            codex._seams.wakeProfile = realProfile;
+          }
+        });
+
+        it('a session with no channel, or a channel of another launch, is a blocker too', async () => {
+          assert.equal((await ask()).reasonCode, 'channel_unavailable');
+          await serve();
+          channel(LAUNCH_PANE);
+          assert.equal((await ask(undefined, { sequenceId: 101 })).reasonCode, 'engine_not_ready');
+        });
+
+        it('a channel that cannot be opened is a blocker, named as the fire names it', async () => {
+          await serve();
+          channel(LAUNCH_PANE);
+          server.close();
+          server = null;
+          const found = await ask();
+          const settled = await fireWith(pendingFire()).settled;
+          assert.equal(typeof found.reasonCode, 'string');
+          assert.deepEqual([found.reasonCode, found.reason], [settled.reasonCode, settled.reason]);
+        });
+      });
+
       it('a pane id recorded without the tmux server that issued it is no record: the id alone can name another pane after a tmux restart', async () => {
         for (const state of [{ paneId: '%7' }, { paneId: '%7', paneServer: '' }, { paneServer: '4242.1790431343' }]) {
           await serve(NO_ENTRY);
@@ -1167,6 +1281,22 @@ describe('Codex startupControl adapter', () => {
         assert.deepEqual(screen.log, ['read', 'read'], 'the pane was read twice by the witness and nothing was sent to it');
         assert.equal(server.calls('turn/start').length, 0, 'the gate sends nothing');
         assert.equal(server.calls('account/read').length + server.calls('account/rateLimits/read').length + server.calls('config/read').length, 0, 'and reads only the launch\'s thread');
+      });
+
+      it('a status row that is not known is named, with the step that works for this folder (#4317)', async () => {
+        const row = '  GPT-6-Astra medium · Ready · Some new word · Context 9% left · weekly 42% left';
+        const BY_HAND = 'Press Fire startup prompt once the pane shows an empty composer.';
+        const TRUST = 'Add this folder under [projects] in Codex\'s config.toml with trust_level = "trusted", then press Fire startup prompt.';
+        for (const [projects, remedy] of [[{ [PROJECT_PATH]: { trust_level: 'trusted' } }, BY_HAND], [{}, TRUST], [{ [PROJECT_PATH]: { trust_level: 'untrusted' } }, TRUST]]) {
+          await serve({ 'config/read': () => ({ config: { projects } }) });
+          store.getDb().prepare('DELETE FROM startup_control_channels').run();
+          channel(LAUNCH_PANE);
+          const { answer } = await gate({ witness: async () => ({ shown: false, dialog: null, why: 'rows', row }) });
+          assert.deepEqual([answer.ready, answer.unavailable, answer.remedy], [false, false, remedy]);
+          assert.equal(answer.observation, 'the pane was not seen at an empty composer: Codex draws a status row there that TangleClaw does not know at rest (GPT-6-Astra medium · Ready · Some new word · Context …% left · weekly …% left)');
+          server.close();
+          server = null;
+        }
       });
 
       it('ready on every measured composer at rest, and on a custom status line that never says Ready', async () => {
