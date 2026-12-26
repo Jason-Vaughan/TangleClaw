@@ -83,15 +83,16 @@ async function send(method, url, body) {
 }
 
 /**
- * Yield to the event loop until `cond` holds, or fail.
+ * Wait until `cond` holds, or fail after ten seconds. Real time, not turns of
+ * the event loop: a wrap asks git, in a process of its own, before its steps run.
  * @param {() => boolean} cond
  * @param {string} what - For the failure message
  * @returns {Promise<void>}
  */
 async function until(cond, what) {
-  for (let i = 0; i < 500; i++) {
+  for (let i = 0; i < 2000; i++) {
     if (cond()) return;
-    await new Promise((r) => setImmediate(r));
+    await new Promise((r) => setTimeout(r, 5));
   }
   assert.fail(`timed out waiting for ${what}`);
 }
@@ -857,7 +858,13 @@ describe('a stopped wrap and the way out without one, through HTTP (#4312)', () 
   it('set-aside ends the mark, leaves the session running, and the next wrap starts afresh', async () => {
     const seen = [];
     const blocked = wrapPipeline.runWrapPipeline;
-    wrapPipeline.runWrapPipeline = async (name, options) => { seen.push(options); return blocked(name, options); };
+    wrapPipeline.runWrapPipeline = async (name, options) => {
+      seen.push(options);
+      const result = await blocked(name, options);
+      // A captured step, which a Retry of this run would reuse.
+      const written = { stepId: 'memory-update', kind: 'ai-content', status: 'done', blockers: [], output: { capturedText: 'old', capturedAt: Date.now() } };
+      return { ...result, results: [written, ...result.results] };
+    };
     const runId = await wrapToEnd({ options: { skipTests: true, pathDecisions: { 'a.txt': 'leave' } } });
     const out = await send('POST', `${base()}/set-aside`, { runId });
     assert.equal(out.statusCode, 200);
@@ -870,7 +877,7 @@ describe('a stopped wrap and the way out without one, through HTTP (#4312)', () 
     const second = await wrapToEnd();
     assert.equal(seen[1].skipTests, undefined, 'no choice of the old wrap is carried over');
     assert.equal(seen[1].pathDecisions, undefined);
-    assert.equal(seen[1].resumeResults == null, true, 'and none of its content');
+    assert.equal(seen[1].resumeFrom, null, 'and none of its content');
     assert.equal((await send('POST', `${base()}/set-aside`, { runId })).json.code, 'WRAP_RUN_NOT_FOUND', 'the old run id does not touch the new one');
     assert.equal((await send('GET', `${base()}/status`)).json.wrapBlocked.runId, second);
   });
