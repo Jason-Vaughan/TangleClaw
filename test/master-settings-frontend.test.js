@@ -152,7 +152,7 @@ describe('Master settings surface — frontend', () => {
       // still holds: this page renders a gear labelled for Master settings.
       assert.match(html, /id="masterPanelBar"/);
       const bar = require('./_api-helper-globals')().tcMasterControlBarMarkup('masterPanel', {});
-      assert.match(bar, /id="masterPanelSettingsBtn"[^>]*aria-label="Master settings"/s);
+      assert.match(bar, /id="masterPanelSettingsBtn"[^>]*aria-label="Admin Fleet Settings"/s);
     });
 
     it('the settings modal ships with body container, Save and Close', () => {

@@ -829,7 +829,7 @@ describe('the operator bridge runbooks (#2031)', () => {
       assert.match(ACTIVATE, /1\. <a id="snapshot"><\/a>\*\*Release executor:\*\* while the old build is still running, take a\n   snapshot of the store and write the cutover receipt\./);
       assert.match(ACTIVATE, /3a\. <a id="checked-commands"><\/a>\*\*Release executor:\*\* prove what was installed/);
       assert.match(ACTIVATE, /6\. <a id="master-rule"><\/a>\*\*Operator:\*\* bring the Master's first hard rule to the shipped text\./);
-      assert.match(ACTIVATE, /7\. <a id="master-relaunch"><\/a>\*\*Operator:\*\* relaunch the Master\./);
+      assert.match(ACTIVATE, /7\. <a id="master-relaunch"><\/a>\*\*Operator:\*\* relaunch Admin-PM\./);
     });
   });
 
@@ -854,7 +854,7 @@ describe('the operator bridge runbooks (#2031)', () => {
       // The Master bar's two buttons, and the update notice's.
       const helper = read('public/api-helper.js');
       assert.ok(/>Kill<\/button>/.test(helper) && />Launch<\/button>/.test(helper) && />Retry<\/button>/.test(helper));
-      assert.ok(helper.includes("'Stop the Project Master?") && helper.includes("'Master stopped'"));
+      assert.ok(helper.includes("'Stop Admin-PM?") && helper.includes("'Admin-PM stopped'"));
       assert.ok(read('public/update-beacon.js').includes("'Update now'") && ACTIVATE.includes('**Update now**'));
     });
 
@@ -940,10 +940,10 @@ describe('the operator bridge runbooks (#2031)', () => {
 
     it('activation makes the Master relaunch a step, closes the route its inbound check opened, and says what its outbound check may also post', () => {
       const text = flat(ACTIVATE);
-      assert.match(text, /\*\*Operator:\*\* relaunch the Master\. In the Master bar press \*\*Kill\*\* and confirm "Stop the Project Master\?"\. The bar says `Master stopped`\. Then press \*\*Retry\*\*, or \*\*Launch\*\* if the bar shows that instead: both start it again\./);
+      assert.match(text, /\*\*Operator:\*\* relaunch Admin-PM\. In the Admin Fleet bar press \*\*Kill\*\* and confirm "Stop Admin-PM\?"\. The bar says `Admin-PM stopped`\. Then press \*\*Retry\*\*, or \*\*Launch\*\* if the bar shows that instead: both start it again\./);
       assert.match(text, /one started before v5\.31\.0 holds no bridge credential/);
       const at = (needle) => { const i = text.indexOf(needle); assert.ok(i > -1, needle); return i; };
-      assert.ok(at('bring the Master\'s first hard rule to the shipped text') < at('relaunch the Master') && at('relaunch the Master') < at('press **Enable the bridge**'),
+      assert.ok(at('bring the Master\'s first hard rule to the shipped text') < at('relaunch Admin-PM') && at('relaunch Admin-PM') < at('press **Enable the bridge**'),
         'the rule, then the relaunch, then enable');
       assert.match(text, /A refusal, or the Master declines to run it: the rule or the relaunch did not take\. Repeat steps 6 and 7\. Do not enable the bridge\./);
       assert.match(text, /then `tc bridge close <route-id> --version <n>` for the Operator's route/);

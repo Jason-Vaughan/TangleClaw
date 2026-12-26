@@ -234,11 +234,11 @@ If any step's expected result does not appear, stop and go to
    > activation is that check. A rule row cannot be edited once added: if the new row is not
    > the text above, delete that new row and add it again.
 
-7. <a id="master-relaunch"></a>**Operator:** relaunch the Master. In the Master bar press **Kill** and confirm "Stop the
-   Project Master?". The bar says `Master stopped`. Then press **Retry**, or **Launch** if the bar
+7. <a id="master-relaunch"></a>**Operator:** relaunch Admin-PM. In the Admin Fleet bar press **Kill** and confirm "Stop
+   Admin-PM?". The bar says `Admin-PM stopped`. Then press **Retry**, or **Launch** if the bar
    shows that instead: both start it again.
-   → Expected: the Master's pane opens on a fresh session.
-   Why: a Master reads its rules only when it starts, and one started before v5.31.0 holds no
+   → Expected: Admin-PM's pane opens on a fresh session.
+   Why: Admin-PM reads its rules only when it starts, and one started before v5.31.0 holds no
    bridge credential.
 
 8. **Master:** in its own pane, `tc bridge status`.

@@ -175,9 +175,9 @@
       <button class="banner-btn" id="chimeBtn" type="button" aria-pressed="false"
               aria-label="Chime when this session goes idle: off. Activate to turn it on."
               title="Chime on idle: off">&#128276;</button>
-      <button class="banner-btn" id="masterBtn" aria-label="Open Project Master" aria-expanded="false"
+      <button class="banner-btn" id="masterBtn" aria-label="Open Admin Fleet" aria-expanded="false"
               aria-controls="masterDrawer"
-              title="Project Master — the global assistant above all projects; what it may write is the access level on its control bar">&#129504;</button>
+              title="Admin Fleet, led by Admin-PM — the global assistant above all projects; what it may write is the access level on its control bar">&#129504;</button>
       <!-- #2874: the same Morpheus silhouette glyph as the dashboard's
            Advisor button — see index.html's comment beside it. -->
       <button class="banner-btn" id="advisorBtn" aria-label="Open Advisor" aria-expanded="false"
@@ -355,11 +355,11 @@
        session `tangleclaw-master`. The iframe src is set by session.js ONLY
        after POST /api/master/ensure succeeds (ttyd cannot create sessions). -->
   <div class="drawer-backdrop" id="masterBackdrop"></div>
-  <aside class="master-drawer" id="masterDrawer" role="dialog" aria-label="Project Master" aria-modal="true">
+  <aside class="master-drawer" id="masterDrawer" role="dialog" aria-label="Admin Fleet" aria-modal="true">
     <div class="drawer-handle" aria-hidden="true"></div>
     <div class="master-drawer-header">
-      <span class="master-drawer-title">&#129504; Project Master</span>
-      <button class="banner-btn" id="masterCloseBtn" aria-label="Close Project Master">&times;</button>
+      <span class="master-drawer-title">&#129504; Admin Fleet</span>
+      <button class="banner-btn" id="masterCloseBtn" aria-label="Close Admin Fleet">&times;</button>
     </div>
     <!-- The Master control bar (#768 chunk 2) renders here, from the same
          component the dashboard panel uses. Empty on purpose: markup single-
@@ -367,7 +367,7 @@
          surfaces, rather than two hand-written rows that drift. -->
     <div class="master-status-row" id="masterDrawerBar"></div>
     <div class="master-drawer-frame-wrap">
-      <iframe id="masterDrawerFrame" class="master-drawer-frame" title="Project Master terminal"></iframe>
+      <iframe id="masterDrawerFrame" class="master-drawer-frame" title="Admin-PM terminal"></iframe>
     </div>
   </aside>
 

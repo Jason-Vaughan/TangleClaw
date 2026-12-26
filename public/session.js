@@ -2862,7 +2862,7 @@ function closeMasterDrawer() {
 async function ensureMasterDrawerAttached() {
   if (sessionState.masterEnsuring) return;
   sessionState.masterEnsuring = true;
-  setMasterDrawerStatus('pending', 'Starting master session…');
+  setMasterDrawerStatus('pending', 'Starting the Admin-PM session…');
   const result = await api('/api/master/ensure', { method: 'POST' });
   sessionState.masterEnsuring = false;
   if (!result) {
@@ -2873,10 +2873,10 @@ async function ensureMasterDrawerAttached() {
     // could not see — so it must not be painted as a definite down.
     const unknown = api.lastErrorCode === 'MASTER_LIVENESS_UNKNOWN';
     setMasterDrawerStatus(unknown ? '' : 'down',
-      api.lastError || 'Failed to start the master session', true);
+      api.lastError || 'Failed to start the Admin-PM session', true);
     return;
   }
-  setMasterDrawerStatus('live', result.created ? 'Master session started' : 'Master session live');
+  setMasterDrawerStatus('live', result.created ? 'Admin-PM session started' : 'Admin-PM session live');
   // Same source as the dashboard's: the Master's own engine, from its own
   // response. Not awaited — the pill is supplementary, and a slow model-status
   // call must not hold up attaching the terminal.
@@ -8704,7 +8704,7 @@ function bindEvents() {
     doc: document,
     rootId: 'masterDrawerBar',
     prefix: 'masterDrawer',
-    title: 'Master',
+    title: 'Admin-PM',
     api,
     apiMutate,
     esc,

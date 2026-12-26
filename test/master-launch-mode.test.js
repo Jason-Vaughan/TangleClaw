@@ -216,7 +216,7 @@ describe('#756 — the Master settings modal offers a launch mode', () => {
     const html = render(status());
     assert.doesNotMatch(html, /everything else needs your approval/i,
       'the access tier must not promise a prompt the launch mode governs');
-    assert.match(html, /bounds what the master may touch, not how often it prompts/i);
+    assert.match(html, /bounds what Admin-PM may touch, not how often it prompts/i);
   });
 
   it('carries a warned mode\'s ⚠ through to the option, like the sibling picker', () => {
@@ -235,13 +235,13 @@ describe('#756 — the Master settings modal offers a launch mode', () => {
 
   it('says when the choice takes effect, in the launch-mode hint itself', () => {
     // Scoped to the launch-mode form-group on purpose. The ENGINE control's
-    // hint has always said "Applies the next time the master session starts",
+    // hint has always said "Applies the next time the Admin-PM session starts",
     // so an unscoped match passes with this hint carrying no such line at all.
     const html = render(status());
-    const start = html.indexOf("How the master's own session prompts");
+    const start = html.indexOf("How Admin-PM's own session prompts");
     assert.notEqual(start, -1, 'the launch-mode hint must exist');
     const hint = html.slice(start, html.indexOf('</div>', start));
-    assert.match(hint, /next time the master session starts/i,
+    assert.match(hint, /next time the Admin-PM session starts/i,
       'the launch-mode hint must state its own deferral, not rely on a neighbour');
   });
 
@@ -284,7 +284,7 @@ describe('#756 — the Master settings modal offers a launch mode', () => {
     assert.doesNotMatch(md, /next tool call/i, 'absence must not promise immediacy');
     assert.doesNotMatch(md, /carries the level in its instructions/i,
       'nor assert a mechanism the payload did not state');
-    assert.match(md, /next time the master session starts/i, 'the cautious WHEN still ships');
+    assert.match(md, /next time the Admin-PM session starts/i, 'the cautious WHEN still ships');
   });
 
   it('a stated instructional binding DOES explain the mechanism', () => {
@@ -319,7 +319,7 @@ describe('#756 — saving the launch mode', () => {
     return save({ launchMode: 'acceptEdits', engine: 'claude' }).then(({ message }) => {
       assert.match(message, /launch mode/i,
         'the confirmation must not list only the settings it used to defer');
-      assert.match(message, /next master start/i);
+      assert.match(message, /next Admin-PM start/i);
     });
   });
 });
