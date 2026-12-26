@@ -1672,7 +1672,7 @@ route('GET', '/api/master/fleet-provisioning', (_req, res) => {
 });
 
 // POST /api/master/fleet-provisioning — Operator-only toggle (#3697). Body:
-// { enabled: boolean }. Scoped additive: it grants Admin-PM ONLY the narrow
+// { enabled: boolean, permissionsVersion?: number }. Scoped additive: it grants Admin-PM ONLY the narrow
 // project/relocation actions `masterAuthority.FLEET_PROVISIONING_ACTIONS`
 // lists, never the standing lifecycle authority `/api/master/authority`
 // governs, and never blanket operator mode — the Master cannot grant this
@@ -1695,10 +1695,21 @@ route('POST', '/api/master/fleet-provisioning', async (req, res, _params, body) 
     // Same reference-break reasoning as `/api/master/authority` above: avoid
     // mutating a shared `DEFAULT_CONFIG.master` object in place.
     if (config.master && typeof config.master === 'object') config.master = { ...config.master };
+    // #4364 (Architect plan A-690-AF part A, point 3): switching ON needs
+    // `write` and a token in force; switching off never does. Checked inside
+    // the lock, against the config as it stands now, so a level lowered a
+    // moment ago is seen.
+    if (body.enabled === true) {
+      const enableCheck = masterAuthority.fleetProvisioningEnableCheck(config);
+      if (!enableCheck.ok) return errorResponse(res, 409, enableCheck.reason, enableCheck.code);
+    }
     let next;
     try {
       next = masterAuthority.applyOperatorFleetProvisioningChange(config, {
         enabled: body.enabled,
+        // A-690-AF-B: the version of the permissions list the page showed when
+        // the Operator switched it on; stored beside the grant.
+        permissionsVersion: body.permissionsVersion,
         actor: proof.actor || 'operator'
       });
     } catch (err) {
@@ -1708,7 +1719,18 @@ route('POST', '/api/master/fleet-provisioning', async (req, res, _params, body) 
       throw err;
     }
     store.config.save(config);
-    jsonResponse(res, 200, next);
+    // #4364 point 4: the identity carries a section for this grant while it is
+    // on, so the switch regenerates the file at once rather than at the next
+    // ensure. `skipIfAbsent`: an install whose Admin-PM has never been opened
+    // gets no master home created by a settings change. A failed regenerate
+    // does not undo the saved switch: it is said in the answer and logged.
+    let identityRefreshed = false;
+    try {
+      identityRefreshed = master.refreshMasterIdentity({ config, skipIfAbsent: true }).refreshed;
+    } catch (err) {
+      log.warn('Admin-PM identity was not regenerated after a fleet-provisioning change', { error: err.message });
+    }
+    jsonResponse(res, 200, { ...next, identityRefreshed });
   } finally {
     releaseConfig();
   }
@@ -5143,6 +5165,11 @@ function operatorProjectCaller(req, res, action) {
  * @returns {string}
  */
 function _masterProvisioningRefusalMessage(action, verdict) {
+  if (verdict.code === 'FLEET_PROVISIONING_CONSENT_OUTDATED') {
+    return `Only the operator can ${action}; Admin-PM's fleet-provisioning grant was switched on under an `
+      + 'older version of its permissions list, which did not include this action. The operator must '
+      + 'switch the grant off and on again under the current text (Admin Fleet Settings) before it covers it.';
+  }
   if (verdict.code === 'FLEET_PROVISIONING_DISABLED') {
     return `Only the operator can ${action}; Admin-PM's fleet-provisioning grant is not enabled for this `
       + 'install. Ask the operator to enable it (POST /api/master/fleet-provisioning), or make this change '

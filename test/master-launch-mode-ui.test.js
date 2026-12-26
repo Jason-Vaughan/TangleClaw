@@ -667,7 +667,7 @@ describe('#2197 — the Master settings modal and an engine change', () => {
         resolvedEngine: 'codex', resolvedLaunchMode: 'default', launchModes: offeredBy('codex')
       }));
       await form.open();
-      assert.match(form.group(), /Claude Code is the engine set for the master, and Codex is standing in for it/);
+      assert.match(form.group(), /Claude Code is the engine set for Admin-PM, and Codex is standing in for it/);
       assert.match(form.group(), /the stand-in will start in <code>default<\/code>/);
       assert.deepEqual(form.mode().options.map((o) => o.value), ids(offeredBy('claude')));
       assert.equal(form.mode().value, 'acceptEdits');
@@ -678,7 +678,7 @@ describe('#2197 — the Master settings modal and an engine change', () => {
       await form.open();
       assert.equal(form.mode().value, 'default');
       assert.match(form.group(), /Saved as <code>bypassPermissions<\/code> for Claude Code, which is not used on Codex/);
-      assert.match(form.group(), /the master will start in <code>default<\/code>/);
+      assert.match(form.group(), /Admin-PM will start in <code>default<\/code>/);
     });
 
     it('says there is nothing to choose from when the moved-to engine lists no modes, each case in its own words', async () => {
@@ -804,7 +804,7 @@ describe('#2197 — the Master settings modal and an engine change', () => {
       assert.match(form.group(),
         /<div class="form-hint"><strong>The Master's launch mode is reset to Interactive\. Bypass was chosen for Claude Code and does not carry to Codex\./);
       assert.match(form.statusLine().textContent, /Settings saved, with a notice under Launch mode/);
-      assert.match(form.statusLine().textContent, /launch mode and scope apply on next master start/);
+      assert.match(form.statusLine().textContent, /launch mode and scope apply on the next Admin-PM start/);
       assert.match(form.statusLine().className, /rules-status-ok/);
     });
 
@@ -835,7 +835,7 @@ describe('#2197 — the Master settings modal and an engine change', () => {
       assert.equal(outcome.launchMode, 'fullAuto');
       assert.equal(outcome.launchModeEngine, 'codex');
       assert.equal(outcome.reset, null);
-      assert.equal(form.statusLine().textContent, 'Settings saved — engine, launch mode and scope apply on next master start');
+      assert.equal(form.statusLine().textContent, 'Settings saved — engine, launch mode and scope apply on the next Admin-PM start');
       assert.doesNotMatch(form.group(), /<div class="form-hint"><strong>/, 'no notice is drawn');
       assert.equal(form.mode().value, 'fullAuto', 'and the control shows what is stored now');
     });
@@ -931,7 +931,7 @@ describe('#2197 — the Master settings modal and an engine change', () => {
         await form.open();
         assert.equal(form.mode().value, 'bypassPermissions', 'shown as chosen, for the engine that is set');
         assert.doesNotMatch(form.group(), /which is not used on/);
-        assert.match(form.group(), /Claude Code is the engine set for the master, and Codex is standing in for it/);
+        assert.match(form.group(), /Claude Code is the engine set for Admin-PM, and Codex is standing in for it/);
         const patch = await form.save();
         assert.ok(!('launchMode' in patch), `no mode sent with the page's config ${JSON.stringify(config)}`);
         assert.equal(form.outcomes[0].launchMode, 'bypassPermissions');
