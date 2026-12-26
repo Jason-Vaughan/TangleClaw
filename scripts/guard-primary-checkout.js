@@ -36,7 +36,7 @@
  *
  * Wiring lives in the gitignored `.claude/settings.local.json`, written by
  * `scripts/install-primary-guard.js`, NOT in the tracked `.claude/settings.json`
- * — that file carries no hooks by contract (#1022/#1275), and "this checkout is
+ * — that file carries no machine-local hook by contract (#1022/#1275), and "this checkout is
  * the live install" is a fact about this machine rather than about the repo, so
  * a committed P2 would refuse `public/` edits in a contributor's clone.
  *

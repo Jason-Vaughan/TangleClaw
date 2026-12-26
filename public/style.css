@@ -3172,6 +3172,12 @@ body.master-popout-mode #masterPanelFullscreenBtn {
   font-style: italic;
   margin-top: 4px;
 }
+.launch-mode-notice {
+  font-size: 12px;
+  color: var(--text);
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
 
 /* ── Create Project modal chrome (header / title / body) ── */
 .create-modal-header {
