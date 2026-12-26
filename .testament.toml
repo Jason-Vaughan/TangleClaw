@@ -642,6 +642,7 @@ files = [
   "test/soak-integrity.test.js",
   "test/soak-medusa-stub.test.js",
   "test/sprint-report-gate.test.js",
+  "test/sprint-scope-second-door-4330.test.js",
   "test/startup-control-codex.test.js",
   "test/startup-dialog-declarations.test.js",
   "test/startup-dialog-frames.test.js",
@@ -750,7 +751,7 @@ fleet-provisioning = ["test/fleet-provisioning*"]
 delegate-assignment = ["test/delegate-assignment*"]
 delegate-succession = ["test/delegate-succession*"]
 resource-leases = ["test/resource*"]
-sprint-report-gate = ["test/sprint*"]
+sprint-report-gate = ["test/sprint-report*"]
 v6 = ["test/tanglelens*", "test/v6*"]
 
 [suites.large]

@@ -12853,8 +12853,9 @@ function _v6DocsReleaseVersions(scope = {}) {
  */
 function _v6ShippedVersions(scope = {}) {
   const nativeSprintTracker = require('./lib/native-sprint-tracker');
-  const root = scope.projectPath || __dirname;
+  const root = _v6ScopeCheckoutRoot(scope);
   const versions = new Set(_v6DocsReleaseVersions(scope));
+  if (root === null) return [...versions]; // #4330: a fleet with no project path has no checkout of its own to read here
   try {
     const changelogText = fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8');
     for (const v of nativeSprintTracker.parseShippedVersionsFromChangelog(changelogText)) versions.add(v);
@@ -13000,9 +13001,11 @@ function _v6ReportsCatalog(scope = {}) {
 function _v6ReleaseCommitFor(version, scope = {}) {
   if (version === 'current') return null;
   const tag = `v${String(version).replace(/^v/, '')}`;
+  const cwd = _v6ScopeCheckoutRoot(scope);
+  if (cwd === null) return null; // #4330: this checkout's tags are not that fleet's release commits
   try {
     return require('node:child_process').execFileSync('git', ['rev-list', '-n', '1', tag], {
-      cwd: scope.projectPath || __dirname, encoding: 'utf8'
+      cwd, encoding: 'utf8'
     }).trim() || null;
   } catch {
     return null;
@@ -13010,22 +13013,44 @@ function _v6ReleaseCommitFor(version, scope = {}) {
 }
 
 /**
- * Whether `scope` names a specific project that resolved no fleet group
- * (#3345, PRR-A R-Gate R1 BLOCKING): every one of this file's `scope.sharedDir
- * ? <that project/fleet's own file> : <this install's own file>` fallbacks
- * must treat this case as "no file at all," never falling through to the
- * second branch -- that branch is THIS server's own shared data, correct
- * only for a request naming no project (the bare operator dashboard,
- * unchanged pre-#3325 behavior). Without this, an ungrouped project's panel
- * shows this install's own roadmap/reports-hub content under that
- * project's name -- the exact cross-project mix-up #3345 exists to
- * prevent, caught in review for `_v6LoadRoadmapData` and generalized here
- * to its 3 siblings with the identical shape.
- * @param {{projectId?: (number|null), sharedDir?: (string|null)}} scope
+ * Whether `scope` names a project or a fleet that resolved no shared folder
+ * (#3345, PRR-A R-Gate R1 BLOCKING; widened by #4330): every one of this
+ * file's `scope.sharedDir ? <that project/fleet's own file> : <this install's
+ * own file>` fallbacks must treat this case as "no file at all," never
+ * falling through to the second branch -- that branch is THIS server's own
+ * shared data, correct only for a request naming nothing at all (the bare
+ * operator dashboard, unchanged pre-#3325 behavior). Without this, an
+ * ungrouped project's panel shows this install's own roadmap/reports-hub
+ * content under that project's name -- the exact cross-project mix-up #3345
+ * exists to prevent, caught in review for `_v6LoadRoadmapData` and
+ * generalized here to its siblings with the identical shape. #4330
+ * (Architect A-6828-W1-4330-1 c): a request naming only a group or a fleet
+ * whose group has no shared folder went through the same door, because this
+ * asked for a `projectId`; it now holds for every named scope, so the name
+ * is older than what it tests, and is kept because the catalog of #4310
+ * reads through the same functions.
+ * @param {{projectId?: (number|null), groupId?: (string|null), fleetId?: (string|null), sharedDir?: (string|null)}} scope
  * @returns {boolean}
  */
 function _v6ScopedToProjectWithNoGroup(scope) {
-  return Boolean(scope) && scope.projectId != null && !scope.sharedDir;
+  return Boolean(scope) && (scope.projectId != null || scope.groupId != null || scope.fleetId != null) && !scope.sharedDir;
+}
+
+/**
+ * The checkout whose `CHANGELOG.md`, `version.json` and git tags answer for
+ * `scope` (#4330): the named project's own path when it resolved one, this
+ * install's own checkout only for a request naming nothing, and `null` for a
+ * request that names a group or fleet but resolved no project path -- such
+ * a request used to read THIS checkout's files and tags as if they were that
+ * fleet's (the same door {@link _v6ScopedToProjectWithNoGroup} closes for the
+ * shared-folder files).
+ * @param {{projectId?: (number|null), groupId?: (string|null), fleetId?: (string|null), projectPath?: (string|null)}} [scope]
+ * @returns {string|null}
+ */
+function _v6ScopeCheckoutRoot(scope = {}) {
+  if (scope && scope.projectPath) return scope.projectPath;
+  const named = Boolean(scope) && (scope.projectId != null || scope.groupId != null || scope.fleetId != null);
+  return named ? null : __dirname;
 }
 
 /**
@@ -15403,4 +15428,4 @@ if (require.main === module) {
 }
 
 
-module.exports = { _routePatterns, createServer, _recoveryGateProbeFor, _operatorProofOf, serverProtocol, _setInstallPriorUse, warnUnbindablePortEnv, handleRequest, handleUpgrade, route, matchRoute, jsonResponse, errorResponse, parseBody, parseQuery, reqUrl, MAX_BODY_SIZE, MESSAGE_BODY_LIMIT_BYTES, _setRestartScheduler, _setCutoverSpawner, _recoveryFailures, _openclawProxyHeaders, _openclawWsRequestLines, _hostIsAllowed, _servedHostsOrEmpty, _sharedDocWatchers: sharedDocWatchers, _sharedDocDebounceTimers: docDebounceTimers, _activityObserver: activityObserver, _exchangeCaller: exchangeCaller, _checkPublicAssets, _setPublicDir, _resetTailscaleOriginCacheForTest, _sanitizeOpenclawDirectHeaders, OPENCLAW_DIRECT_CF_HEADERS, _v6PinnedLookup, _v6LaneQueuePath, _v6LoadLaneQueueSprintData, _v6IsNewerSemver, _v6ChooseSprintDataSource, _v6ScopedToProjectWithNoGroup, _v6InferProjectGroup, _v6GroupEvidence, _v6ReadRoadmapCached, _v6RoadmapCache, _v6RoadmapCacheStats, _v6RoadmapSyncStatusPaths, _v6LoadRoadmapData, _v6LoadRoadmapSyncStatus, _v6SprintKaizen, _v6SprintKaizenScopeIds, _v6SprintReportLinks, _v6CharterReadCaller };
+module.exports = { _routePatterns, createServer, _recoveryGateProbeFor, _operatorProofOf, serverProtocol, _setInstallPriorUse, warnUnbindablePortEnv, handleRequest, handleUpgrade, route, matchRoute, jsonResponse, errorResponse, parseBody, parseQuery, reqUrl, MAX_BODY_SIZE, MESSAGE_BODY_LIMIT_BYTES, _setRestartScheduler, _setCutoverSpawner, _recoveryFailures, _openclawProxyHeaders, _openclawWsRequestLines, _hostIsAllowed, _servedHostsOrEmpty, _sharedDocWatchers: sharedDocWatchers, _sharedDocDebounceTimers: docDebounceTimers, _activityObserver: activityObserver, _exchangeCaller: exchangeCaller, _checkPublicAssets, _setPublicDir, _resetTailscaleOriginCacheForTest, _sanitizeOpenclawDirectHeaders, OPENCLAW_DIRECT_CF_HEADERS, _v6PinnedLookup, _v6LaneQueuePath, _v6LoadLaneQueueSprintData, _v6IsNewerSemver, _v6ChooseSprintDataSource, _v6ScopedToProjectWithNoGroup, _v6ScopeCheckoutRoot, _v6InferProjectGroup, _v6GroupEvidence, _v6ReadRoadmapCached, _v6RoadmapCache, _v6RoadmapCacheStats, _v6RoadmapSyncStatusPaths, _v6LoadRoadmapData, _v6LoadRoadmapSyncStatus, _v6SprintKaizen, _v6SprintKaizenScopeIds, _v6SprintReportLinks, _v6CharterReadCaller };
