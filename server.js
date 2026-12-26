@@ -5662,7 +5662,7 @@ route('POST', '/api/projects', (req, res, _params, body) => {
   if (admission.actor === 'master') {
     const judged = _judgeMasterCreate(body);
     if (judged.refusal) {
-      log.warn('Admin-PM project create refused', { code: judged.code, reason: judged.refusal });
+      log.warn('Admin-Master project create refused', { code: judged.code, reason: judged.refusal });
       return errorResponse(res, 403, judged.refusal, judged.code);
     }
     defaultEngineId = judged.defaultEngineId;
