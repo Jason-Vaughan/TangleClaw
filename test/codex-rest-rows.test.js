@@ -28,7 +28,7 @@ const { _restScreen, _statusRowPattern, _unmeasuredLook } = codex._internal;
 const AT_REST = {
   idleInteractive: 'gpt-6.3-astra', idleFullAuto: 'gpt-6.3-astra', idleDefaultLayout: 'gpt-6.3-astra', idleOneWarning: 'gpt-6.3-astra',
   idleTwoWarnings: 'gpt-6.3-astra', idleLuna: 'gpt-6-luna', idleSol: 'gpt-6.2-sol', idleAfterResume: 'gpt-6.3-astra',
-  idleAfterTurn: 'gpt-6.3-astra', idleAfterInterrupt: 'gpt-6.3-astra'
+  idleAfterTurn: 'gpt-6.3-astra', idleAfterInterrupt: 'gpt-6.3-astra', idleTrustedFolder: 'gpt-6.3-astra', idleUntrustedFolder: 'gpt-6.3-astra'
 };
 /** Every other captured pane, and what the witness says of it. */
 const NOT_ROWS = /^something other than the declared composer border, one status row and then the declared footer row is drawn below the composer$/;
@@ -120,6 +120,16 @@ describe('codex-cli 0.180.0 at rest, on whole captures (#4269)', () => {
       '  ⚠ 1 warning · f2 to view · enter', '  ∞ Persistent · ⚠ 1 warning · f2 to view', '  continue']) assert.equal(await shown(footer + tail), false, tail);
   });
 
+  it('hands on the status row it does not know when that row is the only fault, and no row otherwise (#4317)', async () => {
+    const rules = rulesOf('0.180.0', 'gpt-6.3-astra');
+    const odd = '  GPT-6.3 Astra medium · Ready · Some new word · Context 100% left · weekly 42% left';
+    assert.equal((await witness(redrawn('idleFullAuto', ([border, , footer]) => [border, odd, footer]), rules)).row, odd);
+    for (const change of [([, , footer]) => ['  not a rule', odd, footer], ([border]) => [border, odd, '  another footer'], ([border, , footer]) => [border, odd, odd, footer]]) {
+      const seen = await witness(redrawn('idleFullAuto', change), rules);
+      assert.deepEqual([seen.shown, 'row' in seen], [false, false], String(change));
+    }
+  });
+
   it('a missing, doubled, reordered or altered row is refused', async () => {
     const rules = rulesOf('0.180.0', 'gpt-6.3-astra');
     const changes = [
@@ -154,9 +164,10 @@ describe('the status row a version declares', () => {
   it('only measured states and approval modes, with a percentage from 0 to 100', () => {
     const accepted = (version, rest) => _statusRowPattern('gpt-6.3-astra', restOf(version).statusRow).test(row('GPT-6.3-Astra', 'medium', rest));
     const line = (mode, a = '50', b = '7') => `Ready · ${mode} · Context ${a}% left · weekly ${b}% left`;
-    assert.deepEqual([accepted('0.180.0', line('never')), accepted('0.180.0', line('Ask for approval'))], [true, true]);
-    assert.deepEqual([accepted('0.178.0', line('never')), accepted('0.178.0', line('Ask for approval'))], [true, false], '0.178.0 was measured with `never` alone');
-    for (const other of ['on-request', 'Approval mode unknown', 'Never']) assert.equal(accepted('0.180.0', line(other)), false, other);
+    const modes = ['never', 'Ask for approval', 'Approve for me', 'untrusted'];
+    assert.deepEqual(modes.map((mode) => accepted('0.180.0', line(mode))), [true, true, true, true]);
+    assert.deepEqual(modes.map((mode) => accepted('0.178.0', line(mode))), [true, false, false, false], '0.178.0 was measured with `never` alone');
+    for (const other of ['on-request', 'Approval mode unknown', 'Never', 'approve for me', 'Untrusted', 'trusted', 'Approve for me · untrusted']) assert.equal(accepted('0.180.0', line(other)), false, other);
     for (const [value, ok] of [['0', true], ['9', true], ['99', true], ['100', true], ['101', false], ['07', false], ['', false]]) {
       assert.equal(accepted('0.180.0', line('never', value)), ok, `context ${value}`);
       assert.equal(accepted('0.178.0', line('never', '1', value)), ok, `weekly ${value}`);
@@ -173,7 +184,8 @@ describe('the status row a version declares', () => {
 
   it('0.178.0 takes the warning counter too, by its own entry', async () => {
     const rules = rulesOf('0.178.0', 'gpt-6.3-astra');
-    assert.deepEqual(await witness(FIXTURE.panes.idleOneWarning.visible, rules), { shown: false, dialog: null, why: 'something other than the declared composer border, one status row and then the declared footer row is drawn below the composer' },
+    assert.deepEqual(await witness(FIXTURE.panes.idleOneWarning.visible, rules), { shown: false, dialog: null, why: 'something other than the declared composer border, one status row and then the declared footer row is drawn below the composer',
+      row: FIXTURE.panes.idleOneWarning.lines.find((row) => row.includes(' · Ready · ')) },
       'effort `max` is not one of its words');
     assert.deepEqual(await witness(FIXTURE.panes.idleTwoWarnings.visible, rules), { shown: true });
   });
