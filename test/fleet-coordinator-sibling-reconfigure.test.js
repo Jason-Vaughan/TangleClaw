@@ -577,17 +577,20 @@ describe('PATCH /api/projects/:name — governed sibling reconfigure (#3455, Arc
         const prefix = `TC-Hidden${++seq}`;
         const target = makeSeat(prefix, 'claude');
         const shown = makeSeat(`${prefix}-Shown`, 'claude', { showLaunchModePicker: true });
-        const headers = await headersFor(prefix, target);
+        const stored = makeSeat(`${prefix}-Stored`, 'claude', { defaultLaunchMode: 'bypassPermissions' });
+        const byMaster = who.startsWith('the Master');
         const cases = [
-          ['no launch mode', target, { engine: 'codex' }],
+          // The stored mode does carry a warning here, so only the missing mode decides.
+          ['no launch mode', stored, byMaster ? { showLaunchModePicker: false } : { model: 'any-model' }],
           ['a mode without a warning', target, { defaultLaunchMode: 'acceptEdits' }],
           ['an unknown mode', target, { defaultLaunchMode: 'no-such-mode' }],
           ['a picker that is shown', shown, { defaultLaunchMode: 'bypassPermissions' }]
         ];
+        const headers = new Map();
         for (const [what, seat, body] of cases) {
-          const seatHeaders = seat === shown ? await headersFor(`${prefix}-Shown`, shown) : headers;
-          const data = await refused(seat, { ...body, confirmBypassHidden: true }, seatHeaders);
-          assert.notEqual(data.code, 'OPERATOR_ONLY', what);
+          if (!headers.has(seat)) headers.set(seat, await headersFor(seat.name.replace(/-Lane$/, ''), seat));
+          const data = await refused(seat, { ...body, confirmBypassHidden: true }, headers.get(seat));
+          assert.equal(data.code, byMaster ? 'PROJECT_READ_ONLY' : 'FORBIDDEN', what);
           assert.doesNotMatch(data.error, /launch mode picker|no-such-mode|confirmBypassHidden/, what);
         }
       });
@@ -623,6 +626,21 @@ describe('PATCH /api/projects/:name — governed sibling reconfigure (#3455, Arc
       const headers = await callers['a Fleet Coordinator']('TC-HiddenMixed');
       const data = await refused(target, { defaultLaunchMode: 'bypassPermissions', confirmBypassHidden: true, tags: ['x'] }, headers);
       assert.equal(data.code, 'FORBIDDEN');
+    });
+
+    it('leaves a request that is not well formed, and a config that cannot be read, to the answers they had', async () => {
+      const target = makeSeat('TC-HiddenOdd', 'claude');
+      const headers = await callers['a Fleet Coordinator']('TC-HiddenOdd');
+      const url = `/api/projects/${encodeURIComponent(target.name)}`;
+      const odd = await sendAs(server, 'PATCH', url,
+        { model: { toString: 1, valueOf: 1 }, defaultLaunchMode: 'bypassPermissions' }, headers);
+      assert.equal(odd.status, 400, JSON.stringify(odd.data));
+      assert.equal(odd.data.error, 'model must be a non-empty string or null');
+
+      fs.writeFileSync(path.join(target.path, '.tangleclaw', 'project.json'), '{ not json');
+      const unread = await sendAs(server, 'PATCH', url, { defaultLaunchMode: 'bypassPermissions' }, headers);
+      assert.equal(unread.status, 409, JSON.stringify(unread.data));
+      assert.equal(unread.data.code, 'PROJECT_CONFIG_UNREADABLE');
     });
 
     it('still lets a coordinator set what needs no confirmation', async () => {
