@@ -444,9 +444,11 @@ In Fleet Settings, select the seats and choose the values from lists. The engine
 and launch modes are listed, and the model which efforts. **— unchanged —** leaves a value as each
 seat has it, and **engine default** clears it. Choosing another engine starts model, effort and launch
 mode over. A launch mode that carries a warning, and that no picker would show at launch, asks once
-more and names the seats. A seat in two governed fleets can be changed in either: the last change
-counts, and the page names the other fleet before you apply. A project that leaves a fleet keeps its
-values, and its own settings can change them again.
+more and names the seats. A coordinator session or the Project Master cannot give that answer: if one
+of them asks for such a mode, it is refused and told that only you can allow it (#4316). A seat in
+two governed fleets can be changed in either: the last change counts, and the page names the other
+fleet before you apply. A project that leaves a fleet keeps its values, and its own settings can
+change them again.
 
 Archived projects are left out of the seat list. **Show archived** lists them; they cannot be
 selected.
