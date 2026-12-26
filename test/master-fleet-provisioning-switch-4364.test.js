@@ -71,8 +71,8 @@ describe('the switch "May set up projects and fleets" at POST /api/master/fleet-
 
   const authority = () => masterAuthority.getAuthorityState(store.config.load());
   const identity = () => fs.readFileSync(master.masterIdentityPath(master.masterHome()), 'utf8');
-  const post = (enabled, headers = operatorWriteHeaders) =>
-    request(server, 'POST', '/api/master/fleet-provisioning', { enabled }, headers);
+  const post = (enabled, headers = operatorWriteHeaders, extra = {}) =>
+    request(server, 'POST', '/api/master/fleet-provisioning', { enabled, ...extra }, headers);
   const status = async () => {
     const res = await request(server, 'GET', '/api/master/status', undefined, operatorWriteHeaders);
     assert.equal(res.status, 200);
@@ -299,6 +299,84 @@ describe('the switch "May set up projects and fleets" at POST /api/master/fleet-
       cleanup.serviceTokenEnabled = false;
       cleanup.serviceToken = null;
       store.config.save(cleanup);
+    });
+  });
+
+  describe('A-690-AF-B: the consent names the version of the permissions list it was given under', () => {
+    it('switching on stores the version the page showed, status reports it, and switching off clears it', async () => {
+      setLevel('write');
+      const current = masterAuthority.FLEET_PROVISIONING_PERMISSIONS_VERSION;
+      const res = await post(true, undefined, { permissionsVersion: current });
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+      assert.equal(res.body.fleetProvisioningPermissionsVersion, current);
+      assert.equal(store.config.load().master.fleetProvisioningPermissionsVersion, current, 'stored beside the grant');
+      let fp = await status();
+      assert.equal(fp.permissionsVersion, current);
+      assert.equal(fp.consentedPermissionsVersion, current);
+      assert.equal(fp.currentPermissionsVersion, current);
+      assert.equal(fp.consentOutdated, false);
+      assert.match(identity(), new RegExp(`under version ${current} of its permissions list`));
+      assert.match(identity(), /FLEET_PROVISIONING_CONSENT_OUTDATED/);
+
+      const off = await post(false);
+      assert.equal(off.status, 200);
+      assert.equal(store.config.load().master.fleetProvisioningPermissionsVersion, null, 'cleared with the off');
+      fp = await status();
+      assert.equal(fp.permissionsVersion, null);
+    });
+
+    it('a version the list has not reached, or not a whole number, is refused as a bad request and nothing moves', async () => {
+      setLevel('write');
+      const before = authority();
+      for (const bad of [masterAuthority.FLEET_PROVISIONING_PERMISSIONS_VERSION + 1, 0, 1.5, 'one']) {
+        const res = await post(true, undefined, { permissionsVersion: bad });
+        assert.equal(res.status, 400, `permissionsVersion ${JSON.stringify(bad)}: ${JSON.stringify(res.body)}`);
+        assert.equal(res.body.code, 'AUTHORITY_BAD_REQUEST');
+      }
+      const after = authority();
+      assert.equal(after.fleetProvisioningEnabled, false);
+      assert.equal(after.generation, before.generation, 'a refused switch raises nothing');
+    });
+
+    it('a stored version counts as 1 when missing or unreadable, and covers today\'s actions only', async () => {
+      setLevel('write');
+      const res = await post(true); // no version sent: an older page
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+      assert.equal(res.body.fleetProvisioningPermissionsVersion, null);
+      const config = store.config.load();
+      assert.equal(masterAuthority.consentedPermissionsVersion(config), 1);
+      config.master.fleetProvisioningPermissionsVersion = 'garbage';
+      assert.equal(masterAuthority.consentedPermissionsVersion(config), 1, 'unreadable reads as 1');
+      for (const action of masterAuthority.FLEET_PROVISIONING_ACTIONS) {
+        assert.equal(masterAuthority.consentCoversAction(action, 1), true, `${action} is one of today's`);
+      }
+      const fp = await status();
+      assert.equal(fp.consentedPermissionsVersion, 1);
+    });
+
+    it('an action added to the list after the consent is refused with its own code until the grant is switched off and on again', async () => {
+      setLevel('write');
+      assert.equal((await post(true, undefined, { permissionsVersion: 1 })).status, 200);
+      const config = store.config.load();
+      const token = config.master.apiToken;
+      const generation = config.master.lifecycleGeneration;
+      // A future list: today's actions at 1 and a new one at 2.
+      const since = { ...masterAuthority.FLEET_PROVISIONING_ACTION_SINCE, 'fleet-seat-add': 2 };
+      assert.equal(masterAuthority.consentCoversAction('fleet-seat-add', 1, since), false, 'not covered at consent 1');
+      assert.equal(masterAuthority.consentCoversAction('fleet-seat-add', 2, since), true, 'covered once consented at 2');
+      assert.equal(masterAuthority.consentCoversAction('project-create', 1, since), true, 'today\'s stay covered');
+      assert.equal(masterAuthority.consentCoversAction('never-listed', 9, since), false, 'an action with no version is covered by nothing');
+      // The live evaluator, with a consent that stops short: a distinct code,
+      // not the generic disabled one, so the operator learns what to do.
+      const verdict = masterAuthority.evaluateFleetProvisioningCall(
+        { ...config, master: { ...config.master, fleetProvisioningPermissionsVersion: 0 } },
+        { headers: { authorization: `Bearer ${token}` }, action: 'project-create', expectedGeneration: generation }
+      );
+      assert.equal(verdict.allowed, true, 'an unreadable stored version (0) still covers today\'s fourteen');
+      const live = masterAuthority.evaluateFleetProvisioningCall(config,
+        { headers: { authorization: `Bearer ${token}` }, action: 'project-create', expectedGeneration: generation });
+      assert.equal(live.allowed, true);
+      assert.notEqual(masterAuthority.FLEET_PROVISIONING_ACTIONS.length, Object.keys(since).length, 'the fixture list is wider than today\'s');
     });
   });
 

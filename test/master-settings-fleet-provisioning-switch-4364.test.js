@@ -59,7 +59,11 @@ const BASE_SETTINGS = {
  */
 function fakeServer({ fleet, refuse } = {}) {
   const state = fleet === null ? null
-    : { enabled: false, canEnable: true, cannotEnableReason: null, generation: 1, ...(fleet || {}) };
+    : {
+      enabled: false, canEnable: true, cannotEnableReason: null, generation: 1,
+      permissionsVersion: null, consentedPermissionsVersion: 1, currentPermissionsVersion: 1, consentOutdated: false,
+      ...(fleet || {})
+    };
   const posts = [];
   const api = async (url, opts) => {
     if (url.startsWith('/api/master/status')) {
@@ -72,6 +76,7 @@ function fakeServer({ fleet, refuse } = {}) {
       posts.push({ method: opts.method, headers: opts.headers, body });
       if (refuse) { api.lastError = refuse; return null; }
       state.enabled = body.enabled;
+      state.permissionsVersion = body.enabled ? (body.permissionsVersion ?? null) : null;
       state.generation += 1;
       return { fleetProvisioningEnabled: state.enabled, generation: state.generation, identityRefreshed: true };
     }
@@ -110,7 +115,8 @@ async function openModal({ fleet, refuse, confirm } = {}) {
     markup: doc.getElementById('masterSettingsBody').innerHTML,
     input: doc.getElementById('masterFleetProvisioning'),
     why: doc.getElementById('masterFleetProvisioningWhy'),
-    status: doc.getElementById('masterFleetProvisioningStatus')
+    status: doc.getElementById('masterFleetProvisioningStatus'),
+    outdated: doc.getElementById('masterFleetProvisioningOutdated')
   };
 }
 
@@ -171,7 +177,8 @@ describe('#4364 — the switch "May set up projects and fleets" in Admin Fleet S
     assert.equal(asked.length, 1, 'one confirmation');
     assert.match(asked[0], /folder trust/);
     assert.match(asked[0], /switch it off here at any time/);
-    assert.deepEqual(page.server.posts.map((p) => [p.method, p.body]), [['POST', { enabled: true }]]);
+    assert.deepEqual(page.server.posts.map((p) => [p.method, p.body]), [['POST', { enabled: true, permissionsVersion: 1 }]],
+      'A-690-AF-B: the consent carries the version of the list the page showed');
     assert.equal(page.server.posts[0].headers['X-TC-Open-Token'], 'open-token-1', 'the operator\'s proof travels with it');
     assert.equal(page.input.checked, true, 'painted from the re-read, which now says on');
     assert.equal(page.input.disabled, false, 'on: pressable, so it can be switched off');
@@ -224,6 +231,46 @@ describe('#4364 — the switch "May set up projects and fleets" in Admin Fleet S
     assert.deepEqual(page.server.posts.map((p) => p.body), [{ enabled: false }]);
     assert.equal(page.input.checked, false);
     assert.match(page.status.textContent, /^Switched off\./);
+  });
+
+  describe('A-690-AF-B: the permissions list the operator consents to has a version', () => {
+    it('the hint names the version of the list it shows, and the outdated line is hidden while the consent is current', async () => {
+      const page = await openModal({ fleet: { enabled: true, permissionsVersion: 1, consentedPermissionsVersion: 1, currentPermissionsVersion: 1 } });
+      assert.match(page.markup, /This is version 1 of the list above/);
+      assert.match(page.markup, /stays refused until you switch it off and on again under the new text/);
+      assert.match(page.markup, /class="form-hint hidden" id="masterFleetProvisioningOutdated"/, 'nothing outdated to say');
+    });
+
+    it('a grant switched on under an older list says so, and names both versions', async () => {
+      const page = await openModal({ fleet: { enabled: true, permissionsVersion: 1, consentedPermissionsVersion: 1, currentPermissionsVersion: 2, consentOutdated: true } });
+      assert.match(page.markup, /class="form-hint" id="masterFleetProvisioningOutdated"/, 'shown');
+      assert.match(page.markup, /Switched on under version 1 of this list; the current list is version 2/);
+      assert.match(page.markup, /Actions added since are refused until you switch it off and on again/);
+      assert.match(page.markup, /id="masterFleetProvisioning" checked/, 'still on: the old consent still covers the old actions');
+    });
+
+    it('sends the version it showed, so a later server list is consented to only after the page is reopened', async () => {
+      const page = await openModal({ fleet: { enabled: false, canEnable: true, currentPermissionsVersion: 1 }, confirm: () => true });
+      // The list moved on after the page was drawn.
+      page.server.state.currentPermissionsVersion = 2;
+      await flip(page, true);
+      assert.equal(page.server.posts.length, 0, 'nothing posted: the operator read version 1, the server now has 2');
+      assert.match(page.status.textContent, /^Not switched on: the permissions list changed since this page was opened/);
+      assert.equal(page.input.checked, false);
+      // Reopened, the page shows version 2 and consents to that.
+      const again = await openModal({ fleet: { enabled: false, canEnable: true, currentPermissionsVersion: 2 }, confirm: () => true });
+      assert.match(again.markup, /This is version 2 of the list above/);
+      await flip(again, true);
+      assert.deepEqual(again.server.posts.map((p) => p.body), [{ enabled: true, permissionsVersion: 2 }]);
+    });
+
+    it('an older server that reports no version is drawn as version 1 and consents to nothing newer', async () => {
+      const page = await openModal({ fleet: { enabled: false, canEnable: true, currentPermissionsVersion: undefined }, confirm: () => true });
+      assert.match(page.markup, /This is version 1 of the list above/);
+      await flip(page, true);
+      assert.equal(page.server.posts.length, 0, 'no version to consent to: refused, not guessed');
+      assert.match(page.status.textContent, /^Not switched on:/);
+    });
   });
 
   it('Save never carries the switch: PATCH /api/config has no fleet-provisioning key', async () => {

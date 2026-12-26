@@ -3581,6 +3581,11 @@
       // the model/effort picker is: `renderMasterSettingsBody` is lifted and run
       // alone by several tests.
       bindFleetProvisioningSwitch();
+      // A-690-AF-B: the version of the permissions list this render SHOWED is
+      // what a switch-on consents to; it travels with the POST, and a list that
+      // changed meanwhile refuses the switch until the page is reopened.
+      shownFleetPermissionsVersion = s.fleetProvisioning && Number.isInteger(s.fleetProvisioning.currentPermissionsVersion)
+        ? s.fleetProvisioning.currentPermissionsVersion : null;
     }
 
     /**
@@ -3780,7 +3785,7 @@
       // `settings.fleetProvisioning` (GET /api/master/status). An answer
       // without it (an older server) draws the switch off and unavailable,
       // never on: unknown is not permission.
-      const fleet = s.fleetProvisioning || { enabled: false, canEnable: false, cannotEnableReason: null };
+      const fleet = s.fleetProvisioning || { enabled: false, canEnable: false, cannotEnableReason: null, currentPermissionsVersion: null };
       // WHEN a change binds, read from the server rather than asserted. Both
       // hints used to promise "its next tool call" on every engine; that is the
       // structural answer, and on an instructional master the level travels in
@@ -3866,7 +3871,8 @@
         <input type="checkbox" id="masterFleetProvisioning"${fleet.enabled ? ' checked' : ''}${fleet.enabled || fleet.canEnable ? '' : ' disabled'}>
         <span class="toggle-switch"></span>
       </label>
-      <div class="form-hint">Lets Admin-PM create, import, archive and unregister projects (never delete files); change a project's engine, Medusa, Medusa wake, tags, default launch mode and launch-mode picker; create groups and add or remove members; register shared documents; propose rules (you still activate them); and open a new seat's first assignment. Projects created this way start with folder trust. Needs access level write and an API token; a lower access level switches it off. Takes effect at once, after a confirmation, not on Save.</div>
+      <div class="form-hint">Lets Admin-PM create, import, archive and unregister projects (never delete files); change a project's engine, Medusa, Medusa wake, tags, default launch mode and launch-mode picker; create groups and add or remove members; register shared documents; propose rules (you still activate them); and open a new seat's first assignment. Projects created this way start with folder trust. Needs access level write and an API token; a lower access level switches it off. Takes effect at once, after a confirmation, not on Save. This is version ${esc(String(fleet.currentPermissionsVersion || 1))} of the list above: anything added to it later stays refused until you switch it off and on again under the new text.</div>
+      <div class="form-hint${fleet.enabled && fleet.consentOutdated ? '' : ' hidden'}" id="masterFleetProvisioningOutdated">Switched on under version ${esc(String(fleet.consentedPermissionsVersion || 1))} of this list; the current list is version ${esc(String(fleet.currentPermissionsVersion || 1))}. Actions added since are refused until you switch it off and on again.</div>
       <div class="form-hint${fleet.enabled || fleet.canEnable ? ' hidden' : ''}" id="masterFleetProvisioningWhy">Unavailable: ${esc(fleet.cannotEnableReason || 'the server did not report whether it can be switched on.')}</div>
       <div id="masterFleetProvisioningStatus" class="rules-status hidden" role="status"></div>
     </div>
@@ -4125,6 +4131,7 @@
     // as the control bar's access flip (`flip()` further down): re-read,
     // confirm, post, re-read, paint the truth.
     let fleetProvisioningBusy = false;
+    let shownFleetPermissionsVersion = null;
 
     const TC_FLEET_PROVISIONING_CONFIRM = 'Switch on "May set up projects and fleets"?\n\n'
       + 'Admin-PM may then create, import, archive and unregister projects (never delete files), '
@@ -4149,6 +4156,15 @@
       if (why) {
         why.textContent = `Unavailable: ${state.cannotEnableReason || 'the server did not report whether it can be switched on.'}`;
         why.classList.toggle('hidden', !input.disabled);
+      }
+      const outdated = document.getElementById('masterFleetProvisioningOutdated');
+      if (outdated) {
+        const stale = state.enabled === true && state.consentOutdated === true;
+        if (stale) {
+          outdated.textContent = `Switched on under version ${state.consentedPermissionsVersion || 1} of this list; `
+            + `the current list is version ${state.currentPermissionsVersion || 1}. Actions added since are refused until you switch it off and on again.`;
+        }
+        outdated.classList.toggle('hidden', !stale);
       }
     }
 
@@ -4205,6 +4221,12 @@
             return;
           }
           if (!ask(TC_FLEET_PROVISIONING_CONFIRM)) return;
+          // The consent is to the list THIS page showed. A list that moved on
+          // since the page was opened is not what the operator read.
+          if (shownFleetPermissionsVersion === null || current.currentPermissionsVersion !== shownFleetPermissionsVersion) {
+            status('Not switched on: the permissions list changed since this page was opened. Close and reopen the settings, read the list again, then switch it on.', false);
+            return;
+          }
         }
         // The operator's own proof travels with the request, as it does for the
         // access flip and the token replacement: this route is the operator's
@@ -4212,7 +4234,7 @@
         const answer = await api('/api/master/fleet-provisioning', {
           method: 'POST',
           headers: await tcOperatorProofHeaders(api),
-          body: JSON.stringify({ enabled: wanted })
+          body: JSON.stringify(wanted ? { enabled: true, permissionsVersion: shownFleetPermissionsVersion } : { enabled: false })
         });
         if (!answer) {
           status(api.lastError || 'The switch was not changed.', false);

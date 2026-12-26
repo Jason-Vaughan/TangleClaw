@@ -1672,7 +1672,7 @@ route('GET', '/api/master/fleet-provisioning', (_req, res) => {
 });
 
 // POST /api/master/fleet-provisioning — Operator-only toggle (#3697). Body:
-// { enabled: boolean }. Scoped additive: it grants Admin-PM ONLY the narrow
+// { enabled: boolean, permissionsVersion?: number }. Scoped additive: it grants Admin-PM ONLY the narrow
 // project/relocation actions `masterAuthority.FLEET_PROVISIONING_ACTIONS`
 // lists, never the standing lifecycle authority `/api/master/authority`
 // governs, and never blanket operator mode — the Master cannot grant this
@@ -1707,6 +1707,9 @@ route('POST', '/api/master/fleet-provisioning', async (req, res, _params, body) 
     try {
       next = masterAuthority.applyOperatorFleetProvisioningChange(config, {
         enabled: body.enabled,
+        // A-690-AF-B: the version of the permissions list the page showed when
+        // the Operator switched it on; stored beside the grant.
+        permissionsVersion: body.permissionsVersion,
         actor: proof.actor || 'operator'
       });
     } catch (err) {
@@ -5152,6 +5155,11 @@ function operatorProjectCaller(req, res, action) {
  * @returns {string}
  */
 function _masterProvisioningRefusalMessage(action, verdict) {
+  if (verdict.code === 'FLEET_PROVISIONING_CONSENT_OUTDATED') {
+    return `Only the operator can ${action}; Admin-PM's fleet-provisioning grant was switched on under an `
+      + 'older version of its permissions list, which did not include this action. The operator must '
+      + 'switch the grant off and on again under the current text (Admin Fleet Settings) before it covers it.';
+  }
   if (verdict.code === 'FLEET_PROVISIONING_DISABLED') {
     return `Only the operator can ${action}; Admin-PM's fleet-provisioning grant is not enabled for this `
       + 'install. Ask the operator to enable it (POST /api/master/fleet-provisioning), or make this change '
