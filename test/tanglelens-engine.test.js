@@ -186,12 +186,14 @@ describe('a wrong number is never verified (#4341)', () => {
     assert.equal(ask('Which one closed issues?').epistemicStatus, 'unverified');
   });
 
-  it('does not add up a number from one passage and the words from another', () => {
+  it('verifies only what one passage holds, and does not add up several', () => {
     const mixed = ask('Were 18 pull requests accepted?');
     assert.equal(mixed.epistemicStatus, 'inferred');
     assert.deepEqual(mixed.citations.map((cite) => cite.evidenceId),
       ['report_section:v6.8.26:overview', 'report_section:v6.8.26:areas'], 'both hold 18, each with a part of the words');
-    assert.equal(ask('Were pull requests accepted?').epistemicStatus, 'verified', 'without a number the passages count together');
+    const words = ask('Were pull requests accepted?');
+    assert.equal(words.epistemicStatus, 'inferred', 'the same without a number');
+    assert.ok(words.citations.length > 1, 'an inferred answer keeps its citations');
   });
 
   it('verifies whole words only, and cites the passage that has them first', () => {
