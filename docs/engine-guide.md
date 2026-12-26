@@ -1934,13 +1934,19 @@ adapter; an adapter with no use for any of them ignores it); and `reconcile({ses
 transition an adapter reports goes through the store's transition map, so no adapter can move a fire
 backwards or out of a terminal outcome.
 
-**Optionally, `probeForLaunchAwaiting`, `prepareLaunchAwaiting` and `isolateLaunchAwaiting`** (#4150): the
-same three launch steps with the same arguments and answers, for a launch that does not hold the server's
+**Optionally, `probeForLaunchAwaiting`, `compatibilityForLaunchAwaiting`, `prepareLaunchAwaiting` and
+`isolateLaunchAwaiting`** (#4150): the same four launch steps with the same arguments and answers, for a launch that does not hold the server's
 thread. Each returns a promise once it had to wait, or its answer directly when it did not. A launch from the
 launch route uses them where they exist and the plain ones where they do not; a launch inside a rotation, a
 model switch, a hand-off or a utility seat always uses the plain ones, because its caller needs the answer in
 the same piece of work. `prepareLaunchAwaiting` is also given `stopped()`: once it answers true, the adapter
 ends what it started and returns `{ok: false}`. `stop()` must end every server that no channel row names yet.
+
+Checking a Codex version that is not on the verified list takes up to 25 seconds, once for each installed
+Codex. Launches that wait for it without holding the thread share one check. A launch that holds the thread
+meanwhile cannot wait for that check, because the check needs the thread to end: `compatibilityForLaunch`
+answers `busy: true` at once, and the launch is refused with `ENGINE_CHECK_RUNNING`. The shutdown ends a
+running check and gives its lock back.
 
 A launch that waited looks again before it creates a pane. The project must have no session, no new HOLD and
 no STOP, the caller must still be allowed to launch it, and everything the launch read before the wait and uses

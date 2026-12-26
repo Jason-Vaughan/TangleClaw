@@ -14,6 +14,7 @@ const http = require('node:http');
 const os = require('node:os');
 const path = require('node:path');
 const childProcess = require('node:child_process');
+const { EventEmitter } = require('node:events');
 
 /** The processes that held the thread while `on`: the start of each command. tmux is answered here and never run. */
 const holding = { on: false, commands: [] };
@@ -39,6 +40,7 @@ const store = require('../lib/store');
 const tmux = require('../lib/tmux');
 const engines = require('../lib/engines');
 const codex = require('../lib/startup-control-codex');
+const compatProbe = require('../lib/codex-compat-probe');
 const launchBootstrap = require('../lib/launch-bootstrap');
 const launchKickoff = require('../lib/launch-kickoff');
 const sessionHierarchy = require('../lib/session-hierarchy');
@@ -204,6 +206,7 @@ describe('a launch that waits for its engine (#4150)', () => {
         res.on('data', (chunk) => { raw += chunk; });
         res.on('end', () => resolve({ status: res.statusCode, body: raw ? JSON.parse(raw) : null }));
       });
+      req.setTimeout(15_000, () => req.destroy(new Error(`no answer in 15 seconds: ${method} ${urlPath}`)));
       req.on('error', reject);
       req.end(text);
     });
@@ -354,6 +357,81 @@ describe('a launch that waits for its engine (#4150)', () => {
     }
     assert.ok(result.session, result.error);
     assert.ok(holding.commands.length <= 15, `${holding.commands.length} processes:\n${holding.commands.join('\n')}`);
+  });
+
+  describe('on a Codex version that has to be checked first', () => {
+    const NEW = '0.998.0';
+    let bin;
+    let workers;
+    let probeSeams;
+
+    beforeEach(() => {
+      bin = path.join(tempDir, 'codex');
+      fs.writeFileSync(bin, `a new Codex ${counter}`, { mode: 0o700 });
+      machine.versions[bin] = NEW;
+      engines.detectEngine = () => ({ available: true, path: bin });
+      workers = [];
+      probeSeams = { ...compatProbe._seams };
+      compatProbe._seams.spawnSync = () => { throw new Error('the check held the thread'); };
+      compatProbe._seams.spawn = () => {
+        const stream = () => Object.assign(new EventEmitter(), { setEncoding() {} });
+        workers.push(Object.assign(new EventEmitter(), { pid: null, stdout: stream(), stderr: stream() }));
+        return workers.at(-1);
+      };
+    });
+
+    afterEach(() => { Object.assign(compatProbe._seams, probeSeams); });
+
+    /** The check ends well. */
+    const passes = () => {
+      workers[0].stdout.emit('data', JSON.stringify({ compatible: true, evidence: { initialize: { serverVersion: NEW } } }));
+      workers[0].emit('close', 0);
+    };
+
+    it('the server goes on, one check serves two launches, and one that holds the thread is refused at once', async () => {
+      const [one, two, onThread] = [newProject(), newProject(), newProject()];
+      const launches = [one, two].map((project) => request('POST', `/api/sessions/${project.name}`, {}));
+      await until(() => workers.length === 1);
+      assert.equal((await request('GET', '/api/projects')).status, 200);
+
+      codex._seams.execFileSync = () => `codex-cli ${NEW}\n`;
+      const refused = sessions.launchSession(onThread.name);
+      assert.deepEqual([refused.session, refused.code, refused.diagnostic.retryable], [null, 'ENGINE_CHECK_RUNNING', true]);
+      assert.match(refused.error, /checking this version for another session.*Launch it again in half a minute/);
+      assert.doesNotMatch(refused.error, /npm install/);
+      assert.deepEqual(machine.spawned, [], 'no server before the version is known');
+
+      passes();
+      await until(() => machine.spawned.length === 2);
+      for (const { socketPath } of machine.spawned) machine.open.add(socketPath);
+      for (const answer of await Promise.all(launches)) assert.equal(answer.status, 201, JSON.stringify(answer.body));
+      assert.equal(workers.length, 1);
+      assert.equal(machine.panes.length, 2);
+    });
+
+    it('a kill meanwhile stops the launch', async () => {
+      const project = newProject();
+      const launch = request('POST', `/api/sessions/${project.name}`, {});
+      await until(() => workers.length === 1);
+      assert.equal((await request('DELETE', `/api/sessions/${project.name}`, undefined, operatorHeaders(server))).status, 200);
+      passes();
+      const answer = await launch;
+      assert.deepEqual([answer.status, answer.body.code], [409, 'LAUNCH_STOPPED']);
+      assert.deepEqual([machine.panes, store.sessions.getActive(project.id)], [[], null]);
+    });
+
+    it('the shutdown gives the check\'s lock back', async () => {
+      const project = newProject();
+      const launch = request('POST', `/api/sessions/${project.name}`, {});
+      await until(() => workers.length === 1);
+      const locks = () => fs.readdirSync(path.join(tempDir, 'codex-compatibility', 'locks'));
+      assert.equal(locks().length, 1);
+      sessions.stopWaitingLaunches('TangleClaw is shutting down');
+      codex.stop();
+      assert.deepEqual(locks(), []);
+      workers[0].emit('close', null);
+      assert.equal((await launch).body.code, 'LAUNCH_STOPPED');
+    });
   });
 
   describe('before it creates a pane it looks again', () => {
