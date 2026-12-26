@@ -1,6 +1,14 @@
 # Release notes
 
+Known issue in v6.8.27 and v6.8.28: with Codex's standard settings, a Codex 0.180.0 session in the launch mode Interactive cannot reach TangleClaw from a folder that Codex trusts. It gets its start text by itself, but Codex's sandbox gives it no network access, so its launch does not become ready. Sessions in the launch mode Bypass are not affected ([#4344](https://github.com/Jason-Vaughan/TangleClaw/issues/4344)).
+
 ## Current release
+
+- [v6.8.28 — A Fleet's Board and Reports Show Only Its Own Work, a Stopped Wrap Stays Visible, and Shorter Pauses When Codex Starts](v6.8.28.md)
+
+- [v6.8.27 — Codex 0.180.0 Starts by Itself in Trusted Folders, a Faster First Project List, and Clear Answers About Launch Modes](v6.8.27.md)
+
+- [v6.8.26 — Codex 0.180.0 and Grok 1.0.116 Start by Themselves, Model Lists From the Installed Engines, and Named Pauses](v6.8.26.md)
 
 - [v6.8.25 — A Password for Every Stop in the Sidebar, Corrected Usage Totals, and Clear Answers for Unreadable Pages](v6.8.25.md)
 

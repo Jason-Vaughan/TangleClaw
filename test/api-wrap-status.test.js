@@ -156,6 +156,10 @@ describe('api wrap-run status + single-flight (#583)', () => {
         interruptedStepId: null,
         interruptedCommitStarted: false,
         interruptedAt: null,
+        // #4312 — and nothing that waits for an answer.
+        outcome: null,
+        setAside: false,
+        wrapBlocked: null,
         handback: null
       });
     });
@@ -176,10 +180,10 @@ describe('api wrap-run status + single-flight (#583)', () => {
       assert.equal(post.status, 202, 'the POST answers once the run is claimed, before the pipeline finishes');
       // Poll until the pipeline has reported its first step (bounded spin).
       let status;
-      for (let i = 0; i < 50; i++) {
+      for (let i = 0; i < 2000; i++) {
         status = await request(server, 'GET', '/api/sessions/wrap-run-test/wrap/status');
         if (status.body.running && status.body.currentStepId) break;
-        await new Promise((resolve) => setImmediate(resolve));
+        await new Promise((resolve) => setTimeout(resolve, 5));
       }
       assert.equal(status.body.running, true, 'status reports the in-flight run');
       assert.equal(status.body.runId, post.body.runId, 'the 202 and the status name the same run');
@@ -213,8 +217,11 @@ describe('api wrap-run status + single-flight (#583)', () => {
       let pipelineCalls = 0;
       let releaseGate;
       const gate = new Promise((resolve) => { releaseGate = resolve; });
+      let pipelineStarted;
+      const started = new Promise((resolve) => { pipelineStarted = resolve; });
       wrapPipelineMod.runWrapPipeline = async () => {
         pipelineCalls += 1;
+        pipelineStarted();
         await gate;
         return { ...EMPTY_PIPELINE_RESULT };
       };
@@ -228,6 +235,7 @@ describe('api wrap-run status + single-flight (#583)', () => {
         await new Promise((resolve) => setImmediate(resolve));
       }
       assert.equal(status.body.running, true, 'precondition: first wrap is in flight');
+      await started;
 
       const second = await operatorRequest(server, 'POST', '/api/sessions/wrap-run-test/wrap', {});
       assert.equal(second.status, 409, 'concurrent wrap is refused');
@@ -391,7 +399,7 @@ describe('api wrap-run status + single-flight (#583)', () => {
         assert.deepEqual(Object.keys(live.body).sort(),
           ['cancelRequested', 'cancellable', 'currentStepId', 'currentStepStartedAt', 'finishedAt', 'handback',
             'interrupted', 'interruptedAt', 'interruptedCommitStarted', 'interruptedStepId',
-            'keepSource', 'options', 'project', 'result', 'runId', 'running', 'sessionId', 'sessionOutcomePlanned', 'stale', 'startedAt'],
+            'keepSource', 'options', 'outcome', 'project', 'result', 'runId', 'running', 'sessionId', 'sessionOutcomePlanned', 'setAside', 'stale', 'startedAt', 'wrapBlocked'],
           'the route\'s key set is the contract docs/configuration-reference.md describes');
         assert.equal(live.body.running, true);
         assert.equal(live.body.stale, false);

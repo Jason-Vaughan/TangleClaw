@@ -2224,6 +2224,28 @@ describe('API endpoints', () => {
       assert.deepEqual(data.warnings, []);
     });
 
+    it('says whether a model is a new choice, for the Admin-PM and for the global default (#4265)', async () => {
+      const asked = [];
+      engineModelsForTest.checkSelectionAsync = async (_profile, id, deps = {}) => { asked.push([id, deps.newChoice]); return { ok: true }; };
+      givenMaster({ engine: 'claude' });
+      for (const model of ['m-new', 'm-new']) {
+        assert.equal((await request(server, 'PATCH', '/api/config', { master: { model } })).status, 200);
+      }
+      for (const defaultModel of ['d-new', 'd-new']) {
+        assert.equal((await request(server, 'PATCH', '/api/config', { defaultModel })).status, 200);
+      }
+      assert.deepEqual(asked, [['m-new', true], ['m-new', false], ['d-new', true], ['d-new', false]]);
+    });
+
+    it('saves another setting while the stored global default cannot be confirmed (#4265)', async () => {
+      store.config.save({ ...store.config.load(), defaultEngine: 'codex', defaultModel: 'gpt-5', defaultEffort: 'high', theme: 'dark' });
+      engineModelsForTest.checkSelectionAsync = async () => ({ ok: false, code: 'ROSTER_UNAVAILABLE', reason: 'it cannot be confirmed' });
+      const { status } = await request(server, 'PATCH', '/api/config', { theme: 'light', defaultEngine: 'codex' });
+      assert.equal(status, 200);
+      const { theme, defaultModel, defaultEffort } = store.config.load();
+      assert.deepEqual({ theme, defaultModel, defaultEffort }, { theme: 'light', defaultModel: 'gpt-5', defaultEffort: 'high' });
+    });
+
     it('refuses an effort level the engine does not offer, and stores nothing', async () => {
       givenMaster({ engine: 'claude' });
       const before = store.config.load().master;

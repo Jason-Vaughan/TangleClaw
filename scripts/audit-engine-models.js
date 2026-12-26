@@ -16,10 +16,13 @@
  *
  * Five buckets, #3442's own taxonomy:
  *   NEW                    - a vendor's live roster lists a model this
- *                            repo's data/engines/<id>.json does not yet
- *                            offer, AND that id is not one the same
+ *                            repo's data/engines/<id>.json does not name
+ *                            yet, AND that id is not one the same
  *                            profile's own `migrations` declares retired
  *                            (that case is MIGRATION_CONFLICT instead).
+ *                            Nothing is broken by it: the pickers show the
+ *                            CLI's own list since #4265, and `offered` is
+ *                            what they show when that cannot be read.
  *   RETIRED                - two deterministic, repo-only sources, never a
  *                            live probe: (a) a model id a profile's own
  *                            `migrations` block declares retired, still
@@ -119,6 +122,17 @@ function readJsonSafe(filePath, deps = {}) {
   } catch (err) {
     return { value: null, error: err };
   }
+}
+
+/**
+ * Why a CLI's cache could not be read, without the error's own words: a parse
+ * error can quote the file, and Grok's holds a key beside every model.
+ * @param {Error|null} error - From {@link readJsonSafe}.
+ * @returns {string}
+ */
+function cacheFault(error) {
+  if (!error) return 'could not read models_cache.json: unrecognised shape';
+  return `could not read models_cache.json: ${error instanceof SyntaxError ? 'not valid JSON' : error.code || 'unreadable'}`;
 }
 
 /**
@@ -311,7 +325,7 @@ function readCodexCache(deps = {}) {
       unavailable: true,
       reason: error && error.code === 'ENOENT'
         ? 'no models_cache.json on this machine yet (start Codex once to create it)'
-        : `could not read models_cache.json: ${error ? error.message : 'unrecognised shape'}`
+        : cacheFault(error)
     };
   }
   const fetchedAt = Date.parse(value.fetched_at);
@@ -353,7 +367,7 @@ function readGrokCache(deps = {}) {
       unavailable: true,
       reason: error && error.code === 'ENOENT'
         ? 'no models_cache.json on this machine yet (run grok once to create it)'
-        : `could not read models_cache.json: ${error ? error.message : 'unrecognised shape'}`
+        : cacheFault(error)
     };
   }
   return {
