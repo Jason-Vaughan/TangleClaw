@@ -1488,7 +1488,8 @@
             // into sprint-wave-ui.js, so renderReleaseRoadmap never needs its
             // own extra parameter just to see them.
             ? Object.assign({}, waves.data.snapshot, {
-              projectName: waves.data.projectName, groupName: waves.data.groupName, roadmapUrl: waves.data.roadmapUrl
+              projectName: waves.data.projectName, groupName: waves.data.groupName, roadmapUrl: waves.data.roadmapUrl,
+              feed: waves.data.feed // #4330: whose live feed this is, as roadmapPanelMarkup hands it on
             })
             : null;
           const html = ui.renderCharterReadinessPanel({ charter: c, activeVersion, startupSummary, approvals, roadmapSnapshot });

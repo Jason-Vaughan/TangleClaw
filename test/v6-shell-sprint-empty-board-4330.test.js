@@ -63,4 +63,9 @@ describe('the Roadmap tab hands the feed decision on to the roadmap builder (#43
     assert.deepEqual(seen[0].feed, feed);
     assert.equal(seen[0].groupName, 'Docs');
   });
+  it('the Charter tab\'s copy of the snapshot carries `feed` too, so both copies are alike (A-6828-W1-4330-5)', () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'public', 'v6-shell.js'), 'utf8');
+    const charter = src.slice(src.indexOf('function charterPanelContent'), src.indexOf('function charterPanelContent') + 6000);
+    assert.match(charter, /roadmapUrl: waves\.data\.roadmapUrl,\s*feed: waves\.data\.feed/);
+  });
 });

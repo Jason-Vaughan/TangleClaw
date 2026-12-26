@@ -66,11 +66,14 @@
    * at all (#4330, PRR-B early reading BLOCKING 1). The server's answer says
    * whose feed reached that board (`feed.reason`, a closed list in
    * `lib/routes/sprint-wave-routes.js`): `same-repo` and `install-own` mean
-   * the host's feed IS this board's; `not-read` means it would be, if the
-   * document's own `repo` turns out to be the roadmap's (checked once it is
-   * cached, see {@link _allowedFeedDoc}); every other reason, and an answer
-   * that says nothing, means the host's issues are another fleet's, so no
-   * section, no fallback cars and no fallback counts are drawn from it.
+   * the host's feed IS this board's; `not-read` with a repository means it
+   * would be, if the document's own `repo` turns out to be the roadmap's
+   * (checked once it is cached, see {@link _allowedFeedDoc}); `not-read`
+   * with no repository is the bare dashboard on a cold server (a named
+   * scope without a repository reads `no-repo-named`), so any document is
+   * its own (A-6828-W1-4330-5); every other reason, and an answer that says
+   * nothing, means the host's issues are another fleet's, so no section, no
+   * fallback cars and no fallback counts are drawn from it.
    * @param {object} data - `GET /api/sprint-waves`'s body (or its `snapshot`
    *   with `feed` carried on, as `public/v6-shell.js`'s Roadmap tab does).
    * @returns {{draw: boolean, repo: (string|null)}} `repo` is the roadmap's
@@ -81,8 +84,9 @@
     const feed = data && data.feed && typeof data.feed === 'object' ? data.feed : null;
     if (!feed) return { draw: false, repo: null };
     if (feed.reason === 'same-repo' || feed.reason === 'install-own') return { draw: true, repo: null };
-    if (feed.reason === 'not-read' && typeof feed.repo === 'string' && feed.repo.trim()) {
-      return { draw: true, repo: feed.repo.trim().toLowerCase() };
+    if (feed.reason === 'not-read') {
+      const repo = typeof feed.repo === 'string' ? feed.repo.trim().toLowerCase() : '';
+      return { draw: true, repo: repo || null };
     }
     return { draw: false, repo: null };
   }

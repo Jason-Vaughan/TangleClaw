@@ -441,10 +441,46 @@ describe('public/sprint-wave-ui.js — unified roadmap feed section (#3665, #363
         // eslint-disable-next-line global-require
         const ui = require('../public/sprint-wave-ui.js');
         await warm(ui);
-        const html = ui.renderSprintWaveBoard(null, { dispatch: {}, feed: { repo: null, reason: 'no-repo-named' } });
-        assert.ok(!html.includes('gh-5') && !html.includes('a feature'));
+        for (const feed of [{ repo: null, reason: 'no-repo-named' }, { repo: 'acme/widgets', reason: 'other-repo' }]) {
+          const html = ui.renderSprintWaveBoard(null, { dispatch: {}, feed });
+          assert.ok(!html.includes('gh-5') && !html.includes('a feature'), `no host car under ${feed.reason}`);
+        }
         const bare = ui.renderSprintWaveBoard(null, { dispatch: {}, feed: INSTALL_OWN });
         assert.ok(bare.includes('a feature'), 'the bare dashboard still does');
+      });
+
+      it('the bare dashboard on a cold server (not-read, no repository) is unchanged: a mount, filled in place, then the section', async () => {
+        // eslint-disable-next-line global-require
+        const ui = require('../public/sprint-wave-ui.js');
+        const BARE_COLD = { repo: null, reason: 'not-read' };
+        const cold = ui.renderSprintWaveBoard(null, { dispatch: {}, feed: BARE_COLD });
+        assert.ok(cold.includes('data-state="loading"') && !cold.includes('data-feed-repo'), 'a mount with no repository to wait for');
+        await flush();
+        assert.deepEqual(fetchCalls, ['/api/roadmap-feed']);
+        const node = { outerHTML: cold };
+        liveFeedNodes.push(node);
+        resolveFetch({ ok: true, json: () => Promise.resolve({ ok: true, feed: FEED_DOC }) });
+        await flush();
+        assert.ok(node.outerHTML.includes('Live status (GitHub)') && node.outerHTML.includes('#5'), 'filled in place by the repaint');
+        const warm = ui.renderSprintWaveBoard(null, { dispatch: {}, feed: BARE_COLD });
+        assert.ok(warm.includes('Live status (GitHub)') && warm.includes('a feature'), 'warm: the section and the fallback cars');
+      });
+
+      it('a change of fleet during the request leaves nothing for the repaint to fill', async () => {
+        // eslint-disable-next-line global-require
+        const ui = require('../public/sprint-wave-ui.js');
+        ui.renderSprintWaveBoard(null, { dispatch: {}, feed: INSTALL_OWN }); // the bare dashboard starts the request
+        await flush();
+        assert.deepEqual(fetchCalls, ['/api/roadmap-feed']);
+        // The operator opens another fleet's board before it resolves: that
+        // board draws no mount, so the page holds no live-feed section now.
+        const scoped = ui.renderSprintWaveBoard(null, { dispatch: ONE_CAR, feed: { repo: null, reason: 'no-repo-named' }, groupName: 'Docs' });
+        assert.ok(!scoped.includes('sprint-roadmap-live-feed'));
+        liveFeedNodes.length = 0;
+        resolveFetch({ ok: true, json: () => Promise.resolve({ ok: true, feed: FEED_DOC }) });
+        await flush();
+        const again = ui.renderSprintWaveBoard(null, { dispatch: ONE_CAR, feed: { repo: null, reason: 'no-repo-named' }, groupName: 'Docs' });
+        assert.ok(!again.includes('sprint-roadmap-live-feed') && !again.includes('a feature'), 'the warm document still reaches no other fleet');
       });
 
       it('the Roadmap tab shows neither the host\'s counts nor its section under another fleet\'s heading', async () => {
