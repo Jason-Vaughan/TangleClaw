@@ -3614,12 +3614,19 @@ route('GET', '/api/checkouts', (req, res) => {
 // unverified / no-rules / unaware) with a `basis` saying in words what the state rests
 // on. The dashboard polls it; the Project Master queries it — the surface the
 // 2026-08-18 carrier regression lacked.
+//
+// #4350: polled by every landing page and over a hundred kilobytes for a
+// fleet, so it travels as `GET /api/projects` does (#4072): gzip when the
+// client accepts it, a weak ETag, a bodiless 304 to a poll that already
+// holds this answer. `generatedAt` changes every time, so the 304 only ever
+// answers a caller that replays one answer's validator; the saving here is
+// the compression.
 route('GET', '/api/awareness', async (req, res) => {
   const perRaw = Number(reqUrl(req).searchParams.get('sessionsPerProject'));
   const projects = store.awarenessReceipts.fleetAwareness(
     Number.isInteger(perRaw) && perRaw > 0 ? { sessionsPerProject: perRaw } : {}
   );
-  jsonResponse(res, 200, {
+  await projectListDelivery.sendJson(req, res, 200, {
     generatedAt: new Date().toISOString(),
     states: {
       confirmed: 'the session invoked tc itself — awareness demonstrated',
@@ -4896,8 +4903,11 @@ route('POST', '/api/tmux/mouse', (_req, res, _params, body) => {
   }
 });
 
-// GET /api/ports — List all port leases (optional ?host= filter)
-route('GET', '/api/ports', (req, res) => {
+// GET /api/ports — List all port leases (optional ?host= filter). Polled by
+// the landing page and tens of kilobytes on a busy host, so it travels as
+// `GET /api/projects` does (#4072): gzip when accepted, a weak ETag, a
+// bodiless 304 to a poll that already holds this list (#4350).
+route('GET', '/api/ports', async (req, res) => {
   const url = reqUrl(req);
   const hostFilter = url.searchParams.get('host') || undefined;
   const leases = porthub.getLeases(hostFilter ? { host: hostFilter } : undefined);
@@ -4920,7 +4930,7 @@ route('GET', '/api/ports', (req, res) => {
     .filter(sp => !leasedPortSet.has(sp.port))
     .map(sp => ({ port: sp.port, pid: sp.pid, command: sp.command }));
 
-  jsonResponse(res, 200, {
+  await projectListDelivery.sendJson(req, res, 200, {
     totalLeases: leases.length,
     systemPortCount: systemPorts.length,
     systemPorts,
@@ -11296,14 +11306,19 @@ route('POST', '/api/v6/sprint-reports/validate', (req, res, _params, body) => {
 // Handlers live in lib/tanglelens-routes.js. The page path is outside `/api/`,
 // so handleRequest dispatches `GET /qa/:code` itself; the module exports the
 // path test that both that dispatch and the session-gate exemption share.
-// These paths are not staged into the static public export.
+// These paths are not staged into the static public export. The reports it
+// answers from are the ones the public site serves, and nothing else (#4340).
 const tanglelensRoutes = require('./lib/tanglelens-routes');
 tanglelensRoutes.register({
   route,
   jsonResponse,
   errorResponse,
   resolveAccess: (req) => sharedDocsAccess.resolveAccess(req),
-  reportsRoot: path.join(__dirname, 'docs', 'reports'),
+  published: require('./lib/tanglelens-reports').createPublishedReports({
+    repo: 'Jason-Vaughan/TangleClaw',
+    dir: () => path.join(tangleclawHome.baseDir(), 'tanglelens', 'reports'),
+    log
+  }),
   liveDemoToken: process.env.TANGLECLAW_LIVE_DEMO_TOKEN || '',
   repo: 'Jason-Vaughan/TangleClaw'
 });
