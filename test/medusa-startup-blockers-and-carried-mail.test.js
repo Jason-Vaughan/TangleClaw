@@ -13,6 +13,10 @@
  * a seam throws — never a hard-blocker the monitor did not observe. No nudge
  * is ever typed in any of them.
  *
+ * Part 1b (#4240) is the same model hold over a launch that IS READY: nothing
+ * is read or tried while it stands, its cause is asked about at growing steps
+ * and not on every tick, and clearing it wakes the session once.
+ *
  * Part 2 holds the two new codes against the real
  * `lib/medusa-delivery-disposition.js` table: both `configuration`, each with
  * its own next action that names the actor, while `startup-not-ready` keeps
@@ -207,8 +211,208 @@ describe('#3578 medusa-wake — which startup hold is reported, and that none of
     assert.match(wake.PEER_REASON_MEANINGS['startup-control-held'], /HOLD/);
     assert.match(wake.PEER_REASON_MEANINGS['startup-control-held'], /Coordinator or Operator/);
     assert.match(wake.PEER_REASON_MEANINGS['startup-model-unverified'], /never observed/);
+    assert.match(wake.PEER_REASON_MEANINGS['startup-model-unverified'], /running another model/, 'a READY session is mostly held for this one (#4240)');
     assert.match(wake.PEER_REASON_MEANINGS['startup-model-unverified'], /re-verify/i);
     assert.equal(wake.peerReasonMeaning('startup-control-held'), wake.PEER_REASON_MEANINGS['startup-control-held']);
+  });
+});
+
+describe('#4240 medusa-wake — a READY launch whose model is not verified is held without trying', () => {
+  const READY = { id: 77, sessionId: 1, applicability: 'applicable', readyAt: '2026-12-05T00:00:00.000Z', recovery: 'none', preflight: null, recoveryClearedAt: null };
+  const UNVERIFIED = { state: 'needs-attention', blocker: 'model-unverified' };
+  const PENDING = { state: 'starting', blocker: 'model-verification-pending' };
+  const CLEAR = { state: 'ready', blocker: null };
+  const REFUSED = { ok: false, error: 'Session 1 is held from admission', code: 'MODEL_ADMISSION_HELD', modelAdmission: 'model-unverified' };
+  const TICK_MS = 5000;
+  let saved;
+  beforeEach(() => { wake.stop(); saved = { ...wake._internal }; });
+  afterEach(() => { Object.assign(wake._internal, saved); wake.stop(); });
+
+  /**
+   * A world whose clock the test moves, counting pane reads and admission questions.
+   * @param {object} [overrides]
+   * @returns {object}
+   */
+  function heldWorld(overrides = {}) {
+    const world = installWorld({ launchSequence: READY, answer: UNVERIFIED, clock: 1_000_000, paneReads: [], asked: [], ...overrides });
+    wake._internal.now = () => world.clock;
+    wake._internal.capturePane = (session) => { world.paneReads.push(session); return { lines: world.pane }; };
+    wake._internal.startupReadiness = () => {
+      world.asked.push(world.clock - 1_000_000);
+      if (typeof world.answer === 'function') return world.answer();
+      return world.answer;
+    };
+    return world;
+  }
+
+  /**
+   * Run the monitor for a while at its own cadence.
+   * @param {object} world
+   * @param {number} ms
+   * @returns {void}
+   */
+  function runFor(world, ms) {
+    for (let t = 0; t < ms; t += TICK_MS) { wake._internal.tick(); world.clock += TICK_MS; }
+  }
+
+  it('reads no pane, types nothing and records no failure, however long it stands', () => {
+    const world = heldWorld();
+    runFor(world, 5 * 60 * 1000);
+    assert.equal(world.paneReads.length, 0);
+    assert.equal(world.injected.length, 0);
+    assert.deepEqual([...new Set(world.recorded.map((r) => `${r.outcome}/${r.skipReason}`))], ['skipped/startup-model-unverified']);
+    assert.equal(wake.verdictFor(1).reason, 'startup-model-unverified');
+  });
+
+  it('asks about it after 10 s, 30 s and then once a minute, not on every tick', () => {
+    const world = heldWorld();
+    runFor(world, 5 * 60 * 1000);
+    assert.deepEqual(world.asked, [0, 10_000, 40_000, 100_000, 160_000, 220_000, 280_000]);
+  });
+
+  it('a launch that is not READY is asked about at the same steps', () => {
+    const world = heldWorld({ launchSequence: { ...READY, readyAt: null } });
+    runFor(world, 2 * 60 * 1000);
+    assert.deepEqual(world.asked, [0, 10_000, 40_000, 100_000]);
+    assert.equal(wake.verdictFor(1).reason, 'startup-model-unverified');
+  });
+
+  it('a session nothing holds is asked about once a minute at most', () => {
+    const world = heldWorld({ answer: CLEAR, pane: ['still working', 'esc to interrupt'] });
+    runFor(world, 3 * 60 * 1000);
+    assert.deepEqual(world.asked, [0, 60_000, 120_000]);
+    assert.equal(world.injected.length, 0);
+  });
+
+  it('is woken exactly once, within a minute of being verified', () => {
+    const world = heldWorld();
+    runFor(world, 5 * 60 * 1000);
+    world.answer = CLEAR;
+    const verifiedAt = world.clock;
+    while (world.injected.length === 0 && world.clock < verifiedAt + 120_000) runFor(world, TICK_MS);
+    assert.equal(world.injected.length, 1);
+    assert.ok(world.clock - verifiedAt <= 60_000 + wake.IDLE_TICKS_REQUIRED * TICK_MS, `woken after ${world.clock - verifiedAt} ms`);
+    runFor(world, 5 * 60 * 1000);
+    assert.equal(world.injected.length, 1);
+  });
+
+  it('a launch that turns READY is asked about at once, so its first nudge is not late', () => {
+    const world = heldWorld({ launchSequence: { ...READY, readyAt: null }, answer: PENDING });
+    runFor(world, 45_000);
+    assert.equal(wake.verdictFor(1).reason, 'startup-not-ready');
+    world.launchSequence = READY;
+    world.answer = CLEAR;
+    runFor(world, wake.IDLE_TICKS_REQUIRED * TICK_MS);
+    assert.equal(world.injected.length, 1);
+  });
+
+  it('a check still running is the plain hold, on a READY launch too', () => {
+    const world = heldWorld({ answer: PENDING });
+    runFor(world, 60_000);
+    assert.equal(wake.verdictFor(1).reason, 'startup-not-ready');
+    assert.equal(world.paneReads.length + world.injected.length, 0);
+  });
+
+  it('a hold that begins after the last question is named as the hold, not as a failed nudge', () => {
+    const world = heldWorld({ answer: CLEAR, injectResult: REFUSED });
+    runFor(world, wake.IDLE_TICKS_REQUIRED * TICK_MS);
+    assert.equal(world.injected.length, 1, 'the typing step refused it before a key was sent');
+    assert.equal(wake.verdictFor(1).reason, 'startup-model-unverified');
+    world.answer = UNVERIFIED;
+    runFor(world, 5 * 60 * 1000);
+    assert.equal(world.injected.length, 1, 'and it is not tried again while the hold stands');
+    assert.ok(!world.recorded.some((r) => r.outcome === 'failed'), JSON.stringify(world.recorded));
+    world.answer = CLEAR;
+    world.injectResult = { ok: true, error: null };
+    runFor(world, 2 * 60 * 1000);
+    assert.equal(world.injected.length, 2, 'the mail is still announced once the hold is gone');
+  });
+
+  it('a check that began again after the last question is the plain hold', () => {
+    heldWorld({ answer: CLEAR, injectResult: { ...REFUSED, modelAdmission: 'model-verification-pending' } });
+    tickThroughDebounce();
+    assert.equal(wake.verdictFor(1).reason, 'startup-not-ready');
+  });
+
+  it('any other refusal is still a failed nudge', () => {
+    const world = heldWorld({ answer: CLEAR, injectResult: { ok: false, error: 'tmux gone' } });
+    tickThroughDebounce();
+    assert.equal(wake.verdictFor(1).reason, 'inject-failed');
+    assert.ok(world.recorded.some((r) => r.outcome === 'failed'));
+  });
+
+  it('an admission that cannot be read holds nothing by itself: the typing step decides', () => {
+    const world = heldWorld({ answer: () => { throw new Error('database is locked'); } });
+    tickThroughDebounce();
+    assert.equal(world.injected.length, 1);
+  });
+
+  it('another session in the same scan is woken as usual', () => {
+    const world = heldWorld({ sessions: [claudeSession(1), claudeSession(2)] });
+    wake._internal.launchSequence = (id) => ({ ...READY, id: 77 + id, sessionId: id });
+    wake._internal.startupReadiness = (sequence) => (sequence.sessionId === 1 ? UNVERIFIED : CLEAR);
+    runFor(world, 30_000);
+    assert.deepEqual(world.injected.map((i) => i.options.sessionId), [2]);
+  });
+
+  it('is not asked about without unread mail, or with the wake off', () => {
+    const empty = heldWorld({ status: { state: 'listening', workspaceId: 'proj-a-abc123', unread: 0, lastError: null }, inbox: [] });
+    runFor(empty, 60_000);
+    assert.deepEqual(empty.asked, []);
+    wake.stop();
+    const off = heldWorld({ config: { medusaWake: false } });
+    runFor(off, 60_000);
+    assert.deepEqual(off.asked, []);
+  });
+
+  it('a nudge already typed is not recalled by a hold that begins later', () => {
+    const world = heldWorld({ answer: CLEAR, facts: [] });
+    wake._internal.recordWakeFacts = (workspaceId, fact, opts) => { world.facts.push({ fact, code: opts && opts.code }); return 1; };
+    wake._internal.awaitingReadiness = () => true;
+    tickThroughDebounce();
+    assert.equal(world.injected.length, 1);
+    world.answer = UNVERIFIED;
+    world.recorded.length = 0;
+    runFor(world, 3 * 60 * 1000);
+    assert.equal(wake.verdictFor(1).reason, 'nudged');
+    assert.equal(world.injected.length, 1);
+    assert.ok(world.facts.some((f) => f.fact === 'wake_blocked' && f.code === 'startup-model-unverified'), 'the watchdog is told why');
+    assert.deepEqual(world.recorded, [], 'the ledger does not say the earlier nudge was withheld');
+  });
+
+  it('a clock set back does not keep an old answer standing', () => {
+    const world = heldWorld();
+    runFor(world, 5 * 60 * 1000);
+    world.clock -= 60 * 60 * 1000;
+    const before = world.asked.length;
+    runFor(world, TICK_MS);
+    assert.equal(world.asked.length, before + 1);
+  });
+
+  it('is reported after ten minutes: one log line per hold, and the server info names it', () => {
+    const logger = require('../lib/logger');
+    const lines = [];
+    logger.setLevel('warn');
+    logger.setConsoleStream({ write: (line) => { lines.push(String(line)); return true; } });
+    try {
+      const said = () => lines.filter((l) => l.includes('its launch model is not verified')).length;
+      const world = heldWorld();
+      runFor(world, wake.WAKE_STALL_ALERT_MS - 60_000);
+      assert.equal(said(), 0);
+      assert.equal(wake.wakeStallSummary(), null);
+      runFor(world, 10 * 60 * 1000);
+      assert.equal(said(), 1);
+      const summary = wake.wakeStallSummary();
+      assert.equal(summary.count, 1);
+      assert.equal(summary.oldest.reasonCode, 'startup-model-unverified');
+      assert.equal(summary.oldest.meaning, wake.PEER_REASON_MEANINGS['startup-model-unverified']);
+      world.answer = CLEAR;
+      runFor(world, 2 * 60 * 1000);
+      assert.equal(wake.wakeStallSummary(), null, 'gone once the session was woken');
+    } finally {
+      logger.setConsoleStream(null);
+      logger.setLevel('error');
+    }
   });
 });
 
@@ -229,6 +433,8 @@ describe('#3578 delivery disposition — the two hard startup holds are configur
     assert.equal(c.nextAction, 'reverify-model');
     assert.match(c.nextActionMeaning, /Re-verify/);
     assert.match(c.nextActionMeaning, /model-recheck/);
+    assert.match(c.nextActionMeaning, /never observed, or another model is running/);
+    assert.match(c.nextActionMeaning, /needs a relaunch/);
   });
 
   it('startup-not-ready keeps its retryable meaning, and a sender is never told to wait on a hard hold', () => {

@@ -681,7 +681,7 @@ describe('the pane witness (#2186)', () => {
       const status = '  GPT-5.6-Sol medium · Ready · never · Context 100% left · weekly 86% left';
       const footer = '  ← for agents · ? for shortcuts';
       const border = '────────────────────────────────────────────────────────';
-      const statusRe = require('../lib/startup-control-codex')._internal._statusRowPattern('gpt-5.6-sol', '0.178.0');
+      const statusRe = require('../lib/startup-control-codex')._internal._statusRowPattern('gpt-5.6-sol', declaration);
       const declared = { footerRe, borderRe, statusRe, maxStatusRows: undefined };
 
       it('accepts only the exact measured border, status, footer ordering', async () => {

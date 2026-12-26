@@ -394,6 +394,58 @@ describe('startupControl resolve', () => {
     assert.match(r.reason, /openclaw:abc/);
   });
 
+  describe('a running session is judged by the version its own server runs (#4274)', () => {
+    /** An adapter with one installed version and channels that recorded another. */
+    const adapterWith = (over = {}) => ({ fake: { installedVersion: () => '9.9.9', recordedVersion: (c) => c.adapterState.version, ...over } });
+    const openOn = (version, over = {}) => () => ({ engineId: 'eng', adapter: 'fake', adapterState: { version }, ...over });
+    const session = { id: 7, engineId: 'eng' };
+    const ask = (openChannel, adapters = adapterWith(), value = block()) => sc.resolveSession(session, openChannel, () => profile(value), adapters);
+
+    it('admitted while running, although another version is installed; refused while running unadmitted, although an admitted one is', () => {
+      assert.equal(ask(openOn('1.0.0')).supported, true);
+      const old = ask(openOn('0.9.0'), adapterWith({ installedVersion: () => '1.0.0' }));
+      assert.deepEqual([old.supported, old.reasonCode, old.adapter], [false, 'version_unverified', null]);
+      assert.match(old.reason, /the running session's engine eng is at version 0\.9\.0/);
+      assert.match(ask(openOn(null)).reason, /the running session's engine eng's version is unknown/);
+    });
+
+    it('a verified range admits a running version as it admits an installed one', () => {
+      const ranged = block({ verifiedRange: { min: '1.0.0', max: '1.2.0' } });
+      assert.equal(ask(openOn('1.1.0'), adapterWith(), ranged).supported, true);
+      assert.equal(ask(openOn('1.3.0'), adapterWith(), ranged).supported, false);
+    });
+
+    it('a receipt is looked up on the channel, never for the installed executable', () => {
+      const probed = block({ compatibilityProbe: { probeSchemaVersion: 1, receiptKind: 'digest-bound compatibility receipt' } });
+      const seen = [];
+      const adapters = adapterWith({
+        compatibilityStatus: () => ({ compatible: true, receipt: { of: 'installed' } }),
+        recordedCompatibility: (about) => { seen.push(about); return { compatible: about.version === '0.9.0', receipt: { of: 'launch' } }; }
+      });
+      const r = ask(openOn('0.9.0'), adapters, probed);
+      assert.deepEqual([r.supported, r.compatibilityReceipt], [true, { of: 'launch' }]);
+      assert.deepEqual([seen[0].version, seen[0].declaration, seen[0].channel.adapter], ['0.9.0', probed.compatibilityProbe, 'fake']);
+      assert.equal(ask(openOn('0.8.0'), adapters, probed).supported, false);
+      assert.equal(ask(openOn('0.9.0'), adapterWith({ compatibilityStatus: () => ({ compatible: true }) }), probed).supported, false,
+        'an adapter that cannot read a recorded receipt has none');
+    });
+
+    it('without a channel of its own engine the installed version answers, as before', () => {
+      const installed = adapterWith({ installedVersion: () => '1.0.0' });
+      const cases = {
+        'no channel': () => null,
+        'a channel of another engine': openOn('0.9.0', { engineId: 'other' }),
+        'a channel of an adapter nobody registered': openOn('0.9.0', { adapter: 'gone' }),
+        'a channel record that cannot be read': () => { throw new Error('db locked'); }
+      };
+      for (const [name, openChannel] of Object.entries(cases)) {
+        assert.equal(ask(openChannel, installed).supported, true, name);
+        assert.equal(ask(openChannel).reasonCode, 'version_unverified', name);
+      }
+      assert.equal(ask(openOn('0.9.0'), { fake: { installedVersion: () => '1.0.0' } }).supported, true, 'an adapter that records no version');
+    });
+  });
+
   it('does not resolve an inherited property as an adapter', () => {
     const r = sc.resolve(profile(block({ adapter: 'toString' })), {});
     assert.equal(r.supported, false);
@@ -411,11 +463,11 @@ describe('startupControl resolve', () => {
     }
   });
 
-  it('the codex profile is supported ONLY on its four exact, independently-probed versions (#3583 Architect Ruling A3583-1 OPTION A; 0.178.0 added by #3776 Architect Ruling A6817-3776-R1)', () => {
+  it('the codex profile is supported ONLY on its five exact, independently-probed versions (#3583 Architect Ruling A3583-1 OPTION A; 0.178.0 added by #3776 Architect Ruling A6817-3776-R1, 0.180.0 by #4269)', () => {
     const codex = require('../lib/startup-control-codex');
     const p = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'data', 'engines', 'codex.json'), 'utf8'));
     assert.deepEqual(sc.blockErrors(p.capabilities.startupControl), []);
-    assert.deepEqual(p.capabilities.startupControl.verifiedVersions, ['0.156.1', '0.174.0', '0.175.0', '0.178.0']);
+    assert.deepEqual(p.capabilities.startupControl.verifiedVersions, ['0.156.1', '0.174.0', '0.175.0', '0.178.0', '0.180.0']);
     // No verifiedRange at all: for a pre-1.0 (0.y.z) package, a range is a
     // standing claim that silently admits any future release numerically
     // inside its bounds, probed or not — exactly the version-ordering
@@ -427,9 +479,9 @@ describe('startupControl resolve', () => {
       assert.equal(sc.resolve(p).reasonCode, 'version_unverified', 'no probe yet: unsupported, never assumed');
       codex._internal._version.version = '0.155.9';
       assert.equal(sc.resolve(p).reasonCode, 'version_unverified', 'below every verified version');
-      codex._internal._version.version = '0.180.0';
+      codex._internal._version.version = '0.181.0';
       assert.equal(sc.resolve(p).reasonCode, 'version_unverified', 'above every verified version');
-      for (const exact of ['0.156.1', '0.174.0', '0.175.0', '0.178.0']) {
+      for (const exact of ['0.156.1', '0.174.0', '0.175.0', '0.178.0', '0.180.0']) {
         codex._internal._version.version = exact;
         const r = sc.resolve(p);
         assert.equal(r.supported, true, exact);
@@ -448,10 +500,10 @@ describe('startupControl resolve', () => {
     }
   });
 
-  it('the codex profile lists exactly the versions measured to draw no trust dialog (#2186; 0.178.0 added by #3776)', () => {
+  it('the codex profile lists exactly the versions measured to draw no trust dialog (#2186; 0.178.0 added by #3776, 0.180.0 by #4269)', () => {
     const p = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'data', 'engines', 'codex.json'), 'utf8'));
     const block = p.capabilities.startupControl;
-    assert.deepEqual(block.remoteTrustPrompt.absentOn, ['0.156.1', '0.178.0']);
+    assert.deepEqual(block.remoteTrustPrompt.absentOn, ['0.156.1', '0.178.0', '0.180.0']);
     for (const version of block.remoteTrustPrompt.absentOn) {
       assert.ok(block.verifiedVersions.includes(version), `${version} is listed for the allowance and not verified`);
     }

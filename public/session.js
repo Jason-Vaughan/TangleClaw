@@ -1434,6 +1434,50 @@ async function loadUpdateStatus() {
   if (!window.tcIsUpdateAnswer(data)) _updateIntervalMs = UPDATE_RETRY_INTERVAL_MS;
 
   updateBeacon.render(data);
+  noteServerVersion(data && data.currentVersion);
+}
+
+// The version the server had when this page first asked, which is the version
+// of the code the page runs (#4242).
+let _pageVersion = null;
+
+/**
+ * Show a Reload banner while the server runs another version than the one this
+ * page was loaded with (#4242), the same as the dashboard's. The page never
+ * reloads by itself: something may be typed in it. The element is made on first
+ * use, beside the page's other banners.
+ * @param {string|null|undefined} version - What the server answers now.
+ * @returns {void}
+ */
+function noteServerVersion(version) {
+  if (typeof version !== 'string' || !version) return;
+  if (!_pageVersion) _pageVersion = version;
+  let el = document.getElementById('reloadPageBanner');
+  if (version === _pageVersion) {
+    if (el) el.classList.add('hidden');
+    return;
+  }
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'reloadPageBanner';
+    el.className = 'engine-error-banner startup-pending';
+    el.setAttribute('role', 'status');
+    const text = document.createElement('span');
+    text.id = 'reloadPageBannerText';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'btn btn-small'; // 44px high; `banner-btn` is smaller in this banner
+    btn.textContent = 'Reload';
+    btn.addEventListener('click', () => window.location.reload());
+    el.appendChild(text);
+    el.appendChild(btn);
+    const anchor = document.getElementById('launchBlockerBanner');
+    anchor.parentNode.insertBefore(el, anchor.nextSibling);
+  }
+  const words = `TangleClaw is now v${version}, but this page still runs v${_pageVersion}. Reload it to update. `;
+  const textEl = document.getElementById('reloadPageBannerText');
+  if (textEl.textContent !== words) textEl.textContent = words;
+  el.classList.remove('hidden');
 }
 
 // How long between update checks on this page, once one has actually answered.
