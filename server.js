@@ -13891,9 +13891,10 @@ async function _v6SprintGithubActivity(scope = {}) {
 // lib/fleet-succession.js's own defaults (the real store, the real liveness
 // probe, and lib/projects.js#updateProject for each seat).
 //
-// #3742 adds POST /api/v6/fleets/convert, whose two callers (a signed-in
-// operator, or a Fleet Coordinator's verified launch) the router tells apart
-// through `resolveCaller`; a coordinator is also held to its rotation epoch.
+// #3742 adds POST /api/v6/fleets/convert, whose callers (a signed-in
+// operator, a Fleet Coordinator's verified launch, or Admin-PM under its
+// fleet-provisioning grant) the router tells apart through `resolveCaller`; a
+// coordinator is also held to its rotation epoch.
 //
 // ONLY these four. The same router also defines member add/remove/list
 // routes, which carry no operator check of their own; mounting them would
@@ -13910,6 +13911,17 @@ const FLEET_GOVERNANCE_PATTERNS = new Set([
   const fleetGovernance = createV6FleetsRouter({
     resolveCaller: (req) => sharedDocsAccess.resolveAccess(req),
     coordinatorRefused: (req, res, projectId) => coordinatorGateRefused(req, res, projectId, 'control-mutate'),
+    // #4364: Admin-PM adds seats to a fleet under the Operator's grant. Making
+    // them takes minutes, so the whole grant can be asked for again, with the
+    // authority number this call was made with.
+    admitAdminFleet: (req, res) => {
+      const action = 'fleet-seat-add';
+      const admission = _masterFleetProvisioningAdmission(req, res, 'add seats to a fleet for its coordinator', action);
+      if (!admission.admitted) return null;
+      const again = () => masterAuthority.evaluateFleetProvisioningCall(store.config.load(),
+        { headers: req.headers, action, expectedGeneration: admission.generation });
+      return { kind: 'master', generation: admission.generation, refusal: () => { const now = again(); return now.allowed ? null : now.code; } };
+    },
     authorizeOperator: (req, res, action) => _requireOperatorPageRead(req, res, {
       logEvent: 'Refused a fleet governance request',
       logContext: { action },

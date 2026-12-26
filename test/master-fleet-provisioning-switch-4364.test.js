@@ -427,7 +427,7 @@ describe('the switch "May set up projects and fleets" at POST /api/master/fleet-
       assert.equal(after.generation, before.generation, 'a refused switch raises nothing');
     });
 
-    it('a stored version counts as 1 when missing or unreadable, and covers today\'s actions only', async () => {
+    it('a stored version counts as 1 when missing or unreadable, and covers the first fourteen actions only', async () => {
       setLevel('write');
       const res = await post(true); // no version sent: an older page
       assert.equal(res.status, 200, JSON.stringify(res.body));
@@ -436,9 +436,9 @@ describe('the switch "May set up projects and fleets" at POST /api/master/fleet-
       assert.equal(masterAuthority.consentedPermissionsVersion(config), 1);
       config.master.fleetProvisioningPermissionsVersion = 'garbage';
       assert.equal(masterAuthority.consentedPermissionsVersion(config), 1, 'unreadable reads as 1');
-      for (const action of masterAuthority.FLEET_PROVISIONING_ACTIONS) {
-        assert.equal(masterAuthority.consentCoversAction(action, 1), true, `${action} is one of today's`);
-      }
+      const covered = masterAuthority.FLEET_PROVISIONING_ACTIONS.filter((action) => masterAuthority.consentCoversAction(action, 1));
+      assert.equal(covered.length, 14);
+      assert.deepEqual(masterAuthority.FLEET_PROVISIONING_ACTIONS.filter((action) => !covered.includes(action)), ['fleet-seat-add']);
       const fp = await status();
       assert.equal(fp.consentedPermissionsVersion, 1);
     });
@@ -449,23 +449,27 @@ describe('the switch "May set up projects and fleets" at POST /api/master/fleet-
       const config = store.config.load();
       const token = config.master.apiToken;
       const generation = config.master.lifecycleGeneration;
-      // A future list: today's actions at 1 and a new one at 2.
-      const since = { ...masterAuthority.FLEET_PROVISIONING_ACTION_SINCE, 'fleet-seat-add': 2 };
-      assert.equal(masterAuthority.consentCoversAction('fleet-seat-add', 1, since), false, 'not covered at consent 1');
-      assert.equal(masterAuthority.consentCoversAction('fleet-seat-add', 2, since), true, 'covered once consented at 2');
-      assert.equal(masterAuthority.consentCoversAction('project-create', 1, since), true, 'today\'s stay covered');
-      assert.equal(masterAuthority.consentCoversAction('never-listed', 9, since), false, 'an action with no version is covered by nothing');
+      assert.equal(masterAuthority.consentCoversAction('fleet-seat-add', 2), true, 'covered once consented at 2');
+      assert.equal(masterAuthority.consentCoversAction('never-listed', 9), false, 'an action with no version is covered by nothing');
       // The live evaluator, with a consent that stops short: a distinct code,
       // not the generic disabled one, so the operator learns what to do.
+      const added = masterAuthority.evaluateFleetProvisioningCall(config,
+        { headers: { authorization: `Bearer ${token}` }, action: 'fleet-seat-add', expectedGeneration: generation });
+      assert.deepEqual([added.allowed, added.status, added.code], [false, 403, 'FLEET_PROVISIONING_CONSENT_OUTDATED']);
       const verdict = masterAuthority.evaluateFleetProvisioningCall(
         { ...config, master: { ...config.master, fleetProvisioningPermissionsVersion: 0 } },
         { headers: { authorization: `Bearer ${token}` }, action: 'project-create', expectedGeneration: generation }
       );
-      assert.equal(verdict.allowed, true, 'an unreadable stored version (0) still covers today\'s fourteen');
+      assert.equal(verdict.allowed, true, 'an unreadable stored version (0) still covers the first fourteen');
       const live = masterAuthority.evaluateFleetProvisioningCall(config,
         { headers: { authorization: `Bearer ${token}` }, action: 'project-create', expectedGeneration: generation });
       assert.equal(live.allowed, true);
-      assert.notEqual(masterAuthority.FLEET_PROVISIONING_ACTIONS.length, Object.keys(since).length, 'the fixture list is wider than today\'s');
+
+      assert.equal((await post(false)).status, 200);
+      assert.equal((await post(true, undefined, { permissionsVersion: 2 })).status, 200);
+      const now = store.config.load();
+      assert.equal(masterAuthority.evaluateFleetProvisioningCall(now,
+        { headers: { authorization: `Bearer ${token}` }, action: 'fleet-seat-add', expectedGeneration: now.master.lifecycleGeneration }).allowed, true);
     });
   });
 
