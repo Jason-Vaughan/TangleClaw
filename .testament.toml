@@ -929,6 +929,7 @@ files = [
   "test/ingress-cutover.test.js",
   "test/install-sh-platform-guard.test.js",
   "test/install-sh.test.js",
+  "test/kaizen-pings.test.js",
   "test/landing-projects-load.test.js",
   "test/launch-baseline.test.js",
   "test/launch-binding-dispatch.test.js",

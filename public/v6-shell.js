@@ -2163,9 +2163,9 @@
   }
 
   /**
-   * The sidebar's four-icon toolbar (#3068): hide the sidebar, the fleet view
-   * (the only mode today, so always pressed), the search toggle, and chat
-   * history and recents (#3066). Symbols only: each is named by its title
+   * The sidebar's icon toolbar (#3068): hide the sidebar, the fleet view
+   * (the only mode today, so always pressed), the search toggle, chat
+   * history and recents (#3066), and Report Friction (#3551). Symbols only: each is named by its title
    * and aria-label.
    * @param {boolean} searchOpen - Whether the search and engine filters show.
    * @param {boolean} [historyOpen] - Whether the history panel shows (#3066).
@@ -2182,7 +2182,128 @@
         { attrs: ` aria-controls="v6SidebarSearch" aria-expanded="${searchOpen}" aria-pressed="${searchOpen}"` })}
       ${icon('v6SidebarFutureSlot', historyOpen ? 'Hide chat history and recents' : 'Chat history and recents', '🕓',
         { attrs: ` aria-controls="v6HistoryPanel" aria-expanded="${historyOpen}" aria-pressed="${historyOpen}"` })}
+      ${icon('v6ReportFriction', 'Report Friction', '⚑', { attrs: ' aria-haspopup="dialog"' })}
     </div>`;
+  }
+
+  /** The kinds a friction ping may be (#3551), as `POST /api/v6/kaizen/pings` names them, with what each one covers. */
+  const FRICTION_KINDS = Object.freeze([
+    Object.freeze(['ux', 'Confusing or awkward screen']),
+    Object.freeze(['cli', 'Command line']),
+    Object.freeze(['flake', 'Works only sometimes']),
+    Object.freeze(['defect', 'Broken'])
+  ]);
+  /** The server's own limits on a ping's summary and on the page it came from, in characters. */
+  const FRICTION_SUMMARY_MAX = 280;
+  const FRICTION_ROUTE_MAX = 200;
+
+  /**
+   * Open the Report Friction dialog (#3551): what kind, one line about it,
+   * and the page it was filed from. It is built from elements and
+   * `textContent`, never markup, because it repeats back text the server and
+   * the address bar supply. It hangs off `<body>`, not the shell's own root,
+   * so the poll that redraws the shell every few seconds cannot take what is
+   * half typed.
+   * @param {Document} doc
+   * @param {{route: string, submit: function({kind: string, summary: string, route: string}): Promise<{ok: boolean, message?: string}>,
+   *   onClose: function(): void}} opts
+   * @returns {{close: function(): void}}
+   */
+  function openFrictionDialog(doc, opts) {
+    const el = (tag, className, text, id) => {
+      const node = doc.createElement(tag);
+      if (className) node.className = className;
+      if (text) node.textContent = text;
+      if (id) node.id = id;
+      return node;
+    };
+    const field = (labelText, control) => {
+      const group = el('div', 'form-group');
+      const label = el('label', 'form-label', labelText);
+      label.setAttribute('for', control.id);
+      group.appendChild(label);
+      group.appendChild(control);
+      return group;
+    };
+    const route = String(opts.route || '').slice(0, FRICTION_ROUTE_MAX);
+
+    const kind = el('select', 'form-select', '', 'v6FrictionKind');
+    FRICTION_KINDS.forEach(([value, label]) => {
+      const option = el('option', '', label);
+      option.value = value;
+      kind.appendChild(option);
+    });
+    kind.value = FRICTION_KINDS[0][0];
+    const summary = el('input', 'form-input', '', 'v6FrictionSummary');
+    summary.type = 'text';
+    summary.value = '';
+    summary.maxLength = FRICTION_SUMMARY_MAX;
+    ['autocomplete:off', 'data-1p-ignore:', 'data-lpignore:true', 'data-bwignore:'].forEach((pair) => {
+      const [name, value] = pair.split(':');
+      summary.setAttribute(name, value);
+    });
+    const status = el('p', 'modal-text', '', 'v6FrictionStatus');
+    status.setAttribute('role', 'status');
+    const cancel = el('button', 'btn btn-secondary', 'Close', 'v6FrictionClose');
+    cancel.type = 'button';
+    const send = el('button', 'btn btn-primary', 'Send', 'v6FrictionSend');
+    send.type = 'submit';
+
+    const actions = el('div', 'modal-actions');
+    actions.appendChild(cancel);
+    actions.appendChild(send);
+    const form = el('form', '', '', 'v6FrictionForm');
+    form.appendChild(field('What kind of friction?', kind));
+    form.appendChild(field('What got in the way?', summary));
+    if (route) form.appendChild(el('p', 'modal-text', `Sent with this page's address: ${route}`));
+    form.appendChild(status);
+    form.appendChild(actions);
+    const title = el('h3', 'modal-title', 'Report Friction', 'v6FrictionTitle');
+    const box = el('div', 'modal-content');
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-modal', 'true');
+    box.setAttribute('aria-labelledby', title.id);
+    box.appendChild(title);
+    box.appendChild(form);
+    const backdrop = el('div', 'modal-backdrop open', '', 'v6FrictionDialog');
+    backdrop.appendChild(box);
+
+    let open = true;
+    let sending = false;
+    const close = () => {
+      if (!open) return;
+      open = false;
+      backdrop.remove();
+      opts.onClose();
+    };
+    cancel.addEventListener('click', close);
+    // The page's shared dialog keys (public/api-helper.js) keep Tab inside any
+    // open `.modal-backdrop` and turn Escape into this click.
+    backdrop.addEventListener('click', (evt) => { if (evt && evt.target === backdrop) close(); });
+    form.addEventListener('submit', async (evt) => {
+      evt.preventDefault();
+      if (sending) return;
+      const text = String(summary.value || '').trim();
+      if (!text) {
+        status.textContent = 'Say what got in the way first.';
+        summary.focus();
+        return;
+      }
+      sending = true;
+      send.disabled = true;
+      status.textContent = 'Sending…';
+      const result = await opts.submit({ kind: kind.value, summary: text, route });
+      sending = false;
+      send.disabled = false;
+      if (result.ok) summary.value = '';
+      status.textContent = result.ok
+        ? 'Recorded. Thank you.'
+        : `Not recorded: ${result.message || 'the server refused it'}`;
+      if (open) summary.focus();
+    });
+    doc.body.appendChild(backdrop);
+    summary.focus();
+    return { close };
   }
 
   /**
@@ -10526,6 +10647,17 @@
       return api(url, { method, headers, body: JSON.stringify(body) });
     }
 
+    /**
+     * File the operator's friction ping (#3551).
+     * @param {{kind: string, summary: string, route: string}} report
+     * @returns {Promise<{ok: boolean, message?: string}>}
+     */
+    async function reportFriction({ kind, summary, route }) {
+      const body = { kind, summary, ...(route ? { route } : {}) };
+      const recorded = await operatorMutate('/api/v6/kaizen/pings', 'POST', body);
+      return recorded ? { ok: true } : { ok: false, message: api.lastError || '' };
+    }
+
     /** @returns {Object<string, string>} Configured delegates, logical project id -> project id. */
     function delegates() {
       return prefs.get('tc_v6_project_delegates', {}, isStringMap);
@@ -12863,6 +12995,7 @@
         }
         if (typeof shell.setMedusaHubRefresher === 'function') shell.setMedusaHubRefresher(refreshMedusaHub);
         if (typeof shell.setFolderTrustSetter === 'function') shell.setFolderTrustSetter(setFolderTrust);
+        if (typeof shell.setFrictionReporter === 'function') shell.setFrictionReporter(reportFriction);
         if (typeof shell.setMemberLifecycleActions === 'function') {
           shell.setMemberLifecycleActions({
             start: startMemberSession, relaunchAfterWrap, kill: killMember, check: checkMember, identify: identifySession, sameSession: checkSameSession
@@ -14919,6 +15052,9 @@
     // #4312: the run after which a lane was not started again, by role.
     const memberNotRelaunched = new Map();
     let memberLifecycleActions = null;
+    // #3551: the live controller's friction submit, and the dialog while it is open.
+    let frictionReporter = null;
+    let frictionDialog = null;
     // #3606 round 2 (PRR-A + PRR-B BLOCKING): the open popover's own
     // document-level Escape/outside-click dismissal listeners, attached
     // exactly once per open (never per render -- `doc` itself is stable
@@ -15123,6 +15259,8 @@
       const chatShowFleet = doc.getElementById('v6ChatShowFleet');
       if (chatShowFleet) chatShowFleet.addEventListener('click', () => { toggleSidebar(false); focusById('v6SidebarCollapse'); });
       wireHistory();
+      const reportFriction = doc.getElementById('v6ReportFriction');
+      if (reportFriction) reportFriction.addEventListener('click', showFrictionDialog);
       const searchToggle = doc.getElementById('v6SidebarSearchToggle');
       if (searchToggle) searchToggle.addEventListener('click', () => { toggleSearch(); focusById('v6SidebarSearchToggle'); });
       const fleetPicker = doc.getElementById('v6FilterFleet');
@@ -15189,6 +15327,21 @@
         });
       });
       wireWizard();
+    }
+
+    /** Open Report Friction (#3551) for the page on screen, once; closing it returns to its button. */
+    function showFrictionDialog() {
+      if (frictionDialog) return;
+      frictionDialog = openFrictionDialog(doc, {
+        route: (win && win.location && win.location.hash) || '',
+        submit: async (report) => (frictionReporter
+          ? frictionReporter(report)
+          : { ok: false, message: 'the page is still loading. Try again in a moment.' }),
+        onClose: () => {
+          frictionDialog = null;
+          focusById('v6ReportFriction');
+        }
+      });
     }
 
     /** @param {string} id */
@@ -19798,6 +19951,8 @@
        * @param {function(): void} fn
        */
       setMedusaHubRefresher(fn) { medusaHubRefresher = typeof fn === 'function' ? fn : null; },
+      /** The live controller's friction submit (#3551), `({kind, summary, route}) => Promise<{ok, message?}>`. */
+      setFrictionReporter(fn) { frictionReporter = typeof fn === 'function' ? fn : null; },
       /** Show an outcome on the page's toast, `(text, 'ok'|'warn')` (#3815, #3741). */
       notice(text, kind) { showNotice(text, kind); },
       /** The live controller's folder-trust setter, `(projectId, on)` (#3741). */
@@ -19862,6 +20017,7 @@
         // <body> mid-redraw) must not outlive the shell, nor its websocket.
         hoodInteractive = false;
         disposeHoodTerminal();
+        if (frictionDialog) frictionDialog.close();
       }
     };
   }

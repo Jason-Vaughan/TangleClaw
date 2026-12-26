@@ -224,6 +224,7 @@ const launchAgentScan = require('./lib/launchagent-scan');
 const v3Validator = require('./lib/v6/sprint-report-validator-v3');
 const c1 = require('./lib/v6/c1-logical-projects');
 const e5 = require('./lib/v6/e5-kaizen-ledger');
+const e5Pings = require('./lib/v6/e5-kaizen-pings');
 const authorityService = require('./lib/v6/authority-service');
 const transitionLedger = require('./lib/v6/transition-ledger');
 const incidentRegistry = require('./lib/v6/incident-registry');
@@ -11276,6 +11277,88 @@ route('GET', '/api/v6/kaizen/gate0-feed', (req, res) => {
   const visible = scope.allowedLogicalProjectIds === null
     ? rows : rows.filter((r) => _v6KaizenOwns(scope.allowedLogicalProjectIds, r.logical_project_id));
   jsonResponse(res, 200, visible);
+});
+
+// ── Friction pings (#3551) ──
+
+/**
+ * Prove a friction-ping write is the operator's own, or refuse it. A request
+ * carrying a launch binding is refused first, so no session can triage by
+ * dressing its request up as the dashboard's. Triage is the operator's alone:
+ * no server record names an Observer yet, and a project's name is not one.
+ * @param {http.IncomingMessage} req
+ * @param {http.ServerResponse} res - Written on refusal.
+ * @param {string} action - What the route does.
+ * @returns {{clearance: string, actor: (string|null)}|null}
+ */
+function _v6KaizenPingOperator(req, res, action) {
+  return _requireOperatorWriteExcludingLaunchBinding(req, res, {
+    logEvent: 'Refused a friction ping write',
+    logContext: { action },
+    fallbackAction: action,
+    sameOriginWhat: 'A friction ping write',
+    unauthenticated: `Sign in to ${action}.`,
+    machineClient: `Only the operator or a launched session may ${action}, and this local process is neither.`,
+    openToken: `This install has no login, so a request to ${action} must carry the anti-forgery token its dashboard was issued. `
+      + 'Reload the dashboard and try again.',
+    gateUnsupported: (gateState) => `Nobody can ${action} while the login gate is "${gateState}".`
+  });
+}
+
+/**
+ * Answer a friction-ping result, with the module's own sentence on a refusal.
+ * @param {http.ServerResponse} res
+ * @param {object} result - From `lib/v6/e5-kaizen-pings.js`.
+ * @param {number} [successStatus]
+ * @returns {void}
+ */
+function _v6RespondPing(res, result, successStatus = 200) {
+  if (result.ok) return jsonResponse(res, successStatus, result);
+  if (result.retryAfterSeconds) res.setHeader('Retry-After', String(result.retryAfterSeconds));
+  const { ok: _ok, code, ...extra } = result;
+  errorResponse(res, V6_STATUS_BY_CODE[code] || 400, e5Pings.describeRefusal(result), code, extra);
+}
+
+route('POST', '/api/v6/kaizen/pings', (req, res, _params, body) => {
+  const scope = kaizenScopeCaller(req, res, 'record a friction ping');
+  if (!scope) return;
+  const access = sharedDocsAccess.resolveAccess(req);
+  let caller = { source: 'operator', projectId: null, sessionId: null, lane: null };
+  if (access.kind === sharedDocsAccess.KINDS.PROJECT) {
+    const project = store.projects.get(access.projectId);
+    caller = { source: 'session', projectId: access.projectId, sessionId: access.sessionId, lane: project ? project.name : null };
+  } else if (!_v6KaizenPingOperator(req, res, 'record a friction ping')) {
+    return;
+  }
+  _v6RespondPing(res, e5Pings.createPing(v6Db(), { caller, report: _v6Body(body) }), 201);
+});
+
+route('GET', '/api/v6/kaizen/pings', (req, res) => {
+  const scope = kaizenScopeCaller(req, res, 'list friction pings');
+  if (!scope) return;
+  _v6RespondPing(res, e5Pings.listPings(v6Db(), {
+    query: parseQuery(reqUrl(req).search), logicalProjectIds: scope.allowedLogicalProjectIds
+  }));
+});
+
+route('POST', '/api/v6/kaizen/pings/:id/promote', (req, res, params, body) => {
+  const scope = kaizenScopeCaller(req, res, 'promote a friction ping');
+  if (!scope) return;
+  const proof = _v6KaizenPingOperator(req, res, 'promote a friction ping');
+  if (!proof) return;
+  _v6RespondPing(res, e5Pings.promotePing(v6Db(), {
+    id: params.id, fields: _v6Body(body), triagedBy: proof.actor || proof.clearance
+  }), 201);
+});
+
+route('POST', '/api/v6/kaizen/pings/:id/dismiss', (req, res, params, body) => {
+  const scope = kaizenScopeCaller(req, res, 'dismiss a friction ping');
+  if (!scope) return;
+  const proof = _v6KaizenPingOperator(req, res, 'dismiss a friction ping');
+  if (!proof) return;
+  _v6RespondPing(res, e5Pings.dismissPing(v6Db(), {
+    id: params.id, reason: _v6Body(body).reason, triagedBy: proof.actor || proof.clearance
+  }));
 });
 
 // ── Sprint Report Validator v3 (#2979) ──
