@@ -46,7 +46,7 @@ Each live lane carries three separate blocks, and a fourth when it was nudged or
 | Block | What it is |
 |---|---|
 | `engine` | What the pane was observed doing: `busy`, `at-rest`, `not-at-rest` or `unknown`, with `reason`, `observedAt`, `ageSeconds` |
-| `workload` | The newest receipt, with `provenance`: `explicit-receipt`, `stale` (with `staleReason`) or `none`. `narrowing` is present when the operator has narrowed the lane |
+| `workload` | The newest receipt, with `provenance`: `explicit-receipt`, `stale` (with `staleReason`) or `none`. `narrowing` is present when the operator has narrowed the lane. `wrapBlocked` is `{runId, step, since, failed}` while the lane's last wrap stopped and waits for an answer, also beside a newer receipt, else `null` (#4312) |
 | `composed` | The verdict: `availability`, `clearance`, and the `reasons` behind it |
 | `nudge` | `null`, or what was done about the lane's stale receipt and not answered: `nudgedAt`, `receiptSeq`, `ageSeconds` for the nudge (`nudgedAt` is `null` on a lane escalated without one, and `notNudgedReason` then says why), and `escalatedAt`, `escalatedAgeSeconds`, `escalationRoute` (`coordinator` or `operator`) and `escalatedTo` (the coordinator project's name, `null` on the operator route) for the escalation. `operatorNotice` is what became of the operator's notice for an escalation on the operator route: `null` when none was raised, else the state of its item in the bridge's outbound queue (`ready`, `blocked`, `delivered`, `dropped`); it is `null` on every other lane. See [Nudging a lane whose report expired](#nudging-a-lane-whose-report-expired) |
 
@@ -68,8 +68,11 @@ Each live lane carries three separate blocks, and a fourth when it was nudged or
 
 - It expires: 30 min for `working`; 120 min for `waiting-external`, `blocked` and `complete`.
 - A control hold, release, stop, rebind or close is recorded after it.
-- A wrap is requested, or starts after it.
+- A wrap starts after it. How that wrap ends does not bring the receipt back; it only names the reason (`wrap-started`, `wrap-blocked`, `wrap-failed`, `wrap-cancelled`, `wrap-finished`).
+- A wrap that was running when it was written is blocked or fails. Report again after that: `tc sessions` then shows the new report, and still says that the wrap waits for an answer.
 - The launch ends.
+
+The server keeps a wrap in memory only. After a restart of TangleClaw, an update included, it no longer knows of a wrap that ran before, so a report that stopped counting because of that wrap counts again until it expires or is replaced.
 
 Ordinary messages supersede nothing. A typed assignment-dispatch will, once it exists (ADR 0020 §4).
 

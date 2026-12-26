@@ -3329,7 +3329,10 @@ async function confirmWrap() {
       return;
     }
     if (hooks) {
-      if (hooks.onSettled) awaitDashboardWrapFailure(target, data.runId).then(hooks.onSettled);
+      if (hooks.onSettled) {
+        let stop = null;
+        awaitDashboardWrapFailure(target, data.runId, (s) => { stop = s; }).then((failure) => hooks.onSettled(failure, stop));
+      }
       closeWrapModal(true);
       hooks.onStarted(data.runId);
       return;
@@ -3380,9 +3383,11 @@ const DASHBOARD_WRAP_POLL_MS = 4000;
  *
  * @param {string} name - Project name
  * @param {string} runId - The run the POST started
+ * @param {(stop: {runId: string, step: string|null, failed: boolean}) => void} [noteStop] - Told
+ *   when the run stopped and waits for an answer (#4312), which null alone does not say.
  * @returns {Promise<string|null>} A reason to show, or null to close the modal
  */
-async function awaitDashboardWrapFailure(name, runId) {
+async function awaitDashboardWrapFailure(name, runId, noteStop) {
   const url = `/api/sessions/${encodeURIComponent(name)}/wrap/status`;
   for (;;) {
     let status = null;
@@ -3394,6 +3399,7 @@ async function awaitDashboardWrapFailure(name, runId) {
     }
     if (status && status.runId === runId && status.running !== true) {
       const result = status.result;
+      if (noteStop && status.wrapBlocked) noteStop(status.wrapBlocked);
       if (result && result.pipelineResult) return null;
       if (result) return result.error || 'Wrap failed.';
       if (status.stale === true) {

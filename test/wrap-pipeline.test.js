@@ -431,6 +431,7 @@ describe('wrap-pipeline (#139 Chunk 3)', () => {
         [{ runId: null, sessionId: null, running: false, finishedAt: null, result: null }, /no previous run/],
         [blockedRun({ run: { running: true } }), /still in flight/],
         [blockedRun({ run: { sessionId: SESSION + 1 } }), /another session/],
+        [blockedRun({ run: { setAside: true } }), /set aside/],
         [blockedRun({ pipelineResult: { commitSha: 'abc' } }), /committed/],
         [blockedRun({ pipelineResult: { ok: true, blockedAt: null } }), /did not halt/],
         [blockedRun({ run: { finishedAt: NOW - wrapPipeline.RESUME_WINDOW_MS - 1 } }), /older than the resume window/]

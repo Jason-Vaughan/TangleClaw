@@ -4,6 +4,7 @@ const { describe, it, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
+const { EventEmitter } = require('node:events');
 const path = require('node:path');
 const probe = require('../lib/codex-compat-probe');
 const upgradeDrain = require('../scripts/codex-upgrade-drain');
@@ -142,6 +143,125 @@ describe('digest-bound Codex compatibility receipts', () => {
     assert.equal(probe.compatibilityStatus({ ...input(), probeSchemaVersion: 2 }).reasonCode, 'compatibility_receipt_missing');
   });
 
+  /** Both ways to ask, for what must not depend on the way. */
+  const ways = [['on the thread', (asked) => probe.ensureCompatibility(asked)], ['without holding it', (asked) => probe.ensureCompatibilityAwaiting(asked)]];
+
+  /**
+   * A worker that is started without holding the thread, and ends when it is told to.
+   * @returns {{started: object[], end: (stdout?: string, status?: number) => void}}
+   */
+  function standInWorker() {
+    const started = [];
+    for (const name of ['spawnSync', 'sleep']) probe._seams[name] = () => { throw new Error(`${name} held the thread`); };
+    probe._seams.spawn = () => {
+      const stream = () => Object.assign(new EventEmitter(), { setEncoding() {} });
+      const child = Object.assign(new EventEmitter(), { pid: null, stdout: stream(), stderr: stream() });
+      started.push(child);
+      return child;
+    };
+    const pass = JSON.stringify({ compatible: true, evidence: { initialize: { serverVersion: '0.178.0' } } });
+    return {
+      started,
+      end: (stdout = pass, status = 0) => { started.at(-1).stdout.emit('data', stdout); started.at(-1).emit('close', status); }
+    };
+  }
+
+  const locks = () => fs.readdirSync(path.join(dir, 'codex-compatibility', 'locks'));
+
+  describe('asked without holding the thread (#4150)', () => {
+    it('lets the thread go, and everyone who waits for the same executable gets the one answer', async () => {
+      const worker = standInWorker();
+      const [first, second] = [probe.ensureCompatibilityAwaiting(input()), probe.ensureCompatibilityAwaiting(input())];
+      assert.ok(first instanceof Promise && second instanceof Promise);
+      await new Promise((resolve) => { setImmediate(resolve); });
+      assert.equal(locks().length, 1);
+      worker.end();
+      assert.equal((await first).cached, false);
+      assert.deepEqual(await second, await first);
+      assert.equal(worker.started.length, 1);
+      assert.deepEqual(locks(), []);
+      assert.equal(probe.ensureCompatibility(input()).cached, true, 'one who holds the thread reads the same receipt');
+    });
+
+    it('and one who holds the thread meanwhile is told so at once, not when a time is up', async () => {
+      const worker = standInWorker();
+      const running = probe.ensureCompatibilityAwaiting(input());
+      const met = probe.ensureCompatibility(input());
+      assert.deepEqual([met.compatible, met.busy, met.reasonCode], [false, true, 'probe_running']);
+      assert.equal(locks().length, 1, 'the check keeps its lock');
+      worker.end();
+      assert.equal((await running).compatible, true);
+    });
+
+    it('a check that fails says so to everyone and can be made again', async () => {
+      const worker = standInWorker();
+      const both = [probe.ensureCompatibilityAwaiting(input()), probe.ensureCompatibilityAwaiting(input())];
+      worker.end('not json');
+      for (const answer of await Promise.all(both)) assert.equal(answer.reasonCode, 'probe_malformed_output');
+      const again = probe.ensureCompatibilityAwaiting(input());
+      worker.end();
+      assert.equal((await again).compatible, true);
+      assert.equal(worker.started.length, 2);
+    });
+
+    it('waits for the check of another process, and takes its receipt', async () => {
+      const worker = standInWorker();
+      const checked = probe.ensureCompatibilityAwaiting(input());
+      const lock = path.join(dir, 'codex-compatibility', 'locks', locks()[0]);
+      worker.end();
+      const { receipt } = await checked;
+      const file = path.join(dir, 'codex-compatibility', 'receipts', fs.readdirSync(path.join(dir, 'codex-compatibility', 'receipts'))[0]);
+      fs.renameSync(file, `${file}.later`);
+      fs.mkdirSync(lock);
+      let looks = 0;
+      probe._seams.sleepLater = async () => { looks += 1; if (looks === 3) fs.renameSync(`${file}.later`, file); };
+      const landed = await probe.ensureCompatibilityAwaiting(input());
+      assert.deepEqual([landed.receipt, landed.waitedForSingleFlight, looks], [receipt, true, 3]);
+      fs.rmSync(file);
+      let now = 0;
+      probe._seams.now = () => now;
+      probe._seams.sleepLater = async (ms) => { now += ms; };
+      assert.equal((await probe.ensureCompatibilityAwaiting(input())).reasonCode, 'probe_lock_timeout');
+      assert.equal(fs.existsSync(lock), true, 'the lock of another is left alone');
+    });
+
+    it('a worker that writes too much or cannot be started is a refusal', async () => {
+      const worker = standInWorker();
+      const flooded = probe.ensureCompatibilityAwaiting(input());
+      worker.end('x'.repeat(40 * 1024));
+      const answer = await flooded;
+      assert.equal(answer.reasonCode, 'probe_spawn_failed');
+      assert.match(answer.reason, /wrote more than/);
+      const failed = probe.ensureCompatibilityAwaiting(input());
+      worker.started.at(-1).emit('error', new Error('no more processes'));
+      assert.match((await failed).reason, /no more processes/);
+      probe._seams.spawn = () => { throw new Error('refused by the system'); };
+      assert.match((await probe.ensureCompatibilityAwaiting(input())).reason, /refused by the system/);
+      assert.deepEqual(locks(), []);
+    });
+
+    it('the shutdown ends a real check with its processes, and the next one can run', async () => {
+      const pidFile = path.join(dir, 'stopped-child.pid');
+      fs.writeFileSync(executable, `#!/usr/bin/env node
+require('node:fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+setInterval(() => {}, 1000);
+`, { mode: 0o700 });
+      const checked = probe.ensureCompatibilityAwaiting(input());
+      const deadline = Date.now() + 10_000;
+      while (!(fs.existsSync(pidFile) && fs.readFileSync(pidFile, 'utf8')) && Date.now() < deadline) await new Promise((resolve) => { setTimeout(resolve, 10); });
+      const childPid = Number(fs.readFileSync(pidFile, 'utf8'));
+      assert.equal(probe.stopChecks(), 1);
+      assert.deepEqual(locks(), [], 'at once: nobody is left to give it back later');
+      assert.equal((await checked).reasonCode, 'probe_nonzero_exit', 'it was told to end; by itself it would have named the socket it waited for');
+      assert.equal(_waitForProcessDeathSync(childPid), true);
+      assert.equal(probe.stopChecks(), 0);
+      const worker = standInWorker();
+      const again = probe.ensureCompatibilityAwaiting(input());
+      worker.end();
+      assert.equal((await again).compatible, true);
+    });
+  });
+
   it('does not publish a receipt for a bounded worker refusal or malformed output', () => {
     probe._seams.spawnSync = () => ({
       status: 2,
@@ -170,7 +290,7 @@ describe('digest-bound Codex compatibility receipts', () => {
     assert.equal(probe.compatibilityStatus(input()).compatible, false);
   });
 
-  it('leaves no process group or scratch directory when the parent hard timeout kills a hung worker', () => {
+  for (const [way, ensure] of ways) it(`leaves no process group or scratch directory when the parent hard timeout kills a hung worker, asked ${way}`, async () => {
     const pidFile = path.join(dir, 'hung-child.pid');
     fs.writeFileSync(executable, `#!/usr/bin/env node
 const fs = require('node:fs');
@@ -189,7 +309,7 @@ setInterval(() => {}, 1000);
     probe._seams.probeTimeoutMs = () => 2500;
     const before = new Set(fs.readdirSync(dir).filter((name) => name.startsWith('tc-codex-probe-')));
 
-    const timedOut = probe.ensureCompatibility(input());
+    const timedOut = await ensure(input());
 
     assert.equal(timedOut.compatible, false);
     assert.equal(timedOut.reasonCode, 'probe_timeout');
@@ -199,7 +319,7 @@ setInterval(() => {}, 1000);
     assert.deepEqual(after, []);
   });
 
-  it('leaves no process group or scratch directory when the app-server kills its worker immediately after spawn', () => {
+  for (const [way, ensure] of ways) it(`leaves no process group or scratch directory when the app-server kills its worker immediately after spawn, asked ${way}`, async () => {
     const pidFile = path.join(dir, 'crash-window-child.pid');
     fs.writeFileSync(executable, `#!/usr/bin/env node
 const fs = require('node:fs');
@@ -210,7 +330,7 @@ setInterval(() => {}, 1000);
     probe._seams.spawnSync = realSeams.spawnSync;
     const before = new Set(fs.readdirSync(dir).filter((name) => name.startsWith('tc-codex-probe-')));
 
-    const crashed = probe.ensureCompatibility(input());
+    const crashed = await ensure(input());
 
     assert.equal(crashed.compatible, false);
     assert.equal(crashed.reasonCode, 'probe_nonzero_exit');
