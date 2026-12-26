@@ -116,8 +116,8 @@ describe('large JSON reads travel compressed, validated and 304-able (#4350)', (
     server = createServer();
     await new Promise((resolve) => { server.listen(0, '127.0.0.1', () => { port = server.address().port; resolve(); }); });
     for (let i = 0; i < PROJECTS; i++) {
-      // No `git init`: a repository is not this test's subject, and a Medium
-      // test spawns nothing.
+      // No `git init`: a repository is not this test's subject, and this
+      // test itself spawns nothing.
       const { status } = await post('/api/projects', asOperator(), { name: `delivery-aware-${i}`, gitInit: false }); // eslint-disable-line no-await-in-loop
       assert.equal(status, 201);
       // A project with no session is left out of the fleet awareness answer
@@ -132,7 +132,7 @@ describe('large JSON reads travel compressed, validated and 304-able (#4350)', (
     }
     // Leases straight into the registry: the route lists them, how they got
     // there is not this test's subject. On another host, so the registry asks
-    // this machine nothing about them (a Medium test spawns nothing).
+    // this machine nothing about them (this test itself spawns nothing).
     for (let i = 0; i < LEASES; i++) {
       const result = porthub.registerPort(47900 + i, `delivery-aware-${i % PROJECTS}`, `svc-${i}`, { permanent: true, host: LEASE_HOST });
       assert.ok(result && !result.error, `lease ${47900 + i}: ${JSON.stringify(result)}`);
