@@ -250,11 +250,41 @@ function setConnected(connected) {
 
 // ── Data Loading ──
 
+/**
+ * Write the server's version into the header as the page opens.
+ * @returns {Promise<void>}
+ */
 async function loadVersion() {
   const data = await api('/api/version');
   if (data) {
     document.getElementById('version').textContent = `v${data.version}`;
+    noteServerVersion(data.version);
   }
+}
+
+// The version the server had when this page first asked, which is the version
+// of the code the page runs (#4242).
+let _pageVersion = null;
+
+/**
+ * Show the Reload banner while the server runs another version than the one
+ * this page was loaded with (#4242). The header follows the server, so an old
+ * page would otherwise name the new version and look up to date. The page
+ * never reloads by itself: something may be typed in it.
+ * @param {string|null|undefined} version - What the server answers now.
+ * @returns {void}
+ */
+function noteServerVersion(version) {
+  if (typeof version !== 'string' || !version) return;
+  if (!_pageVersion) _pageVersion = version;
+  const banner = document.getElementById('reloadPageBanner');
+  if (!banner) return;
+  if (version === _pageVersion) { banner.classList.add('hidden'); return; }
+  const text = `TangleClaw is now v${version}, but this page still runs v${_pageVersion}. Reload it to update.`;
+  const textEl = document.getElementById('reloadPageBannerText');
+  if (textEl.textContent !== text) textEl.textContent = text;
+  document.getElementById('reloadPageBtn').onclick = () => window.location.reload();
+  banner.classList.remove('hidden');
 }
 
 /**
@@ -310,7 +340,7 @@ async function loadServerInfo(opts) {
   // not drive — a terminal `apply-update.js`, `launchctl kickstart`, a launchd
   // respawn — left the header naming a version the server had stopped running,
   // with no signal that would ever correct it.
-  renderRunningVersion(data.runningVersion);
+  renderRunningVersion(data.runningVersion, data.startedAt);
 
   // #227: the clone is behind origin/main. Rendered before the stale-server
   // branches below because those `return` — and a checkout that is both
@@ -362,11 +392,17 @@ async function loadServerInfo(opts) {
  * older server that predates the field should read as "unchanged", not as
  * "version unknown".
  *
+ * So does an answer from before the restart this page has already seen: a poll
+ * may take the one another tab got up to 90 seconds ago.
+ *
  * @param {string|null|undefined} version - `runningVersion` from /api/server-info
+ * @param {string|null} [startedAt] - When the process that answered started.
  * @returns {void}
  */
-function renderRunningVersion(version) {
+function renderRunningVersion(version, startedAt) {
   if (typeof version !== 'string' || !version) return;
+  if (startedAt && state.serverStartedAt && startedAt < state.serverStartedAt) return;
+  noteServerVersion(version);
   _lastRenderedVersion = version;
   const el = document.getElementById('version');
   if (!el || _versionLabelHeld) return; // a check result is occupying the label

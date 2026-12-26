@@ -877,7 +877,7 @@ describe('turns in the order they happened, and a composer that empties on Enter
   it('interleaves each user message with the replies around it, each drawn once, a sent one not yet on screen last', () => {
     const html = G.tcV6ConversationViewMarkup(view([ev(1, 'User1'), ev(2, 'User2'), ev(3, 'User3')], [
       { role: 'user', text: 'User1', recorded: true }, { role: 'assistant', text: 'Asst1' },
-      { role: 'user', text: 'User2', recorded: true }, { role: 'assistant', text: 'Asst2' }]));
+      { role: 'user', text: 'User2', recorded: true }, { role: 'assistant', text: 'Asst2' }], { lastSent: { id: 3, text: 'User3' } }));
     assert.deepEqual(order(html), ['User1', 'Asst1', 'User2', 'Asst2', 'User3']);
   });
 
@@ -890,7 +890,7 @@ describe('turns in the order they happened, and a composer that empties on Enter
   it('pairs keep the pane\'s order when a message repeats', () => {
     const html = G.tcV6ConversationViewMarkup(view([ev(1, 'a'), ev(2, 'b'), ev(3, 'a')], [
       { role: 'user', text: 'a', recorded: true }, { role: 'assistant', text: 'A1' },
-      { role: 'user', text: 'b', recorded: true }, { role: 'assistant', text: 'A2' }]));
+      { role: 'user', text: 'b', recorded: true }, { role: 'assistant', text: 'A2' }], { lastSent: { id: 3, text: 'a' } }));
     assert.deepEqual(order(html), ['a', 'A1', 'b', 'A2', 'a']);
   });
 

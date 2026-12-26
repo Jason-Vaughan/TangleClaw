@@ -3947,6 +3947,7 @@
     const pending = pendingMarkup(chat.pending, chat.lastSent, chat.thumbs, chat.unfurls, liveTurns, v.events);
     let stream;
     let tail = '';
+    let among = liveTurns;
     if (v.error) {
       stream = `<p class="v6-conversation-empty">${escapeHtml(v.error)}</p>`;
     } else if (v.sessionId == null) {
@@ -3956,18 +3957,19 @@
       // is shown Under the Hood with the rest of the switchboard's traffic.
       // #3079 item 6: what the pane shows is drawn once, in its place
       // among the replies; what was recorded before it comes above, and
-      // what was recorded after it (sent, not yet on screen) below.
+      // what was just sent and has no reply yet below.
       const parts = arrangeRecorded(v.events, liveTurns, chat.lastSent);
       stream = parts.head.length
         ? `<ol class="v6-conversation-stream" id="v6ChatRecorded">${recordedEventsMarkup(parts.head, name, chat.thumbs, chat.unfurls)}</ol>`
         : (liveTurns.length || parts.tail.length || pending ? '<ol class="v6-conversation-stream" id="v6ChatRecorded"></ol>'
           : '<p id="v6ChatEmpty" class="v6-conversation-empty">No conversation events recorded for this session yet.</p>');
       tail = recordedEventsMarkup(parts.tail, name, chat.thumbs, chat.unfurls);
+      among = parts.live;
     }
     // #3052: the replies the session's live output shows, after what is
     // recorded; its own list so a poll can replace it without a re-render.
     stream = `<div id="v6ChatStream" class="v6-chat-stream" tabindex="0">${stream}
-      <ol id="v6ChatLive" class="v6-conversation-stream v6-chat-live-turns" aria-label="Live replies">${liveTurnsMarkup(liveTurns, name, chat.verbosity, chat.thumbs, chat.unfurls)}</ol>
+      <ol id="v6ChatLive" class="v6-conversation-stream v6-chat-live-turns" aria-label="Live replies">${liveTurnsMarkup(among, name, chat.verbosity, chat.thumbs, chat.unfurls)}</ol>
       <ol id="v6ChatRecordedTail" class="v6-conversation-stream v6-chat-recorded-tail">${tail}</ol>
       <ol id="v6ChatPending" class="v6-conversation-stream v6-chat-pending">${pending}</ol>
       <button type="button" id="v6ChatJumpLatest" class="v6-chat-jump-latest"${chat.streamPinned === false ? '' : ' hidden'}
@@ -6629,38 +6631,55 @@
   }
 
   /**
-   * Place the recorded events around the live turns (#3079 item 6). Each
-   * recorded user message the pane also shows is drawn once, as its live
-   * turn. Recorded events up to the last such one come before the live
-   * turns; those after it were sent but are not on screen yet, so they
-   * come after. When the pane shows none of them, only the message just
-   * sent from this chat counts as after.
+   * Place the recorded events around the live turns (#3079 item 6, #4268).
+   * Each recorded user message the pane also shows is drawn once, as its
+   * live turn. The pane gives no times, so any other event goes by the
+   * messages around it: right after the one recorded before it that the pane
+   * shows, or above the live turns when there is none. The end of the chat is
+   * only for what has no reply under it yet: the messages just sent from this
+   * chat, and any that follow a message the pane shows with nothing after it.
+   * An answer the pane never echoes (a menu's "1") has a reply soon, so it
+   * does not stay below newer replies.
    * @param {Array<object>|null} events - The recorded conversation events.
-   * @param {Array<{role: string, text: string, recorded?: boolean}>} liveTurns
-   * @param {{text: string}|null} [lastSent] - What this chat last recorded, until the pane shows it.
-   * @returns {{head: Array<object>, tail: Array<object>}}
+   * @param {Array<{role: string, text: string, recorded?: boolean, thought?: boolean}>} liveTurns
+   * @param {{text: string, from?: number}|null} [lastSent] - What this chat last recorded, until the
+   *   pane shows it or a newer reply; `from` is the seq of the first message still waiting with it.
+   * @returns {{head: Array<object>, live: Array<object>, tail: Array<object>}} `live` is the live turns,
+   *   with the events placed among them as turns marked `placed`.
    */
   function arrangeRecorded(events, liveTurns, lastSent) {
     const list = (Array.isArray(events) ? events : []).filter((e) => !isRecordedWake(e));
-    const matched = new Set();
-    // Newest first, each pairing with the latest event before the one the
-    // turn after it took, so the pairs keep the order the pane shows.
+    const turns = Array.isArray(liveTurns) ? liveTurns : [];
+    // Event index → the live turn that shows it. Newest first, each pairing
+    // with the latest event before the one the turn after it took, so the
+    // pairs keep the order the pane shows.
+    const shownAt = new Map();
     let below = list.length;
-    (Array.isArray(liveTurns) ? liveTurns : []).filter((t) => t && t.role === 'user' && t.recorded).reverse().forEach((t) => {
+    for (let n = turns.length - 1; n >= 0; n--) {
+      const t = turns[n];
+      if (!t || t.role !== 'user' || !t.recorded) continue;
       for (let i = below - 1; i >= 0; i--) {
         const e = list[i];
-        if (e && e.role === 'user' && sameMessage(e.content, t.text)) { matched.add(i); below = i; return; }
+        if (e && e.role === 'user' && sameMessage(e.content, t.text)) { shownAt.set(i, n); below = i; break; }
       }
-    });
-    const last = matched.size ? Math.max(...matched) : -1;
-    if (last < 0) {
-      const end = list.length - 1;
-      const sentLast = end >= 0 && lastSent && list[end] && list[end].role === 'user' && sameMessage(list[end].content, lastSent.text);
-      return sentLast ? { head: list.slice(0, end), tail: [list[end]] } : { head: list, tail: [] };
     }
+    const newest = list[list.length - 1];
+    const waiting = (e) => Boolean(lastSent && e && e.role === 'user' && (lastSent.from != null && e.seq != null
+      ? Number(e.seq) >= Number(lastSent.from) : e === newest && sameMessage(e.content, lastSent.text)));
+    const placed = new Map();
+    let at = -1;
+    const where = list.map((e, i) => {
+      if (shownAt.has(i)) { at = shownAt.get(i); return 'shown'; }
+      if (waiting(e)) return 'tail';
+      if (at < 0) return 'head';
+      if (!turns.slice(at + 1).some((t) => t && t.thought !== true)) return 'tail';
+      placed.set(at, (placed.get(at) || []).concat({ role: e && e.role, text: e && e.content, placed: true }));
+      return 'among';
+    });
     return {
-      head: list.filter((e, i) => i <= last && !matched.has(i)),
-      tail: list.filter((e, i) => i > last && !matched.has(i))
+      head: list.filter((e, i) => where[i] === 'head'),
+      live: placed.size ? turns.flatMap((t, n) => [t].concat(placed.get(n) || [])) : turns,
+      tail: list.filter((e, i) => where[i] === 'tail')
     };
   }
 
@@ -6758,8 +6777,9 @@
 
   /**
    * The live replies (#3052) as conversation bubbles, marked `is-live` because
-   * they come from the pane, not the record.
-   * @param {Array<{role: string, text: string}>} turns
+   * they come from the pane, not the record. A recorded message placed among
+   * them (#4268) is marked neither live nor in progress.
+   * @param {Array<{role: string, text: string, placed?: boolean}>} turns
    * @param {string} name
    * @param {{blockers: boolean, milestones: boolean, chatter: boolean}} [verbosity] - Which switchboard replies show (#3082).
    * @param {Object<string, string>} [thumbs] - Attached image name → `blob:` URL.
@@ -6777,13 +6797,13 @@
     // waiting.
     let from = list.length;
     for (let i = list.length - 1; i >= 0; i--) {
-      if (list[i] && list[i].role === 'user') from = i; else break;
+      if (list[i] && list[i].role === 'user' && !list[i].placed) from = i; else break;
     }
     return list.map((t, i) => {
       const status = i < from ? '' : (i === from
         ? '<span class="v6-chat-turn-status v6-chat-turn-status--processing" aria-hidden="true">● Processing…</span>'
         : '<span class="v6-chat-turn-status v6-chat-turn-status--queued" aria-hidden="true">⏳ Queued — waiting for current turn to finish</span>');
-      return `<li class="v6-conversation-event is-${escapeHtml(t && t.role)} is-live">${chatRoleMarkup(t && t.role, name)}<span class="v6-conversation-content">${messageMarkup(t && t.text, thumbs, unfurls)}</span>${status}</li>`;
+      return `<li class="v6-conversation-event is-${escapeHtml(t && t.role)}${t && t.placed ? '' : ' is-live'}">${chatRoleMarkup(t && t.role, name)}<span class="v6-conversation-content">${messageMarkup(t && t.text, thumbs, unfurls)}</span>${status}</li>`;
     }).join('');
   }
 
@@ -10122,8 +10142,10 @@
     const readFileAsBase64 = deps.readFileAsBase64 || defaultReadFileAsBase64;
     const textToBase64 = deps.textToBase64 || defaultTextToBase64;
     // #3079 item 6: per project, the message this chat last sent and
-    // recorded (its send id, recorded text and whole text), until the pane
-    // shows it, so it is drawn after the replies it followed.
+    // recorded (its send id, recorded text and whole text, the newest reply
+    // when it was sent, and the seq of the first message still waiting with
+    // it), so it is drawn after the replies it followed. It is forgotten once
+    // the pane shows it or a newer reply (#4268): a menu answer is never echoed.
     const lastSentByProject = new Map();
     // #3082: thumbnails of image attachments, one blob: URL (and one fetch in
     // flight) per (project, file), kept across polls so a poll neither
@@ -10436,8 +10458,9 @@
         // itself is chrome extractLiveTurns throws away, so it needs the
         // lines as the pane actually sent them.
         live.rawLines = res.lines;
-        // Once the pane shows it, it is placed by the pane.
-        if (sent && live.turns.some((t) => t.role === 'user' && t.recorded && (sameMessage(sent.text, t.text) || sameMessage(sent.full, t.text)))) {
+        // Once the pane shows it, it is placed by the pane. A newer reply
+        // comes after it, so it is no longer the last thing in the chat.
+        if (sent && (repliedSince(live, sent.reply) || live.turns.some((t) => t.role === 'user' && t.recorded && (sameMessage(sent.text, t.text) || sameMessage(sent.full, t.text))))) {
           lastSentByProject.delete(key);
         }
       }
@@ -10566,12 +10589,26 @@
     }
 
     /**
+     * What a chat last sent in this session. A new session counts its
+     * messages from 1 again, so what the old one was waiting for is forgotten.
+     * @param {*} projectId
+     * @param {*} sessionId
+     * @returns {object|null}
+     */
+    function lastSentIn(projectId, sessionId) {
+      const sent = lastSentByProject.get(String(projectId));
+      if (sent && String(sent.sessionId) !== String(sessionId)) lastSentByProject.delete(String(projectId));
+      return lastSentByProject.get(String(projectId)) || null;
+    }
+
+    /**
      * @param {object|null} project
-     * @returns {{id: *, text: string}|null} What the chat last sent and recorded, until the pane shows it (#3079).
+     * @returns {{id: *, text: string, from: number}|null} What the chat last sent and recorded, until
+     *   the pane shows it (#3079) or a newer reply (#4268).
      */
     function lastSentFor(project) {
       const sent = project ? lastSentByProject.get(String(project.id)) : null;
-      return sent ? { id: sent.id, text: sent.text } : null;
+      return sent ? { id: sent.id, text: sent.text, from: sent.from } : null;
     }
 
     /**
@@ -10612,6 +10649,19 @@
         if (turns[i] && turns[i].role === 'assistant' && turns[i].thought !== true) return turns[i].text;
       }
       return null;
+    }
+
+    /**
+     * Whether the pane shows more of a reply than when a message was sent
+     * (#4268). Words added to the last reply count: with no echo between them,
+     * the reply to a menu answer is read as part of the question's own turn.
+     * @param {{turns?: Array<object>}|null} live
+     * @param {string|null} reply - The newest reply when the message was sent.
+     * @returns {boolean}
+     */
+    function repliedSince(live, reply) {
+      const latest = lastReply(live);
+      return latest != null && latest !== reply;
     }
 
     /**
@@ -10928,6 +10978,7 @@
       ]);
       if (mine !== seq) return;
       chat.peek = peekView(peekEarly);
+      lastSentIn(project.id, sessionId);
       chat.live = liveView(peekEarly, project, events && events.events);
       chat.decisions = unansweredDecisions(decisionsEarly && Array.isArray(decisionsEarly.requests) ? decisionsEarly.requests : []);
       chat.decisionStatus = decisionStatus;
@@ -11608,7 +11659,10 @@
       // operator still being here.
       const written = await recordUserEvent(chat, toRecord);
       const recorded = written && typeof written === 'object' ? true : written;
-      if (recorded === true) lastSentByProject.set(String(pid), { id: sendId, text: toRecord, full: message });
+      if (recorded === true) {
+        const waiting = lastSentIn(pid, chat.sessionId);
+        lastSentByProject.set(String(pid), { id: sendId, text: toRecord, full: message, reply: before, sessionId: chat.sessionId, from: waiting ? waiting.from : written.seq });
+      }
       if (toRecord !== message) {
         const whole = (sentWhole.get(String(pid)) || []).concat(message).slice(-SENT_WHOLE_KEPT);
         sentWhole.set(String(pid), whole);
@@ -17635,7 +17689,7 @@
       detail = Object.assign({}, detail, { view: Object.assign({}, detail.view, { chat: Object.assign({}, detail.view.chat, { unfurls }) }) });
       const view = detail.view;
       const liveEl = doc.getElementById('v6ChatLive');
-      if (liveEl) liveEl.innerHTML = liveTurnsMarkup(view.chat.live ? view.chat.live.turns : [], String((view.project && view.project.name) || ''), verbosity, thumbsNow(), unfurlsNow());
+      if (liveEl) liveEl.innerHTML = liveListMarkup(view);
       wireRichPreviews(); // #3107 (PRR-A R1 C1/C2): paintTucked/paintRecorded below also re-wire (global, not scoped), but this covers #v6ChatLive explicitly even if that ever changes.
       paintTucked(view.chat.live);
       paintRecorded();
@@ -17757,7 +17811,7 @@
           const view = detail && detail.kind === 'conversation' ? detail.view : null;
           const live = view && view.chat ? view.chat.live : null;
           const liveEl = doc.getElementById('v6ChatLive');
-          if (liveEl) liveEl.innerHTML = liveTurnsMarkup(live ? live.turns : [], String((view && view.project && view.project.name) || ''), verbosity, thumbsNow(), unfurlsNow());
+          if (liveEl) liveEl.innerHTML = liveListMarkup(view);
           wireRichPreviews(); // #3107 (PRR-A R1 C1/C2): #v6ChatLive's own listeners, same reason as paintTucked's.
           paintTucked(live);
         });
@@ -17765,8 +17819,21 @@
     }
 
     /**
-     * Redraw the recorded events around the live turns, and the pending
-     * bubble (#3079 item 6), as a poll moves what the pane shows.
+     * The chat's live list, with the recorded messages that belong among the
+     * live turns (#4268).
+     * @param {object|null} view - The conversation on screen.
+     * @returns {string} HTML list items.
+     */
+    function liveListMarkup(view) {
+      const v = view || {};
+      const chat = v.chat || {};
+      const parts = arrangeRecorded(v.events, chat.live ? chat.live.turns : [], chat.lastSent);
+      return liveTurnsMarkup(parts.live, String((v.project && v.project.name) || ''), verbosity, thumbsNow(), unfurlsNow());
+    }
+
+    /**
+     * Redraw the recorded events around and among the live turns, and the
+     * pending bubble (#3079 item 6), as a poll moves what the pane shows.
      */
     function paintRecorded() {
       const view = detail && detail.kind === 'conversation' ? detail.view : null;
@@ -17776,6 +17843,7 @@
       const liveTurns = chat.live && Array.isArray(chat.live.turns) ? chat.live.turns : [];
       const parts = arrangeRecorded(view.events, liveTurns, chat.lastSent);
       paintIfChanged(doc.getElementById('v6ChatRecorded'), recordedEventsMarkup(parts.head, name, chat.thumbs, chat.unfurls));
+      paintIfChanged(doc.getElementById('v6ChatLive'), liveTurnsMarkup(parts.live, name, verbosity, thumbsNow(), unfurlsNow()));
       paintIfChanged(doc.getElementById('v6ChatRecordedTail'), recordedEventsMarkup(parts.tail, name, chat.thumbs, chat.unfurls));
       const pending = pendingMarkup(pendingSends.filter((p) => p.key === chatTargetKey()), chat.lastSent, chat.thumbs, chat.unfurls, liveTurns, view.events);
       paintIfChanged(doc.getElementById('v6ChatPending'), pending);
@@ -19125,7 +19193,7 @@
        * replaced too; `medusa`, when the update carries it, is the latest
        * status.
        * @param {{peek: object|null, live: {turns: Array, question: string|null, activity: string|null}|null,
-       *   medusa?: object|null, statusBusy?: boolean, statusAtRest?: boolean, clearSendWarning?: boolean}} update - `statusBusy` (#3167) is the
+       *   medusa?: object|null, lastSent?: object|null, statusBusy?: boolean, statusAtRest?: boolean, clearSendWarning?: boolean}} update - `statusBusy` (#3167) is the
        *   session status poll's own idle===false signal, read by chatBusyLabel alongside
        *   live.activity; omitted (not merely falsy) keeps whatever is already on screen.
        *   `statusAtRest` (#3680) is that poll's affirmative at-rest reading, kept the same way.
@@ -19143,9 +19211,10 @@
         // this changes nothing for them.
         const peek = update && 'peek' in update ? update.peek : (detail.view.chat && detail.view.chat.peek);
         const live = update && 'live' in update ? update.live : (detail.view.chat && detail.view.chat.live);
-        const name = String((detail.view.project && detail.view.project.name) || '');
         const medusa = update && 'medusa' in update ? update.medusa : detail.view.chat && detail.view.chat.medusa;
         const thumbs = update && update.thumbs ? update.thumbs : (detail.view.chat && detail.view.chat.thumbs);
+        // #4268: null is news: the message is on the pane, or has its reply.
+        const lastSent = update && 'lastSent' in update ? update.lastSent : (detail.view.chat && detail.view.chat.lastSent);
         const statusBusy = update && 'statusBusy' in update ? update.statusBusy : (detail.view.chat && detail.view.chat.statusBusy);
         const statusAtRest = update && 'statusAtRest' in update ? update.statusAtRest : (detail.view.chat && detail.view.chat.statusAtRest);
         // #3781: same "omitted keeps whatever is already on screen" rule as
@@ -19163,7 +19232,7 @@
         const priorSend = detail.view.chat && detail.view.chat.send;
         const send = update && update.clearSendWarning ? null : priorSend;
         detail = Object.assign({}, detail, {
-          view: Object.assign({}, detail.view, { chat: Object.assign({}, detail.view.chat, { peek, live, medusa, thumbs, statusBusy, statusAtRest, send, decisions, decisionStatus }) })
+          view: Object.assign({}, detail.view, { chat: Object.assign({}, detail.view.chat, { peek, live, medusa, thumbs, lastSent, statusBusy, statusAtRest, send, decisions, decisionStatus }) })
         });
         if (update && update.clearSendWarning) {
           const statusEl = doc.getElementById('v6ChatStatus');
@@ -19177,10 +19246,8 @@
         // terminal sit outside `#v6ChatPeek`, so this 4s repaint never
         // touches them (or the terminal's focus).
         paintIfChanged(doc.getElementById('v6ChatPeek'), chatPeekMarkup(peek, { hideTraffic: hideHoodTraffic }));
-        paintIfChanged(doc.getElementById('v6ChatLive'), liveTurnsMarkup(live ? live.turns : [], name, verbosity, thumbsNow(), unfurlsNow()));
-        wireRichPreviews(); // #3107 (PRR-A R1 C1/C2): setLive runs on every live poll — the bug this finding is actually about.
         paintTucked(live);
-        paintRecorded();
+        paintRecorded(); // The live turns too, and it re-wires the link previews in them (#3107).
         paintQuestions();
         paintWaitingOnExtras();
         const a = doc.getElementById('v6ChatActivity');
@@ -19337,7 +19404,7 @@
         detail = Object.assign({}, detail, { view: Object.assign({}, detail.view, { chat: Object.assign({}, detail.view.chat, { thumbs: thumbs || {} }) }) });
         const view = detail.view;
         const liveEl = doc.getElementById('v6ChatLive');
-        if (liveEl) liveEl.innerHTML = liveTurnsMarkup(view.chat.live ? view.chat.live.turns : [], String((view.project && view.project.name) || ''), verbosity, thumbsNow(), unfurlsNow());
+        if (liveEl) liveEl.innerHTML = liveListMarkup(view);
         wireRichPreviews(); // #3107 (PRR-A R1 C1/C2): same targeted-redraw gap as setLive's.
         paintTucked(view.chat.live);
         paintRecorded();
