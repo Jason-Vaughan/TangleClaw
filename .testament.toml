@@ -224,6 +224,7 @@ files = [
   "test/release-leases-panel.test.js",
   "test/release-leases-theme.test.js",
   "test/release-readiness.test.js",
+  "test/release-trends.test.js",
   "test/release-workflow.test.js",
   "test/remote-ca-installer.test.js",
   "test/remote-output-callers.test.js",
