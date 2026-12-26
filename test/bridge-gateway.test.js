@@ -934,7 +934,7 @@ describe('bridge gateway (#2031)', () => {
       const notices = store.getDb().prepare("SELECT text FROM bridge_outbound WHERE idem_key LIKE 'route:rt_gone:send-unconfirmed:v%'").all();
       assert.deepEqual(notices.map((n) => n.text), [
         'Your message was handed over, but the session it went to can no longer be identified, so its reply could not be accepted. '
-        + 'It has not been sent again. Admin-PM will follow up.'
+        + 'It has not been sent again. The Admin-PM will follow up.'
       ], 'the operator is told what is known, not that nothing is');
     });
 
@@ -1059,7 +1059,7 @@ describe('bridge gateway (#2031)', () => {
         const [item] = failures();
         assert.deepEqual(item, {
           outboundId: rows[0].outbound_id, kind: 'failure', sourceLabel: 'TangleClaw',
-          text: 'Your message did not reach its destination. It is waiting for Admin-PM to route it.',
+          text: 'Your message did not reach its destination. It is waiting for the Admin-PM to route it.',
           inReplyTo: { externalId: 'm1' }
         });
         // The write that handed the route back is the write that queued the notice.
@@ -1240,7 +1240,7 @@ describe('bridge gateway (#2031)', () => {
       for (const [what, value] of [['the message', SECRET], ['the Hub id', hubId], ['the workspace', alpha.workspaceId], ['the launch', alpha.launchId], ['the helper token', token.token || token.tokenId]]) {
         assert.ok(value && !everything.includes(String(value)), `${what} is not in the notice or its record`);
       }
-      assert.equal(claimed[0].text, 'Your message did not reach its destination. It is waiting for Admin-PM to route it.');
+      assert.equal(claimed[0].text, 'Your message did not reach its destination. It is waiting for the Admin-PM to route it.');
       assert.equal(row.digest, bridgeStore.digest(claimed[0].text));
     });
   });
@@ -1302,7 +1302,7 @@ describe('bridge gateway (#2031)', () => {
       await gateway.tick();
       assert.equal(masterState.ensures, 2, 'the window doubled');
       assert.deepEqual(waitingForHelper().map((i) => [i.kind, i.text]),
-        [['status', 'Your message is queued: Admin-PM is not available right now.']]);
+        [['status', 'Your message is queued: the Admin-PM is not available right now.']]);
 
       masterState.ensureError = null;
       later(60 * 1000);
@@ -1762,7 +1762,7 @@ describe('bridge gateway (#2031)', () => {
         await gateway.tick();
       } finally { setLevel('error'); setConsoleStream(null); }
       assert.equal(aboutCandidates().length, 0);
-      assert.equal(out.match(/cannot tell Admin-PM of waiting candidates/g).length, 1);
+      assert.equal((out.match(/cannot tell the Admin-PM of waiting candidates/g) || []).length, 1);
       masterState.listening = true;
       assert.equal((await gateway.tick()).candidatesTold, 1, 'told once it listens');
     });

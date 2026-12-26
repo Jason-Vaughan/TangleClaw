@@ -601,7 +601,7 @@ describe('bridge candidates (#2031)', () => {
       const waitingRead = await reads(session, waitingId);
       assert.deepEqual([waitingRead.status, waitingRead.body.outcome, waitingRead.body.submittedByThisLaunch], [200, 'waiting', true]);
       const waitingCli = await statusCli(session, waitingId);
-      assert.match(waitingCli.stdout, /waiting for the Master/);
+      assert.match(waitingCli.stdout, /waiting for Admin-PM/);
 
       // Approved, with the Master's own wording, and posted in two parts.
       const postedId = (await offers(session, { receipts: [{ kind: 'workload', seq: receiptSeq }] })).body.candidateId;

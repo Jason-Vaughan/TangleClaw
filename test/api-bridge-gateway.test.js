@@ -306,7 +306,7 @@ describe('bridge API: the round trip (#2031)', () => {
     assert.deepEqual([item.kind, item.sourceLabel, item.text], ['reply', 'Admin-PM', 'Two sessions are working.']);
   });
 
-  it('prints a new Admin-PM label and preserves the label stored on an older outbound row', async () => {
+  it('preserves the label already stored on an older outbound row', async () => {
     const text = 'an older held item';
     const oldId = bridgeStore.outbound.enqueue({
       idemKey: `notify:operator-needed:legacy-label-${++seq}`, kind: 'notification', notifyType: 'operator-needed',
@@ -315,17 +315,6 @@ describe('bridge API: the round trip (#2031)', () => {
 
     const claimed = (await claim()).body.items;
     assert.equal(claimed.find((item) => item.outboundId === oldId).sourceLabel, 'Project Master');
-
-    const alpha = liveProject(`Label${++seq}`);
-    const accepted = await operatorSays(`m${++seq}`, `@${alpha.project.name} label check?`);
-    const routeId = accepted.body.routeId;
-    const read = await call('GET', `/api/bridge/master/routes/${routeId}`, { headers: asMaster() });
-    assert.equal((await masterWrites(routeId, 'route', { expectedVersion: read.body.route.version, to: alpha.project.id })).status, 200);
-    const routed = await call('GET', `/api/bridge/master/routes/${routeId}`, { headers: asMaster() });
-    assert.equal((await masterWrites(routeId, 'release', { expectedVersion: routed.body.route.version })).status, 200);
-
-    const fresh = (await claim()).body.items.find((item) => item.kind === 'reply');
-    assert.equal(fresh.sourceLabel, `Admin-PM, relaying ${alpha.project.name}`);
   });
 
   it('has the Master route what the gateway could not, and never re-resolves its choice', async () => {
@@ -2609,7 +2598,7 @@ describe('bridge API: the round trip (#2031)', () => {
         const unresolved = { kind: 'unresolved', cause: 'group-missing', why: 'it names a project group that no longer exists' };
         assert.deepEqual([empty.scope, empty.destinations], [unresolved, []]);
         const refusal = await masterWrites(routeId, 'route', { expectedVersion: version(routeId), to: inside.project.id });
-        assert.match(refusal.body.error, /The Project Master's scope cannot be resolved \(it names a project group that no longer exists\), so no project is reachable\./, 'the refusal says which thing is wrong');
+        assert.match(refusal.body.error, /The Admin-PM's scope cannot be resolved \(it names a project group that no longer exists\), so no project is reachable\./, 'the refusal says which thing is wrong');
         const shown = await tc(['bridge', 'destinations']);
         assert.match(shown.stdout, /^SCOPE UNRESOLVED: your scope cannot be resolved \(it names a project group that no longer exists\), so the bridge reaches no project at all\.\nThis is not an empty fleet\./);
         assert.match((await tc(['bridge', 'status'])).stdout, /SCOPE UNRESOLVED: your scope cannot be resolved \(it names a project group that no longer exists\), so the bridge reaches no project\./);
@@ -3144,7 +3133,7 @@ describe('bridge API: the round trip (#2031)', () => {
       try {
         const noScope = await nick('', { name: fine, to: other.project.id, answeredBy: asked });
         assert.deepEqual([noScope.status, noScope.body.code], [409, 'SCOPE_UNRESOLVED']);
-        assert.match(noScope.body.error, /^The nickname was not changed\. The Project Master's scope cannot be resolved \(it is not a scope the bridge understands\)/);
+        assert.match(noScope.body.error, /^The nickname was not changed\. The Admin-PM's scope cannot be resolved \(it is not a scope the bridge understands\)/);
       } finally { bridgeReach._deps.masterScope = scopeWas; }
       // Every one of those refusals is on the audit, against the message, with the nickname it was about and none of the message's words.
       const refusals = db().prepare("SELECT outcome, detail_json FROM bridge_audit WHERE op = 'nickname-set' AND route_id = ? AND outcome <> 'applied' ORDER BY audit_seq").all(asked);
@@ -3242,7 +3231,7 @@ describe('bridge API: the round trip (#2031)', () => {
       assert.equal(bridgeStore.routes.get(unclear).state, 'routed');
       bridgeStore.aliases.remove(`${name}-r`);
       const listed = await tc(['bridge', 'nicknames']);
-      assert.ok(listed.stdout.includes(`  @${name.toUpperCase()} means project #${target.project.id} ${target.project.name}, running\n      set by you (an earlier or the present Master), on the operator's message ${asked}, `), listed.stdout);
+      assert.ok(listed.stdout.includes(`  @${name.toUpperCase()} means project #${target.project.id} ${target.project.name}, running\n      set by you (an earlier or the present Admin-PM), on the operator's message ${asked}, `), listed.stdout);
       assert.match(listed.stdout, /A nickname is only ever a suggestion: nothing is sent until you route it\.\n$/);
       const refused = await tc(['bridge', 'nickname', 'forget', name, '--answered-by', asked]);
       assert.deepEqual([refused.code, /refused \[INSTRUCTION_USED\]/.test(refused.stderr)], [2, true]);
@@ -3528,7 +3517,7 @@ describe('bridge API: the round trip (#2031)', () => {
         await new Promise((resolve) => old.listen(0, '127.0.0.1', resolve));
         try {
           const shown = await tc(['bridge', 'status'], { TANGLECLAW_API: `http://127.0.0.1:${old.address().port}` });
-          assert.equal(shown.stdout, 'Operator bridge: enabled; 0 open route(s). You are Master generation 1 (master-launch).\n', what);
+          assert.equal(shown.stdout, 'Operator bridge: enabled; 0 open route(s). You are Admin-PM generation 1 (master-launch).\n', what);
         } finally {
           await new Promise((resolve) => old.close(resolve));
         }

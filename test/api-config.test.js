@@ -1793,7 +1793,7 @@ describe('API endpoints', () => {
         // claimed to ban. Removed rather than repaired — the positive assertion
         // above already fails on a revert, and a guard that looks like a second
         // check while testing nothing is worse than one fewer check.
-        assert.match(second.data.error, /Restart the master session/,
+        assert.match(second.data.error, /Restart Admin-PM session/,
           'and it must say what to do about it');
       } finally {
         // Order matters, and getting it wrong is what the neighbouring comment

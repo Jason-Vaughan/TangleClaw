@@ -110,7 +110,7 @@ describe('tc whoami: the launch binding (#2233)', () => {
     });
     assert.match(out.split('\n')[0], /^LAUNCH BINDING STALE \(master-launch-stale\)/);
     assert.doesNotMatch(out, /You are the TangleClaw Admin-PM/);
-    assert.match(out, /You claim to be Admin-PM\. TangleClaw has not verified that\./);
+    assert.match(out, /You claim to be the Admin-PM\. TangleClaw has not verified that\./);
   });
 
   it('prints the exact sentence the generated guide tells a session to look for', () => {
@@ -856,7 +856,7 @@ describe('tc: the launch-isolation lines (#2228)', () => {
     const inventory = { sessions: [{ sessionId: null, role: 'master', verdict: 'not-isolated', reason: 'Master reason.' }, ...inventoryOf(140, 'isolated').sessions] };
     const { ctx } = isolationCtx({ read: started('codex'), inventory });
     const lines = await verbs.ownIsolationLines(ctx, master);
-    assert.match(lines[1], /\(the Project Master\) is recorded as not isolated\. Master reason\./);
+    assert.match(lines[1], /\(the Admin-PM\) is recorded as not isolated\. Master reason\./);
   });
 
   it('never prints ISOLATED as the caller\'s own verdict, for any reading, binding or server answer', async () => {

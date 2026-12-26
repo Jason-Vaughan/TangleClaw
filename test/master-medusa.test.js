@@ -424,7 +424,7 @@ describe('masterWakeRecord / injectMasterCommand — what medusa-wake sees and t
     const r = master.injectMasterCommand('x', { tmuxLib: t, config: {}, enginesLib });
     assert.equal(r.ok, false);
     assert.equal(r.code, 'MASTER_ENGINE_UNRESOLVED');
-    assert.match(r.error, /^Nothing was typed into Admin-PM: its engine could not be determined \(no engines\), so TangleClaw cannot check its pane before typing\./);
+    assert.match(r.error, /^Nothing was typed into the Admin-PM: its engine could not be determined \(no engines\), so TangleClaw cannot check its pane before typing\./);
     assert.match(r.error, /an engine profile file cannot be read and needs repair, and the server log names the error\.$/);
     assert.equal(t.typed.length, 0);
   });
@@ -769,7 +769,7 @@ describe('API — /api/master/medusa/* is the project route family, mounted for 
     const { status, data } = await req('/api/master/medusa/toggle', 'POST', { enabled: true }, dashboard());
     assert.equal(status, 409);
     assert.equal(data.code, 'NO_SESSION');
-    assert.match(data.error, /Project Master is not running/);
+    assert.match(data.error, /The Admin-PM is not running/);
   });
 
   it('toggle refuses on a silent tmux as UNKNOWN, never as "not running"', async () => {
@@ -1015,7 +1015,7 @@ describe('API — /api/master/medusa/* is the project route family, mounted for 
     const peers = await req('/api/master/medusa/peers/live-ws');
     assert.equal(roster.status, 409);
     assert.deepEqual([peers.status, peers.data.code], [roster.status, roster.data.code]);
-    assert.match(peers.data.error, /Project Master is not running/);
+    assert.match(peers.data.error, /The Admin-PM is not running/);
   });
 
   it('loop open is gated the same way: 403 at read-only, 200 at write', async () => {
