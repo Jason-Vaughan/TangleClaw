@@ -1111,3 +1111,210 @@ describe('#3463 styles', () => {
     assert.doesNotMatch(block, /@media \(max-width: 480px\)/);
   });
 });
+
+describe('Project Settings never shows or saves settings that were not read (#4300)', () => {
+  const tick = () => new Promise((resolve) => setImmediate(resolve));
+  const SECTIONS = ['summary', 'nextSteps', 'learnings'];
+  const ROW = {
+    id: 7, name: 'app', path: '/w/app', exists: true, settingsUnread: false, engine: { id: 'claude', name: 'Claude Code' }, tags: ['a', 'b'],
+    silentPrime: true, evalAudit: { storedEnabled: true }, featureIndexEnabled: true, projectMapEnabled: true, releaseMode: 'agent',
+    versionFilePath: 'v.json', medusaEnabled: true, acceptFolderTrust: true, medusaWake: true, subagentParallelizationEnabled: true,
+    wrapSections: ['summary', 'learnings'], wrapKeepSessionRunning: true, showLaunchModePicker: false, defaultLaunchMode: 'plan',
+    model: 'opus', effort: 'high', groups: []
+  };
+  /** A row as a list holds it for a project that was not read: the defaults, and the mark. */
+  const UNREAD = {
+    id: 7, name: 'app', path: '/w/app', exists: true, settingsUnread: true, engine: ROW.engine, tags: ROW.tags, evalAudit: { storedEnabled: false },
+    releaseMode: 'operator', wrapSections: null, showLaunchModePicker: true, defaultLaunchMode: 'default', model: null, effort: null, groups: []
+  };
+
+  /**
+   * The dialog's own functions over stand-in controls. Drawing the form is
+   * replaced by filling those controls from the project it is handed, as the
+   * form does.
+   * @param {object} o - `answer(url)` for a GET; `row` in the dashboard's list.
+   * @returns {object}
+   */
+  function dialog(o) {
+    const els = {};
+    const at = (id) => (els[id] = els[id] || el({ classes: new Set() }));
+    for (const id of ['settingsModal', 'settingsCategoryRail', 'settingsSaveBtn', 'settingsSaveLaunchBtn', 'settingsBody', 'settingsTitleText', 'settingsStatusBadge']) {
+      const node = at(id);
+      node.classList = {
+        add: (c) => node.classes.add(c), remove: (c) => node.classes.delete(c), contains: (c) => node.classes.has(c),
+        toggle: (c, on) => (on ? node.classes.add(c) : node.classes.delete(c))
+      };
+    }
+    const drawn = [];
+    const sent = [];
+    const state = { projects: [o.row || UNREAD], engines: [] };
+    const names = ['openSettings', 'readProjectForSettings', '_setSettingsFormReady', '_showSettingsDialog', 'closeSettings', 'handleSettingsFleetEvent',
+      'saveSettings', 'doSaveSettings', 'dropUnchangedSettings', '_submitSettings', 'collectWrapSectionsSelection', 'pathHealthBadgeHtml'];
+    const whole = (name) => liftDeclaration(UI_SRC, `${new RegExp(`^async function ${name}\\(`, 'm').test(UI_SRC) ? 'async ' : ''}function ${name}(`);
+    // Everything of openSettings after the check of the row it draws is the form.
+    const open = whole('openSettings');
+    const cut = open.indexOf('  document.getElementById(\'settingsTitleText\')');
+    assert.ok(cut > 0);
+    const src = names.map((n) => (n === 'openSettings' ? `${open.slice(0, cut)}  drawn(project);\n  _showSettingsDialog();\n}` : whole(n))).join('\n');
+    const checks = SECTIONS.map((s) => ({ checked: true, getAttribute: () => s }));
+    const document = { activeElement: null, getElementById: (id) => els[id] || null, querySelectorAll: () => checks };
+    const api = async (url) => (o.answer ? o.answer(url) : ROW);
+    api.lastError = o.lastError || null;
+    const env = {
+      document, state, api, esc: loadEsc(),
+      drawn: (p) => {
+        drawn.push(p);
+        const box = (id, checked) => { at(id).checked = Boolean(checked); };
+        Object.assign(at('settingsEngine'), { value: p.engine.id, type: 'select-one' });
+        at('settingsName').value = p.name;
+        at('settingsTags').value = p.tags.join(', ');
+        box('settingsSilentPrime', p.silentPrime); box('settingsEvalAudit', p.evalAudit.storedEnabled); box('settingsFeatureIndex', p.featureIndexEnabled);
+        box('settingsProjectMap', p.projectMapEnabled); box('settingsMedusa', p.medusaEnabled); box('settingsAcceptFolderTrust', p.acceptFolderTrust);
+        box('settingsMedusaWake', p.medusaWake); box('settingsSubagentParallelization', p.subagentParallelizationEnabled);
+        box('settingsWrapKeepRunning', p.wrapKeepSessionRunning); box('settingsShowLaunchPicker', p.showLaunchModePicker !== false);
+        at('settingsReleaseMode').value = p.releaseMode;
+        at('settingsVersionFilePath').value = p.versionFilePath || '';
+        at('settingsDefaultLaunchMode').value = p.defaultLaunchMode;
+        at('settingsModel').value = p.model || '';
+        at('settingsEffort').value = p.effort || '';
+        checks.forEach((c) => { c.checked = !p.wrapSections || p.wrapSections.includes(c.getAttribute()); });
+      },
+      apiMutate: async (url, method, body) => { sent.push([url, method, body]); return {}; },
+      WRAP_SECTION_NAMES: SECTIONS, _clearSettingsSaveStatus() {}, _settingsSaveStatusEl: () => null, renderSettingsWarnings() {},
+      loadProjects: async () => {}, launchProject: async (n) => { sent.push(['launch', n]); }, openFleetSettings() {}, toggleRules() {},
+      tcLaunchModePatch: shared.tcLaunchModePatch, tcResolveEngineProfile: shared.tcResolveEngineProfile, tcProvenancePatch: shared.tcProvenancePatch,
+      readAiderSettingsForm: () => null, aiderSettingsPatch: () => undefined, openBypassHiddenModal() { assert.fail('no confirmation is due'); }
+    };
+    const fns = new Function(...Object.keys(env), `let settingsTarget = null, settingsRow = null, settingsReading = null, settingsOfferLaunch = false,
+      settingsAiderBaseline = null, isolationOverrideReveal = false, projectRulesTargetId = null, projectRulesTargetName = null;
+      ${src}\nreturn { ${names.join(', ')}, target: () => settingsTarget };`)(...Object.values(env));
+    return { ...fns, at, drawn, sent, state, locked: () => ['settingsSaveBtn', 'settingsSaveLaunchBtn'].map((id) => at(id).disabled) };
+  }
+
+  it('the form is drawn from the project read for it, not from the row in the list', async () => {
+    const d = dialog({});
+    const opening = d.openSettings('app');
+    assert.deepEqual([d.drawn.length, d.locked(), d.at('settingsCategoryRail').classes.has('hidden')], [0, [true, true], true], 'no form and no Save until it is read');
+    assert.match(d.at('settingsBody').innerHTML, /Reading this project's settings/);
+    assert.equal(d.at('settingsModal').classes.has('open'), true);
+    await d.saveSettings();
+    assert.deepEqual(d.sent, []);
+    await opening;
+    assert.deepEqual([d.drawn, d.locked(), d.at('settingsCategoryRail').classes.has('hidden')], [[ROW], [false, false], false]);
+  });
+
+  it('a read that fails, or that is marked too, shows no form, says why, and can be tried again', async () => {
+    let answer = null;
+    const d = dialog({ answer: () => answer, lastError: 'The <server> is gone' });
+    await d.openSettings('app');
+    assert.match(d.at('settingsBody').innerHTML, /could not be read[\s\S]*The &lt;server&gt; is gone[\s\S]*Try again/);
+    answer = { ...UNREAD, exists: false, unreadable: 'EPERM', unreadableHint: 'Allow Full Disk Access' };
+    const again = () => { d.handleSettingsFleetEvent({ target: { closest: () => ({ getAttribute: () => 'settings-read-again' }) }, preventDefault() {} }); return tick(); };
+    await again();
+    assert.match(d.at('settingsBody').innerHTML, /\/w\/app[\s\S]*Unreadable: EPERM — Allow Full Disk Access/);
+    await d.saveSettings();
+    assert.deepEqual([d.drawn, d.locked(), d.sent], [[], [true, true], []]);
+    answer = ROW;
+    await again();
+    assert.deepEqual([d.drawn, d.locked()], [[ROW], [false, false]]);
+  });
+
+  it('an answer that comes after the dialog was closed, or opened for something else, draws nothing', async () => {
+    const waiting = [];
+    const d = dialog({ answer: () => new Promise((resolve) => waiting.push(resolve)) });
+    d.openSettings('app');
+    d.closeSettings();
+    waiting[0](ROW);
+    await tick();
+    assert.deepEqual([d.drawn, d.target()], [[], null]);
+    d.openSettings('app');
+    d.openSettings('app');
+    waiting[1]({ ...ROW, id: 'older' });
+    await tick();
+    assert.deepEqual(d.drawn, []);
+    waiting[2](ROW);
+    await tick();
+    assert.deepEqual(d.drawn, [ROW]);
+  });
+
+  it('a save sends what was changed and nothing else, and one without a change sends nothing', async () => {
+    const changes = [
+      ['settingsTags', 'value', 'a, b, c', { tags: ['a', 'b', 'c'] }],
+      ['settingsSilentPrime', 'checked', false, { silentPrime: false }],
+      ['settingsEvalAudit', 'checked', false, { evalAuditMode: { enabled: false } }],
+      ['settingsFeatureIndex', 'checked', false, { featureIndexEnabled: false }],
+      ['settingsProjectMap', 'checked', false, { projectMapEnabled: false }],
+      ['settingsReleaseMode', 'value', 'off', { releaseMode: 'off' }],
+      ['settingsVersionFilePath', 'value', '', { versionFilePath: '' }],
+      ['settingsMedusa', 'checked', false, { medusaEnabled: false }],
+      ['settingsAcceptFolderTrust', 'checked', false, { acceptFolderTrust: false }],
+      ['settingsMedusaWake', 'checked', false, { medusaWake: false }],
+      ['settingsSubagentParallelization', 'checked', false, { subagentParallelizationEnabled: false }],
+      ['settingsName', 'value', 'app2', { name: 'app2' }]
+    ];
+    for (const [id, field, value, body] of changes) {
+      const d = dialog({});
+      await d.openSettings('app');
+      d.at(id)[field] = value;
+      await d.saveSettings();
+      assert.deepEqual(d.sent, [['/api/projects/app', 'PATCH', body]], id);
+    }
+    const d = dialog({});
+    await d.openSettings('app', { offerLaunch: true });
+    await d.saveSettings(true);
+    assert.deepEqual([d.sent, d.target()], [[['launch', 'app']], null], 'it closes, and still launches when asked to');
+  });
+
+  it('all wrap sections, some, and a stored list that names all of them are told apart', async () => {
+    const saved = async (stored, tickAll) => {
+      const d = dialog({ answer: () => ({ ...ROW, wrapSections: stored }) });
+      await d.openSettings('app');
+      if (tickAll) d.at('settingsTags').value = 'x';
+      return d;
+    };
+    for (const stored of [null, SECTIONS, ['learnings', 'summary'], []]) {
+      const d = await saved(stored);
+      await d.saveSettings();
+      assert.deepEqual(d.sent, [], JSON.stringify(stored));
+    }
+  });
+
+  it('a refresh that puts an unread row in the list meanwhile hides no change, not even one to a default value', async () => {
+    const d = dialog({ row: ROW });
+    await d.openSettings('app');
+    d.state.projects = [UNREAD];
+    d.at('settingsAcceptFolderTrust').checked = false;
+    d.at('settingsModel').value = '';
+    d.at('settingsEffort').value = '';
+    d.at('settingsDefaultLaunchMode').value = 'default';
+    d.at('settingsShowLaunchPicker').checked = true;
+    d.at('settingsWrapKeepRunning').checked = false;
+    await d.saveSettings();
+    assert.deepEqual(d.sent, [['/api/projects/app', 'PATCH', {
+      acceptFolderTrust: false, model: null, effort: null, defaultLaunchMode: 'default', showLaunchModePicker: true, wrapKeepSessionRunning: false
+    }]]);
+  });
+
+  it('Fleet Settings shows a seat that was not read as unknown, and counts it as one whose folder trust changes', async () => {
+    const seat = (id, more) => ({ id, name: `Lane ${id}`, engine: { id: 'claude', name: 'Claude' }, model: null, effort: null, defaultLaunchMode: 'default', acceptFolderTrust: false, ...more });
+    const p = loadPanel({
+      state: { projects: [seat(11, { settingsUnread: true }), seat(12)] },
+      elements: { fleetBulkEngine: el({ value: '' }), fleetBulkModel: el({ value: '' }), fleetBulkEffort: el({ value: '' }), fleetBulkLaunchMode: el({ value: '' }), fleetBulkFolderTrust: el({ value: 'off' }), fleetSettingsBody: el() },
+      rosterChecks: [11, 12].map((id) => el({ checked: true, attrs: { 'data-member-id': String(id) } }))
+    });
+    p.fns.setState(p.fns.buildFleetSettingsModel('g1', 'Core', read(), MEMBERS, null));
+    const rows = p.fns.renderFleetSettingsPanel(p.fns.getState()).match(/<td>claude<\/td>(?:\s*<td>[^<]*<\/td>){4}/g).map((r) => r.replace(/<\/?td>/g, ' ').trim().split(/\s+/));
+    assert.deepEqual(rows, [['claude', '—', '—', '—', '—'], ['claude', '—', '—', 'default', 'off']]);
+    await p.fns.applyFleetBulkConfig();
+    assert.deepEqual(p.fns.getState().trustConfirm.changes, ['Lane A'], 'the seat known to be off does not change');
+  });
+
+  it('the values a fleet decides are shown as unknown when the row they come from was not read', () => {
+    const render = new Function('tcManagingFleets', 'tcFleetNames', 'tcResolveEngineProfile', 'state', 'esc',
+      `${liftDeclaration(UI_SRC, 'function renderFleetManagedSettings(')}; return renderFleetManagedSettings;`)(
+      shared.tcManagingFleets, shared.tcFleetNames, () => null, { engines: [] }, loadEsc());
+    const groups = [{ id: 'g1', name: 'Core', governed: true }];
+    assert.deepEqual(render({ ...UNREAD, groups }).match(/<dd>[^<]*/g), ['<dd>Claude Code', '<dd>Not known yet', '<dd>Not known yet', '<dd>Not known yet']);
+    assert.deepEqual(render({ ...ROW, groups }).match(/<dd>[^<]*/g), ['<dd>Claude Code', '<dd>opus', '<dd>high', '<dd>plan']);
+  });
+});

@@ -945,6 +945,8 @@ describe('settings modal save: the keep toggle (#1708)', () => {
       document: { getElementById: (id) => els[id] || null },
       state: { projects: [project] },
       settingsTarget: project.name,
+      settingsRow: project,
+      WRAP_SECTION_NAMES: [],
       async _submitSettings(body) { sent.push(body); },
       tcSettingDisposition: () => ({ applies: true }),
       // The real helper, not a stub: the save asks it which launch mode to
@@ -960,7 +962,7 @@ describe('settings modal save: the keep toggle (#1708)', () => {
     // read nothing and send nothing, as the browser does on this engine.
     const aider = ['function readAiderSettingsForm(', 'function aiderSettingsPatch(']
       .map((decl) => liftDeclaration(UI_SRC, decl)).join('\n');
-    vm.runInContext(`${fn}\n${aider}; this.run = doSaveSettings;`, sandbox);
+    vm.runInContext(`${fn}\n${liftDeclaration(UI_SRC, 'function dropUnchangedSettings(')}\n${aider}; this.run = doSaveSettings;`, sandbox);
     await sandbox.run();
     return JSON.parse(JSON.stringify(sent[0]));
   }

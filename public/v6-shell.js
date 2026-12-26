@@ -9086,7 +9086,7 @@
    * Settings' folder-trust switches (#3741), one per project: whether
    * TangleClaw answers the engine's "Do you trust this folder?" prompt at
    * launch. The same `acceptFolderTrust` the Edit Session dialog holds.
-   * @param {Array<{id: *, name?: string, acceptFolderTrust?: boolean}>|null} projects
+   * @param {Array<{id: *, name?: string, acceptFolderTrust?: boolean, settingsUnread?: boolean}>|null} projects
    * @param {Object<string, {state: 'saving'|'saved'|'error', on: boolean, message?: string}>|null} [saves] -
    *   Each project's last save, by id; a save under way shows the value being saved. `message` is
    *   why it failed, or what the server added to a save that stands.
@@ -9097,6 +9097,11 @@
       const save = (saves && saves[String(pr.id)]) || null;
       const saving = Boolean(save && save.state === 'saving');
       const on = saving ? save.on : pr.acceptFolderTrust === true;
+      // Its value is unknown, so there is no switch to show as off (#4300).
+      if (pr.settingsUnread) {
+        return `<li class="v6-folder-trust-row"><span>${escapeHtml(pr.name || pr.id)}</span>
+          <span class="v6-folder-trust-hint v6-folder-trust-note">Not known: this project's settings have not been read. Refresh to see it.</span></li>`;
+      }
       const note = !save ? '' : save.state === 'error'
         ? `<span class="v6-folder-trust-note is-error" role="alert">Not saved: ${escapeHtml(save.message)}</span>`
         : `<span class="v6-folder-trust-hint v6-folder-trust-note" role="status">${saving ? 'Saving…' : `Saved${save.message ? `. ${escapeHtml(save.message)}` : ''}`}</span>`;

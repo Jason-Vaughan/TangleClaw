@@ -421,6 +421,13 @@ have changed on disk; the project row's engine and tags are written last, so che
 state before retrying. Legacy config migration likewise leaves an unusable file in place and
 reports it as unreachable.
 
+**Project Settings reads the project before it shows the form (#4300).** The dashboard's list can hold a
+project that the server has not read yet, right after a restart for example, or one whose folder does
+not answer. Such a row says `settingsUnread: true`, and its settings are only the defaults. If the
+project cannot be read, the dialog says why and offers **Try again**; there is no form and nothing to
+save. A save sends only what you changed in the form. Fleet Settings shows a dash for such a seat, the
+folder-trust list in Settings says "Not known", and a launch reads the project first.
+
 Generated engine config files are written by replacing a complete file, so an interrupted write
 does not leave a truncated carrier. TangleClaw refuses a read-only target and follows a symlink
 chain to its final file rather than replacing a link; a symlink loop is refused. Fix the file's

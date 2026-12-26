@@ -105,6 +105,16 @@ describe('UI-3B8N dashboard wrap trigger is single-flight', () => {
     assert.equal(loadProjectsCalls.length, 1, 'the project list still refreshes so the card reflects the failed wrap');
   });
 
+  it('a box that could not show the setting is a choice only when it is ticked (#4300)', async () => {
+    for (const [unread, checked, sent] of [[true, false, undefined], [true, true, true], [false, false, false], [false, true, true]]) {
+      const { fns, ids, mutateCalls } = harness();
+      ids.wrapKeepRunning._tcUnread = unread;
+      ids.wrapKeepRunning.checked = checked;
+      await fns.confirmWrap();
+      assert.equal((mutateCalls[0][2].options || {}).keepSessionRunning, sent, `${unread} ${checked}`);
+    }
+  });
+
   it('a POST refusal surfaces the server reason inline and re-enables, without closing', async () => {
     const { fns, ids } = harness({ apiMutateResult: null, apiLastError: 'tmux busy' });
     await fns.confirmWrap();
