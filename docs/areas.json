@@ -188,6 +188,7 @@
         "lib/folder-trust.js",
         "lib/usage-windows.js",
         "lib/usage-scan-child.js",
+        "lib/quota-adapters.js",
         "lib/model-switch.js"
       ]
     },
