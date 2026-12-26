@@ -31,6 +31,8 @@ let operatorHeaders;
 let prevEnv;
 let seat;
 let loner;
+let fleet;
+let bareGroup;
 let fleetDir;
 
 /**
@@ -82,7 +84,8 @@ before(async () => {
   fleetDir = path.join(tmp, 'fleet-shared');
   seat = store.projects.create({ name: 'fleet-4310-seat', path: path.join(tmp, 'seat') });
   loner = store.projects.create({ name: 'fleet-4310-loner', path: path.join(tmp, 'loner') });
-  const fleet = store.projectGroups.create({ name: 'fleet-4310', sharedDir: fleetDir });
+  fleet = store.projectGroups.create({ name: 'fleet-4310', sharedDir: fleetDir });
+  bareGroup = store.projectGroups.create({ name: 'fleet-4310-bare' });
   store.projectGroups.addMember(fleet.id, seat.id);
 });
 
@@ -168,6 +171,23 @@ describe('the Fleet Reports tab of a seat that has not pulled main (#4310)', () 
     assert.deepEqual(empty.reports, []);
     write(path.join(loner.path, 'version.json'), '{"version":"0.3.0"}');
     assert.equal((await current(`projectId=${loner.id}`)).version, 'v0.3.0');
+  });
+
+  it('a request that names only a fleet lists the fleet\'s reports, and never this install\'s release notes', async () => {
+    const own = path.join(tmp, 'install', 'releases');
+    write(path.join(own, 'v98.0.0.md'), '# Install only\n');
+    write(path.join(own, 'v97.0-status.md'), '# Install only\n');
+    const prev = process.env.TANGLECLAW_DOCS_RELEASES_DIR;
+    process.env.TANGLECLAW_DOCS_RELEASES_DIR = own;
+    try {
+      const ids = async (query) => (await current(query)).reports.map((r) => r.id);
+      assert.deepEqual(await ids(`groupId=${encodeURIComponent(fleet.id)}`), ['v2.0.10', 'v2.0.9', 'v1.0.0-v2.0.0-retrospective']);
+      const bare = await current(`groupId=${encodeURIComponent(bareGroup.id)}`);
+      assert.deepEqual([bare.version, bare.reports], [null, []], 'a group with no shared folder has none at all');
+      assert.deepEqual(await ids(''), ['v99.0.0', 'v98.0.0', 'v97.0'], 'only a request naming nothing reads them');
+    } finally {
+      process.env.TANGLECLAW_DOCS_RELEASES_DIR = prev;
+    }
   });
 
   it('a request for no project at all names this install\'s sprint, and never its checkout\'s release', async () => {

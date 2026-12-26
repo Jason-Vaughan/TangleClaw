@@ -84,6 +84,7 @@ describe('sprint-wave-routes: #3325 scope threading', () => {
     const router = createSprintWaveRouter({
       resolveScope: () => scope,
       getSprintData: async () => ({ version: 'v1.2.3', waves: [], cars: [], lanes: [], pullRequests: [] }),
+      getSyncStatus: async () => null, // the board reads the report only beside it (#4310)
       getSprintReportHtml: async (version, s) => { seenVersion = version; seenScope = s; return null; }
     });
     const { res } = fakeRes();

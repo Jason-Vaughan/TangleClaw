@@ -12913,8 +12913,9 @@ function _v6ReportVersionKey(entry) {
  * not the checkout has pulled `main`. Sorted
  * newest-first by {@link _v6ReportVersionKey}. Reads `scope.projectPath`'s
  * own `docs/releases/` and `scope.sharedDir`'s own reports hub when resolved
- * (#3325), else this server's own, unchanged from before #3325.
- * @param {{projectPath?: (string|null), sharedDir?: (string|null)}} [scope]
+ * (#3325), else this server's own only for a request naming nothing
+ * ({@link _v6ScopeCheckoutRoot}).
+ * @param {{projectId?: (number|null), groupId?: (string|null), fleetId?: (string|null), projectPath?: (string|null), sharedDir?: (string|null)}} [scope]
  * @returns {Array<{id: string, version: (string|null), title: string, url: (string|null), kind: string}>}
  */
 function _v6ReportsCatalog(scope = {}) {
@@ -12922,12 +12923,11 @@ function _v6ReportsCatalog(scope = {}) {
   const docsReleasesDir = scope.projectPath
     ? path.join(scope.projectPath, 'docs', 'releases')
     : (process.env.TANGLECLAW_DOCS_RELEASES_DIR || path.join(__dirname, 'docs', 'releases'));
-  let files;
+  let files = [];
   try {
-    files = fs.readdirSync(docsReleasesDir);
-  } catch {
-    files = [];
-  }
+    // A group or fleet named without a project has no checkout, so no release notes: never this install's.
+    if (_v6ScopeCheckoutRoot(scope) !== null) files = fs.readdirSync(docsReleasesDir);
+  } catch { /* no docs/releases folder: no release notes */ }
   const out = [];
   const fullNotesVersions = new Set();
   for (const file of files) {

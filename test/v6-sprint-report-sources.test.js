@@ -258,3 +258,24 @@ describe('the Reports tab draws what is known (#4310)', () => {
       /<span>Wave isolation<\/span> <span class="sprint-report-version">v6\.7\.5<\/span>/);
   });
 });
+
+describe('GET /api/sprint-waves and the sprint\'s report page (#4310)', () => {
+  it('reads the page only beside a sync status, the one thing the board checks it against', async () => {
+    const asked = [];
+    const deps = {
+      getSprintData: async () => ({ version: 'v6.8.27', cars: [], pullRequests: [], waves: [] }),
+      getSprintReportHtml: async (version) => { asked.push(version); return report(version); }
+    };
+    const board = async (over) => {
+      const req = Object.assign(new EventEmitter(), { method: 'GET', url: '/api/sprint-waves', headers: { host: 'localhost' } });
+      const state = {};
+      await createSprintWaveRouter({ ...deps, ...over }).handle(req, { writeHead: (s) => { state.status = s; }, end: (b) => { state.body = b; } });
+      assert.equal(state.status, 200, state.body);
+      return JSON.parse(state.body);
+    };
+    await board({});
+    assert.deepEqual(asked, []);
+    await board({ getSyncStatus: async () => ({ ok: true }) });
+    assert.deepEqual(asked, ['v6.8.27']);
+  });
+});
