@@ -1,5 +1,7 @@
 # Release notes
 
+Known issue: a Codex 0.180.0 session whose status line shows "Approve for me" (seen in Interactive mode) does not start by itself. Press **Fire startup prompt** in its Launch readiness panel; this has not been tested on such a session yet ([#4317](https://github.com/Jason-Vaughan/TangleClaw/issues/4317)).
+
 ## Current release
 
 - [v6.8.26 — Codex 0.180.0 and Grok 1.0.116 Start by Themselves, Model Lists From the Installed Engines, and Named Pauses](v6.8.26.md)
