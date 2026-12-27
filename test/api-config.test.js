@@ -1320,6 +1320,27 @@ describe('API endpoints', () => {
         assert.equal('fleetProvisioningEnabled' in store.config.load().master, false);
       });
 
+      it('keeps the version of the permissions list the Operator consented to through a save of another setting (#4364, A-690-AF-C R1)', async () => {
+        given({
+          lifecycleGeneration: 3, lifecycleUpdatedAt: '2026-01-01T00:00:00.000Z', lifecycleUpdatedBy: 'operator',
+          fleetProvisioningEnabled: true, fleetProvisioningPermissionsVersion: 1
+        });
+        const { status } = await request(server, 'PATCH', '/api/config', { master: { autoStart: true } });
+        assert.equal(status, 200);
+        const stored = store.config.load().master;
+        assert.equal(stored.fleetProvisioningPermissionsVersion, 1, 'the recorded consent survives the save');
+        assert.equal(stored.fleetProvisioningEnabled, true);
+        assert.equal(stored.lifecycleGeneration, 3);
+        // A save never sets it, nor adds it where none was stored.
+        given({});
+        const asked = await request(server, 'PATCH', '/api/config', { master: { fleetProvisioningPermissionsVersion: 1 } });
+        assert.equal(asked.status, 400);
+        assert.match(asked.data.error, /fleetProvisioningPermissionsVersion is not a settable field/);
+        const other = await request(server, 'PATCH', '/api/config', { master: { autoStart: true } });
+        assert.equal(other.status, 200);
+        assert.equal('fleetProvisioningPermissionsVersion' in store.config.load().master, false);
+      });
+
       it('a save that takes write access away still takes that permission away (#4013)', async () => {
         given({
           accessLevel: 'write', apiTokenEnabled: true, apiToken: 'made-up-master-token', fleetProvisioningEnabled: true,

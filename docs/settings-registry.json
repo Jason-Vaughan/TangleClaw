@@ -102,7 +102,7 @@
       "key": "master",
       "scope": "global",
       "title": "Admin Fleet Settings",
-      "summary": "The Admin Fleet, led by Admin-PM: accessLevel (read-only, suggest, write), a pinned engine/model/effort, its launch mode and the engine that mode was chosen for, its scope, and whether it starts at boot. accessLevel is the switch that grants a persistent agent write access. It also holds Admin-PM's own access token (apiToken), which no settings route returns.",
+      "summary": "The Admin Fleet, led by Admin-PM: accessLevel (read-only, suggest, write), a pinned engine/model/effort, its launch mode and the engine that mode was chosen for, its scope, and whether it starts at boot. accessLevel is the switch that grants a persistent agent write access. It also holds Admin-PM's own access token (apiToken), which no settings route returns. Its switch \"May set up projects and fleets\" (fleetProvisioningEnabled) is off by default and lets Admin-PM set up projects and groups through the API. The Operator alone switches it, through its own route after a confirmation; it is separate from the access level and is never carried by Save.",
       "type": "object",
       "exposure": "ui",
       "secret": false,

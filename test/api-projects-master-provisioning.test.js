@@ -274,10 +274,27 @@ describe('Admin-PM fleet-provisioning grant (#3697)', () => {
       assert.equal(res.body.fleetProvisioningEnabled, false);
     });
 
-    it('the operator may enable it', async () => {
+    it('the operator may enable it once Admin-PM has write access and a token (#4364 point 3)', async () => {
+      const config = store.config.load();
+      if (config.master && typeof config.master === 'object') config.master = { ...config.master };
+      // A `write` grant mints the token the switch needs (#2950).
+      masterAuthority.applyOperatorAuthorityChange(config, { accessLevel: 'write', actor: 'test-operator' });
+      store.config.save(config);
       const res = await request(server, 'POST', '/api/master/fleet-provisioning', { enabled: true }, operatorWriteHeaders);
       assert.equal(res.status, 200, JSON.stringify(res.body));
       assert.equal(res.body.fleetProvisioningEnabled, true);
+    });
+
+    it('the operator cannot enable it below write: 409 with the reason, nothing moved (#4364 point 3)', async () => {
+      const config = store.config.load();
+      if (config.master && typeof config.master === 'object') config.master = { ...config.master };
+      masterAuthority.applyOperatorAuthorityChange(config, { accessLevel: 'read-only', actor: 'test-operator' });
+      store.config.save(config);
+      const before = masterAuthority.getAuthorityState(store.config.load());
+      const res = await request(server, 'POST', '/api/master/fleet-provisioning', { enabled: true }, operatorWriteHeaders);
+      assert.equal(res.status, 409, JSON.stringify(res.body));
+      assert.equal(res.body.code, 'FLEET_PROVISIONING_NEEDS_WRITE');
+      assert.deepEqual(masterAuthority.getAuthorityState(store.config.load()), before);
     });
 
     it('the Master cannot grant itself the capability (#2132 criterion 2, same trust boundary)', async () => {
