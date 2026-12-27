@@ -20,6 +20,7 @@ const logger = require('../lib/logger');
 const primer = require('../lib/ecosystem-primer');
 const medusa = require('../lib/medusa');
 const registry = require('../lib/medusa-registry');
+const sessionHierarchy = require('../lib/session-hierarchy');
 const master = require('../lib/master');
 const store = require('../lib/store');
 const tc = require('../lib/tc-verbs');
@@ -262,6 +263,40 @@ describe('the switchboard roster and inbox (#3584)', () => {
     const seen = await roster([{ id: manager }, { id: host }]);
     assert.equal(seen.get(manager).roleLabel, null);
     assert.equal(seen.get(host).roleLabel, HOST_MASTER, 'the Master is known by its own listener, not by the store');
+  });
+
+  it('reads an inbox without role names when asked to: no project is looked at, and all the rest is the same (#4419)', (t) => {
+    const manager = project(1, 'TC-Lane-PM');
+    project(2, 'TC-Lane-B');
+    const { workspaceId: host } = listen('master', 'Project Master');
+    const { workspaceId: reader, socket } = listen('reader', 'TC-Lane-D');
+    // A superior by the hierarchy, who has no role to name, and the manager, who is one too.
+    const superiors = [manager, 'a-superior'];
+    t.mock.method(sessionHierarchy, 'isAuthorizedSuperiorSender', (_project, from) => superiors.includes(from));
+    const looks = [];
+    for (const name of ['listProjects', 'projectManagerIds', 'registryFile', 'statRegistry', 'workspaceIdsFor']) {
+      const look = medusa._fleetDeps[name];
+      medusa._fleetDeps[name] = (...args) => { looks.push(name); return look(...args); };
+    }
+    medusa.getMessages('reader');
+    assert.deepEqual(looks, [], 'an empty inbox has nobody to name');
+
+    const receive = (id, from, extra = {}) => socket.receive({ type: 'new_message', message: { id, from, message: `from ${id}`, ...extra } });
+    sends.push(recorded('m1', manager, reader), recorded('m2', host, reader), recorded('m3', 'a-superior', reader));
+    receive('m1', manager);
+    receive('m2', host);
+    receive('m3', 'a-superior');
+    receive('m4', 'a-superior', { fromRoleLabel: HOST_MASTER }); // no send on record, and it names itself
+
+    const named = medusa.getMessages('reader');
+    assert.deepEqual(named.map((m) => [m.id, m.fromRoleLabel, m.fromConfiguredSuperior]),
+      [['m1', FLEET_PM, true], ['m2', HOST_MASTER, false], ['m3', null, true], ['m4', null, false]]);
+    assert.equal(looks.filter((name) => name === 'statRegistry').length, projects.length, 'with names, the registry of every project is looked at');
+
+    looks.length = 0;
+    const bare = medusa.getMessages('reader', { roleLabels: false });
+    assert.deepEqual(looks, []);
+    assert.deepEqual(bare, named.map((m) => ({ ...m, fromRoleLabel: null })));
   });
 });
 

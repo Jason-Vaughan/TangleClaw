@@ -1812,6 +1812,34 @@ describe('bridge gateway (#2031)', () => {
       assert.equal(hub.masterInbox.length, 1, 'the stale copy was withdrawn, not left beside the fresh one');
     });
 
+    it('reads no inbox with the role names of the senders, which it shows to nobody (#4419)', async () => {
+      const medusa = require('../lib/medusa');
+      const mocked = medusa.getMessages;
+      let reads = [];
+      medusa.getMessages = (key, options) => { reads.push({ key: String(key), ...options }); return mocked(key); };
+      /** The inboxes read since the last call; each must have been read without the names. */
+      const inboxesRead = () => {
+        const made = reads;
+        reads = [];
+        assert.deepEqual(made.filter((read) => read.roleLabels !== false), []);
+        return [...new Set(made.map((read) => read.key))].sort();
+      };
+      try {
+        store.projects.create({ name: 'Offline', path: path.join(tmpDir, 'Offline') });
+        await operatorWrites('m1', '@offline hello');
+        assert.deepEqual(inboxesRead(), ['master'], 'to tell it of a route');
+        await gateway.tick();
+        assert.ok(inboxesRead().includes('master'), 'to withdraw what no longer waits');
+        submitted('cd_one');
+        assert.equal((await gateway.tick()).candidatesTold, 1);
+        assert.ok(inboxesRead().includes('master'), 'to tell it of a candidate');
+        gateway.drainInbox();
+        assert.deepEqual(inboxesRead(), [gateway.GATEWAY_KEY], 'its own arrivals');
+      } finally {
+        medusa.getMessages = mocked;
+      }
+    });
+
     it('sends nothing for a candidate summary when reading the inbox itself fails, and recovers next pass', async () => {
       submitted('cd_one');
       const medusa = require('../lib/medusa');
