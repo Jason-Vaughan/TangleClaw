@@ -802,7 +802,7 @@ describe('#2197 — the Master settings modal and an engine change', () => {
       assert.deepEqual(outcome.reset, { mode: 'bypassPermissions', fromEngine: 'claude', toEngine: 'codex' },
         'the server saw a reset, not a choice');
       assert.match(form.group(),
-        /<div class="form-hint"><strong>The Master's launch mode is reset to Interactive\. Bypass was chosen for Claude Code and does not carry to Codex\./);
+        /<div class="form-hint"><strong>Admin-PM's launch mode is reset to Interactive\. Bypass was chosen for Claude Code and does not carry to Codex\./);
       assert.match(form.statusLine().textContent, /Settings saved, with a notice under Launch mode/);
       assert.match(form.statusLine().textContent, /launch mode and scope apply on the next Admin-PM start/);
       assert.match(form.statusLine().className, /rules-status-ok/);

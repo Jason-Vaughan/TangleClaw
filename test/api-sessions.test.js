@@ -835,7 +835,7 @@ describe('api-sessions', () => {
         assert.equal(res.status, 200);
         assert.equal(primed.typed.length, 1);
         // #2854: single-line command, so the stamp joins with a space, not a newline.
-        assert.equal(primed.typed[0], '[DIRECT INPUT from the Project Master, verified by TangleClaw] ls -la');
+        assert.equal(primed.typed[0], '[DIRECT INPUT from the Admin-PM, verified by TangleClaw] ls -la');
         assert.deepEqual(res.body.receipt.verifiedCaller, { kind: 'master' });
       } finally {
         master.liveMasterLaunchId = real;

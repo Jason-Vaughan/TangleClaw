@@ -32,7 +32,7 @@ the same pattern `lib/medusa-registry.js` uses for its own workspace-id registry
 ## Never delegable
 
 However `delegatedScope` is written, and whatever any OTHER authority mechanism (including the
-Master, or a #2824 sprint assignment) separately grants the same caller, these never reach a
+Admin-PM, or a #2824 sprint assignment) separately grants the same caller, these never reach a
 superior through this relationship:
 
 `external_pr`, `release`, `ci`, `deploy`, `secrets`, `delete_data`, `service_restart`,
@@ -52,7 +52,7 @@ explicitly, left here as a legibility improvement for a future car in that file'
 ## Server enforcement (what's wired today)
 
 - `POST /api/sessions/:project/wrap` -- a configured superior with `wrap` delegated passes the
-  same gate the operator/Master/#2824-delegate already use (`lib/routes/wrap.js`'s
+  same gate the operator/Admin-PM/#2824-delegate already use (`lib/routes/wrap.js`'s
   `_hierarchyOrLifecycleCaller`, additive: it never narrows what already worked).
 - `POST /api/sessions/:project/command` with `/clear` -- a configured superior with `clear`
   delegated passes the existing governed-clear gate (`lib/routes/sessions.js`'s

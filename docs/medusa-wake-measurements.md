@@ -174,7 +174,7 @@ A read's answer arrives after the tick that asked for it, so nothing that tick d
   listener that dropped, a withdrawn opt-in or a wake recorded meanwhile refuses the nudge.
 - **The read is dropped** when the monitor was stopped since, when the session is no longer live,
   when its id now names another project, pane or start time, or when its workspace changed.
-- **Judging an answer asks tmux nothing.** A project session is re-read from the store. The Master
+- **Judging an answer asks tmux nothing.** A project session is re-read from the store. Admin-PM
   has no store row, and its record is rebuilt without probing its pane again: the read that just
   answered probed that exact pane itself, without blocking.
 - **The pane is read once more for the typing itself (#4129).** Whether the line may go in is
@@ -190,9 +190,9 @@ A read's answer arrives after the tick that asked for it, so nothing that tick d
   a second or two apart, and a pane that only paused is not at rest.
 - **A read is bounded.** tmux is run without a shell, and a read that outlives 4 s is killed.
 
-A tick does not wait to learn whether the Master runs either (#4055). It asks tmux in the
-background, one question at a time, and scans the Master when the answer comes. The projects of
-that tick do not wait for it, and the tick's own measurements leave the Master out.
+A tick does not wait to learn whether Admin-PM runs either (#4055). It asks tmux in the
+background, one question at a time, and scans Admin-PM when the answer comes. The projects of
+that tick do not wait for it, and the tick's own measurements leave Admin-PM out.
 
 What still blocks, as it did before: typing a nudge is synchronous.
 

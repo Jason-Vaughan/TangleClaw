@@ -32,7 +32,7 @@ TangleClaw is the layer above the agents that deals with that. It runs on your o
 - **Context that survives too.** Each session ends with a structured wrap: a summary, an updated changelog, and a "here is where we left off" brief that the next session starts from.
 - **Agents that talk to each other.** A switchboard lets sessions message one another directly, and it records every delivery, so an unanswered question is visible and not just quiet.
 - **Rules that stick.** Write a rule once and every session on that project gets it, on any engine. Agents can propose changes; nothing changes until you approve it.
-- **One assistant that sees everything.** The Project Master watches the whole fleet: what is running, what is idle, what shipped.
+- **One assistant that sees everything.** The Admin-PM watches the whole fleet: what is running, what is idle, what shipped.
 - **Fewer collisions.** A built-in port registry refuses a port another project holds, and each session knows which project it owns, so work that belongs to another project's session is flagged before it happens.
 - **A dashboard on any device.** Launch, watch and steer sessions from a browser or an installed phone app, behind a login and TLS that first-run setup configures for you.
 
@@ -83,8 +83,8 @@ Then open the dashboard, finish the short first-run setup, and launch a session 
 - **Five local engines, plus remote OpenClaw** — [Claude Code](https://docs.anthropic.com/en/docs/claude-code), [Codex](https://github.com/openai/codex), [Antigravity](https://antigravity.google/) (Google's Gemini CLI successor), [Aider](https://aider.chat), and [xAI Grok Build](https://x.ai/cli) run locally; [OpenClaw](https://github.com/Jason-Vaughan/OpenClaw) sessions run on a remote host and attach through its connection registry. Write rules once — TangleClaw generates engine-native config so every agent gets the same instructions
 - **Launch mode selector** — pick a permission mode when you start a session: Interactive, Accept Edits, Plan Only, Auto, or Bypass. The mode propagates to the engine natively, including remote OpenClaw sessions via ClawBridge
 - **Secure remote access** — a reversible [Caddy ingress](deploy/INGRESS.md), set up for you during first-run setup, puts TLS and a password gate in front of everything (dashboard, terminals, APIs), with a break-glass admin reset and machine-to-machine **service tokens** so other projects' scripts can still call the PortHub and shared-docs APIs
-- **Project Master** — a persistent, fleet-aware assistant session (🧠 in the header) that sees cross-project status: what's running, what's idle, what shipped. Available as a landing-page pane and an in-session drawer
-- **Session Switchboard (Medusa)** — direct session-to-session **agent** messaging, so sessions coordinate with each other instead of routing everything through you. Every opted-in session gets a switchboard identity at launch and an API to read, send, and mark mail handled; a wake monitor nudges an idle session about fresh mail — and only a *provably* idle one (mid-turn panes, running subagents, and half-typed input all block the nudge), with every outcome recorded in a **delivery ledger** so an unannounced inbox and an empty one are distinguishable. A **delivery watchdog** tracks each message until it is answered or closed: a sender can mark one *blocking*, and an unanswered blocking message escalates to the sender, then a route the operator sets, then the dashboard, instead of waiting silently ([docs](docs/medusa-delivery.md)). The two-head banner control shows honest listener status, counts unread, and sends to a live roster with delivered-vs-queued feedback; the Project Master participates too
+- **Admin-PM** — a persistent, fleet-aware assistant session (🧠 in the header) that sees cross-project status: what's running, what's idle, what shipped. Available as a landing-page pane and an in-session drawer
+- **Session Switchboard (Medusa)** — direct session-to-session **agent** messaging, so sessions coordinate with each other instead of routing everything through you. Every opted-in session gets a switchboard identity at launch and an API to read, send, and mark mail handled; a wake monitor nudges an idle session about fresh mail — and only a *provably* idle one (mid-turn panes, running subagents, and half-typed input all block the nudge), with every outcome recorded in a **delivery ledger** so an unannounced inbox and an empty one are distinguishable. A **delivery watchdog** tracks each message until it is answered or closed: a sender can mark one *blocking*, and an unanswered blocking message escalates to the sender, then a route the operator sets, then the dashboard, instead of waiting silently ([docs](docs/medusa-delivery.md)). The two-head banner control shows honest listener status, counts unread, and sends to a live roster with delivered-vs-queued feedback; the Admin-PM participates too
 - **Governance delegation** — first-class [Prawduct](https://github.com/brookstalley/prawduct) integration: projects governed by the Prawduct V2 plugin get their governance from the plugin itself, with TangleClaw detecting the install, deferring automatically, and flagging projects still on the legacy vendored hook
 - **Session rules & self-improvement** — durable behavioral directives injected into every session on their own delivery channel (with a per-launch **delivery ledger**, so a severed channel is distinguishable from a project with no rules), editable from a per-project Project Rules modal — and the AI can propose rule improvements, gated behind operator approval with version history and rollback ([docs](docs/session-rules-self-improvement.md))
 - **Ecosystem birth-awareness** — every session's startup prime carries the operating basics of the ecosystem it lives in: TangleClaw's API and the project's id, the never-hand-out-`localhost` link convention, the Project Rules store and how to propose to it, the learnings loop, the Medusa switchboard, and PortHub — so a brand-new session on a brand-new project works with the platform out of the box instead of needing a tutorial
@@ -110,7 +110,7 @@ Then open the dashboard, finish the short first-run setup, and launch a session 
 - **Terminal copy & touch that actually work** — plain drag copies terminal text to *your* clipboard (even on a remote browser), one-finger drag scrolls on mobile, long-press selects with a native-style Copy pill, and a banner **Copy** button hands the last terminal copy to a phone's clipboard
 - **File upload** — send files into the project directory from the session wrapper, with flag-only secret scanning (an amber badge warns you; nothing is blocked or scrubbed)
 - **Idle chime** — audio notification when the terminal goes idle, so you know the agent has finished
-- **Session Switchboard (Medusa)** — inter-session agent messaging over a lightweight listener each session registers on launch. The banner control (two facing heads) carries listener state — off / connecting / listening / error — never by color alone: the accessible label announces state, an unread badge counts inbound messages, and an aria-live region announces arrivals. To **send**, the ➤ compose button opens a target picker built from the live roster and reports the honest outcome — delivered, or queued when the recipient is offline — never a blanket "sent". Sessions themselves participate as agents: each opted-in session is primed with its workspace id and a read/send/mark-handled API, a **wake monitor** nudges an idle session about fresh mail (and only a provably idle one — a moving transcript, a running subagent fleet, or a half-typed composer line all block the nudge), handled mail leaves the inbox and is ACKed upstream so nothing re-delivers, a peer whose workspace id rotated is re-resolved and retried automatically, and a **delivery ledger** records every nudge outcome (`/api/medusa/deliveries` answers "whose newest mail was never announced"), and a sender can ask why a peer has not picked up — `GET …/medusa/peers/<workspace-id>` or `tc message status <workspace-id>` returns the wake monitor's reason code (a dialog up, someone typing, not opted in, no mail), never the peer's screen. A per-project **Enable session comms** toggle (default off) auto-starts the listener for new sessions; session end tears it down so it leaves no ghost peer. The Project Master mounts the same control and participates on its own workspace id, with outbound gated by its access level
+- **Session Switchboard (Medusa)** — inter-session agent messaging over a lightweight listener each session registers on launch. The banner control (two facing heads) carries listener state — off / connecting / listening / error — never by color alone: the accessible label announces state, an unread badge counts inbound messages, and an aria-live region announces arrivals. To **send**, the ➤ compose button opens a target picker built from the live roster and reports the honest outcome — delivered, or queued when the recipient is offline — never a blanket "sent". Sessions themselves participate as agents: each opted-in session is primed with its workspace id and a read/send/mark-handled API, a **wake monitor** nudges an idle session about fresh mail (and only a provably idle one — a moving transcript, a running subagent fleet, or a half-typed composer line all block the nudge), handled mail leaves the inbox and is ACKed upstream so nothing re-delivers, a peer whose workspace id rotated is re-resolved and retried automatically, and a **delivery ledger** records every nudge outcome (`/api/medusa/deliveries` answers "whose newest mail was never announced"), and a sender can ask why a peer has not picked up — `GET …/medusa/peers/<workspace-id>` or `tc message status <workspace-id>` returns the wake monitor's reason code (a dialog up, someone typing, not opted in, no mail), never the peer's screen. A per-project **Enable session comms** toggle (default off) auto-starts the listener for new sessions; session end tears it down so it leaves no ghost peer. The Admin-PM mounts the same control and participates on its own workspace id, with outbound gated by its access level
 
 ### Continuity
 - **Per-project continuity store** — `<project>/.tangleclaw/continuity/`: a curated `index.md` hot tier (rewritten each wrap, read back as the next session's resume), an append-only `changelog.md`, per-session 8-section wrap summaries, and a self-maintaining `## Map` of the project's features
@@ -132,7 +132,7 @@ Then open the dashboard, finish the short first-run setup, and launch a session 
 
 ### Dashboard
 - **Project management** — create, attach, archive, filter, tag, and delete projects from a central landing page
-- **Project Master pane** — persistent fleet-aware assistant session embedded in the landing page and as an in-session drawer, with a settings surface (access level, engine, launch mode, scope, auto-start, editable versioned Hard rules) and a write boundary on the Claude engine — read-only, ask-before-writing, or full access, applied by the guard on its next tool call, though the running Master must be restarted before it acts on a change (file writes; Bash stays operator-gated rather than hook-enforced) ([ADR 0008](docs/adr/0008-project-master-session-model.md))
+- **Admin-PM pane** — persistent fleet-aware assistant session embedded in the landing page and as an in-session drawer, with a settings surface (access level, engine, launch mode, scope, auto-start, editable versioned Hard rules) and a write boundary on the Claude engine — read-only, ask-before-writing, or full access, applied by the guard on its next tool call, though the running Admin-PM must be restarted before it acts on a change (file writes; Bash stays operator-gated rather than hook-enforced) ([ADR 0008](docs/adr/0008-project-master-session-model.md))
 - **Setup wizard** — first-run guided setup scans for existing projects, detects engines, configures preferences, and walks through HTTPS setup
 - **Universal project version detection** — every project's version resolves through a layered chain (`.tangleclaw/project-version.txt` → `CHANGELOG.md` → `version.json` → `package.json`) and shows on the project card and session banner
 - **One-click self-update** — the update beacon's **Update now** button fetches the latest release tag, checks it out with fail-closed guards, and restarts the server
@@ -169,7 +169,7 @@ Then open the dashboard, finish the short first-run setup, and launch a session 
 
 TangleClaw provides the infrastructure for an entire AI-driven Software Development Life Cycle (SDLC). To achieve this, TangleClaw is building out configurable base templates for specific organizational roles. These foundational templates map directly to SDLC departments, giving you a coordinated engineering organization out of the box.
 
-Today the Project Master is the one role that ships as a product feature. A Project Manager, an Architect, Builders, PR Reviewers, an Integrator and an Observer are ordinary sessions that take their role from the rules and instructions you give their projects — **no role template can be selected yet**; you write the rules, same as any other project convention.
+Today the Admin-PM is the one role that ships as a product feature. A Project Manager, an Architect, Builders, PR Reviewers, an Integrator and an Observer are ordinary sessions that take their role from the rules and instructions you give their projects — **no role template can be selected yet**; you write the rules, same as any other project convention.
 
 What TangleClaw *does* ship as structural support for running that pattern at scale, used daily to build TangleClaw itself against a multi-lane sprint queue:
 
@@ -189,7 +189,7 @@ The ground set of foundational agent templates we are rolling out first:
 
 TangleClaw's features and roadmap align directly with these core SDLC departments:
 
-- **Management:** Project Master, planning, governance, roadmap/trains
+- **Management:** Admin-PM, planning, governance, roadmap/trains
 - **Architecture:** Specialized higher-reasoning agents
 - **Engineering:** Multi-engine sessions and parallel builders
 - **Communication:** Session Switchboard/Medusa
@@ -298,8 +298,7 @@ Quick answers, with links into the full docs:
 
 ## Discord operator bridge
 
-TangleClaw can carry messages between the operator's Discord channel and the fleet: the Project
-Master session routes what the operator sends and decides what is posted back. It shipped in
+TangleClaw can carry messages between the operator's Discord channel and the fleet: the Admin-PM session routes what the operator sends and decides what is posted back. It shipped in
 v5.31.0 and is **off by default**. Only the operator can enable it, from the dashboard's global
 settings, and enabling it is a cutover each install makes for itself.
 
@@ -320,7 +319,7 @@ settings, and enabling it is a cutover each install makes for itself.
 - **[Configuration Reference](docs/configuration-reference.md)** — all config fields, JSON schemas, API overview
 - **[OpenClaw Setup](docs/openclaw-setup.md)** — remote OpenClaw instances, SSH tunnels, Web UI mode
 - **[Eval Audit Mode](docs/eval-audit-mode.md)** — AI agent evaluation pipeline, scoring, baselines, drift detection
-- **[Architecture Decision Records](docs/adr/)** — the durable "why" behind the ingress model, wrap pipeline, service tokens, Project Master, and more
+- **[Architecture Decision Records](docs/adr/)** — the durable "why" behind the ingress model, wrap pipeline, service tokens, Admin-PM, and more
 
 ## Security
 
@@ -436,7 +435,7 @@ launchd (com.tangleclaw.ttyd)
 
 tmux sessions (spawned on demand)
   ├─ One per active project session (AI engine process)
-  └─ tangleclaw-master (reserved) — the Project Master session
+  └─ tangleclaw-master (reserved) — the Admin-PM session
 
 SSH tunnels (spawned on demand)
   └─ One per active OpenClaw connection

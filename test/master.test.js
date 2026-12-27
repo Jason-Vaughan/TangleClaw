@@ -631,8 +631,8 @@ describe('ensureMasterSession', () => {
         const r = master.ensureMasterSession({ refreshFleet: NO_FLEET, home, tmuxLib: t, enginesLib: enginesSpy });
         assert.equal(r.created, false);
         assert.equal(r.code, 'ENGINE_PROFILE_INVALID');
-        assert.match(r.error, /^Engine "claude" was not started for the Project Master: its profile is not usable \(what the store returned /);
-        assert.match(r.error, /must be a JSON object whose "id" is exactly "claude"\. Install or restore a valid profile, or repair the file, then start the Project Master again\. Nothing was started\.$/);
+        assert.match(r.error, /^Engine "claude" was not started for the Admin-PM: its profile is not usable \(what the store returned /);
+        assert.match(r.error, /must be a JSON object whose "id" is exactly "claude"\. Install or restore a valid profile, or repair the file, then start the Admin-PM again\. Nothing was started\.$/);
         assert.deepEqual(detected, [], 'the engine was not looked for');
         assert.equal(t.calls.length, 0, 'no pane was created');
       });
@@ -1811,6 +1811,7 @@ describe('readMasterGuardPosture — a degraded guard is visible (#755 chunk 3, 
     const p = master.readMasterGuardPosture('write', 'structural', { home });
     assert.equal(p.guardDegraded, true);
     assert.equal(p.guardDegradedCode, 'guard-missing');
+    assert.match(p.guardDegradedReason, /Admin-PM's writes/);
     assert.equal(p.guardLevel, null, 'a guard that is gone enforces no level at all');
     assert.match(p.guardDegradedReason, /not there|nothing is bounding/i,
       'the reason has to say the boundary is absent, not merely that something differs');
@@ -1854,6 +1855,7 @@ describe('readMasterGuardPosture — a degraded guard is visible (#755 chunk 3, 
     const p = master.readMasterGuardPosture('write', 'structural', { home });
     assert.equal(p.guardDegraded, true);
     assert.equal(p.guardDegradedCode, 'guard-unwired');
+    assert.match(p.guardDegradedReason, /Admin-PM's writes/);
     assert.equal(p.guardLevel, null, 'a hook that never runs enforces no level');
   });
 
@@ -3017,7 +3019,7 @@ describe('access level — the guard reads it per invocation (#755)', () => {
             master.applyMasterAccessLevel('read-only', { home, enginesLib: STRUCTURAL });
             const identity = fs.readFileSync(master.masterIdentityPath(home), 'utf8');
             const err = thrownBy(() => master.applyMasterAccessLevel('write', { home, enginesLib: NOTHING }));
-            assert.match(err.message, /no engine could be resolved for the Master/);
+            assert.match(err.message, /no engine could be resolved for Admin-PM/);
             assert.equal(err.levelApplied, undefined);
             assert.equal(err.runtimeUnknown, undefined);
             assert.equal(levelOf(home), 'read-only');
@@ -4387,7 +4389,7 @@ describe('ensureMasterSession — Codex daemon isolation (#1895)', () => {
       assert.equal(result.created, false);
       assert.equal(result.code, 'LAUNCH_ISOLATION_UNVERIFIED');
       assert.equal(result.isolation.reasonCode, reasonCode);
-      assert.match(result.error, /did not start the engine for the Project Master/);
+      assert.match(result.error, /did not start the engine for the Admin-PM/);
       assert.match(result.error, /0\.156\.1 or 0\.157\.1/, 'the message names what to install');
       assert.match(result.error, /Nothing was started/);
       assert.equal(command, null, 'no tmux session was created');

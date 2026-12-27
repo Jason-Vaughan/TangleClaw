@@ -126,7 +126,7 @@ These routes gate the **caller**, and `force: true` never bypasses the gate:
 | The verified operator | Allowed |
 | A verified launch whose own assignment is clear (a PM doing live sync) | Allowed, even while another lane is held |
 | A verified launch whose own assignment is held or stopped | `423` |
-| No binding, a mismatched or stale binding, or the Project Master, while any lane is held or stopped | `423 CONTROL_CALLER_UNATTRIBUTABLE` (a Master launch proves identity, not operator authority) |
+| No binding, a mismatched or stale binding, or the Admin-PM, while any lane is held or stopped | `423 CONTROL_CALLER_UNATTRIBUTABLE` (an Admin-PM launch proves identity, not operator authority) |
 
 A scripted live sync must therefore send its own `x-tangleclaw-project-id` and
 `x-tangleclaw-launch-id`. `GET /api/update-status` and `POST /api/update/check` are not gated.

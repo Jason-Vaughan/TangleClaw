@@ -424,7 +424,7 @@ describe('masterWakeRecord / injectMasterCommand — what medusa-wake sees and t
     const r = master.injectMasterCommand('x', { tmuxLib: t, config: {}, enginesLib });
     assert.equal(r.ok, false);
     assert.equal(r.code, 'MASTER_ENGINE_UNRESOLVED');
-    assert.match(r.error, /^Nothing was typed into the Project Master: its engine could not be determined \(no engines\), so TangleClaw cannot check its pane before typing\./);
+    assert.match(r.error, /^Nothing was typed into the Admin-PM: its engine could not be determined \(no engines\), so TangleClaw cannot check its pane before typing\./);
     assert.match(r.error, /an engine profile file cannot be read and needs repair, and the server log names the error\.$/);
     assert.equal(t.typed.length, 0);
   });
@@ -769,7 +769,7 @@ describe('API — /api/master/medusa/* is the project route family, mounted for 
     const { status, data } = await req('/api/master/medusa/toggle', 'POST', { enabled: true }, dashboard());
     assert.equal(status, 409);
     assert.equal(data.code, 'NO_SESSION');
-    assert.match(data.error, /Project Master is not running/);
+    assert.match(data.error, /The Admin-PM is not running/);
   });
 
   it('toggle refuses on a silent tmux as UNKNOWN, never as "not running"', async () => {
@@ -1015,7 +1015,7 @@ describe('API — /api/master/medusa/* is the project route family, mounted for 
     const peers = await req('/api/master/medusa/peers/live-ws');
     assert.equal(roster.status, 409);
     assert.deepEqual([peers.status, peers.data.code], [roster.status, roster.data.code]);
-    assert.match(peers.data.error, /Project Master is not running/);
+    assert.match(peers.data.error, /The Admin-PM is not running/);
   });
 
   it('loop open is gated the same way: 403 at read-only, 200 at write', async () => {
@@ -1391,7 +1391,7 @@ describe('Orchestrator role terminology — vocabulary contract and inventory (#
   });
 
   describe('Team Chat @orchestrator / @master routing (public/api-helper.js, Ruling A505-R3.6/R3.7)', () => {
-    const MASTER_ENTRY = { id: 'project-master-abc12345', name: 'Project Master', isMaster: true, role: 'orchestrator' };
+    const MASTER_ENTRY = { id: 'project-master-abc12345', name: 'Admin-PM', isMaster: true, role: 'orchestrator' };
     const PROJECT_ENTRY = { id: 'tc-lane-pm-9d85f3aa', name: 'TC-Lane-PM' };
 
     function helper() {
@@ -1414,21 +1414,26 @@ describe('Orchestrator role terminology — vocabulary contract and inventory (#
       return JSON.parse(JSON.stringify(result));
     }
 
-    it('resolves @orchestrator (canonical) to the Master/Orchestrator roster entry', () => {
-      const result = norm(helper().tcParseMedusaNicknameTags('@orchestrator please look', [MASTER_ENTRY, PROJECT_ENTRY]));
-      assert.deepEqual(result.recipients, [{ tag: 'orchestrator', workspaceId: MASTER_ENTRY.id, name: MASTER_ENTRY.name }]);
-      assert.deepEqual(result.unresolved, []);
-    });
+    for (const tag of ['admin-pm', 'orchestrator', 'master', 'project-master']) {
+      it(`routes @${tag} to Admin-PM at its existing address`, () => {
+        const result = norm(helper().tcParseMedusaNicknameTags(`@${tag} please look`, [MASTER_ENTRY, PROJECT_ENTRY]));
+        assert.deepEqual(result.recipients, [{ tag, workspaceId: MASTER_ENTRY.id, name: MASTER_ENTRY.name }]);
+        assert.deepEqual(result.unresolved, []);
+      });
 
-    it('resolves @master (deprecated alias) to the same Master/Orchestrator roster entry', () => {
-      const result = norm(helper().tcParseMedusaNicknameTags('@master please look', [MASTER_ENTRY, PROJECT_ENTRY]));
-      assert.deepEqual(result.recipients, [{ tag: 'master', workspaceId: MASTER_ENTRY.id, name: MASTER_ENTRY.name }]);
-    });
-
-    it('resolves @project-master (deprecated alias) to the same Master/Orchestrator roster entry', () => {
-      const result = norm(helper().tcParseMedusaNicknameTags('@project-master please look', [MASTER_ENTRY, PROJECT_ENTRY]));
-      assert.deepEqual(result.recipients, [{ tag: 'project-master', workspaceId: MASTER_ENTRY.id, name: MASTER_ENTRY.name }]);
-    });
+      it(`marks @${tag} ambiguous with a namesake and unresolved with only the namesake`, () => {
+        const namesake = { id: `${tag}-12345678`, name: tag === 'admin-pm' ? 'Admin-PM' : tag };
+        const { tcParseMedusaNicknameTags: parse } = helper();
+        const both = norm(parse(`@${tag} private`, [namesake, MASTER_ENTRY]));
+        assert.deepEqual(both.recipients, []);
+        assert.equal(both.ambiguous.length, 1);
+        assert.equal(both.ambiguous[0].tag, tag);
+        assert.deepEqual(both.ambiguous[0].candidates.sort(), [MASTER_ENTRY.id, namesake.id].sort());
+        const alone = norm(parse(`@${tag} private`, [namesake]));
+        assert.deepEqual(alone.recipients, []);
+        assert.deepEqual(alone.unresolved, [tag]);
+      });
+    }
 
     it('also matches a future canonical "Orchestrator" display name once it carries the authoritative role stamp', () => {
       const orchestratorEntry = { id: 'orchestrator-deadbeef', name: 'Orchestrator', isMaster: true, role: 'orchestrator' };
@@ -1446,26 +1451,6 @@ describe('Orchestrator role terminology — vocabulary contract and inventory (#
       assert.deepEqual(result.unresolved.sort(), ['master', 'orchestrator']);
     });
 
-    it('refuses as ambiguous, fail-closed, when an ordinary project named "orchestrator" shadows the real '
-      + 'Master/Orchestrator entry — never silently routes to whichever came first (#2127 I-Gate Round 2 C1)', () => {
-      const shadowProject = { id: 'proj-orchestrator-real', name: 'orchestrator' };
-      const result = norm(helper().tcParseMedusaNicknameTags('@orchestrator private', [shadowProject, MASTER_ENTRY]));
-      assert.deepEqual(result.recipients, []);
-      assert.equal(result.ambiguous.length, 1);
-      assert.equal(result.ambiguous[0].tag, 'orchestrator');
-      assert.deepEqual(result.ambiguous[0].candidates.sort(), [MASTER_ENTRY.id, shadowProject.id].sort());
-    });
-
-    it('refuses as ambiguous when an ordinary project named "master" shadows the real Master/Orchestrator '
-      + 'entry (#2127 I-Gate Round 2 C1)', () => {
-      const shadowProject = { id: 'proj-master-real', name: 'master' };
-      const result = norm(helper().tcParseMedusaNicknameTags('@master', [shadowProject, MASTER_ENTRY]));
-      assert.deepEqual(result.recipients, []);
-      assert.equal(result.ambiguous.length, 1);
-      assert.equal(result.ambiguous[0].tag, 'master');
-      assert.deepEqual(result.ambiguous[0].candidates.sort(), [MASTER_ENTRY.id, shadowProject.id].sort());
-    });
-
     it('fails closed (unresolved, never ambiguous-but-pickable) when the roster carries TWO "Project '
       + 'Master"-named entries and NEITHER carries the authoritative role stamp — name/id-prefix alone is '
       + 'no longer proof of the real Orchestrator (#2127, I-Gate Round 3 #5799693931 C1, Ruling A505-R3.10)', () => {
@@ -1478,7 +1463,7 @@ describe('Orchestrator role terminology — vocabulary contract and inventory (#
     });
 
     it('fails closed when the real Orchestrator is ABSENT and the only entry present is a lone ordinary '
-      + 'lookalike named/prefixed like it, for all three reserved tags (#2127, I-Gate Round 3 #5799693931 C1, '
+      + 'lookalike named/prefixed like it, for the three original reserved tags (#2127, I-Gate Round 3 #5799693931 C1, '
       + 'Ruling A505-R3.10)', () => {
       const projectMasterLookalike = { id: 'project-master-11111111', name: 'Project Master' };
       const orchestratorLookalike = { id: 'orchestrator-11111111', name: 'orchestrator' };

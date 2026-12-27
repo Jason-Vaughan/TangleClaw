@@ -1785,9 +1785,7 @@ describe('the app says Admin Fleet and Admin-PM, never Master (#4016)', () => {
   const PUBLIC = path.join(__dirname, '..', 'public');
   /** What a line may still say, by file: a match against names people chose, not a text shown. */
   const ALLOWED = { 'v6-shell.js': ['/-Master$/i'] };
-  /** Pages another change owns. */
-  const ELSEWHERE = ['operator-bridge-panel.js'];
-  const OLD = /\b(?:Master|Admin-Master)\b|\b(?:the|a|one|next|running) master\b(?![-\w])|(?<![-\w/])master (?:session|terminal|settings|start)/;
+  const OLD = /\b(?:Master|Admin-Master)\b|\b(?:[Pp]roject|[Tt]he|[Aa]|[Oo]ne|[Nn]ext|[Rr]unning|[Yy]our|[Tt]his|[Rr]elaunch|[Ff]leet) [Mm]aster\b|\b[Mm]aster (?:session|terminal|settings|start)\b/;
 
   /**
    * The lines of a page or script that still use an old name outside comments.
@@ -1802,13 +1800,13 @@ describe('the app says Admin Fleet and Admin-PM, never Master (#4016)', () => {
   }
 
   it('in no page and no script', () => {
-    const files = fs.readdirSync(PUBLIC).filter((name) => /\.(js|html)$/.test(name) && !ELSEWHERE.includes(name));
+    const files = fs.readdirSync(PUBLIC).filter((name) => /\.(js|html)$/.test(name));
     assert.ok(files.includes('ui.js') && files.includes('session.html'), 'the scan reads the app');
     assert.deepEqual(files.flatMap((file) => oldNames(file).map((line) => `${file}: ${line}`)), []);
   });
 
   it('and the scan knows an old name from an id, a class, a route or a tmux name', () => {
-    for (const shown of ['Master Settings', 'Stop the Project Master?', 'Admin-Master', 'the master session', 'on next master start', 'Open the Master’s pane']) assert.match(shown, OLD);
+    for (const shown of ['Master Settings', 'Stop the Project Master?', 'Admin-Master', 'the master session', 'on next master start', 'Open the Master’s pane', 'Project master', 'Relaunch master', 'your master', 'this master', 'Fleet master stopped']) assert.match(shown, OLD);
     for (const internal of ['masterToggle', 'toggleMaster()', 'class="master-drawer"', '/api/master/ensure', 'tangleclaw-master', "role === 'master'"]) assert.doesNotMatch(internal, OLD);
   });
 });

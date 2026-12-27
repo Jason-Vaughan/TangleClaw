@@ -473,7 +473,7 @@ describe('#950 — the state pass is wired, and wired where home resolves', () =
     // one false claim in it.
     const md = master.buildFleetMap([{ name: 'Raw', engineId: 'claude', path: '/p/Raw' }]);
     assert.doesNotMatch(md, /dashboard polls/);
-    assert.match(md, /at server boot and when the master\s+session is opened/);
+    assert.match(md, /at server boot and when Admin-PM\s+session is opened/);
     // And it must own the ambiguity it cannot resolve from inside the file.
     assert.match(md, /not finished yet or it failed/);
   });

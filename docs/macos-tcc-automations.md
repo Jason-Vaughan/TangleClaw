@@ -60,7 +60,7 @@ directly. The grant then attaches to that job's binary and nothing else.
   half-permitted, and its dry-run output is the verification signal below.
 - **Keep the state with the project.** The script's config, its logs, and any cursor it keeps
   live under the owning project (its `.tangleclaw/` directory is fine) — never under
-  TangleClaw's own data or in a Project Master session. TangleClaw's only knowledge of the job
+  TangleClaw's own data or in an Admin-PM session. TangleClaw's only knowledge of the job
   is the rename check described at the end of this page.
 
 A minimal plist, with the paths that must be absolute marked:

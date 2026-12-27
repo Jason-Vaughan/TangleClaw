@@ -490,7 +490,7 @@ describe('#2197 — the Master\'s launch mode belongs to the engine it was chose
     it('refuses a mode when no engine is set for it to belong to', () => {
       const config = configWith({ engine: null }, null);
       const out = master.masterLaunchModeAfterPatch(config, config, { launchMode: 'acceptEdits' });
-      assert.match(out.error, /no engine is set for the Master/);
+      assert.match(out.error, /no engine is set for Admin-PM/);
     });
 
     it('does not read a pin that only restates the default engine as a change', () => {

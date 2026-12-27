@@ -111,10 +111,10 @@ authorization boundary.
 ## Fail-open, deliberately
 
 Every internal error exits 0 with no decision and one line on stderr (visible under `--debug`).
-This is the opposite posture from `lib/master.js`'s Project Master write guard, and the difference
+This is the opposite posture from `lib/master.js`'s Admin-PM write guard, and the difference
 is the kind of boundary each one is:
 
-| | Project Master guard | This guard |
+| | Admin-PM guard | This guard |
 |---|---|---|
 | Bounds | an **untrusted** agent's authority | an **accident** by a trusted agent |
 | Kind | security boundary | safety interlock |

@@ -4,7 +4,23 @@ How a set of projects becomes a fleet, who coordinates it, and which roles carry
 
 ## Admin-PM
 
-Admin-PM leads the Admin Fleet and is the one global session above every project. Its settings, under Admin Fleet Settings, choose its access level (`read-only`, `suggest` or `write`), an optional pinned engine, model and effort, its launch mode, its scope and whether it starts at boot. The access level is the switch that grants a persistent fleet-wide agent write access; raise it deliberately. The same settings hold the switch "May set up projects and fleets". It is off by default. Switched on, Admin-PM may create, import, archive and unregister projects (never delete files); change a project's engine, Medusa, Medusa wake, tags, default launch mode and launch-mode picker; plan the move of a project's folder (the Operator runs the move); create groups; change a group's name, description and shared folder; add or remove members; sync a group's shared folder; register shared documents; propose rules; and open a new seat's first assignment. Archiving a project, unregistering it and removing a group member still happen only on the Operator's own word, in the Operator's own window. The Operator alone switches it on, after a confirmation that lists exactly what it allows; switching it off always works. It is separate from the access level, which it needs at `write`. Save never carries the switch, but lowering the access level below `write` switches it off.
+Admin-PM leads the Admin Fleet across all projects. In Admin Fleet Settings, choose its access level (`read-only`, `suggest` or `write`), an optional pinned engine, model and effort, its launch mode, its scope and whether it starts at boot. Choose `write` carefully. It gives a persistent agent write access across the fleet.
+
+**May set up projects and fleets** is off by default. Only the Operator can turn it on after reviewing the list of actions. It requires `write` access and an active API token. Save leaves the switch alone. The Operator can turn it off at any time, and lowering access below `write` turns it off automatically.
+
+The switch grants API permission only. Stricter Hard rules can still prevent Admin-PM from using it. For example, the shipped “Read-only” rule limits changes to session lifecycle actions.
+
+With this permission, Admin-PM can ask the API to do the following.
+
+- Create, import, archive and unregister projects without deleting files. Projects that Admin-PM creates start with folder trust enabled. Imported projects start with it disabled. Only the Operator can change that setting.
+- Change a project's engine, Medusa, Medusa wake, tags, default launch mode and launch-mode picker. Admin-PM can plan a folder move. The Operator runs it.
+- Create groups, change a group's name, description and shared folder, add or remove members, sync the shared folder and register shared documents.
+- Propose rules for the Operator to activate and open a new seat's first assignment.
+- Add seats to an existing fleet with a Fleet Coordinator. The seats answer to that coordinator and start in Bypass by default, without permission questions.
+
+Version 2 added the ability to add seats. If the Operator approved an earlier list, the server refuses this action until the Operator turns the switch off and back on to consent to version 2.
+
+Admin-PM must wait for a direct instruction from the Operator in the Operator's own window before archiving or unregistering a project or removing a group member. Discord and other sessions cannot give that instruction. The server checks the switch, access level, API token, authority generation and consent version. It cannot verify who gave the instruction.
 
 ## Fleet coordinators
 

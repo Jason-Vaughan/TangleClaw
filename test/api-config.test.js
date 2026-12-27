@@ -1814,7 +1814,7 @@ describe('API endpoints', () => {
         // claimed to ban. Removed rather than repaired — the positive assertion
         // above already fails on a revert, and a guard that looks like a second
         // check while testing nothing is worse than one fewer check.
-        assert.match(second.data.error, /Restart the master session/,
+        assert.match(second.data.error, /Restart Admin-PM/,
           'and it must say what to do about it');
       } finally {
         // Order matters, and getting it wrong is what the neighbouring comment
@@ -1847,9 +1847,9 @@ describe('API endpoints', () => {
         assert.equal(bound.status, 500);
         assert.equal(bound.data.code, 'MASTER_LEVEL_NOT_APPLIED');
         assert.equal(store.config.load().master.accessLevel, 'read-only', 'the stored intent stands');
-        assert.match(bound.data.error, /is now "read-only" and its write guard is in place/);
+        assert.match(bound.data.error, /Admin-PM's access level is now "read-only" and its write guard is in place/);
         assert.match(bound.data.error, /instructions and memory files were not refreshed/);
-        assert.match(bound.data.error, /A master on another engine has no write guard/);
+        assert.match(bound.data.error, /On another engine, Admin-PM has no write guard/);
         assert.doesNotMatch(bound.data.error, /still enforcing/);
         assert.doesNotMatch(bound.data.error, /SECRET-FRAGMENT|Unexpected token/, 'the parser message stays in the log');
 
@@ -1873,9 +1873,9 @@ describe('API endpoints', () => {
         assert.equal(noGuard.status, 500);
         assert.equal(noGuard.data.code, 'MASTER_LEVEL_NOT_APPLIED');
         assert.match(noGuard.data.error, /was written as "read-only" and its instructions were refreshed, but the level file and the write guard did not both read back/);
-        assert.match(noGuard.data.error, /Repair the master's home directory and the `\.claude` directory inside it so they are writable, then restart the master session: a master that resolves as Claude Code has its write guard regenerated at start\. Check the guard status in Master settings afterwards\. Do not change the access level to retry\.$/);
+        assert.match(noGuard.data.error, /Repair Admin-PM's home directory and the `\.claude` directory inside it so they are writable, then restart Admin-PM: if Admin-PM runs Claude Code, it regenerates its write guard at start\. Check the guard status in Admin Fleet Settings afterwards\. Do not change the access level to retry\.$/);
         assert.doesNotMatch(noGuard.data.error, /change it back/, 'the remedy must never ask for a temporary grant');
-        assert.match(noGuard.data.error, /do not rely on this change having taken effect for a master running Claude Code/);
+        assert.match(noGuard.data.error, /do not rely on this change having taken effect when Admin-PM runs Claude Code/);
         assert.doesNotMatch(noGuard.data.error, /could not determine which engine|may be a step behind|still enforcing/);
 
         // A grant that met the same fault was not applied at all: the applier
@@ -1884,7 +1884,7 @@ describe('API endpoints', () => {
         const grant = await request(server, 'PATCH', '/api/config', { master: { accessLevel: 'write' } });
         assert.equal(grant.status, 500);
         assert.match(grant.data.error, /still enforcing "read-only"/);
-        assert.match(grant.data.error, /goes through once it is detected again; set `master\.engine` to another engine only if that is the engine the running master actually uses/);
+        assert.match(grant.data.error, /goes through once it is detected again; set `master\.engine` to another engine only if that is the engine Admin-PM actually uses/);
         assert.doesNotMatch(grant.data.error, /SECRET-FRAGMENT|Unexpected token/);
       } finally {
         // Back through the store, never the route: see the engine block below.

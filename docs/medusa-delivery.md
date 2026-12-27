@@ -81,12 +81,12 @@ Who may claim what:
   caller may claim, not whether a launch binding exists in the first place.
 - **The caller's verified identity must also match THIS route (#1865,
   #1875).** Passing the launch-binding floor proves a caller is SOME
-  verified project or the Master — the sender-identity gate on `/send`
+  verified project or Admin-PM — the sender-identity gate on `/send`
   separately requires that identity to match the mount being called (the
-  project named in the URL, or the Master's own mount): a project with a
+  project named in the URL, or Admin-PM's own mount): a project with a
   perfectly current launch of its own is still refused if it is not the
   project this `/send` is for. A caller cannot send as a project, or the
-  Master, it is not.
+  Admin-PM, it is not.
 - **`blocking` additionally needs a verified launch of the SENDING project**
   (the `x-tangleclaw-project-id` and `x-tangleclaw-launch-id` headers;
   `tc message send` sends them) — the same identity the two checks above
@@ -141,9 +141,9 @@ From a pane: `tc message send --priority blocking --reason awaiting-ruling <work
   acknowledgement with no reply leaves the sender waiting. The wake nudge, the
   prime and the engine config all state this order. The nudge and the
   engine config also say never to use `/clear` as an acknowledgement.
-  The Project Master's nudge states the same order with its raw routes only
+  The Admin-PM's nudge states the same order with its raw routes only
   (`POST <base>/send`, then `POST <base>/read`): `tc message` needs a project
-  identity, which the Master does not have. Every nudge is built to stay
+  identity, which Admin-PM does not have. Every nudge is built to stay
   under 800 characters, wake reference included: Claude Code shows a longer
   paste as `[Pasted text #N]`, and a nudge that collapses that way cannot be
   recognised if its Enter is lost. The project nudge therefore names its API
@@ -154,7 +154,7 @@ From a pane: `tc message send --priority blocking --reason awaiting-ruling <work
   `POST <base>/read`, the exchange close and the loop routes are refused with
   `403 LAUNCH_BINDING_REQUIRED` unless the request carries the session's
   launch headers (`x-tangleclaw-launch-id` and `x-tangleclaw-project-id`), or
-  for the Project Master `x-tangleclaw-role: master` with its launch id.
+  for the Admin-PM `x-tangleclaw-role: master` with its launch id.
   `tc message` sends a session's headers; both nudges name what a raw call
   needs. The inbox and roster reads need neither.
 - **Who a participant is (#3584).** Every roster entry carries `roleLabel`, and
@@ -171,10 +171,10 @@ From a pane: `tc message send --priority blocking --reason awaiting-ruling <work
   refused because of it.
 - **Closing:** the original sender closes an exchange with
   `POST <base>/medusa/exchanges/<exchange-id>/close` (`tc message close`).
-  For the Project Master that is its own mount,
+  For the Admin-PM that is its own mount,
   `POST /api/master/medusa/exchanges/<exchange-id>/close`, with its role header
-  and launch id. A verified Master launch closes only what the Master sent (no
-  sending project, from the Master's listener, not a TangleClaw system send),
+  and launch id. A verified Admin-PM launch closes only what Admin-PM sent (no
+  sending project, from Admin-PM's listener, not a TangleClaw system send),
   including a `send_unknown` row whose Hub outcome was lost (#2554). Any other
   exchange answers `403 NOT_INITIATOR`.
 - **Listing:** `GET <base>/medusa/exchanges?direction=sent|received&open=1`
@@ -292,7 +292,7 @@ The check whether a line was taken reads the pane in the background too. Only
 the recovery of a lost Enter still holds the server, for a few tmux commands.
 
 **Nor does anything else TangleClaw types (#4139):** the command bar, the
-Project Master's and the Advisor's, a launch's paste and kickoff, the unready,
+Admin-PM's and the Advisor's, a launch's paste and kickoff, the unready,
 workload, pause and recovery nudges, the wrap's prompts and its hand-back, and
 the `/clear` and `/model` of a rotation or a reconciliation. The guards above
 hold for them, and two more:
@@ -397,8 +397,8 @@ that would have been is `configuration`, to be investigated, in the words the
 sender-facing answer uses. Rows that were already `configuration` or
 `historical` are classed as they were.
 
-The Project Master is the one exception to "not live means historical". It is
-a single identity that stops and starts, so a stopped Master holding mail is
+The Admin-PM is the one exception to "not live means historical". It is
+a single identity that stops and starts, so a stopped Admin-PM holding mail is
 `configuration`, to be started, and its mail waits for it. A project session
 that ended is replaced by a different session, and stays `historical`.
 

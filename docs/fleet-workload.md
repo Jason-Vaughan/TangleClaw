@@ -54,7 +54,7 @@ Each live lane carries three separate blocks, and a fourth when it was nudged or
 
 | Value | When |
 |---|---|
-| `UNKNOWN` | the session is not active, or it is a Project Master lane (`unsupported-master-lane`) |
+| `UNKNOWN` | the session is not active, or it is an Admin-PM lane (`unsupported-master-lane`) |
 | `STOPPED` / `HELD` | the project's open control assignment is stopped / held |
 | `WORKING` | the engine is observed busy, whatever the receipt says |
 | `UNKNOWN` | no current receipt |

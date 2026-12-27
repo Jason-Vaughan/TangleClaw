@@ -10,7 +10,7 @@ The helper is a small local process, `bin/tc-bridge-helper`, that sits between D
 
 It talks to TangleClaw through the bridge's six helper routes and nothing else, on this
 machine only: the bridge refuses the helper's token from anywhere else. No session
-has a path to Discord: an answer reaches the helper only after the Project Master releases it.
+has a path to Discord: an answer reaches the helper only after the Admin-PM releases it.
 
 ## Status
 
@@ -23,7 +23,7 @@ itself.
 On the project's own install it has run against Discord: the dashboard panel was configured, the
 helper connected and resumed its Gateway session, an operator message was accepted, and candidate
 posts were delivered and acknowledged. Not yet proved there: one fresh operator message carried
-through to the Project Master and answered back (#1836), and the `lane-silent`, `gateway-down` and
+through to the Admin-PM and answered back (#1836), and the `lane-silent`, `gateway-down` and
 `gateway-recovered` notifications arriving on a live install (#2262, #2272). What the automated
 tests cannot prove is listed in [What is not proven here](#what-is-not-proven-here).
 
@@ -70,11 +70,11 @@ Each step links to where it is done in full; this list adds nothing to them.
   Gateway connection, and as offline within a minute or so of the helper stopping. It is the
   one Discord identity the bridge has: the bot, not a user account. **Online proves one thing:
   the helper's Gateway connection.** That the bridge is operational takes three things
-  together: the bridge enabled (`GET /api/bridge/operator/status`), a verified Master
+  together: the bridge enabled (`GET /api/bridge/operator/status`), a verified Admin-PM
   (`tc bridge status` answers with its generation), and the Gateway `ready`
   (the helper's `status` command). The helper connects whenever it runs, and launchd starts it
   at every login, so the bot can be online while the bridge is disabled. `tc bridge status`
-  answers in the Project Master's pane only.
+  answers in the Admin-PM's pane only.
 - **Messages sent while the helper is down are not caught up.** The Gateway does not replay
   them. Send them again once `status` shows the Gateway `ready`; `status` shows what the helper
   last wrote down, once a pass, so allow it up to a poll interval to catch up. Answers and notifications are
@@ -227,7 +227,7 @@ forward from the file already on disk when neither flag is given: pin `--dm-chan
 ### 7. The advisory surface, in its own server if you choose (#2817-A, #3512)
 
 Optional, and off by default. One channel where allowlisted peers ask the Advisor questions. It
-carries no routing authority and never reaches the Master. The server side, including metering,
+carries no routing authority and never reaches Admin-PM. The server side, including metering,
 is in [the bridge guide](operator-bridge.md#the-advisory-surface-its-own-server-its-bots-and-metering-3512).
 Like the DM surface, it is live only when the helper's config and the operator's pin
 (`POST /api/bridge/operator/advisory-allowlist`) agree.
@@ -458,14 +458,14 @@ to refuse a repeat for a few minutes.
 | A post's outcome is unknown (a timeout, a server error) | The helper reports `outcome-unknown` and retries with the same nonce for up to 2 minutes; Discord returns the message it already made. |
 | Past those 2 minutes | A retry could duplicate the post, so the helper holds the item as `uncertain` and reports `outcome-unverifiable`. The bridge sets the item aside and tells you. |
 | Discord rejects the item's content (HTTP 400) | The helper reports `rejected-by-chat`. The bridge sets the item aside and tells you. The items after it keep moving. |
-| Discord says the chat is closed to the bot | The helper posts to one fixed channel, so it knows what a refusal means there: Discord's own codes for an unknown channel or server or for missing access or permissions, a refused bot token (401), a 403 with no code, or a 404 with no code for a post that named no message to reply to. It reports that, the bridge sets the item in hand aside and opens its configuration circuit, and nothing more is handed over until the Master or the operator resets it. |
+| Discord says the chat is closed to the bot | The helper posts to one fixed channel, so it knows what a refusal means there: Discord's own codes for an unknown channel or server or for missing access or permissions, a refused bot token (401), a 403 with no code, or a 404 with no code for a post that named no message to reply to. It reports that, the bridge sets the item in hand aside and opens its configuration circuit, and nothing more is handed over until Admin-PM or the operator resets it. |
 | The message an answer replies to is gone, or Discord says 404 with no code for a reply | The answer is tried once more by itself, not as a reply, under the same nonce. If that posts, the channel is fine. If that is a 404 with no code too, it is the channel, and the circuit opens. If its outcome is unknown, the next pass settles it, still by itself. |
 | Discord refuses with a 403 or 404 carrying a code the helper does not know, or with some other 4xx | That is this item's problem, never the channel's. Nothing was posted. The helper reports `outcome-unverifiable`, the bridge sets the item aside, and the helper keeps nothing. |
 | Discord refuses while an earlier attempt for the same part is still in doubt | The refusal says nothing about whether the earlier attempt landed, so the item is held as `uncertain`, whatever the refusal was. It is never retried on that basis and never counted as posted. |
 | Discord answers without a message id | It is never taken for a post. The attempt stays in doubt and is retried under the same nonce. |
 | The bridge's record of an item's parts disagrees with the helper's | The helper reports `part-conflict` and posts nothing more of it. The bridge sets it aside. |
 | The helper token was replaced | The old token's leases are no longer the helper's, and the bridge says nothing about their items. Items still waiting are handed to the new token with their parts. |
-| The bridge let the item go, set it aside, or the Master withdrew it | The helper is not told which. Its lease is simply no longer live, and the item is not handed over again. Once the bridge holds every part the helper posted, the helper drops its own record. Anything already posted stays in the channel. |
+| The bridge let the item go, set it aside, or Admin-PM withdrew it | The helper is not told which. Its lease is simply no longer live, and the item is not handed over again. Once the bridge holds every part the helper posted, the helper drops its own record. Anything already posted stays in the channel. |
 | The record cannot be written | The helper posts nothing it could not record first, logs `state-write-failed` and tries again later. A part that did post before a write failed is remembered while the helper runs; if the helper also stops before it can write, the restarted helper finds the attempt on record as in doubt and falls back on the nonce, or holds the item as `uncertain`. |
 
 One case leaves something behind. If the helper posted a part, could not report it, and the
@@ -477,7 +477,7 @@ remove it by removing the record once nothing else is in progress.
 
 **The helper cannot discard anything.** What it cannot post, the bridge sets aside: the item
 keeps its text, is handed to nobody, and one notice is posted in the channel saying that
-something was set aside. The Project Master lists these with `tc bridge blocked` and decides:
+something was set aside. The Admin-PM lists these with `tc bridge blocked` and decides:
 
 - `tc bridge requeue <item-id>` puts the item back. The helper picks it up on its next pass
   (once any open configuration circuit has been reset) and
@@ -497,13 +497,13 @@ bridge opens its **configuration circuit**. The helper logs `bridge-configuratio
 every pass and posts nothing. The notice cannot reach you through Discord; `tc bridge status`
 and `GET /api/bridge/operator/status` show it, and the server log carries a warning.
 
-The Project Master is told of the open circuit and reports it at the workstation. While it
-is open the Master can still release answers and approve candidates. They queue behind it.
+The Admin-PM is told of the open circuit and reports it at the workstation. While it
+is open Admin-PM can still release answers and approve candidates. They queue behind it.
 **A release is not a delivery receipt:** nothing released
 during an open circuit has reached you until the circuit is reset and the helper posts it.
 
 Put the configuration right (the bot's permissions in the channel, or `set-secret bot` for a
-new token, then restart the helper). Then the Master runs `tc bridge reset --requeue`, or
+new token, then restart the helper). Then Admin-PM runs `tc bridge reset --requeue`, or
 `--withdraw` to give up what was caught. Nothing closes the circuit by itself.
 
 ### Settling an `uncertain` item
@@ -514,7 +514,7 @@ new token, then restart the helper). Then the Master runs `tc bridge reset --req
   out. Only you can see whether it reached the channel: settle it as below, then requeue.
 - **The item is not listed.** Discord refused it outright in a way the helper could not place
   (`outbound-unplaceable` in the log, with the HTTP status). Nothing landed and the helper holds
-  nothing, so there is nothing to settle: look at the refusal, then have the Master requeue the
+  nothing, so there is nothing to settle: look at the refusal, then have Admin-PM requeue the
   item or withdraw it.
 
 For the first, `status` shows:
@@ -531,7 +531,7 @@ Stop the helper, look in the channel, then run the one command that matches what
 | The part did post. | `settle <id> --posted <discord message id>` | The id is recorded for that part. |
 | The part did not post. | `settle <id> --repost` | The part will be posted again, under a new nonce. |
 
-Then start the helper and have the Master run `tc bridge requeue <id>`. The helper reports the
+Then start the helper and have Admin-PM run `tc bridge requeue <id>`. The helper reports the
 part you recorded, posts any parts after it, and acknowledges the item.
 
 "The part" is the one `status` names: with `part 2`, part 1 posted and is recorded, and part 2

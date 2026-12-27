@@ -317,6 +317,20 @@ describe('what counts as a setting (A690-LA-R1-3)', () => {
 describe('the help pages (docs/help/*.md) and the manual manifest', () => {
   const manifest = productManual.readManualManifest(path.join(ROOT, 'docs/manual-manifest.json'));
 
+  it('explains the limits of the Admin-PM switch in both Help and the settings summary', () => {
+    const page = fs.readFileSync(path.join(ROOT, 'docs/help/fleets-and-roles.md'), 'utf8');
+    const section = page.split('## Admin-PM\n')[1].split('\n## ')[0];
+    const summary = registry.entries.find((e) => e.key === 'master').summary;
+    for (const text of [section.replace(/`/g, ''), summary]) {
+      assert.match(text, /May set up projects and fleets.*off by default.*requires write access and an active API token/);
+      assert.match(text, /API permission only.*Hard rules.*prevent.*Read-only.*session lifecycle/);
+      assert.match(text, /seats to an existing fleet with a Fleet Coordinator.*answer to that coordinator.*Bypass by default/);
+      assert.match(text, /off and back on to consent to version 2/);
+      assert.match(text, /direct instruction from the Operator in the Operator's own window.*archiving.*unregistering.*removing a group member/);
+      assert.match(text, /server checks.*authority generation and consent version.*cannot verify who gave the instruction/);
+    }
+  });
+
   it('registers every help page, in parity with its headings, readable by both audiences', () => {
     const files = fs.readdirSync(path.join(ROOT, 'docs/help')).filter((f) => f.endsWith('.md') && !f.startsWith('_')).sort();
     assert.deepEqual(files, ['advisor-and-discord.md', 'continuity.md', 'engines.md', 'fleets-and-roles.md', 'models-and-quota.md', 'settings.md', 'troubleshooting.md']);

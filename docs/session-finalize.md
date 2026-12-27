@@ -70,7 +70,7 @@ repeat compares nothing and leaves it out; the audit event keeps it.
 | The session itself (verified launch of the target project) | Only its own session. |
 | A principal in the target's open control assignment's `authority.lifecycle` | Only the session that assignment is bound to. |
 | With no control assignment open, the project the target's own `workloadNudge.coordinatorProject` names (#2556) | Only the target's active session, or with none active its latest one (so a repeat can finish), and only while its checkout is on trunk. |
-| Anyone else: a peer outside the matrix, another project, the operator, the Master, an unbound request | Nothing (`403 FINALIZE_UNAUTHORIZED`). |
+| Anyone else: a peer outside the matrix, another project, the operator, Admin-PM, an unbound request | Nothing (`403 FINALIZE_UNAUTHORIZED`). |
 
 The coordinator row reads the same setting that hands a lane's merges to its
 coordinator ([configuration reference](configuration-reference.md), `workloadNudge`).

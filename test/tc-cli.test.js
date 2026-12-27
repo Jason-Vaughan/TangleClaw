@@ -265,7 +265,7 @@ describe('tc CLI vertical slice (ambient-awareness Chunk 02)', () => {
       // rendered as a claim: only a launch id the live Master pane holds makes
       // it "You are" (#2233, `test/tc-pane-identity.test.js`).
       assert.match(res.stdout, /^LAUNCH BINDING ABSENT/);
-      assert.match(res.stdout, /You claim to be the Project Master\. TangleClaw has not verified that\./);
+      assert.match(res.stdout, /You claim to be the Admin-PM\. TangleClaw has not verified that\./);
       assert.doesNotMatch(res.stdout, /TangleClaw-managed session of project/);
       const row = store.getDb().prepare(
         "SELECT COUNT(*) AS n FROM awareness_receipts WHERE role = 'master' AND source = 'tc-cli'"

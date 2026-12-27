@@ -274,12 +274,31 @@ describe('fleet awareness view (store + GET /api/awareness)', () => {
     assert.equal(ok.sessions[0].state, 'confirmed');
   });
 
+  it('GET /api/awareness names Admin-PM when the pane start time is unreadable', async (t) => {
+    const tmux = require('../lib/tmux');
+    t.mock.method(tmux, 'probeSessionAsync', async () => ({ answered: true, live: true }));
+    t.mock.method(tmux, 'sessionCreatedAtAsync', async () => ({ answered: true, createdAt: null, cause: 'unparseable' }));
+    store.awarenessReceipts.record({ verb: 'whoami', source: 'tc-cli', role: 'master' });
+
+    const res = await getJson(server, '/api/awareness');
+    assert.equal(res.status, 200);
+    const { master } = res.body;
+    assert.equal(master.state, 'confirmed');
+    assert.equal(master.startedAt, null);
+    assert.equal(master.receiptCount, 1);
+    assert.match(master.basis, /pane start time unreadable so all Admin-PM receipts counted/);
+  });
+
   it('GET /api/awareness serves the view with the vocabulary spelled out', async () => {
     const res = await getJson(server, '/api/awareness');
     assert.equal(res.status, 200);
     assert.ok(res.body.generatedAt);
     for (const state of ['confirmed', 'sent', 'unverified', 'no-rules', 'unaware', 'not-running', 'unknown']) {
       assert.ok(res.body.states[state], `the response defines '${state}' in words`);
+    }
+    for (const state of ['not-running', 'unknown']) {
+      assert.match(res.body.states[state], /Admin-PM/);
+      assert.doesNotMatch(res.body.states[state], /\bmaster\b/i);
     }
     // The Master entry (#1141): composed live, so its state depends on this
     // machine's tmux — the contract here is presence and shape, not a value.

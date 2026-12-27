@@ -268,7 +268,7 @@ describe('bridge candidates (#2031)', () => {
     const items = candidateItems().filter((i) => i.candidate_id === id);
     assert.equal(items.length, 1, 'one item, however often approval is asked for');
     assert.deepEqual([items[0].text, items[0].source_label, items[0].released_generation, items[0].state],
-      ['PR 12 merged.', `Project Master, from ${session.project.name}`, masterGeneration, 'ready']);
+      ['PR 12 merged.', `Admin-PM, from ${session.project.name}`, masterGeneration, 'ready']);
 
     const reworded = (await offers(session, { text: 'done lol' })).body.candidateId;
     await master(reworded, 'approve', { text: 'The release branch is merged.' });
@@ -372,7 +372,7 @@ describe('bridge candidates (#2031)', () => {
 
     const submitted = await run(['candidate', 'submit', '--kind', 'operator-action-required', '--receipt', `workload:${receiptSeq}`, '--text', 'Needs your sign-off.'], pane);
     assert.equal(submitted.code, 0, submitted.stderr);
-    assert.match(submitted.stdout, /is with the Project Master\. Nothing has been posted/);
+    assert.match(submitted.stdout, /is with the Admin-PM. Nothing has been posted/);
     const id = /Candidate (\S+) /.exec(submitted.stdout)[1];
 
     assert.equal((await run(['candidate', 'submit', '--kind', 'milestone', '--text', 'x'], pane)).code, 1, 'no receipt named');
@@ -601,7 +601,7 @@ describe('bridge candidates (#2031)', () => {
       const waitingRead = await reads(session, waitingId);
       assert.deepEqual([waitingRead.status, waitingRead.body.outcome, waitingRead.body.submittedByThisLaunch], [200, 'waiting', true]);
       const waitingCli = await statusCli(session, waitingId);
-      assert.match(waitingCli.stdout, /waiting for the Master/);
+      assert.match(waitingCli.stdout, /waiting for Admin-PM/);
 
       // Approved, with the Master's own wording, and posted in two parts.
       const postedId = (await offers(session, { receipts: [{ kind: 'workload', seq: receiptSeq }] })).body.candidateId;
