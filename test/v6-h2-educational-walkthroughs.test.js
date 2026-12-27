@@ -24,6 +24,7 @@ const {
 } = require('../lib/v6/h2-educational-walkthroughs');
 const tcVerbs = require('../lib/tc-verbs');
 const c2 = require('../lib/v6/c2-fleet-templates');
+const wrapDrawer = require('../public/wrap-drawer.js');
 
 /** Subverb lists lib/tc-verbs.js exports, keyed by their verb. */
 const SUBVERBS = {
@@ -171,8 +172,32 @@ describe('truth checks against the real product', () => {
     const page = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
     assert.ok(page.includes('>Rules &amp; Wrap</button>'));
     assert.match(step('install-to-first-chat', 'rules-hygiene').instruction, /open Rules & Wrap/);
+    // The server refuses to add a folder from anywhere else.
+    assert.match(step('install-to-first-chat', 'fixture').instruction, /directly inside your Projects directory/);
+    assert.ok(page.includes('>Advanced</button>'));
+    assert.match(step('install-to-first-chat', 'add-project').instruction, /add the folder as a project under its own name\. Then open its settings and find Workspace path under Advanced/);
     assert.match(loadV6Shell().tcV6WorkspaceModeBarMarkup('chat'), /Reports/);
     assert.match(step('fleet-setup', 'gate-4').expect, /The Reports tab/);
+  });
+
+  it('the wrap step uses the words of the wrap dialog and its step list', () => {
+    const wrap = step('install-to-first-chat', 'wrap-session');
+    const [, asked] = /untick "([^"]+)"/.exec(wrap.instruction);
+    const sessionPage = fs.readFileSync(path.join(__dirname, '..', 'public', 'session.html'), 'utf8');
+    assert.ok(sessionPage.includes(`<span>${asked}</span>`), asked);
+    const labels = ['done', 'skipped', 'blocked'].map((status) => wrapDrawer.buildStepRow({ id: 'x', kind: 'commit', status, output: {} }).statusLabel);
+    assert.ok(wrap.expect.includes(`such as ${labels[0]}, ${labels[1]} or ${labels[2]}.`), labels.join());
+  });
+
+  it('the last fleet step tells a lesson in the ledger from a friction ping, and both commands exist', () => {
+    const { command, expect } = step('fleet-setup', 'gate-4');
+    assert.equal(command, 'tc kaizen list');
+    assert.match(expect, /tc kaizen ping\) is only a note: it joins this list when the Operator promotes it/);
+    for (const sub of ['list', 'ping']) assert.ok(tcVerbs.KAIZEN_SUBVERBS.includes(sub), sub);
+  });
+
+  it('the fleet quickstart names the PM as tc sessions prints it', () => {
+    assert.ok(step('fleet-setup', 'seat-duties').instruction.includes(`tc sessions calls ${tcVerbs.FLEET_PM_LABEL}`));
   });
 });
 
@@ -197,7 +222,26 @@ describe('the two quickstarts (#3549 Part A)', () => {
     assert.match(stop.expect, /still live and still remembers/);
     assert.match(clear.expect, /no longer remembers.*same session is still live/);
     assert.equal(clear.command, 'tc start review', 'a cleared session re-reads its launch, it does not start a new one');
-    assert.match(wrap.expect, /ends the session.*blocked leaves the session running/);
+    assert.match(wrap.expect, /ends the session.*With the box ticked, the session stays open.*blocked leaves the session running/);
+  });
+
+  it('the rules step asks for a login first, as the server does for every rule change', () => {
+    const [, button, tab] = /^If the dashboard shows "([^"]+)", do that first, under (.+) in the settings it opens: without a login, TangleClaw refuses to add, change or delete a rule\./
+      .exec(step('install-to-first-chat', 'rules-hygiene').instruction);
+    const read = (...parts) => fs.readFileSync(path.join(__dirname, '..', ...parts), 'utf8');
+    const page = read('public', 'index.html');
+    assert.ok(page.includes(`id="noLoginBannerBtn">${button}</button>`), button);
+    const [, category] = new RegExp(`data-gs-category="([a-z]+)"[^>]*>${tab.replace('&', '&amp;')}</button>`).exec(page);
+    const section = read('public', 'ui.js').split('<section class="gs-category-section" ').find((part) => part.includes('id="gsAccountSection"'));
+    assert.ok(section.startsWith(`data-gs-category="${category}"`), `${tab} holds the login`);
+    const server = read('server.js');
+    for (const action of ['add a session rule as the operator', 'change a session rule', 'remove a session rule']) {
+      assert.ok(server.includes(`signedInOperator: { action: '${action}' }`), action);
+    }
+  });
+
+  it('a new rule is promised at the next launch, and at /clear for Claude Code alone', () => {
+    assert.match(step('install-to-first-chat', 'rules-hygiene').expect, /at the next launch\. Claude Code also gets it at your next \/clear/);
   });
 
   it('secret advice never promises that TangleClaw removes a secret', () => {
