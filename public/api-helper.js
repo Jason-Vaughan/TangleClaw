@@ -3868,7 +3868,7 @@
         <input type="checkbox" id="masterFleetProvisioning"${fleet.enabled ? ' checked' : ''}${fleet.enabled || fleet.canEnable ? '' : ' disabled'}>
         <span class="toggle-switch"></span>
       </label>
-      <div class="form-hint">Lets Admin-PM create, import, archive and unregister projects (never delete files); change a project's engine, Medusa, Medusa wake, tags, default launch mode and launch-mode picker; plan the move of a project's folder out of a protected place (you run the move); create groups; change a group's name, description and shared folder; add or remove members; sync a group's shared folder; register shared documents; propose rules (you still activate them); and open a new seat's first assignment. Projects created this way start with folder trust. Needs access level write and an API token; a lower access level switches it off. Takes effect at once, after a confirmation, not on Save. This is version 1 of the list above: anything added to it later stays refused until you switch it off and on again under the new text.</div>
+      <div class="form-hint">Lets Admin-PM create, import, archive and unregister projects (never delete files); change a project's engine, Medusa, Medusa wake, tags, default launch mode and launch-mode picker; plan the move of a project's folder out of a protected place (you run the move); create groups; change a group's name, description and shared folder; add or remove members; sync a group's shared folder; register shared documents; propose rules (you still activate them); open a new seat's first assignment; and add seats to a fleet that has a Fleet Coordinator. Projects created this way start with folder trust. The added seats answer to that coordinator, not to Admin-PM, and start without permission questions (Bypass), as the coordinator's own do. This gives permission at the API only. A stricter Hard rule still binds Admin-PM: the shipped "Read-only" rule, which limits changes to the session lifecycle actions, can keep it from using this. Archiving a project, unregistering a project and removing a group member happen only on your own word, given in your own window; that is Admin-PM's instruction, not a check of the server. Needs access level write and an API token; a lower access level switches it off. Takes effect at once, after a confirmation, not on Save. This is version 2 of the list above; it added the seats, which a switch turned on under version 1 does not cover. Anything added later stays refused until you switch it off and on again under the new text.</div>
       <div class="form-hint${fleet.enabled && fleet.tokenInForce === false ? '' : ' hidden'}" id="masterFleetProvisioningNoToken">Switched on, but Admin-PM has no API token in force, so every call under this grant is refused until a token is in force again or the switch is turned off.</div>
       <div class="form-hint${fleet.enabled && fleet.consentOutdated ? '' : ' hidden'}" id="masterFleetProvisioningOutdated">Switched on under version ${esc(String(fleet.consentedPermissionsVersion || 1))} of this list; the current list is version ${esc(String(fleet.currentPermissionsVersion || 1))}. Actions added since are refused until you switch it off and on again.</div>
       <div class="form-hint${fleet.enabled || fleet.canEnable ? ' hidden' : ''}" id="masterFleetProvisioningWhy">Unavailable: ${esc(fleet.cannotEnableReason || 'the server did not report whether it can be switched on.')}</div>
@@ -4135,17 +4135,23 @@
     // switching on is allowed only while the server's current list is this
     // same version, and the consent posted is this version. Raise it with
     // the words, together with lib/master-authority.js's version.
-    const TC_FLEET_PERMISSIONS_LIST_VERSION = 1;
+    const TC_FLEET_PERMISSIONS_LIST_VERSION = 2;
 
     const TC_FLEET_PROVISIONING_CONFIRM = 'Switch on "May set up projects and fleets"?\n\n'
       + 'Admin-PM may then create, import, archive and unregister projects (never delete files); '
       + 'change a project\'s engine, Medusa, Medusa wake, tags, default launch mode and launch-mode picker; '
       + 'plan the move of a project\'s folder (you run the move); create groups; change a group\'s name, '
       + 'description and shared folder; add or remove members; sync a group\'s shared folder; register shared '
-      + 'documents; propose rules (you still activate them); and open a new seat\'s first assignment, '
-      + 'across this whole install, without asking you each time. Projects it creates start with folder trust.\n\n'
+      + 'documents; propose rules (you still activate them); open a new seat\'s first assignment; and add '
+      + 'seats to a fleet that has a Fleet Coordinator, across this whole install, without asking you each time. '
+      + 'Projects it creates start with folder trust. The added seats answer to that coordinator, not to '
+      + 'Admin-PM, and start without permission questions (Bypass), as the coordinator\'s own do.\n\n'
       + 'Archiving a project, unregistering a project and removing a group member still happen only on your '
-      + 'own word, given in your own window: never on a request that reaches Admin-PM from Discord or from another session.\n\n'
+      + 'own word, given in your own window: never on a request that reaches Admin-PM from Discord or from another session. '
+      + 'That is Admin-PM\'s instruction; the server checks the access level, the token and this switch, not whose word was given.\n\n'
+      + 'This gives permission at the API only. A stricter Hard rule still binds Admin-PM: the shipped "Read-only" '
+      + 'rule, which limits changes to the session lifecycle actions, can keep it from using this.\n\n'
+      + 'You agree to version 2 of this list, which added the seats. Anything added later needs your agreement again.\n\n'
       + 'You can switch it off here at any time; lowering the access level also switches it off.';
 
     /**
@@ -4247,7 +4253,7 @@
             if (input) input.checked = false;
             status(serverVersion === null
               ? `Not switched on: this page describes version ${TC_FLEET_PERMISSIONS_LIST_VERSION} of the permissions list, but the server did not report the version of its list. Update TangleClaw so the page and the server agree, then switch it on.`
-              : `Not switched on: this page describes version ${TC_FLEET_PERMISSIONS_LIST_VERSION} of the permissions list, but the server's list is version ${serverVersion}. Update TangleClaw so the page and the server agree, then switch it on.`, false);
+              : `Not switched on: this page describes version ${TC_FLEET_PERMISSIONS_LIST_VERSION} of the permissions list, but the server's list is version ${serverVersion}. Reload this page and read the list again; if that does not help, update TangleClaw.`, false);
             return;
           }
         }
