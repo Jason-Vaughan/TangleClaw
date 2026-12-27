@@ -190,4 +190,57 @@ describe('#4403 — a stale refresh row from a non-rebindable launch does not fe
     assert.match(row.auditRationale, /refresh no longer due/, 'closed by the ordinary same-launch recovery, not the #4403 path');
     assert.doesNotMatch(row.auditRationale, /#4403/);
   });
+
+  it('an EXPIRED Claude-era row (never answered, then its launch ended) is recovered the same way, not escalated', async () => {
+    const nowMs = Date.parse(START);
+    store.coordinatorRoles.grant({ roleId: 'role-1', projectId: PM_PROJECT, role: 'project-manager', note: null, now: START });
+    const claude = startDeciderSession(PM_PROJECT, { receiptState: 'complete', receiptAgeMs: MINUTE, nowMs, engineId: 'claude' });
+    const fired = await rotation.checkGovernedRefreshDue(PM_PROJECT, refreshDeps({ capturePane: async () => '| 8% left' }));
+    assert.equal(fired.due, true, 'test setup: the Claude coordinator is due');
+    // The alert runs out while the Claude launch is still live: nobody answered it.
+    store.getDb().prepare('UPDATE decision_requests SET deadline_at = ? WHERE decision_id = ?')
+      .run(new Date(Date.now() - MINUTE).toISOString(), fired.request.decisionId);
+    const expired = decisionRouting.getDecisionRequest(fired.request.decisionId);
+    assert.equal(expired.state, decisionRouting.STATES.EXPIRED, 'test setup: expired, not superseded');
+    assert.equal(expired.auditRationale, null);
+
+    store.sessions.kill(claude.session.id);
+    const codex = startDeciderSession(PM_PROJECT, { receiptState: 'complete', receiptAgeMs: MINUTE, nowMs });
+    bindCoordinatorAdapter(codex.session, 'codex');
+
+    assert.equal(rotation.gate({ projectId: PM_PROJECT, access: accessFor(codex), threadId: 't', action: 'medusa-send' }), null,
+      'an expired Claude-era row fences the migrated Codex coordinator no more than a superseded one');
+    assert.equal(rotation.isRefreshFenced(PM_PROJECT), false);
+    const overdue = rotation.checkLifecycleDecisionOverdue(PM_PROJECT, overdueDeps(fired.request.createdAt));
+    assert.equal(overdue.fired, false, 'not escalated as lifecycle-decision-unserviced');
+
+    backdate(fired.request.decisionId, codex.session);
+    const tick = await rotation.checkGovernedRefreshDue(PM_PROJECT, refreshDeps({ capturePane: async () => 'Context 50% left' }));
+    assert.equal(tick.due, false);
+    assert.equal(tick.reason, 'no-longer-due');
+    const explained = decisionRouting.getDecisionRequest(fired.request.decisionId);
+    assert.equal(explained.state, decisionRouting.STATES.EXPIRED, 'the state is left as it was; only the rationale is written');
+    assert.match(explained.auditRationale, /governed-refresh-recovered.*source adapter claude is non-rebindable.*#4403/);
+  });
+
+  it('Antigravity -> Codex: any non-rebindable source engine is recovered, not only Claude', async () => {
+    const nowMs = Date.parse(START);
+    store.coordinatorRoles.grant({ roleId: 'role-1', projectId: PM_PROJECT, role: 'project-manager', note: null, now: START });
+    const antigravity = startDeciderSession(PM_PROJECT, { receiptState: 'complete', receiptAgeMs: MINUTE, nowMs, engineId: 'antigravity' });
+    const fired = await rotation.checkGovernedRefreshDue(PM_PROJECT, refreshDeps({ capturePane: async () => '| 8% left' }));
+    assert.equal(fired.due, true, 'test setup: the Antigravity coordinator is due');
+    assert.equal(rotation.isRefreshFenced(PM_PROJECT), false, 'Antigravity has no rebind path either');
+
+    store.sessions.kill(antigravity.session.id);
+    const codex = startDeciderSession(PM_PROJECT, { receiptState: 'complete', receiptAgeMs: MINUTE, nowMs });
+    bindCoordinatorAdapter(codex.session, 'codex');
+
+    assert.equal(rotation.gate({ projectId: PM_PROJECT, access: accessFor(codex), threadId: 't', action: 'medusa-send' }), null);
+    assert.equal(rotation.isRefreshFenced(PM_PROJECT), false);
+    backdate(fired.request.decisionId, codex.session);
+    const tick = await rotation.checkGovernedRefreshDue(PM_PROJECT, refreshDeps({ capturePane: async () => 'Context 50% left' }));
+    assert.equal(tick.reason, 'no-longer-due');
+    assert.match(decisionRouting.getDecisionRequest(fired.request.decisionId).auditRationale,
+      /source adapter antigravity is non-rebindable.*now runs on codex.*#4403/);
+  });
 });
