@@ -1,6 +1,6 @@
 # Feature Index
 
-## v6.9.0 — Searchable Help, Screen Sharing and Admin Fleet Controls
+## v6.9.0 — Searchable Help, a Privacy Switch and Admin Fleet Controls
 
 - **Grok wakes while a suggestion is visible (#4393)** — `lib/medusa-wake.js`. The wake monitor recognizes Grok's grey suggestion while preserving a typed draft, including one with the cursor at its start. TangleClaw also asks Grok to suppress suggestions for that launch. The effect of that request remains unconfirmed. Tests: `test/grok-prompt-suggestion.test.js`.
 - **Launch options follow the project's engine (#4302)** — `public/landing.js`. The dialog reads modes, models and reasoning efforts from the project's engine. A Codex project shows its sandbox note even when another engine is the default. Tests: `test/launch-mode-picker.test.js`.

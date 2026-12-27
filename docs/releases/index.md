@@ -4,6 +4,8 @@ Known issue since v6.8.27: in the launch modes Interactive and Full Auto, Codex'
 
 ## Current release
 
+- [v6.9.0 — Searchable Help, a Privacy Switch and Admin Fleet Controls](v6.9.0.md)
+
 - [v6.8.29 — TangleLens Answers From the Published Reports, "Verified" Means One Passage Holds the Whole Question, and One Table for All Releases](v6.8.29.md)
 
 - [v6.8.28 — A Fleet's Board and Reports Show Only Its Own Work, a Stopped Wrap Stays Visible, and Shorter Pauses When Codex Starts](v6.8.28.md)
