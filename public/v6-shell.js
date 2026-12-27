@@ -2203,7 +2203,8 @@
    * `textContent`, never markup, because it repeats back text the server and
    * the address bar supply. It hangs off `<body>`, not the shell's own root,
    * so the poll that redraws the shell every few seconds cannot take what is
-   * half typed.
+   * half typed. Its two fields are locked from Send until the answer, so the
+   * answer always meets the line it is about.
    * @param {Document} doc
    * @param {{route: string, submit: function({kind: string, summary: string, route: string}): Promise<{ok: boolean, message?: string}>,
    *   onClose: function(): void}} opts
@@ -2270,6 +2271,20 @@
 
     let open = true;
     let sending = false;
+    /**
+     * Lock or free the form around one send. The box goes on showing the line
+     * that is on its way; a success then empties it and a refusal leaves it,
+     * so a line typed in between would be lost with the first and taken for
+     * the refused one with the second. The line is read-only and not disabled,
+     * so it keeps the focus and can still be copied.
+     * @param {boolean} on
+     */
+    const setSending = (on) => {
+      sending = on;
+      send.disabled = on;
+      kind.disabled = on;
+      summary.readOnly = on;
+    };
     const close = () => {
       if (!open) return;
       open = false;
@@ -2289,12 +2304,10 @@
         summary.focus();
         return;
       }
-      sending = true;
-      send.disabled = true;
+      setSending(true);
       status.textContent = 'Sending…';
       const result = await opts.submit({ kind: kind.value, summary: text, route });
-      sending = false;
-      send.disabled = false;
+      setSending(false);
       if (result.ok) summary.value = '';
       status.textContent = result.ok
         ? 'Recorded. Thank you.'

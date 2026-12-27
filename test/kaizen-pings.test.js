@@ -425,6 +425,24 @@ describe('the shell\'s Report Friction dialog', () => {
   }
   const settle = () => new Promise((resolve) => setImmediate(resolve));
 
+  /**
+   * The dialog over a server that answers only when told to, used as a person
+   * would: a locked field takes neither text nor a choice.
+   * @returns {object} The mounted dialog, `sent`, `answer(result)` for the oldest open send, and `type`, `pick`, `press`.
+   */
+  function openSlow() {
+    const sent = [];
+    const waiting = [];
+    const ui = open((r) => { sent.push(r); return new Promise((resolve) => waiting.push(resolve)); });
+    return Object.assign(ui, {
+      sent,
+      answer: async (result) => { waiting.shift()(result); await settle(); },
+      type: (text) => { const line = ui.part('input'); if (!line.readOnly && !line.disabled) line.value = text; },
+      pick: (value) => { const kind = ui.part('select'); if (!kind.disabled) kind.value = value; },
+      press: async () => { ui.part('form').dispatch('submit'); await settle(); }
+    });
+  }
+
   it('sends the kind, the line and the page, says so, and stays open for another', async () => {
     const sent = [];
     const ui = open(async (r) => { sent.push(r); return { ok: true }; });
@@ -432,12 +450,61 @@ describe('the shell\'s Report Friction dialog', () => {
     assert.equal(ui.doc.activeElement, ui.part('input'), 'focus starts on the line to fill in');
     ui.part('select').value = 'flake';
     ui.say('  the tab went blank  ');
-    ui.say('a second Enter before the answer');
+    ui.part('form').dispatch('submit');
     await settle();
     assert.deepEqual(JSON.parse(JSON.stringify(sent)), [{ kind: 'flake', summary: 'the tab went blank', route: '#/projects/tc-lane' }]);
     assert.match(ui.dialog().text, /Recorded\. Thank you\./);
     assert.equal(ui.part('input').value, '');
     assert.equal(ui.part('.btn-primary').disabled, false);
+  });
+
+  it('a late success empties only the line it recorded: nothing newer can be in the box, and the next line goes out whole', async () => {
+    const ui = openSlow();
+    ui.pick('flake');
+    ui.type('the tab went blank');
+    await ui.press();
+    assert.match(ui.dialog().text, /Sending…/);
+    ui.type('typed before the answer');
+    ui.pick('cli');
+    await ui.press();
+    assert.deepEqual([ui.part('input').value, ui.part('select').value], ['the tab went blank', 'flake'], 'the line on its way stays as it was sent');
+    assert.equal(ui.part('input').disabled, false, 'the line keeps the focus and can be copied');
+    assert.equal(ui.part('.btn-primary').disabled, true, 'Send says that it is waiting');
+    await ui.answer({ ok: true });
+    assert.match(ui.dialog().text, /Recorded\. Thank you\./);
+    assert.equal(ui.part('input').value, '');
+    assert.equal(ui.doc.activeElement, ui.part('input'));
+    ui.type('the next line');
+    ui.pick('cli');
+    await ui.press();
+    await ui.answer({ ok: true });
+    assert.deepEqual(ui.sent.map((r) => [r.kind, r.summary]), [['flake', 'the tab went blank'], ['cli', 'the next line']]);
+  });
+
+  it('a late refusal leaves the refused line, free to be changed and sent again', async () => {
+    const ui = openSlow();
+    ui.type('it broke');
+    await ui.press();
+    ui.type('typed before the answer');
+    await ui.answer({ ok: false, message: 'Too many friction pings.' });
+    assert.match(ui.dialog().text, /Not recorded: Too many friction pings\./);
+    assert.equal(ui.part('input').value, 'it broke');
+    ui.type('it broke twice');
+    ui.pick('defect');
+    await ui.press();
+    assert.deepEqual(ui.sent.map((r) => [r.kind, r.summary]), [['ux', 'it broke'], ['defect', 'it broke twice']]);
+  });
+
+  it('an answer that comes after the dialog was closed leaves a newly opened one alone', async () => {
+    const ui = openSlow();
+    ui.type('the first');
+    await ui.press();
+    ui.part('.btn-secondary').dispatch('click');
+    ui.doc.getElementById('v6ReportFriction').dispatch('click');
+    ui.type('a newer line');
+    await ui.answer({ ok: true });
+    assert.equal(ui.part('input').value, 'a newer line');
+    assert.doesNotMatch(ui.dialog().text, /Recorded/);
   });
 
   it('keeps the text and shows the reason when the server refuses, as text and not markup', async () => {
