@@ -111,6 +111,7 @@ files = [
   "test/handoff-lockfile.test.js",
   "test/handoff-publication.test.js",
   "test/health-panel.test.js",
+  "test/help-spotlight-and-privacy-ui.test.js",
   "test/history-drawer-transcript-badge.test.js",
   "test/history-drawer-uploads.test.js",
   "test/host-gui-dialog-probe.test.js",
@@ -496,7 +497,7 @@ merge-governance = ["test/merge-inbox*", "test/merge-role*"]
 adversarial = ["test/adversarial*"]
 roadmap = ["test/roadmap-admission*", "test/roadmap-sync*"]
 roadmap-feed = ["test/roadmap-feed*"]
-docs-manual = ["test/product*"]
+docs-manual = ["test/help*", "test/product*"]
 linux-systemd = ["test/linux*"]
 sprint-tracking = ["test/sprint-wave-routes*"]
 sprint-report-gate = ["test/kaizen*", "test/lane*", "test/sprint-dispatch*"]
