@@ -333,7 +333,7 @@ function renderRootPanel() {
   return `<div class="root-panel${degradedClass}">
     <div class="root-panel-line">
       <span class="root-label">ROOT</span>
-      <span class="root-path">${esc(state.config.projectsDir)}</span>
+      <span class="root-path" data-tc-private>${esc(state.config.projectsDir)}</span>
       <span class="root-count">${countLabel}</span>
     </div>
     ${noticeHtml}
@@ -367,7 +367,7 @@ function degradedTooltip(record) {
 function renderUnreadableBadge(project) {
   const unreadable = tcUnreadableNotice(project);
   if (!unreadable) return '';
-  return `<span class="badge badge-unreadable" title="${degradedTooltip(unreadable)}">&#9888; unreadable</span>`;
+  return `<span class="badge badge-unreadable" data-tc-private-title title="${degradedTooltip(unreadable)}">&#9888; unreadable</span>`;
 }
 
 /**
@@ -1286,14 +1286,14 @@ function renderSessionHealthDetail(project) {
   const label = '<span class="detail-label">Last session</span>';
   if (!h.status) {
     return `<div class="detail-row detail-row-warn">${label}<span class="detail-value">`
-      + `<span class="detail-unknown">could not be read: ${esc(h.reason || 'no reason given')}</span></span></div>`;
+      + `<span class="detail-unknown" data-tc-private>could not be read: ${esc(h.reason || 'no reason given')}</span></span></div>`;
   }
   const ended = `${h.status}${h.endedAt ? ` ${strandedTime(h.endedAt)}` : ''}${sessionEndCause(h)}`;
   let body;
   if (h.state === 'checking') {
     body = `${esc(ended)}; <span class="detail-unknown">checking the project folder…</span>`;
   } else if (h.state === 'unknown') {
-    body = `${esc(ended)}; <span class="detail-unknown">can't tell whether it left work: ${esc(h.reason || 'no reason given')}</span>`;
+    body = `${esc(ended)}; <span class="detail-unknown" data-tc-private>can't tell whether it left work: ${esc(h.reason || 'no reason given')}</span>`;
   } else if (h.state === 'clean') {
     body = esc(`${ended}; nothing left uncommitted or unpushed (checked ${strandedTime(h.checkedAt)})`);
   } else {
@@ -1360,7 +1360,7 @@ function renderCardDetail(project) {
   const unreadable = tcUnreadableNotice(project);
   const unreadableRow = unreadable
     ? `<div class="detail-row detail-row-warn"><span class="detail-label">Folder</span>`
-      + `<span class="detail-value"><span class="detail-unknown">${esc(unreadable.why)}</span>`
+      + `<span class="detail-value"><span class="detail-unknown" data-tc-private>${esc(unreadable.why)}</span>`
       + (unreadable.remedy ? ` <span class="detail-remedy">${esc(unreadable.remedy)}</span>` : '')
       + `</span></div>`
     : '';
@@ -2335,7 +2335,7 @@ function pathHealthBadgeHtml(project) {
   // real FDA failure would otherwise render as "missing" and claim the
   // directory isn't a git repo, when it was never actually inspected.
   if (project.unreadable) {
-    return `<span style="color:var(--danger)">&#10007; Unreadable: ${esc(project.unreadable)}${project.unreadableHint ? ` — ${esc(project.unreadableHint)}` : ''}</span>`;
+    return `<span data-tc-private style="color:var(--danger)">&#10007; Unreadable: ${esc(project.unreadable)}${project.unreadableHint ? ` — ${esc(project.unreadableHint)}` : ''}</span>`;
   }
   const pathBadge = project.exists === false
     ? `<span style="color:var(--danger)">&#10007; Path missing</span>`
@@ -2521,7 +2521,7 @@ function openSettings(name, options) {
 
   document.getElementById('settingsBody').innerHTML = `
       ${settingsCard('AI Engine, Model & Effort — Launch Mode', 'engine', `
-        <div class="form-group">
+        <div class="form-group" data-tc-setting="engine">
           ${fleetManaged ? `<input type="hidden" id="settingsEngine" value="${esc(project.engine ? project.engine.id : '')}">
           <div id="settingsFleetManaged">${renderFleetManagedSettings(project)}</div>` : `<label class="form-label" for="settingsEngine">Engine</label>
           <select class="form-select" id="settingsEngine">${engineOpts}</select>
@@ -2532,7 +2532,7 @@ function openSettings(name, options) {
         <div id="settingsAiderContainer"></div>
         <div id="settingsLaunchModeContainer"></div>
         <div class="settings-toggles-grid">
-          <div id="settingsSilentPrimeContainer"></div>
+          <div id="settingsSilentPrimeContainer" data-tc-setting="silentPrime"></div>
           <div class="form-group">
             <label class="gs-toggle-label">
               <span>Enable Medusa session comms</span>
@@ -2542,7 +2542,7 @@ function openSettings(name, options) {
             <div class="form-hint">Auto-start this project's sessions on the Medusa switchboard so inbound messages badge in the banner without a manual toggle. Off by default; the banner control is always available as a per-session override.</div>
           </div>
           <div id="settingsMedusaWakeContainer"></div>
-          <div class="form-group">
+          <div class="form-group" data-tc-setting="acceptFolderTrust">
             <label class="gs-toggle-label">
               <span>Accept the folder-trust dialog at launch</span>
               <input type="checkbox" id="settingsAcceptFolderTrust" ${initialAcceptFolderTrustChecked ? 'checked' : ''}>
@@ -2569,13 +2569,13 @@ function openSettings(name, options) {
         <div id="settingsInheritedRules">${renderInheritedRulesStack(project)}</div>
         ${renderProjectRulesSection(project)}
         <div class="settings-toggles-grid">
-          <div class="form-group">
+          <div class="form-group" data-tc-setting="releaseMode">
             <label class="form-label" for="settingsReleaseMode">Release mode</label>
             <select class="form-select" id="settingsReleaseMode">${releaseModeOpts}</select>
             <div class="form-hint">Whether a wrap cuts a release: promote CHANGELOG <code>[Unreleased]</code> and bump the project's semver — from the Version file path setting if set, otherwise <code>version.json</code> then <code>package.json</code>. <strong>Agent</strong> cuts when the release checks pass (entries in <code>[Unreleased]</code>, the active build plan finished), holds mid-plan, and asks when it can't tell. <strong>Operator</strong> stops any wrap that has a release to cut at the version bump, for you to choose Cut or Hold. <strong>Off</strong> never cuts, for projects that manage their own versioning. The wrap dialog's Release choice overrides Agent and Operator for one wrap.</div>
             ${releaseOwnerHint}
           </div>
-          <div class="form-group">
+          <div class="form-group" data-tc-setting="wrapKeepSessionRunning">
             <label class="gs-toggle-label">
               <span>Keep the session running after a wrap</span>
               <input type="checkbox" id="settingsWrapKeepRunning" ${initialKeepRunningChecked ? 'checked' : ''}>
@@ -2594,25 +2594,25 @@ function openSettings(name, options) {
         </div>
         <div class="form-group">
           <label class="form-label">Workspace path</label>
-          <div class="form-hint" id="settingsPathBadge" style="font-family:monospace; word-break:break-all;">${esc(project.path || 'unknown')}</div>
+          <div class="form-hint" id="settingsPathBadge" data-tc-private style="font-family:monospace; word-break:break-all;">${esc(project.path || 'unknown')}</div>
           <div class="form-hint" id="settingsPathHealthBadge">${pathHealthBadgeHtml(project)}</div>
         </div>
-        <div class="form-group">
+        <div class="form-group" data-tc-setting="tags">
           <label class="form-label" for="settingsTags">Tags (comma-separated)</label>
           <input type="text" class="form-input" id="settingsTags" value="${esc((project.tags || []).join(', '))}"
                  autocomplete="off" autocorrect="off" autocapitalize="off">
         </div>
-        <div class="form-group">
+        <div class="form-group" data-tc-setting="versionFilePath">
           <label class="form-label" for="settingsVersionFilePath">Version file path</label>
           <input type="text" class="form-input" id="settingsVersionFilePath" placeholder="version.json" value="${esc(project.versionFilePath || '')}">
           <div class="form-hint">Leave blank to probe <code>version.json</code>, then <code>package.json</code>. Set this when the file has a different name or case (e.g. <code>VERSION.json</code>) — the probe only tests the lowercase name, so on a case-sensitive filesystem it would otherwise miss and bump <code>package.json</code> instead. Must be a relative path inside the project.</div>
         </div>
         <div class="settings-toggles-grid">
-          <div id="settingsFeatureIndexContainer"></div>
-          <div id="settingsProjectMapContainer"></div>
+          <div id="settingsFeatureIndexContainer" data-tc-setting="featureIndexEnabled"></div>
+          <div id="settingsProjectMapContainer" data-tc-setting="projectMapEnabled"></div>
           <div id="settingsEvalAuditContainer"></div>
           <div id="settingsSubagentParallelizationContainer"></div>
-          <div class="form-group">
+          <div class="form-group" data-tc-setting="provenanceWatermark">
             <label class="gs-toggle-label">
               <span>Mark generated files with this project's name</span>
               <input type="checkbox" id="settingsProvenance" ${provenanceSetting.enabled ? 'checked' : ''}>
@@ -2829,7 +2829,7 @@ async function readProjectForSettings(name, options) {
   body.innerHTML = `
     <div id="settingsUnread" role="alert">
       <p>This project's settings could not be read, so they are not shown and cannot be saved here.</p>
-      ${row ? `<div class="form-hint">${esc(row.path || '')}</div><div class="form-hint">${pathHealthBadgeHtml(row)}</div>`
+      ${row ? `<div class="form-hint" data-tc-private>${esc(row.path || '')}</div><div class="form-hint">${pathHealthBadgeHtml(row)}</div>`
     : `<div class="form-hint">${esc(api.lastError || 'The server did not answer.')}</div>`}
       <button type="button" class="btn btn-small" data-action="settings-read-again">Try again</button>
     </div>`;
@@ -3464,13 +3464,13 @@ function renderLaunchModeSettings(engineId, preserveMode, preserveShow, resetFro
     `<option value="${esc(key)}" ${key === selected ? 'selected' : ''}>${esc(m.label || key)}${m.warning ? ' ⚠' : ''}</option>`
   ).join('');
   container.innerHTML = `${fleetManaged ? '' : `
-    <div class="form-group">
+    <div class="form-group" data-tc-setting="defaultLaunchMode">
       <label class="form-label" for="settingsDefaultLaunchMode">Default launch mode</label>
       <select class="form-select" id="settingsDefaultLaunchMode">${opts}</select>
       <div class="form-hint">The mode this project launches in when no mode is chosen at launch — API launches, and direct launches with the picker hidden.</div>
       ${resetFrom ? `<div class="form-hint" id="settingsLaunchModeReset" role="status">Reset for this engine: the mode chosen for ${esc(resetFrom.name)} does not carry over. Choose one here if you want one.</div>` : ''}
     </div>`}
-    <div class="form-group">
+    <div class="form-group" data-tc-setting="showLaunchModePicker">
       <label class="gs-toggle-label">
         <span>Show launch mode picker</span>
         <input type="checkbox" id="settingsShowLaunchPicker" ${preserveShow ? 'checked' : ''}>
@@ -5880,7 +5880,7 @@ function isolationOverrideHtml(view) {
   const own = install ? settings.install : settings.projects.find((row) => row.projectId === view.projectId);
   const id = install ? 'isolationOverrideInstall' : 'isolationOverrideProject';
   const covers = install
-    ? 'in every project on this install, and for the Project Master'
+    ? 'in every project on this install, and for Admin-PM'
     : 'in this project only';
   const lines = [
     `<small class="session-rule-meta" id="${id}What">TangleClaw refuses to start an engine it cannot show is kept off `
@@ -5908,7 +5908,7 @@ function isolationOverrideHtml(view) {
       + 'and you are signed in. Turning it off works without one.</small>');
   }
   const label = install
-    ? 'Start launches that cannot be shown isolated, for every project and the Project Master'
+    ? 'Start launches that cannot be shown isolated, for every project and Admin-PM'
     : 'Start this project\'s launches that cannot be shown isolated';
   return notice + item('<label class="isolation-override-switch">'
     + `<input type="checkbox" role="switch" id="${id}" data-isolation-override="${install ? 'install' : 'project'}" `
@@ -6003,7 +6003,7 @@ async function refreshIsolationOverride(box, scope, projectId) {
 function isolationOverrideConfirmText(scope, projectId) {
   const project = scope === 'project' ? state.projects.find((p) => p.id === projectId) : null;
   const where = scope === 'install'
-    ? 'for every project on this install, and for the Project Master'
+    ? 'for every project on this install, and for Admin-PM'
     : `for this project only${project ? ` ("${project.name}")` : ''}`;
   return `Turn on the launch isolation override ${where}?\n\n`
     + 'A launch it covers that TangleClaw cannot show is kept off the engine\'s shared background process will start '
@@ -7810,8 +7810,8 @@ function _loadAdminFleetDefaultsCard() {
   const card = document.getElementById('gsAdminFleetDefaultsCard');
   if (!card) return;
   card.innerHTML = `
-    <div class="form-hint"><strong>Admin-PM</strong> model/effort is pinned from Master Settings, alongside its
-      engine, launch mode and scope. <button type="button" class="btn btn-small" id="gsOpenMasterSettingsBtn">Open Master Settings &rarr;</button></div>
+    <div class="form-hint"><strong>Admin-PM</strong> model/effort is pinned from Admin Fleet Settings, alongside its
+      engine, launch mode and scope. <button type="button" class="btn btn-small" id="gsOpenMasterSettingsBtn">Open Admin Fleet Settings &rarr;</button></div>
     <div class="form-hint"><strong>Admin utility seats</strong> (Admin-Claude/Codex/AGY/Grok) are pinned to the
       minimum model tier at low reasoning effort, with automatic self-healing enabled. This policy is fixed
       and not operator-configurable.</div>`;
@@ -8012,7 +8012,7 @@ async function _loadAccountSection() {
     return;
   }
   box.innerHTML = `
-    <div class="form-hint">Signed in as <strong>${esc(me.username)}</strong>.</div>
+    <div class="form-hint">Signed in as <strong data-tc-private="name">${esc(me.username)}</strong>.</div>
     <label class="form-label" for="gsPasswordCurrent">Current password</label>
     <input type="password" class="form-input" id="gsPasswordCurrent" autocomplete="current-password">
     <label class="form-label" for="gsPasswordNew">New password</label>
@@ -8239,7 +8239,7 @@ async function _loadCredentialSection() {
   }
   box.innerHTML = `
     <label class="form-label" for="gsCredUser">Username</label>
-    <input type="text" class="form-input" id="gsCredUser" autocomplete="username"
+    <input type="text" class="form-input" id="gsCredUser" data-tc-private autocomplete="username"
            value="${esc(info.user || '')}" readonly aria-readonly="true"
            spellcheck="false" autocapitalize="none">
     <div class="form-hint">
@@ -8310,7 +8310,7 @@ async function _loadCredentialSection() {
     // command that fixes it — which is the whole of what they can act on.
     box.innerHTML = `
       <div class="form-hint">
-        <strong>Your login is changed${res.user ? ` for ${esc(res.user)}` : ''}.</strong>
+        <strong>Your login is changed${res.user ? ` for <span data-tc-private="name">${esc(res.user)}</span>` : ''}.</strong>
         The next page you load will ask for the new password.
         ${res.reloadCommand
           ? `<br><br>If you are never asked, and the old password still works, Caddy did not
@@ -8399,7 +8399,7 @@ function openGlobalSettings() {
   body.innerHTML = `
     <section class="gs-category-section" data-gs-category="general" aria-label="General &amp; Server">
     <div class="gs-section-label">Appearance</div>
-    <div class="form-group">
+    <div class="form-group" data-tc-setting="theme">
       <label class="form-label" for="gsTheme">Theme</label>
       <select class="form-select" id="gsTheme">
         <option value="dark" ${c.theme === 'dark' ? 'selected' : ''}>Dark</option>
@@ -8407,7 +8407,7 @@ function openGlobalSettings() {
         <option value="high-contrast" ${c.theme === 'high-contrast' ? 'selected' : ''}>High Contrast</option>
       </select>
     </div>
-    <div class="form-group">
+    <div class="form-group" data-tc-setting="peekMode">
       <label class="form-label" for="gsPeekMode">Peek mode</label>
       <select class="form-select" id="gsPeekMode">
         <option value="drawer" ${c.peekMode === 'drawer' ? 'selected' : ''}>Drawer</option>
@@ -8415,7 +8415,7 @@ function openGlobalSettings() {
         <option value="alert" ${c.peekMode === 'alert' ? 'selected' : ''}>Alert</option>
       </select>
     </div>
-    <div class="form-group">
+    <div class="form-group" data-tc-setting="chimeMuted">
       <label class="gs-toggle-label">
         <span>Global chime mute</span>
         <input type="checkbox" id="gsChimeMuted" ${c.chimeMuted ? 'checked' : ''}>
@@ -8425,14 +8425,14 @@ function openGlobalSettings() {
     </div>
 
     <div class="gs-section-label">Project Defaults</div>
-    <div class="form-group">
+    <div class="form-group" data-tc-setting="projectsDir">
       <label class="form-label" for="gsProjectsDir">Projects directory</label>
-      <input type="text" class="form-input" id="gsProjectsDir" value="${esc(c.projectsDir || '~/Projects')}"
+      <input type="text" class="form-input" id="gsProjectsDir" data-tc-private value="${esc(c.projectsDir || '~/Projects')}"
              autocomplete="off" autocorrect="off" spellcheck="false">
     </div>
 
     <div class="gs-section-label">Port Scanner</div>
-    <div class="form-group">
+    <div class="form-group" data-tc-setting="portScannerEnabled">
       <label class="gs-toggle-label">
         <span>Port scanner enabled</span>
         <input type="checkbox" id="gsPortScannerEnabled" ${c.portScannerEnabled !== false ? 'checked' : ''}>
@@ -8440,7 +8440,7 @@ function openGlobalSettings() {
       </label>
       <div class="form-hint">Periodically scans for listening ports via lsof</div>
     </div>
-    <div class="form-group">
+    <div class="form-group" data-tc-setting="portScannerIntervalMs">
       <label class="form-label" for="gsPortScannerInterval">Scan interval (seconds)</label>
       <input type="number" class="form-input" id="gsPortScannerInterval" value="${scannerIntervalSec}" min="10" max="600">
       <div class="form-hint">Min 10s, max 600s (10 min)</div>
@@ -8449,7 +8449,7 @@ function openGlobalSettings() {
 
     <section class="gs-category-section" data-gs-category="storage" aria-label="Storage &amp; System Health" hidden>
     <div class="gs-section-label">Storage</div>
-    <div class="form-group">
+    <div class="form-group" data-tc-setting="diskWarningThresholdPercent">
       <label class="form-label" for="gsStorageWarningThresholdPct">Storage warning threshold (%)</label>
       <input type="number" class="form-input" id="gsStorageWarningThresholdPct"
              value="${storageWarningThresholdPct}" min="50" max="98">
@@ -8464,7 +8464,7 @@ function openGlobalSettings() {
 
     <section class="gs-category-section" data-gs-category="backups" aria-label="Backups &amp; Maintenance" hidden>
     <div class="gs-section-label">Commit hygiene</div>
-    <div class="form-group">
+    <div class="form-group" data-tc-setting="stripAiCoauthors">
       <label class="gs-toggle-label">
         <span>Strip AI co-author trailers from commits</span>
         <input type="checkbox" id="gsStripAiCoauthors" ${c.stripAiCoauthors !== false ? 'checked' : ''}>
@@ -8482,7 +8482,7 @@ function openGlobalSettings() {
 
     <section class="gs-category-section" data-gs-category="security" aria-label="Security &amp; Auth" hidden>
     <div class="gs-section-label">Service Token (M2M API)</div>
-    <div class="form-group">
+    <div class="form-group" data-tc-setting="serviceTokenEnabled">
       <label class="gs-toggle-label">
         <span>Require token on PortHub + shared-docs API</span>
         <input type="checkbox" id="gsServiceTokenEnabled" ${c.serviceTokenEnabled ? 'checked' : ''}>
@@ -8498,7 +8498,7 @@ function openGlobalSettings() {
     ${tokenManageMarkup}
 
     <div class="gs-section-label">Network Exposure</div>
-    <div class="form-group">
+    <div class="form-group" data-tc-setting="bindAllInterfaces">
       <label class="gs-toggle-label${bindLockedByCaddy ? ' gs-toggle-locked' : ''}"
              ${bindLockedByCaddy ? 'aria-disabled="true" title="Locked while the Caddy ingress is in use"' : ''}>
         <span>Accept connections from the network</span>
@@ -8581,7 +8581,7 @@ function openGlobalSettings() {
     <section class="gs-category-section" data-gs-category="security" aria-label="Security &amp; Auth" hidden>
     <div class="gs-section-label">Launch isolation override</div>
     <div class="form-group">
-      <div class="form-hint">Whether launches start, in every project and for the Project Master, when TangleClaw cannot show them isolated. Each project also has its own, in its Settings.</div>
+      <div class="form-hint">Whether launches start, in every project and for Admin-PM, when TangleClaw cannot show them isolated. Each project also has its own, in its Settings.</div>
       <div class="session-rules-list" id="gsIsolationOverrideSection" aria-live="polite">
         <div class="form-hint">Reading the override…</div>
       </div>
@@ -8597,7 +8597,7 @@ function openGlobalSettings() {
     <div class="form-group" id="gsSunsetAlertsBanner"></div>
 
     <div class="gs-section-label">Global Project Defaults</div>
-    <div class="form-group" id="gsGlobalDefaultsCard">
+    <div class="form-group" id="gsGlobalDefaultsCard" data-tc-setting="defaultEngine">
       <div class="form-hint">Loading…</div>
     </div>
 
@@ -8861,6 +8861,8 @@ function _gsShowCategory(category) {
   document.querySelectorAll('.gs-category-section').forEach((section) => {
     section.hidden = section.getAttribute('data-gs-category') !== cat;
   });
+  // A search hides single rows, so leaving it has to bring them back (#3486).
+  document.querySelectorAll('.gs-category-section .form-group').forEach((group) => _gsSearchHides(group, false));
   document.querySelectorAll('.gs-category-rail-item').forEach((item) => {
     const isActive = item.getAttribute('data-gs-category') === cat;
     item.classList.toggle('is-active', isActive);
@@ -8903,6 +8905,21 @@ function _gsSetSearchEmptyState(show) {
 }
 
 /**
+ * Hide a settings row for a search, or bring back one a search hid. A row that
+ * was hidden for a reason of its own, like the closed Live-Switch panel under a
+ * retired model, stays as it is (#3486).
+ * @param {HTMLElement} group
+ * @param {boolean} hide
+ * @returns {void}
+ */
+function _gsSearchHides(group, hide) {
+  if (hide && !group.hidden) group.dataset.gsSearchHid = '1';
+  else if (hide || !group.dataset.gsSearchHid) return;
+  else delete group.dataset.gsSearchHid;
+  group.hidden = hide;
+}
+
+/**
  * A non-empty query searches every category at once (#3319): each
  * `.form-group` whose own text matches stays visible, every other one
  * hides, and a category section with at least one visible match reveals
@@ -8937,7 +8954,7 @@ function _gsApplySearchFilter(query) {
     gsActiveCategory = cat;
     document.querySelectorAll('.gs-category-section').forEach((section) => {
       section.hidden = section.getAttribute('data-gs-category') !== cat;
-      section.querySelectorAll('.form-group').forEach((group) => { group.hidden = false; });
+      section.querySelectorAll('.form-group').forEach((group) => _gsSearchHides(group, false));
     });
     railItems.forEach((item) => {
       const isActive = item === titleMatch;
@@ -8952,9 +8969,8 @@ function _gsApplySearchFilter(query) {
   document.querySelectorAll('.gs-category-section').forEach((section) => {
     let anyMatch = false;
     section.querySelectorAll('.form-group').forEach((group) => {
-      const matches = group.textContent.toLowerCase().includes(q);
-      group.hidden = !matches;
-      if (matches) anyMatch = true;
+      _gsSearchHides(group, !group.textContent.toLowerCase().includes(q));
+      if (!group.hidden) anyMatch = true;
     });
     section.hidden = !anyMatch;
     if (anyMatch) anyMatchAtAll = true;
@@ -9652,7 +9668,7 @@ async function loadGroupDetail(groupId, pendingFoldKey, renderGeneration) {
       html += `<div class="group-item-desc">${esc(data.description)}</div>`;
     }
     if (data.sharedDir) {
-      html += `<div class="group-item-desc" style="font-family:monospace;font-size:0.85em;opacity:0.7">${esc(data.sharedDir)}</div>`;
+      html += `<div class="group-item-desc" data-tc-private style="font-family:monospace;font-size:0.85em;opacity:0.7">${esc(data.sharedDir)}</div>`;
     }
 
     // Members
@@ -9765,6 +9781,7 @@ async function openGroupModal(groupId) {
     const docsSection = document.getElementById('groupDocsSection');
     docsSection.classList.remove('hidden');
     renderGroupDocs(data.docs || []);
+    announceFilled(document.getElementById('groupModal'));
   } else {
     document.getElementById('groupName').value = '';
     document.getElementById('groupDesc').value = '';
@@ -10083,23 +10100,23 @@ function renderOpenclawConnections() {
         <span class="${arrowClass}">&#9660;</span>
         <span class="oc-item-name">${esc(conn.name)}</span>
         ${engineBadge}
-        <span class="oc-item-meta">${esc(conn.host)}:${conn.port}</span>
+        <span class="oc-item-meta"><span data-tc-private>${esc(conn.host)}</span>:${conn.port}</span>
       </button>
       <button type="button" class="btn btn-compact btn-icon-tiny" data-fold-key="edit-conn-${esc(conn.id)}" onclick="openConnectionModal(${jsArg(conn.id)})" title="Edit connection" aria-label="Edit connection ${esc(conn.name)}">&#9998;</button>
     </div>`;
     html += `<div class="${contentClass}">`;
     html += `<div class="oc-detail-grid">
-      <span class="oc-detail-label">Host</span><span class="oc-detail-value">${esc(conn.host)}</span>
+      <span class="oc-detail-label">Host</span><span class="oc-detail-value" data-tc-private>${esc(conn.host)}</span>
       <span class="oc-detail-label">Port</span><span class="oc-detail-value">${conn.port}</span>
-      <span class="oc-detail-label">SSH User</span><span class="oc-detail-value">${esc(conn.sshUser)}</span>
-      <span class="oc-detail-label">SSH Key</span><span class="oc-detail-value" style="font-family:monospace;font-size:0.85em">${esc(conn.sshKeyPath)}</span>
+      <span class="oc-detail-label">SSH User</span><span class="oc-detail-value" data-tc-private>${esc(conn.sshUser)}</span>
+      <span class="oc-detail-label">SSH Key</span><span class="oc-detail-value" data-tc-private style="font-family:monospace;font-size:0.85em">${esc(conn.sshKeyPath)}</span>
       <span class="oc-detail-label">CLI Command</span><span class="oc-detail-value" style="font-family:monospace;font-size:0.85em">${esc(conn.cliCommand || 'openclaw-cli')}</span>
       <span class="oc-detail-label">Local Port</span><span class="oc-detail-value">${conn.localPort}</span>
       ${conn.bridgePort
         ? `<span class="oc-detail-label">Bridge Port</span><span class="oc-detail-value" title="ClawBridge port (auto-allocatable — see Edit → Bridge Port)">${conn.bridgePort}</span>`
         : ''}
       <span class="oc-detail-label">Version</span>${conn.instanceDir
-        ? `<span class="oc-detail-value" id="ocVer-${esc(conn.id)}" title="OpenClaw instance image tag (${esc(conn.instanceDir)}/.env)">checking…</span>`
+        ? `<span class="oc-detail-value" id="ocVer-${esc(conn.id)}" data-tc-private-title title="OpenClaw instance image tag (${esc(conn.instanceDir)}/.env)">checking…</span>`
         : `<span class="oc-detail-value oc-detail-muted" title="Set this connection's Instance Dir (Edit → Instance Dir) to read its OpenClaw image tag over SSH">Set Instance Dir to enable</span>`}
     </div>`;
     // Tunnel status + kill button
@@ -10324,6 +10341,7 @@ async function openConnectionModal(connId) {
       : 'Paste bridge token…';
     document.getElementById('ocInstanceDir').value = data.instanceDir || '';
     document.getElementById('ocDeleteBtn').classList.remove('hidden');
+    announceFilled(document.getElementById('openclawModal'));
   } else {
     document.getElementById('ocName').value = '';
     document.getElementById('ocHost').value = '';
@@ -10560,6 +10578,7 @@ async function openDocModal(groupId, docId) {
     document.getElementById('docDescription').value = data.description || '';
     document.getElementById('docInjectMode').value = data.injectMode || 'reference';
     document.getElementById('docInjectToggle').checked = data.injectIntoConfig !== false;
+    announceFilled(document.getElementById('docModal'));
   } else {
     document.getElementById('docName').value = '';
     document.getElementById('docFilePath').value = '';
@@ -10832,7 +10851,7 @@ function onMasterKilled() {
 async function ensureMasterAttached() {
   if (state.masterEnsuring) return;
   state.masterEnsuring = true;
-  setMasterStatus('pending', 'Starting master session…');
+  setMasterStatus('pending', 'Starting the Admin-PM session…');
   // #3541 Dual-PRR R4: same shared-ticket ordering protection
   // `ensureAdvisorAttached`/`refreshAdvisorDot`/`refreshMasterDot` already
   // carry — a slower, earlier `refreshMasterDot()` call (page load) can
@@ -10850,7 +10869,7 @@ async function ensureMasterAttached() {
     // whole change removes, re-entered by the panel's own error path.
     const unknown = api.lastErrorCode === 'MASTER_LIVENESS_UNKNOWN';
     setMasterStatus(unknown ? '' : 'down',
-      api.lastError || 'Failed to start the master session', true);
+      api.lastError || 'Failed to start the Admin-PM session', true);
     return;
   }
   setMasterStatus('live', result.created ? 'Admin-PM session started' : 'Admin-PM session live');
@@ -10913,19 +10932,19 @@ async function ensureMasterAttached() {
 async function relaunchMaster() {
   if (state.masterEnsuring) return;
   if (!window.confirm(
-    'Relaunch the Project Master?\n\n'
+    'Relaunch Admin-PM?\n\n'
     + 'This stops the current session and starts a fresh one in its place, in one step. '
     + 'Its durable notes under memory/ survive; the conversation it is holding does not.'
   )) return;
   state.masterEnsuring = true;
-  setMasterStatus('pending', 'Relaunching master session…');
+  setMasterStatus('pending', 'Relaunching the Admin-PM session…');
   try {
     await api('/api/master/kill', { method: 'POST' });
     const result = await api('/api/master/ensure', { method: 'POST' });
     if (!result) {
       const unknown = api.lastErrorCode === 'MASTER_LIVENESS_UNKNOWN';
       setMasterStatus(unknown ? '' : 'down',
-        api.lastError || 'Failed to relaunch the master session', true);
+        api.lastError || 'Failed to relaunch the Admin-PM session', true);
       return;
     }
     setMasterStatus('live', 'Admin-PM session relaunched');
@@ -10934,7 +10953,7 @@ async function relaunchMaster() {
   } catch (err) {
     // A thrown rejection (rather than api()'s own resolved-null failure
     // shape) still must not leave the retry latch stuck closed (#3540).
-    setMasterStatus('down', api.lastError || (err && err.message) || 'Failed to relaunch the master session', true);
+    setMasterStatus('down', api.lastError || (err && err.message) || 'Failed to relaunch the Admin-PM session', true);
   } finally {
     state.masterEnsuring = false;
   }
@@ -11010,38 +11029,10 @@ function reattachMasterFrame() {
 
 // ── Admin Fleet / Admin-PM: governed Wrap & Relaunch, attachments (#3137) ──
 //
-// index.html's static Master markup ("🧠 Master", aria-label="Project
-// Master", the iframe's title) sits outside this car's file envelope, same
-// as public/api-helper.js's shared control bar. `renameMasterSurfacesToAdminFleet`
-// below reaches into that already-rendered DOM and relabels it from script,
-// the same technique `addMasterRelaunchButton` already established for the
-// bar. The identifiers it does NOT touch — MASTER_TMUX_SESSION, every
-// `/api/master/*` route, the Medusa workspace — stay exactly as they are, for
-// the same backward-compatibility reasons `lib/master.js`'s Orchestrator
-// vocabulary contract already documents for the layer beneath this one.
-
-/**
- * Rename the Master's visible static surfaces to Admin Fleet / Admin-PM.
- * Mutates text/attributes only — never replaces a child element (the
- * `masterDot` span inside the toggle button survives untouched).
- * @returns {void}
- */
-function renameMasterSurfacesToAdminFleet() {
-  const toggle = document.getElementById('masterToggle');
-  if (toggle) {
-    toggle.title = 'Admin Fleet, led by Admin-PM — the global assistant above all projects; '
-      + 'what it may write is the access level on its control bar';
-    for (const node of toggle.childNodes) {
-      if (node.nodeType === Node.TEXT_NODE && node.textContent.includes('Master')) {
-        node.textContent = node.textContent.replace('Master', 'Admin Fleet');
-      }
-    }
-  }
-  const panel = document.getElementById('masterPanel');
-  if (panel) panel.setAttribute('aria-label', 'Admin Fleet');
-  const frame = document.getElementById('masterFrame');
-  if (frame) frame.title = 'Admin-PM terminal';
-}
+// A person reads Admin Fleet and Admin-PM here (#4016). The identifiers stay
+// as they were: MASTER_TMUX_SESSION, every `/api/master/*` route, the element
+// ids and the Medusa workspace, for the backward-compatibility reasons
+// `lib/master.js`'s Orchestrator vocabulary contract documents.
 
 /**
  * Insert the utility seats row and the low-context warning banner, once,
@@ -13100,7 +13091,7 @@ masterBar = window.tcCreateMasterControlBar({
   doc: document,
   rootId: 'masterPanelBar',
   prefix: 'masterPanel',
-  title: 'Project Master',
+  title: 'Admin-PM',
   api,
   apiMutate,
   esc,
@@ -13123,7 +13114,6 @@ masterBar = window.tcCreateMasterControlBar({
 });
 masterBar.mount();
 addMasterRelaunchButton('masterPanel');
-renameMasterSurfacesToAdminFleet();
 addMasterFleetRow('masterPanel');
 addMasterAttachmentStrip();
 addMasterChatWorkspace();

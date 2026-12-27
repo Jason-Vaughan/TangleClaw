@@ -102,10 +102,10 @@ describe('The launch-isolation override: what each switch says (#2229)', () => {
     }
   });
 
-  it('says the install-wide switch covers every project and the Project Master', () => {
+  it('says the install-wide switch covers every project and Admin-PM', () => {
     const out = html({ scope: 'install', projectId: null, settings: settings(false) });
-    assert.match(out, /for every project and the Project Master/);
-    assert.match(out, /in every project on this install, and for the Project Master/);
+    assert.match(out, /for every project and Admin-PM/);
+    assert.match(out, /in every project on this install, and for Admin-PM/);
     assert.match(out, /data-isolation-override="install"/);
     assert.doesNotMatch(out, / checked/);
     assert.match(out, /\(off\)/);
@@ -361,7 +361,7 @@ describe('The launch-isolation override: turning one on asks first (#2393)', () 
       assert.equal(p.asked.length, 1);
       const text = p.asked[0];
       assert.match(text, scope === 'install'
-        ? /^Turn on the launch isolation override for every project on this install, and for the Project Master\?/
+        ? /^Turn on the launch isolation override for every project on this install, and for Admin-PM\?/
         : /^Turn on the launch isolation override for this project only \("alpha"\)\?/);
       assert.ok(text.includes(p.ctx.isolationOverrideRiskText()), 'the confirmation carries the shared risk sentence');
       assert.match(text, /The projects it may borrow from have not agreed to that\.$/);

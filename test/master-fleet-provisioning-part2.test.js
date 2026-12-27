@@ -172,6 +172,24 @@ describe('Admin-PM fleet-provisioning grant, Part 2 — Groups/Shared Docs + con
       assert.equal(res.body.description, 'updated by Admin-PM');
     });
 
+    it('group-create and group-update: the group fields the grant covers are listed, and any other field refuses the whole request (#4364)', async () => {
+      const created = await operatorRequest(server, 'POST', '/api/groups', { name: 'p2-group-fields-target' });
+      const { headers } = provisioningMaster('m-group-fields');
+      const upd = await request(server, 'PUT', `/api/groups/${created.body.id}`, { description: 'listed', color: 'red' }, headers);
+      assert.equal(upd.status, 403, JSON.stringify(upd.body));
+      assert.equal(upd.body.code, 'FORBIDDEN');
+      assert.match(upd.body.error, /name, description, sharedDir/);
+      const after = await operatorRequest(server, 'GET', `/api/groups/${created.body.id}`);
+      assert.equal(after.body.description, null, 'the listed field did not land either: the whole request was refused');
+      const crt = await request(server, 'POST', '/api/groups', { name: 'p2-group-fields-new', color: 'red' }, headers);
+      assert.equal(crt.status, 403, JSON.stringify(crt.body));
+      const list = await operatorRequest(server, 'GET', '/api/groups');
+      assert.equal(list.body.groups.some((g) => g.name === 'p2-group-fields-new'), false, 'nothing was created');
+      const ok = await request(server, 'PUT', `/api/groups/${created.body.id}`, { name: 'p2-group-fields-renamed', description: 'listed', sharedDir: null }, headers);
+      assert.equal(ok.status, 200, JSON.stringify(ok.body));
+      assert.equal(ok.body.description, 'listed');
+    });
+
     it('group-member-add / group-member-remove: Admin-PM may manage membership under the grant', async () => {
       const group = (await operatorRequest(server, 'POST', '/api/groups', { name: 'p2-group-members' })).body;
       const project = await createProject('p2-member-project');
@@ -254,6 +272,7 @@ describe('Admin-PM fleet-provisioning grant, Part 2 — Groups/Shared Docs + con
       const res = await request(server, 'POST', '/api/control/assignments', { projectId: project.id }, staleHeaders);
       assert.equal(res.status, 409);
       assert.equal(res.body.code, 'AUTHORITY_GENERATION_STALE');
+      assert.match(res.body.error, /; Admin-PM's fleet-provisioning call was refused \(AUTHORITY_GENERATION_STALE\)$/);
       assert.equal(store.control.getOpenForProject(project.id), null, 'the stale-generation call must write nothing');
     });
 
@@ -264,6 +283,7 @@ describe('Admin-PM fleet-provisioning grant, Part 2 — Groups/Shared Docs + con
       const res = await request(server, 'POST', '/api/control/assignments', { projectId: project.id }, headers);
       assert.equal(res.status, 409);
       assert.equal(res.body.code, 'ASSIGNMENT_HISTORY_EXISTS');
+      assert.match(res.body.error, /; Admin-PM's fleet-provisioning bind only applies/);
       const row = store.control.getOpenForProject(project.id);
       assert.ok(row, 'the existing operator-created assignment is untouched');
       assert.equal(row.created_by_kind, 'operator');
@@ -319,6 +339,7 @@ describe('Admin-PM fleet-provisioning grant, Part 2 — Groups/Shared Docs + con
         { content: 'Admin-PM should never be able to propose this.', kind: 'master' }, headers);
       assert.equal(res.status, 403);
       assert.equal(res.body.code, 'OPERATOR_ONLY');
+      assert.match(res.body.error, /\. Admin-PM's fleet-provisioning grant never covers Master's own rules\.$/);
     });
 
     it('session-rule-propose: a live Master is refused when the grant is not enabled', async () => {

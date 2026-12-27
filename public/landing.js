@@ -1228,7 +1228,7 @@ function renderIsolationOverrideBanner(settings, failure) {
 
   const items = [];
   if (settings.install.allowed === true) {
-    items.push({ what: 'every project on this install, and the Project Master', label: 'Global Settings',
+    items.push({ what: 'every project on this install, and Admin-PM', label: 'Global Settings',
       aria: 'Open Global Settings at the install-wide launch isolation override',
       open: typeof openGlobalSettings === 'function' ? openInstallOverrideSettings : null });
   }
@@ -1346,7 +1346,7 @@ function renderAuthUser(user) {
   const signedIn = typeof user === 'string' && user.length > 0;
   if (el) {
     if (signedIn) {
-      el.innerHTML = `&#128100; ${esc(user)}`;  // 👤 logged-in user
+      el.innerHTML = `&#128100; <span data-tc-private="name">${esc(user)}</span>`;  // 👤 logged-in user
       el.classList.remove('hidden');
     } else {
       el.textContent = '';
@@ -1883,6 +1883,7 @@ async function loadGlobalRules() {
     state.globalRulesContent = data.content || '';
     const editor = document.getElementById('rulesEditor');
     if (editor) editor.value = state.globalRulesContent;
+    announceFilled(editor);
   }
 }
 
@@ -1930,6 +1931,7 @@ async function loadStartupPrompt() {
   const revision = document.getElementById('startupPromptRevision');
   const firers = document.getElementById('startupPromptFirers');
   if (editor) editor.value = prompt.text;
+  announceFilled(editor);
   if (revision) revision.textContent = `(revision ${prompt.revision})`;
   if (!firers) return;
   const projects = ((projectsData && projectsData.projects) || [])
@@ -2599,14 +2601,23 @@ function confirmContinuityLaunch() {
   proceedWithLaunchModeCheck(name, project, mode);
 }
 
+/**
+ * Offer the launch modes of the project's own engine, or launch at once where
+ * there is nothing to choose. The server's rows name the engine as `engine`,
+ * never as `engineId` (#4302). A row that names none gets no dialog: the
+ * default engine's modes would be a guess, and the server resolves the launch.
+ * @param {string} name - Project name
+ * @param {object|null|undefined} project - The project's row, as the server sent it
+ * @param {string|null} continuityMode - Continuity choice to carry into launch
+ */
 function proceedWithLaunchModeCheck(name, project, continuityMode) {
   if (project && project.settingsUnread) return launchUnreadProject(name, continuityMode);
   if (project && project.showLaunchModePicker === false) {
     return doLaunchProject(name, null, continuityMode);
   }
 
-  const engineId = project ? (project.engineId || (state.config && state.config.defaultEngine) || 'claude') : 'claude';
-  const engine = (state.engines || []).find(e => e.id === engineId);
+  const own = (project && project.engine) || null;
+  const engine = own && tcResolveEngineProfile(state.engines, own.id, own);
   if (tcHonoredLaunchModes(engine).length > 1) {
     openLaunchModeModal(name, engine, continuityMode, project);
     return;
@@ -3046,6 +3057,9 @@ function openLaunchModeModal(name, engine, continuityMode = null, project = null
   // function's declaration text alone, with no `public/ui.js` (where
   // `renderModelEffortPicker` lives) loaded into its sandbox.
   if (typeof renderModelEffortPicker === 'function') {
+    // The last project's lists stay in the page until this engine's have
+    // loaded, and Launch would send a model of theirs (#4302).
+    document.getElementById('launchModelEffortContainer').innerHTML = '';
     renderModelEffortPicker(engine ? engine.id : '', project ? (project.model || null) : null,
       project ? (project.effort || null) : null,
       { containerId: 'launchModelEffortContainer', effortContainerId: 'launchEffortContainer', modelSelectId: 'launchModel', effortSelectId: 'launchEffort' });
@@ -3436,6 +3450,16 @@ function applyTheme() {
 }
 
 // ── Utilities ──
+
+/**
+ * Tell the screen-share mask (`public/help-ui.js`) that a script has filled
+ * fields: setting `.value` changes no attribute and sends no event (#3486).
+ * @param {HTMLElement|null} el - The field, or what holds the fields
+ * @returns {void}
+ */
+function announceFilled(el) {
+  if (el) el.dispatchEvent(new CustomEvent('tc:filled'));
+}
 
 /**
  * Escape HTML special characters to prevent XSS, rendering the value as text.

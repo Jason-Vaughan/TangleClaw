@@ -58,7 +58,10 @@ Concretely:
 1. `lib/update-applier.js` is the only thing that mutates the checkout for an update. Its guards and
    its choice of ref are the definition of "taking an update," not one option among several.
 2. Surfaces reach it through a caller, never by reproducing its steps:
-   - the dashboard button → `POST /api/update/apply`;
+   - the dashboard button → `POST /api/update/apply`, which runs the module in a process of its
+     own (`lib/update-runner.js`, #4207) so that the server goes on answering. Whatever would write
+     to the checkout meanwhile asks `lib/update-gate.js`, and an update starts only when no such
+     work is running;
    - the injected agent prompt and the documented manual path → `scripts/apply-update.js`, a CLI over
      the same module. It calls the module only for an invocation it recognizes in full (no
      arguments, or `--discard-tc-files`); `--help` prints usage, and any other argument is refused
@@ -72,10 +75,11 @@ Concretely:
    stashing or switching branches, destroying exactly what the guard was protecting.
 5. Where a surface reports refusal codes, it enumerates all of them (`dirty-tree`,
    `reconcile-required`, `wrong-ref`, `rebase-conflict`, `no-update`, `no-tag`, `no-git`,
-   `git-error`, `recovery-failed`). A partial list is worse than none: it tells a caller that an
+   `git-error`, `recovery-failed`, `update-running`). A partial list is worse than none: it tells a caller that an
    unlisted code cannot happen. `reconcile-required` and `recovery-failed` were added by #1730,
    `rebase-conflict` by #2399, under the Architect's ruling that a new code must reach both
-   consumers and every list.
+   consumers and every list. `update-running` (#4207) comes from the callers, not from the
+   module: only one update runs at a time, whichever way it was started.
 
 ## Consequences
 

@@ -1778,3 +1778,37 @@ describe('Edit Session takes focus, so the first Escape closes it (#3834)', () =
     assert.equal(doc.activeElement, redrawn);
   });
 });
+
+describe('the app says Admin Fleet and Admin-PM, never Master (#4016)', () => {
+  // Read as text on purpose: many of these show only after a failure or in a
+  // dialog. Comments may keep the old name; ids, classes and routes keep it too.
+  const PUBLIC = path.join(__dirname, '..', 'public');
+  /** What a line may still say, by file: a match against names people chose, not a text shown. */
+  const ALLOWED = { 'v6-shell.js': ['/-Master$/i'] };
+  /** Pages another change owns. */
+  const ELSEWHERE = ['operator-bridge-panel.js'];
+  const OLD = /\b(?:Master|Admin-Master)\b|\b(?:the|a|one|next|running) master\b(?![-\w])|(?<![-\w/])master (?:session|terminal|settings|start)/;
+
+  /**
+   * The lines of a page or script that still use an old name outside comments.
+   * @param {string} file - A file name in `public/`.
+   * @returns {string[]}
+   */
+  function oldNames(file) {
+    const text = fs.readFileSync(path.join(PUBLIC, file), 'utf8').replace(/<!--[\s\S]*?-->/g, '');
+    return text.split('\n').filter((line) => !/^\s*(\*|\/\/|\/\*)/.test(line))
+      .map((line) => (ALLOWED[file] || []).reduce((left, allowed) => left.replace(allowed, ''), line))
+      .filter((line) => OLD.test(line)).map((line) => line.trim());
+  }
+
+  it('in no page and no script', () => {
+    const files = fs.readdirSync(PUBLIC).filter((name) => /\.(js|html)$/.test(name) && !ELSEWHERE.includes(name));
+    assert.ok(files.includes('ui.js') && files.includes('session.html'), 'the scan reads the app');
+    assert.deepEqual(files.flatMap((file) => oldNames(file).map((line) => `${file}: ${line}`)), []);
+  });
+
+  it('and the scan knows an old name from an id, a class, a route or a tmux name', () => {
+    for (const shown of ['Master Settings', 'Stop the Project Master?', 'Admin-Master', 'the master session', 'on next master start', 'Open the Master’s pane']) assert.match(shown, OLD);
+    for (const internal of ['masterToggle', 'toggleMaster()', 'class="master-drawer"', '/api/master/ensure', 'tangleclaw-master', "role === 'master'"]) assert.doesNotMatch(internal, OLD);
+  });
+});
