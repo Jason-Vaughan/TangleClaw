@@ -41,6 +41,13 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 <!-- Older entries live in .prawduct/change-log-archive/YYYY-MM.md, moved there verbatim by `prawduct-hook archive-change-log`. -->
 
+## 2026-12-27 — Prepare v6.9.0 for release
+
+<!-- prawduct: type=chore | scope=release-v690 -->
+
+- Compiled 20 changelog fragments and updated the version, release notes, index and README.
+- Recorded the limits of screen masking and the Grok check, the additive schema change and the Operator decision required before release.
+
 ## 2026-12-27 — Consistent names across the bridge and guides, v6.9.0 W3 PR #4388
 
 <!-- prawduct: type=fix | scope=admin-names-4016 -->
