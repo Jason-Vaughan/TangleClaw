@@ -252,12 +252,37 @@ describe('#3486 the page', () => {
     assert.ok(!help.OPENABLE_PANELS.includes('master') && !help.OPENABLE_PANELS.includes('advisor'), 'opening these starts a session');
   });
 
-  it('loads before ui.js, and is cached with it', () => {
-    assert.ok(INDEX.indexOf('src="/help-ui.js"') > 0 && INDEX.indexOf('src="/help-ui.js"') < INDEX.indexOf('src="/ui.js"'));
+  it('loads before ui.js, is cached with it, and asks the server through the page\'s own client', async () => {
+    const at = (file) => INDEX.indexOf(`src="/${file}"`);
+    assert.ok(at('api-helper.js') > 0 && at('api-helper.js') < at('help-ui.js') && at('help-ui.js') < at('ui.js'));
     const swSrc = fs.readFileSync(path.join(PUBLIC, 'sw.js'), 'utf8');
     const worker = vm.createContext({ self: { addEventListener() {} } });
     vm.runInContext(`${swSrc}\n;self.lists = [STATIC_ASSETS, NETWORK_FIRST_PATHS].map((l) => [...l]);`, worker);
     worker.self.lists.forEach((list) => assert.ok(list.includes('/help-ui.js')));
+
+    // Both scripts as the page runs them, so what is asked here is asked by the reader the page gets.
+    const p = page();
+    const sent = [];
+    const left = [];
+    let answer = [200, { topics: [] }];
+    const win = Object.assign(p.win, { document: p.doc, console, setTimeout, clearTimeout, setInterval: () => ({}), location: { hostname: 'localhost', pathname: '/', replace: (to) => left.push(to) },
+      fetch: async (url, init) => { sent.push([url, init.headers]); const [status, body] = answer; const res = { ok: status < 300, status, headers: { get: () => 'application/json' }, json: async () => body, clone: () => res }; return res; } });
+    win.window = win;
+    vm.createContext(win);
+    ['api-helper.js', 'help-ui.js'].forEach((file) => vm.runInContext(fs.readFileSync(path.join(PUBLIC, file), 'utf8'), win, { filename: file }));
+    const settled = () => new Promise((done) => { setImmediate(done); }); // every answer is a promise, so all of them are in by then
+    win.tcOpenHelp();
+    await settled();
+    win.tcOpenHelp('help-settings#global-settings');
+    await settled();
+    assert.deepEqual(sent.map(([url]) => url), ['/api/v6/help/topics', '/api/v6/help/topic/help-settings']);
+    // The label by which the server knows the dashboard over plain http (lib/shared-docs-access.js).
+    sent.forEach(([url, headers]) => assert.deepEqual({ ...headers }, { Accept: 'application/json', 'X-TangleClaw-Client': 'dashboard' }, url));
+    assert.deepEqual(left, []);
+    answer = [401, { error: 'Sign in first', code: 'UNAUTHENTICATED' }];
+    win.tcOpenHelp();
+    await settled();
+    assert.deepEqual(left, ['/login'], 'an ended session leads to the sign-in page');
   });
 
   it('keeps rows the settings search hides hidden, covers rather than blurs, and has 44px targets', () => {

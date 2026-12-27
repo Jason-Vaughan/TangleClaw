@@ -6,6 +6,9 @@
  * Reads only. Everything here is a GET against `/api/v6/help/*` (#3485), or
  * against the older `/api/v6/kb/search` when a server does not have those
  * routes yet; a part that needs a missing route says so instead of guessing.
+ * The page sends them with `tcFetch` (`public/api-helper.js`), as it does all
+ * its requests: over plain http the server knows the dashboard only by the
+ * label that adds, and an ended session leads to the sign-in page.
  * Nothing here saves a setting, starts a session or stops one.
  *
  * Settings are found by the `data-tc-setting="<registry key>"` anchors in
@@ -1158,7 +1161,7 @@
     module.exports = { SETTINGS, ANCHOR_BY_ID, OPENABLE_PANELS, renderMarkdown, excerpt, readHelp, searchHelp, targetOfSection,
       showValue, settingFacts, createSpotlight, findPrivate, learnNames, createPrivacyMask, topicsMarkup, resultsMarkup, topicMarkup, settingMarkup, mountHelp };
   } else if (global.document) {
-    const help = mountHelp({ document: global.document, window: global, fetch: (url, init) => global.fetch(url, init), page: dashboardPage(), storage: pageStorage() });
+    const help = mountHelp({ document: global.document, window: global, fetch: (url, init) => global.tcFetch(url, init), page: dashboardPage(), storage: pageStorage() });
     global.tcUiSpotlight = help.spotlight.show;
     global.tcOpenHelp = help.open;
     global.tcMountHelpTab = help.mountTab;
