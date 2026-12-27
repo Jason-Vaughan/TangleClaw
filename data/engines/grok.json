@@ -122,7 +122,7 @@
         },
         "placeholderSgr": {
           "verifiedOn": "2026-12-26",
-          "source": "grok 1.0.116 live tmux capture: the suggested next prompt is drawn in italics (SGR 3) and in the true colour 38;2;88;88;88, both together; typed text is 38;2;225;225;225 without italics, and the input box's own border label uses the same grey without italics. That is the default theme; another theme has another grey, and a suggestion in it still holds a wake, which is the safe side. Sessions TangleClaw starts have suggestions off (launch.env GROK_PROMPT_SUGGESTIONS, documented as the switch beside ui.prompt_suggestions in grok 1.0.116's own configuration reference), so this is the second line. SGR 90 is from grok 1.0.92 (b06756fd6256), 2026-11-28: the empty composer's placeholder region rendered in it."
+          "source": "grok 1.0.116 live tmux capture: the suggested next prompt is drawn in italics (SGR 3) and in the true colour 38;2;88;88;88, both together; typed text is 38;2;225;225;225 without italics, and the input box's own border label uses the same grey without italics. That is the default theme; another theme has another grey, and a suggestion in it still holds a wake, which is the safe side. Sessions TangleClaw starts also get GROK_PROMPT_SUGGESTIONS=0 (launch.env). grok 1.0.116's own configuration reference names that switch beside ui.prompt_suggestions; that 0 turns suggestions off is NOT proven live, so recognising one does not rely on it. SGR 90 is from grok 1.0.92 (b06756fd6256), 2026-11-28: the empty composer's placeholder region rendered in it."
         },
         "idleMarker": {
           "verifiedOn": "2026-11-29",

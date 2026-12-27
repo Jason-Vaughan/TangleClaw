@@ -83,7 +83,7 @@ describe('Grok\'s suggested next prompt (#4393)', () => {
     }
   });
 
-  it('sessions TangleClaw starts have the suggestion off, by the environment of that start and for Grok alone', () => {
+  it('sessions TangleClaw starts ask for no suggestions, by the environment of that start and for Grok alone', () => {
     assert.equal(GROK.launch.env.GROK_PROMPT_SUGGESTIONS, '0');
     for (const file of fs.readdirSync(ENGINES).filter((f) => f.endsWith('.json') && f !== 'grok.json')) {
       const { launch } = engine(file.slice(0, -5));
