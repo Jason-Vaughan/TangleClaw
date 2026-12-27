@@ -343,6 +343,19 @@ describe('#4364 — the switch "May set up projects and fleets" in Admin Fleet S
     });
   });
 
+  it('A-690-W3-3: the version the page shows is one constant beside its words, and it equals the server\'s list version', () => {
+    // The page's constant, the literal in the hint it draws, and the authority's
+    // version must move together: raising one without the others would let a
+    // page consent to words it does not show, or refuse every switch-on.
+    const constant = /\n\s*const TC_FLEET_PERMISSIONS_LIST_VERSION = (\d+);/g;
+    const found = [...HELPER_SRC.matchAll(constant)].map((m) => Number(m[1]));
+    assert.deepEqual(found.length, 1, 'exactly one page constant');
+    const hint = [...HELPER_SRC.matchAll(/This is version (\d+) of the list above/g)].map((m) => Number(m[1]));
+    assert.deepEqual(hint, [found[0]], 'the hint draws the constant\'s number, once');
+    const authority = require('../lib/master-authority');
+    assert.equal(found[0], authority.FLEET_PROVISIONING_PERMISSIONS_VERSION, 'the page\'s words are the server\'s current list');
+  });
+
   it('Save never carries the switch: PATCH /api/config has no fleet-provisioning key', async () => {
     const page = await openModal({ fleet: { enabled: true, canEnable: true } });
     await page.component.save();
