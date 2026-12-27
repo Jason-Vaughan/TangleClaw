@@ -719,26 +719,26 @@ describe('sessions — launch helpers & status reads', () => {
       sessions = require('../lib/sessions');
     });
 
-    it('returns error for unknown project', () => {
-      const result = sessions.peek('nonexistent');
+    it('returns error for unknown project', async () => {
+      const result = await sessions.peek('nonexistent');
       assert.equal(result.lines, null);
       assert.ok(result.error.includes('not found'));
     });
 
-    it('returns error when no active session', () => {
-      const result = sessions.peek('prime-test');
+    it('returns error when no active session', async () => {
+      const result = await sessions.peek('prime-test');
       assert.equal(result.lines, null);
       assert.ok(result.error.includes('No active session'));
     });
 
-    it('accepts options object with lines param', () => {
-      const result = sessions.peek('nonexistent', { lines: 50 });
+    it('accepts options object with lines param', async () => {
+      const result = await sessions.peek('nonexistent', { lines: 50 });
       assert.equal(result.lines, null);
       assert.ok(result.error.includes('not found'));
     });
 
-    it('accepts options object with full param', () => {
-      const result = sessions.peek('nonexistent', { full: true });
+    it('accepts options object with full param', async () => {
+      const result = await sessions.peek('nonexistent', { full: true });
       assert.equal(result.lines, null);
       assert.ok(result.error.includes('not found'));
     });
