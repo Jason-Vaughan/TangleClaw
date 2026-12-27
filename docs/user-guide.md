@@ -149,7 +149,7 @@ The landing page is your dashboard for managing projects and launching sessions.
 
 The header shows the TangleClaw logo (served from `public/logo.png`, with app icons in `public/icons/`), version, and a collapsible system stats panel (CPU, Memory, Disk, Uptime). Tap the stats area to expand or collapse it.
 
-The **?** button opens [Help](in-app-help.md): search, an explanation beside each setting, and a switch that hides private details while you share your screen.
+The **?** button opens [Help](in-app-help.md): search, explanations for marked settings with values where available, and a switch that hides private details while you share your screen.
 
 ### System Health Panel
 
@@ -744,6 +744,11 @@ code and a new password, and you are signed in.
 See the [Configuration Reference](configuration-reference.md) for all config fields and API endpoints.
 
 #### Wrapping a Session
+
+When Admin-PM wraps, the optional `learning` step saves redacted notes in `memory/learnings.md`
+and proposes help topics in `memory/kb-gap-proposals.json`. Only the Operator and the live
+Admin-PM can read these files through `GET /api/master/learnings`. A failure in this step
+appears in the API response and the wrap continues. The proposals await human review.
 
 Tap **Wrap** to trigger the session wrap. This:
 

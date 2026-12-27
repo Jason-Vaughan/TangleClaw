@@ -481,9 +481,9 @@ project launch can prove a request is Admin-PM's. The bridge gives it a credenti
 - **Revoked when Admin-PM ends.** Killing Admin-PM revokes it. After a server restart, a
   handoff the restart interrupted is revoked, and an active credential is revoked when tmux
   reports no Admin-PM. If tmux does not answer, a running Admin-PM keeps its credential. This check
-  runs first at boot, before Admin-PM auto-start and before the server takes a request, so a
+  runs first at boot, before Admin-PM auto-start and before the server takes a request, so an
   Admin-PM started by this server keeps the credential it is being handed.
-- **an Admin-PM that was already running has none.** It must be relaunched to hold one.
+- **An Admin-PM that was already running has none.** It must be relaunched to hold one.
 
 ### How it reaches the pane
 

@@ -21,7 +21,7 @@ TangleClaw uses a layered configuration system: global config for system-wide se
 Everything in the table above that begins `~/.tangleclaw/` hangs off one base
 directory, derived in one place (`lib/tangleclaw-home.js`). Set `TANGLECLAW_HOME`
 to move all of it at once — the database, `config.json`, engine and orchestration
-profiles, logs, the PID file, master state, the git template, the ttyd attach
+profiles, logs, the PID file, Admin-PM state, the git template, the ttyd attach
 script, memory backups, and the workspaces a wrap falls back to:
 
 ```bash
@@ -335,7 +335,7 @@ configured at all the check does not apply.
 
 **If you roll TangleClaw back to a build older than #755, set `accessLevel` to `read-only` first.**
 `PATCH /api/config { master: … }` validates the *merged* settings object, so an older build — whose
-enabled set is `['read-only']` — rejects **every** master patch while `suggest` or `write` is stored,
+enabled set is `['read-only']` — rejects **every** patch to `master` while `suggest` or `write` is stored,
 including one that only toggles `autoStart`. The Admin Fleet Settings modal is then unsavable until you
 edit this file by hand. The boundary itself stays safe (an older build's guard is baked read-only),
 so this is a usability trap rather than a security one. Two other artifacts simply go inert on a
@@ -842,6 +842,8 @@ Anything else is refused: `403 LAUNCH_BINDING_REQUIRED` when the request carries
 | `/api/config` | GET | Global config (password redacted) |
 | `/api/config` | PATCH | Update config fields. The `200` answer is `{ok, config, requiresRestart, warnings}`. `warnings` is a list of sentences about settings the save changed that the request did not name, and is empty when there are none; today its sources are an Admin-PM launch mode reset by a change of engine, and one sent back that belongs to another engine (#2197, see `master.launchMode`) |
 | `/api/models/status` | GET | Upstream API status for all engines |
+| `/api/master/wrap` | POST | The Operator can wrap and relaunch Admin-PM. Once the handoff is saved, the response includes `learning` even if relaunch fails. The optional step reports `ok` with `written` or `error`. Failure of that step alone does not stop relaunch. |
+| `/api/master/learnings` | GET | Only the Operator and the live Admin-PM may read `learnings` and `kbGapProposals`. Each available entry contains `file`, `content` and `truncated`. Treat the contents as untrusted notes for review. The response uses `Cache-Control: no-store`. |
 | `/api/update-status` | GET | Last update-check result, from cache — no network, no side effect. `checkedAt: null` means never measured (the window after every boot) and `checkOk: false` means the last attempt failed; neither is "you are up to date" |
 | `/api/update/check` | POST | Measure now. `{"manual": true}` takes the 10s staleness floor, anything else the 5m one. Throttled and single-flight, so reloads and open tabs cannot multiply `git ls-remote` calls against `origin`. A query that fails, or has no answer after 8 seconds, is still answered with `200`, and `checkOk: false` says so |
 

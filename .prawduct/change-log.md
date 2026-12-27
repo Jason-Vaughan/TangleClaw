@@ -41,6 +41,134 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 <!-- Older entries live in .prawduct/change-log-archive/YYYY-MM.md, moved there verbatim by `prawduct-hook archive-change-log`. -->
 
+## 2026-12-27 — Consistent names across the bridge and guides, v6.9.0 W3 PR #4388
+
+<!-- prawduct: type=fix | scope=admin-names-4016 -->
+
+- The documentation and operator bridge now call the lead seat Admin-PM. Existing bridge records keep their original labels (#4016).
+
+## 2026-12-27 — Add seats to an existing fleet, v6.9.0 W3 PR #4389
+
+<!-- prawduct: type=feat | scope=fleet-seats-4364 -->
+
+- **Admin-PM can add seats to a fleet that already has a Fleet Coordinator, when the Operator's switch "May set up projects and fleets" allows it.** `POST /api/v6/fleets/convert` takes it as a third caller beside the Operator and the coordinator: at most 8 seats a call, checkouts of the coordinator's own repository, in one of the coordinator's groups, answering to the coordinator. Role texts become proposed rules. Admin-PM's session, the grant, the coordinator's authority, its baton, its HOLD and its place in the group are asked for before each seat and again before the seat is governed; the baton is read and never moved. This is version 2 of the switch's list, so a switch turned on under version 1 does not cover it until it is turned off and on again. Two requests for the same seat at the same time now make it once: the other gets `NAME_COLLISION` (#4364).
+
+## 2026-12-27 — Two longer starter walkthroughs, v6.9.0 W3 PR #3880
+
+<!-- prawduct: type=feat | scope=quickstarts-3549 -->
+
+- The two starter walkthroughs now go past the first launch. **Install to First
+  Chat** adds rules, keeping secrets out of chat, using one tab, and when to stop
+  a reply, `/clear` or wrap. **4-Seat & 10-Role Fleet Setup** adds fleet
+  boundaries, who does what, passing a task over the Medusa switchboard, and the
+  closing sprint report (Gate 4). Like the others, both stay hidden by default
+  until someone has checked every step on a release build (#3549).
+
+## 2026-12-27 — Operator control over provisioning, v6.9.0 W3 PR #4383
+
+<!-- prawduct: type=feat | scope=provisioning-switch-4364 -->
+
+- **May set up projects and fleets** starts off in Admin Fleet Settings (#4364). Only the Operator can enable it. Enabling the switch needs write access and an active API token. It asks for confirmation and takes effect immediately, independently of Save. Turning it off is always available. Lowering access also clears it.
+  The switch grants API permission only. Adding seats to an existing fleet requires version 2 of the consent list. They answer to its coordinator and start in Bypass mode. Stricter Hard rules, including the initial restriction to lifecycle actions, can still prevent use. Admin-PM must act only on a request from the Operator or from the Project Manager of the fleet concerned. Admin-PM must wait for a direct instruction in the Operator's own window before archiving or unregistering a project or removing a group member. The server checks the grant. Admin-PM must check who gave the instruction.
+  The page lists the actions for approval. Group changes cover the name, description and shared folder. A workspace move stops at a plan. Each change updates the authority number, which Admin-PM reads from `GET /api/master/authority` before each call. A later expansion of the list needs fresh consent. The server refuses a newly added action with `FLEET_PROVISIONING_CONSENT_OUTDATED` until the Operator reviews and approves the new list by switching off and on again.
+
+## 2026-12-27 — Admin-PM learning after a wrap, v6.9.0 W3 PR #3876
+
+<!-- prawduct: type=feat | scope=admin-learning-3500 -->
+
+- **Admin-PM keeps what it learned across a Wrap & Relaunch (#3500).** The wrap now distils Admin-PM's notes and labelled
+  log lines into `memory/learnings.md`, and questions the help could not answer into `memory/kb-gap-proposals.json` for a
+  person to review. Entries are redacted, size-capped and stored as data; they never change rules or help. The wrap result
+  reports the step as `learning`, and a failure there never stops the wrap. `GET /api/master/learnings` returns the stored
+  files to the operator and the live Admin-PM only. Admin-PM's identity now names its saved handoff, its memory files,
+  the live help routes, and which source wins when they disagree.
+
+## 2026-12-27 — Help and screen sharing, v6.9.0 W3 PR #4141
+
+<!-- prawduct: type=feat | scope=in-app-help-3486 -->
+
+- **Help inside the dashboard.** A **?** button opens Help, where you can search the manual; Fleet View also has it as a **Help** workspace tab. In Global Settings and Project Settings a **?** explains each marked setting, with its current value, default and source where available. **Show me** opens the right window, scrolls to the control and rings it. A switch in Help hides folder paths, account and machine names, email addresses, and tailnet and home network addresses on the dashboard while you share your screen; it does not cover terminals, pictures or the address bar. (#3486)
+- **Global Settings shows every row again after a search.** Clearing the search, or picking a category, left the rows the search had hidden out of sight until Settings was reopened. A search for a category name no longer opens the empty **Live-Switch Model** panel under a retired model, which made the first press of that button do nothing. (#3486)
+
+## 2026-12-27 — Admin Fleet and Admin-PM in the app, v6.9.0 W2 PR #4114
+
+<!-- prawduct: type=feat | scope=admin-fleet-4016 -->
+
+- **The app uses the same names throughout** (#4016). The panel, window and drawer say Admin Fleet.
+  The settings page says Admin Fleet Settings. Buttons, hints, confirmations and messages identify
+  the lead seat as Admin-PM. The session page
+  now shows the same names as the dashboard. Nothing you saved, no address and no command changes.
+
+## 2026-12-27 — Static help export, v6.9.0 W2 PR #3868
+
+<!-- prawduct: type=feat | scope=help-export-3487 -->
+
+- `scripts/export-public-help-kb.js` exports the public help knowledge base as a static bundle for a documentation site: the `docs/help/*.md` guides, the sanitized settings registry, and a client-side `search-index.json` whose sections and slugs are exactly the in-product knowledge base's. It reads an allowlist of inputs only, exports secret and internal settings as metadata, and refuses the whole export on any leak rather than scrubbing: fleet, lane, workspace, exchange or session identifiers, credentials, private `.tangleclaw/` paths and paths of one machine, HTML comments, and any host that is not a documented example. The names of an install's own projects, machine and accounts are read from a local file (`--private-names`), and a page that uses one is refused too. `--out` is required and must be missing or empty; a target inside the checkout or on a website path is refused (#3487).
+
+## 2026-12-27 — Read-only help routes, v6.9.0 W2 PR #3872
+
+<!-- prawduct: type=feat | scope=help-routes-3485 -->
+
+- Read-only help routes under `/api/v6/help/*` (Part A of #3485): `search`, `topics` and `topic/:slug` serve the one knowledge base that now holds the manual, the help pages and the settings registry together, and `setting/:key` returns a setting's registry metadata with its live value and provenance, never more than `GET /api/config` or `GET /api/projects/:name` already exposes: a secret setting reports only whether it is configured, an internal setting, or one that no settings read route returns, reports metadata alone, a setting with no stored default is called unset and never the default, and a session may inspect only its own project's settings. The same callers (signed-in operator, Admin-PM, launch-bound sessions) may now use `/api/v6/kb/search` and `/api/v6/kb/contextual-help`.
+
+## 2026-12-27 — Choose a shared group for new seats, v6.9.0 W1 PR #4385
+
+<!-- prawduct: type=feat | scope=shared-group-4363 -->
+
+- **`tc fleet provision --shared-group <name|id>` puts new seats in a group that is not called `<Prefix>-Shared`.** It must be a group the Fleet Coordinator already belongs to; without one that fits, the refusal lists the coordinator's groups and names the option. `POST /api/tc/fleet/provision` and a coordinator's `POST /api/v6/fleets/convert` take it as `sharedGroup`, and the first of them now refuses fields it does not know. The command also asks for the coordinator's authority and HOLD before each seat, and says which seats are done when it stops in between (#4363).
+
+## 2026-12-27 — Distinguish the two manager roles, v6.9.0 W1 PR #4017
+
+<!-- prawduct: type=fix | scope=fleet-roles-3584 -->
+
+- **Sessions can now tell a fleet's Project Manager from Admin-PM, the lead of the Admin Fleet**
+  (#3584). Both were shortened to "PM", and sessions took one for the other. The text a session
+  starts with now says who each one is, and explains which terms in older rules and records
+  refer to Admin-PM. The message roster, `tc message read`, `tc sessions` and
+  `tc sessions isolation` show the role in words: `Fleet Project Manager` or
+  `Admin-PM (Admin Fleet)`. In `tc message read` a message carries the role only when TangleClaw's
+  own record of sends confirms its sender. Admin-PM's own instructions now open with that name.
+- **A session that reports to another is now told to act on "prepare to wrap" or "prepare to clear"
+  only when `tc message read` marks the message `(your superior, confirmed)`,** and to ask back
+  otherwise (#3584).
+
+## 2026-12-27 — Report Friction, v6.9.0 W1 PR #3869
+
+<!-- prawduct: type=feat | scope=friction-pings-3551 -->
+
+- **Friction pings: note what got in the way, the moment it does (#3551).** `tc kaizen ping --kind ux|cli|flake|defect --summary "<one line>"` records a one-line note from any launched session, and **Report Friction** (⚑) in the Fleet View sidebar does the same for the Operator. `tc kaizen pings` lists them by sprint, status or kind. The server stamps who filed each one and when; the branch, commit, ref and sprint are shown as caller-reported. The Operator promotes a ping into the Kaizen ledger or dismisses it, and none is ever deleted. Store schema v90.
+
+## 2026-12-27 — Searchable settings and help, v6.9.0 W1 PR #3865
+
+<!-- prawduct: type=feat | scope=settings-registry-3484 -->
+
+- Single-source settings and help registry (`docs/settings-registry.json`): every global and project setting with its scope, exposure (ui, api, file or internal), risk level (safe, sensitive or destructive), routes, live default and help page, rendered by `lib/help-index.js` into the same searchable knowledge base as the manual beside seven new help pages under `docs/help/`. A setting that is made by hand in `config.json` or `.tangleclaw/project.json` names its file, and one the code stores no default for says what happens while it is absent. Parity tests hold every default to the code, every dashboard claim to the dashboard's own scripts, and every settings route an entry names to what that route really saves and returns; every field the settings routes take and every row of the configuration reference has an entry or a named exclusion. Secrets and internal settings carry metadata only. The configuration reference gains the twelve settings it was missing. The knowledge-base packer now gives each ranked result a share of the remaining budget, so a short exact answer is no longer crowded out by one long guide section (#3484).
+
+## 2026-12-27 — The dashboard stays responsive during update preparation, v6.9.0 W1 PR #4236
+
+<!-- prawduct: type=fix | scope=update-runner-4207 -->
+
+- Applying an update no longer stops TangleClaw while it copies the database and fetches the release: the dashboard, sessions and messages go on working. Only a restart, a second update, a pull, a change to the global rules, and work in TangleClaw's own source checkout wait until the update is done, for at most 90 seconds (#4207).
+
+## 2026-12-27 — Local checks for lesson files, v6.9.0 W1 PR #4381
+
+<!-- prawduct: type=chore | scope=lessons-check-4365 -->
+
+- A push now checks the lessons files a checkout keeps for its own Claude sessions, which git ignores: their size, one line per rule, one number per rule and detail, and that each file still applies to something. It only warns until those files were in order once, and passes where there are none. Four places that pointed to such a private file now give the reason themselves (#4365).
+
+## 2026-12-27 — Launch options follow the project's engine, v6.9.0 W1 PR #4391
+
+<!-- prawduct: type=fix | scope=launch-dialog-4302 -->
+
+- The launch dialog on the dashboard offers the launch modes, models and reasoning efforts of the project's own engine. Until now it showed the default engine's, so a Codex project could be offered Claude Code's modes, and a project got no dialog at all where the default engine has only one mode. The note about Codex's sandbox (#4344) now shows for a Codex project whatever the default engine is (#4302).
+
+## 2026-12-27 — Grok wakes while a suggestion is visible, v6.9.0 W1 PR #4401
+
+<!-- prawduct: type=fix | scope=grok-suggestion-4393 -->
+
+- Coloured text in an engine's input box is no longer mistaken for that engine's own suggestion when the cursor stands at its start. (#4393)
+- A Grok session no longer keeps its messages waiting while Grok suggests a next prompt in its empty input box. TangleClaw now tells that suggestion from typed text. It also asks Grok, for the sessions it starts, not to suggest prompts; whether Grok follows that is not confirmed yet. Your own Grok settings are not changed. (#4393)
+
 ## 2026-12-26 — v6.8.29 is live, exit records
 
 <!-- prawduct: type=docs | scope=release-v6829 -->
