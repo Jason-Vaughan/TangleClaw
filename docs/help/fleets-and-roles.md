@@ -4,7 +4,7 @@ How a set of projects becomes a fleet, who coordinates it, and which roles carry
 
 ## Admin-PM
 
-Admin-PM leads the Admin Fleet and is the one global session above every project. Older texts call it the Project Master. Its settings, under Admin Fleet Settings, choose its access level (`read-only`, `suggest` or `write`), an optional pinned engine, model and effort, its launch mode, its scope and whether it starts at boot. The access level is the switch that grants a persistent fleet-wide agent write access; raise it deliberately.
+Admin-PM leads the Admin Fleet and is the one global session above every project. Its settings, under Admin Fleet Settings, choose its access level (`read-only`, `suggest` or `write`), an optional pinned engine, model and effort, its launch mode, its scope and whether it starts at boot. The access level is the switch that grants a persistent fleet-wide agent write access; raise it deliberately. The same settings hold the switch "May set up projects and fleets". It is off by default. Switched on, Admin-PM may create, import, archive and unregister projects (never delete files), change a project's listed settings, create groups and change their members, register shared documents, propose rules and open a new seat's first assignment. The Operator alone switches it on, after a confirmation that lists exactly what it allows; switching it off always works. It is separate from the access level, which it needs at `write`, and Save never changes it.
 
 ## Fleet coordinators
 
