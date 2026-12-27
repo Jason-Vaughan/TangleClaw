@@ -32,7 +32,8 @@
     "shellCommand": "grok",
     "args": ["--no-auto-update"],
     "env": {
-      "GROK_DISABLE_AUTOUPDATER": "1"
+      "GROK_DISABLE_AUTOUPDATER": "1",
+      "GROK_PROMPT_SUGGESTIONS": "0"
     },
     "startupDelay": 5000
   },
@@ -100,7 +101,7 @@
       "promptPattern": "^\\s*│\\s*❯\\s*│\\s*$",
       "promptGlyph": "❯",
       "promptPad": null,
-      "placeholderSgr": [90],
+      "placeholderSgr": [90, "3;38;2;88;88;88"],
       "idleMarker": null,
       "evidence": {
         "busyMarker": {
@@ -120,8 +121,8 @@
           "source": "grok 1.0.92 (b06756fd6256) live tmux capture confirms the single cell between the glyph and the placeholder is a plain space, not a padded/colored cell (unlike Codex's background-padded space). The surrounding \"│\" characters are the boxed composer's own left/right box-drawing border, not the glyph's pad — handled separately in lib/medusa-wake.js's own border stripping (Car V670-W1-B, #3373), so this field is declared null rather than naming a border character as the pad."
         },
         "placeholderSgr": {
-          "verifiedOn": "2026-11-28",
-          "source": "grok 1.0.92 (b06756fd6256) live tmux capture: the empty composer's placeholder region renders with SGR 90 (bright black)."
+          "verifiedOn": "2026-12-26",
+          "source": "grok 1.0.116 live tmux capture: the suggested next prompt is drawn in italics (SGR 3) and in the true colour 38;2;88;88;88, both together; typed text is 38;2;225;225;225 without italics, and the input box's own border label uses the same grey without italics. That is the default theme; another theme has another grey, and a suggestion in it still holds a wake, which is the safe side. Sessions TangleClaw starts also get GROK_PROMPT_SUGGESTIONS=0 (launch.env). grok 1.0.116's own configuration reference names that switch beside ui.prompt_suggestions; that 0 turns suggestions off is NOT proven live, so recognising one does not rely on it. SGR 90 is from grok 1.0.92 (b06756fd6256), 2026-11-28: the empty composer's placeholder region rendered in it."
         },
         "idleMarker": {
           "verifiedOn": "2026-11-29",
