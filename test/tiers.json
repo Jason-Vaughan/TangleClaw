@@ -97,6 +97,7 @@
     "test/global-settings-workspace-ui.test.js",
     "test/governance-drift-badge.test.js",
     "test/governance-methodology-capability.test.js",
+    "test/grok-prompt-suggestion.test.js",
     "test/handoff-lockfile.test.js",
     "test/handoff-publication.test.js",
     "test/health-panel.test.js",

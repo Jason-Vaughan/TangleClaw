@@ -3,7 +3,7 @@
  "cliVersion": "1.0.116",
  "capturedOn": "2026-12-26",
  "launchPath": "grok --no-auto-update, a folder it had not seen",
- "note": "Whole panes of 200x50 (one of 80x24) as tmux showed them, styling kept on the cursor row only. The folder name is replaced.",
+ "note": "Whole panes of 200x50 (one of 80x24) as tmux showed them, styling kept on the cursor row only. The folder name is replaced. \"suggestion\" holds only the last seven rows of a session at rest that offered \"go\" as its next prompt; the cursor was not read with it, and is put where every other pane at rest has it.",
  "panes": {
   "trust": {
    "cursor": {
@@ -457,6 +457,23 @@
     "",
     "  Shift+Tab:mode  │  Ctrl+x:shortcuts",
     ""
+   ]
+  },
+  "suggestion": {
+   "cursor": {
+    "x": 6,
+    "y": 4,
+    "line": "  \u001b[38;2;80;80;88m│\u001b[38;2;225;225;225m \u001b[38;2;200;200;200m❯ \u001b[3m\u001b[38;2;88;88;88mgo\u001b[0m\u001b[38;2;225;225;225m\u001b[48;2;20;20;20m                                                                                                                                                                                             \u001b[38;2;80;80;88m│\u001b[39m"
+   },
+   "height": 7,
+   "rows": [
+    "  Help improve Grok                                                                                                                                                                 [Opt out] [Opt in]",
+    "  Off by default. Opt-in to allow SpaceXSI to retain coding data, e.g., prompts, traces, & metrics, for training and debugging purposes. Change anytime via settings.",
+    "  Read Terms and Privacy Policy.",
+    "  ╭──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮",
+    "  │ ❯ go                                                                                                                                                                                             │",
+    "  ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── Grok 4.7 (high) · always-approve ─╯",
+    "  Tab/→:accept suggestion  │  Shift+Tab:mode  │  Ctrl+x:shortcuts                                                                                                                                     "
    ]
   }
  }
