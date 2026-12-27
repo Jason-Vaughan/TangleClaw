@@ -256,8 +256,8 @@
     <div class="nav-links" style="align-items:center;gap:0.75rem;">
       <label for="topnav-report-picker" style="color:var(--text-muted);font-size:0.82rem;font-weight:700;">Jump to Report (90):</label>
       <select id="topnav-report-picker" aria-label="Select a Sprint Report" onchange="if(this.value)window.location.href=this.value" style="background:var(--bg-card-alt);color:var(--text);border:1px solid var(--cyan);border-radius:8px;padding:0.38rem 0.65rem;font-size:0.84rem;font-weight:600;max-width:390px;cursor:pointer;">
-          <option value="./v6.9.0/">📡 [Live Sprint] v6.9.0 — Live Wave &amp; Gate Tracker</option>
-          <option value="./v6.8.29/" selected>🟢 [Latest Release] v6.8.29 — TangleLens Has Reports to Read, and &quot;Verified&quot; Is Hard to Get (Gate 4 closed, 2 limits missed, 1 partly met)</option>
+          <option value="./v6.9.0/" selected>🟢 [Latest Release] v6.9.0 — Help Inside the App, and the Right Name for the Admin Fleet (Gate 4 passed in the second try, the first one stopped and kept)</option>
+          <option value="./v6.8.29/">📄 [Shipped] v6.8.29 — TangleLens Has Reports to Read, and &quot;Verified&quot; Is Hard to Get (Gate 4 closed, 2 limits missed, 1 partly met)</option>
           <option value="./v6.8.28/">📄 [Shipped] v6.8.28 — Boards That Show the Right Fleet, and Shorter Pauses When a Session Starts (Gate 4 closed, 1 limit missed)</option>
           <option value="./v6.8.27/">📄 [Shipped] v6.8.27 — A Faster First Project List, and a First Step for Codex (Gate 4 closed, 2 limits missed)</option>
           <option value="./v6.8.26/">📄 [Shipped] v6.8.26 — New Codex and Grok Versions, Model Lists and a Log That Explains Pauses (Gate 4 closed, 2 limits missed)</option>
@@ -424,12 +424,12 @@
       <div style="margin-top:1.25rem;padding:0.95rem 1.15rem;background:rgba(15,23,42,0.92);border:1px solid var(--cyan);border-radius:12px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.85rem;">
         <div>
           <div style="font-size:0.78rem;text-transform:uppercase;letter-spacing:0.05em;color:var(--cyan);font-weight:700;">Interactive Report Picker (90 Releases &amp; Train Retrospectives)</div>
-          <div style="font-size:0.86rem;color:#cbd5e1;">Select any release or multi-version train retrospective from <code>v6.8.29</code> back to <code>v5.34.0</code>:</div>
+          <div style="font-size:0.86rem;color:#cbd5e1;">Select any release or multi-version train retrospective from <code>v6.9.0</code> back to <code>v5.34.0</code>:</div>
         </div>
         <div style="display:flex;align-items:center;gap:0.6rem;flex-wrap:wrap;flex:1;max-width:560px;justify-content:flex-end;">
           <select id="hero-report-picker" aria-label="Quick Report Picker" onchange="if(this.value)window.location.href=this.value" style="flex:1;min-width:260px;background:var(--bg-card);color:var(--text);border:1px solid var(--border-hi);border-radius:10px;padding:0.55rem 0.8rem;font-size:0.9rem;font-weight:600;cursor:pointer;">
-          <option value="./v6.9.0/">📡 [Live Sprint] v6.9.0 — Live Wave &amp; Gate Tracker</option>
-          <option value="./v6.8.29/" selected>🟢 [Latest Release] v6.8.29 — TangleLens Has Reports to Read, and &quot;Verified&quot; Is Hard to Get (Gate 4 closed, 2 limits missed, 1 partly met)</option>
+          <option value="./v6.9.0/" selected>🟢 [Latest Release] v6.9.0 — Help Inside the App, and the Right Name for the Admin Fleet (Gate 4 passed in the second try, the first one stopped and kept)</option>
+          <option value="./v6.8.29/">📄 [Shipped] v6.8.29 — TangleLens Has Reports to Read, and &quot;Verified&quot; Is Hard to Get (Gate 4 closed, 2 limits missed, 1 partly met)</option>
           <option value="./v6.8.28/">📄 [Shipped] v6.8.28 — Boards That Show the Right Fleet, and Shorter Pauses When a Session Starts (Gate 4 closed, 1 limit missed)</option>
           <option value="./v6.8.27/">📄 [Shipped] v6.8.27 — A Faster First Project List, and a First Step for Codex (Gate 4 closed, 2 limits missed)</option>
           <option value="./v6.8.26/">📄 [Shipped] v6.8.26 — New Codex and Grok Versions, Model Lists and a Log That Explains Pauses (Gate 4 closed, 2 limits missed)</option>
@@ -562,35 +562,28 @@
     </section>
 
     <div class="report-list">
-      <!-- LIVE_SPRINT_CARD_START -->
-      <article class="report-card" style="border-color:rgba(56,189,248,0.65);background:linear-gradient(135deg,rgba(15,23,42,0.96),rgba(14,116,144,0.18));">
+      <!-- LIVE_SPRINT_CARD_START --><!-- LIVE_SPRINT_CARD_END -->
+      <!-- v6.9.0 Card -->
+      <article class="report-card">
         <div class="report-header">
           <div>
-            <span class="badge badge-cyan">● Live Sprint In Progress · Updated 2026-12-27 15:46 UTC</span>
-            <h2 class="report-title"><a href="./v6.9.0/">TangleClaw <code>v6.9.0</code> — Live Wave &amp; Gate Tracker</a></h2>
+            <span class="badge badge-green">● Latest Release · Dec 27, 2026 (Gate 4 passed in the second try, the first one stopped and kept)</span>
+            <h2 class="report-title"><a href="./v6.9.0/">TangleClaw <code>v6.9.0</code>: “Help Inside the App, and the Right Name for the Admin Fleet”</a></h2>
           </div>
-          <span class="badge badge-purple">17/17 Cars Merged · 0 In Review</span>
+          <span class="badge badge-cyan">Tag v6.9.0 → 7963b6d4 · Milestone #142 Closed · Gate 4 Passed (2nd Try)</span>
         </div>
         <p style="color:#cbd5e1; margin:0;">
-          <strong>Live Sprint Telemetry (Measured by the Sprint Observer from GitHub):</strong> Next Sprint: v6.9.0, a minor release: a searchable help, a safer screen for sharing, clearer names for the Admin Fleet, and repairs for the launch dialog and for messages to Grok. Its plan is accepted; the first merges follow after a change of seats. v6.8.29 is closed: it is live since 22:15 UTC on 26 December and stays, with three points not clean (#4302, #4393, #4395).
-          Current wave status: <code>17 of 17 opened pull requests are merged and 12 of 12 issues are closed. All feature pull requests and the records update are merged. The release pull request is accepted by both reviewers and the Architect. It waits for the signed-in answer of the Operator.</code>.
-          Open the live interactive report below to inspect real-time car progress, Builder/PRR lane assignments, and gate statuses as waves progress.
+          Merged all <strong>17 feature pull requests</strong> across 3 waves (searchable in-dashboard Help &amp; single-source settings registry <code>#3484</code>/<code>#3485</code>/<code>#3486</code> with Screen-Share Privacy Mode and static public Help KB exporter, unified <strong>Admin Fleet</strong> / <strong>Admin Fleet Settings</strong> / <strong>Admin-PM</strong> naming <code>#4016</code>/<code>#4017</code>/<code>#4114</code>/<code>#4388</code>, verified Medusa role labels &amp; confirmed superior handshakes <code>#3584</code>, consent-gated provisioning v2 <code>#4364</code> and governed Admin-PM self-learning wrap <code>#3876</code>, non-blocking live self-updates <code>#4207</code>, engine-aware launch dialog <code>#4302</code>, and Grok ghost-suggestion wake fix <code>#4393</code>/<code>#4401</code>) plus records (<code>PR #4415</code>) and release (<code>PR #4416</code>, <code>7963b6d4</code>, schema <code>89 → 90</code> additive, signed-in Operator release approval), closing Milestone <code>#142</code> (<code>0</code> open). First Gate 4 attempt (<code>16:15</code>–<code>16:28:21Z</code>) was stopped and stays recorded with its misses (<code>17</code> pauses &ge; <code>1 s</code>, <code>6</code> lists &gt; <code>4 s</code>, proxy usage <code>p99 1,190 ms</code>, <code>0</code> <code>5xx</code> under severe host memory contention). Second prospective Gate 4 hour (<code>20:15</code>–<code>21:15Z</code>, <code>A-690-G4-FINAL</code>) met every limit: <code>0</code> <code>5xx</code> across <code>15,301</code> server and <code>7,121</code> proxy responses, <code>0</code> pauses &ge; <code>1 s</code>, <code>0</code> project lists &gt; <code>4 s</code> (max <code>933 ms</code> server / <code>1,074 ms</code> proxy), <code>/api/usage/windows</code> <code>p99 409 ms</code> server / <code>412 ms</code> proxy, <code>4/4</code> hands-free starts + wakes passed (Codex, Grok bypass, Grok default, Claude), <code>74.3%</code> adjusted Builder load (<code>65.1%</code> Q4), and <code>3,219</code> sampled DB-holder checks saw no external holder (sub-second opens not excluded). Post-gate governed <code>Admin-PM</code> Wrap &amp; Relaunch passed with verified backup and clean learning files; Reviewer A rolled cleanly onto Grok (recording a <code>27.7%</code> startup context fill against the <code>10%</code> ceiling). Follow-ups under heavy host load remain open in <code>v6.9.1</code> (<code>#4417</code>, <code>#4418</code>, <code>#4419</code>, <code>#4395</code>).
         </p>
-        <div class="meta-pills">
-          <span class="badge badge-cyan">17 Chartered Wave Rows</span>
-          <span class="badge badge-green">17 Merged · 0 In Review</span>
-          <span class="badge badge-purple">State: IN PROGRESS</span>
-        </div>
         <div class="actions">
-          <a class="btn btn-primary" href="./v6.9.0/">📡 Open v6.9.0 Live Sprint Tracker →</a>
+          <a class="btn btn-primary" href="./v6.9.0/">📄 Open v6.9.0 Sprint Report →</a>
         </div>
       </article>
-      <!-- LIVE_SPRINT_CARD_END -->
       <!-- v6.8.29 Card -->
       <article class="report-card">
         <div class="report-header">
           <div>
-            <span class="badge badge-green">● Latest Release · Dec 26, 2026 (Gate 4 closed, 2 limits missed, 1 partly met)</span>
+            <span class="badge badge-cyan">● Shipped · Dec 26, 2026 (Gate 4 closed, 2 limits missed, 1 partly met)</span>
             <h2 class="report-title"><a href="./v6.8.29/">TangleClaw <code>v6.8.29</code>: “TangleLens Has Reports to Read, and &quot;Verified&quot; Is Hard to Get”</a></h2>
           </div>
           <span class="badge badge-cyan">Tag v6.8.29 → 8510f14f · Milestone #178 · Gate 4 Closed</span>
