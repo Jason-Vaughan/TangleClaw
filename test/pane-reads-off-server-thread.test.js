@@ -17,6 +17,8 @@ const childProcess = require('node:child_process');
 
 /** Every blocking tmux or git command asked for, as one line each. */
 const blocking = [];
+/** Answers a blocking tmux command in place of the refusal, while a test has set it. */
+let answerBlocking = null;
 for (const name of ['execSync', 'execFileSync', 'spawnSync']) {
   const real = childProcess[name];
   // Before any product module loads, because they take these functions by name.
@@ -24,6 +26,7 @@ for (const name of ['execSync', 'execFileSync', 'spawnSync']) {
     const command = [args[0], ...(Array.isArray(args[1]) ? args[1] : [])].join(' ');
     if (!/(^|[\s/])(tmux|git)(\s|$)/.test(command)) return real(...args);
     blocking.push(command);
+    if (answerBlocking && command.startsWith('tmux ')) return answerBlocking(command.slice(5));
     throw new Error(`a blocking call: ${command}`);
   };
 }
@@ -43,6 +46,9 @@ const tmux = require('../lib/tmux');
 const sessions = require('../lib/sessions');
 const systemHealth = require('../lib/system-health');
 const usageWindows = require('../lib/usage-windows');
+const { uniqueSessionName } = require('./_tmux-session-names');
+/** The two ways a session's pane is made. Used only behind {@link surveyTmux}, which starts nothing. */
+const { createSession, createSessionWithTccBootstrap } = tmux;
 require('./_tmux-guard').installTmuxGuard();
 
 /** Long enough for a stand-in to start on a loaded machine; no test waits it out. */
@@ -51,6 +57,7 @@ const LIVE = { live: true, answered: true, cause: null };
 const GONE = { live: false, answered: true, cause: null };
 const SILENT = { live: false, answered: false, cause: 'read-timed-out' };
 const AT_REST = ['──────────', '❯ ', '──────────', '  ? for shortcuts'];
+const SURVEY = "How's the CLI experience so far?\n[1] Good [2] Fine [3] Bad [0] Skip";
 const TRUST_DIALOG = [' Accessing workspace:', ' ❯ No, exit', '   Yes, I trust this folder', ' Enter to confirm · Esc to cancel'];
 const TRUST_BLOCKER = { code: 'trust_required', label: 'folder trust dialog', meaning: 'Answer it in the pane.', engineId: 'claude' };
 
@@ -58,6 +65,7 @@ const TRUST_BLOCKER = { code: 'trust_required', label: 'folder trust dialog', me
 const REPLACED = ['probeSessionAsync', 'readPaneAsync', 'capturePaneAsync', 'probeSession', 'capturePane', 'cursorInfo'];
 const realTmux = Object.fromEntries(REPLACED.map((name) => [name, tmux[name]]));
 const realAsync = { ...tmux._async };
+const realTccSeams = { ...tmux._tccSeams };
 const realHealth = systemHealth.getHealth;
 const realUsage = usageWindows.readUsageWindows;
 
@@ -122,6 +130,70 @@ function byHand() {
 }
 
 /**
+ * A tmux that starts no program at all, for panes that show the survey. It
+ * answers the readers that wait and those that hold the thread alike, and each
+ * command says what is there when it is asked, however late its answer comes.
+ *
+ * `pane(name)` is one pane: `live`, `survey` (whether it shows), `goes`
+ * (whether a key puts it away) and `keys` (how many were sent). `together`
+ * captures are answered at once, when the last of them has come. A background
+ * command that begins with `hold` is answered when the test calls `held`.
+ * `lost` makes every send run into its time limit. `clock` is the time in
+ * milliseconds that the keys go by.
+ * @returns {object} What the test sets and reads
+ */
+function surveyTmux() {
+  const panes = new Map();
+  const captures = [];
+  const rig = {
+    together: 1, hold: null, held: null, lost: false, clock: 50000,
+    pane: (name) => {
+      if (!panes.has(name)) panes.set(name, { live: true, survey: true, goes: true, keys: 0 });
+      return panes.get(name);
+    }
+  };
+  const refuse = (message) => { throw Object.assign(new Error(message), { code: 1 }); };
+  const answer = (line) => {
+    if (line.startsWith('-L')) return '';
+    const pane = rig.pane(/ -[st] '?=?([\w-]+)/.exec(line)[1]);
+    if (line.startsWith('new-session')) Object.assign(pane, { live: true, survey: true });
+    if (line.startsWith('has-session') && !pane.live) refuse("can't find session");
+    if (line.startsWith('send-keys')) {
+      pane.keys += 1;
+      if (pane.goes) pane.survey = false;
+      if (rig.lost) throw Object.assign(new Error('killed'), { killed: true, signal: 'SIGKILL' });
+    }
+    if (line.startsWith('capture-pane -e')) return '❯ ';
+    if (line.startsWith('capture-pane')) return pane.survey ? SURVEY : AT_REST.join('\n');
+    if (line.includes('window_width')) return '200 latest';
+    if (line.includes('cursor_x')) return '0,2,1,1,4';
+    return line.startsWith('display-message') ? '0,node' : '';
+  };
+  answerBlocking = answer;
+  tmux._async.now = () => rig.clock;
+  tmux._async.execFile = (_file, args, _options, callback) => {
+    const line = args.join(' ');
+    let text = '';
+    let err = null;
+    try {
+      if (args[0] === '-L') refuse('no server running on /none');
+      text = answer(line);
+    } catch (e) { err = e; }
+    const say = () => { setImmediate(callback, err, text, err ? err.message : ''); };
+    if (rig.hold && line.startsWith(rig.hold)) {
+      rig.hold = null;
+      rig.held = say;
+    } else if (line.startsWith('capture-pane -t')) {
+      captures.push(say);
+      if (captures.length < rig.together) return;
+      rig.together = 1;
+      for (const one of captures.splice(0)) one();
+    } else say();
+  };
+  return rig;
+}
+
+/**
  * An active session of the project, in the pane every session of it gets.
  * @param {string} [name] - The project
  * @param {string} [engineId] - Its engine
@@ -182,6 +254,7 @@ beforeEach(() => {
   for (const f of ['log', 'gate', 'skipped']) fs.rmSync(path.join(dir, f), { force: true });
   mode('live');
   tmux._async.bin = path.join(dir, 'tmux');
+  tmux._surveyKeys.clear();
   sessions._resetLiveLaunchBlockerCacheForTests();
   for (const name of ['pane-a', 'pane-b']) sessions.clearIdleCache(`tc-${name}`);
 });
@@ -189,6 +262,8 @@ beforeEach(() => {
 afterEach(() => {
   Object.assign(tmux, realTmux);
   Object.assign(tmux._async, realAsync);
+  Object.assign(tmux._tccSeams, realTccSeams);
+  answerBlocking = null;
   for (const name of ['pane-a', 'pane-b']) {
     const active = store.sessions.getActive(store.projects.getByName(name).id);
     if (active) store.sessions.kill(active.id, 'test cleanup');
@@ -236,6 +311,139 @@ describe('the routes that read a pane leave the server free (#4417)', () => {
     fs.writeFileSync(path.join(dir, 'gate'), '');
     for (const r of await Promise.all(waiting)) assert.equal(r.status, 200);
     assert.deepEqual(blocking, []);
+  });
+});
+
+describe('the key that puts the survey away, whoever reads the pane (#4417)', () => {
+  const NAME = 'tc-pane-a';
+  const DEEP = { lines: 15 };
+  /** Read the pane in each of the three ways there are; every one answers its lines. */
+  const wake = async () => (await tmux.readPaneAsync(NAME, DEEP)).cap.lines;
+  const peek = async () => (await tmux.capturePaneAsync(NAME, DEEP)).lines;
+  const holding = () => tmux.capturePane(NAME, DEEP).lines;
+
+  it('is sent once when two that see it at the same moment take no turns', async () => {
+    const rig = surveyTmux();
+    rig.together = 2;
+    for (const lines of await Promise.all([wake(), peek()])) assert.deepEqual(lines, AT_REST);
+    assert.equal(rig.pane(NAME).keys, 1, 'a second 0 would be typed into the composer');
+  });
+
+  for (const [who, read] of [['a monitor', wake], ['a peek', peek]]) {
+    it(`is not sent by ${who} that saw the pane before another answered it, however late it goes on`, async () => {
+      const rig = surveyTmux();
+      rig.hold = 'capture-pane -t';
+      const late = read();
+      await until(() => rig.held, 'the capture that shows the survey');
+      assert.deepEqual(holding(), AT_REST, 'one that holds the thread has put it away in the meantime');
+      rig.clock += 30000;
+      rig.held();
+      assert.deepEqual(await late, AT_REST);
+      assert.equal(rig.pane(NAME).keys, 1);
+    });
+  }
+
+  for (const [who, read] of [['a monitor', wake], ['a peek', peek]]) {
+    it(`is not sent beside one that ${who} has on its way, and that one counts from when it is over`, async () => {
+      const rig = surveyTmux();
+      const pane = rig.pane(NAME);
+      pane.goes = false;
+      rig.hold = 'send-keys';
+      const slow = read();
+      await until(() => rig.held, 'the key to be on its way');
+      rig.clock += 30000;
+      assert.deepEqual(holding(), SURVEY.split('\n'), 'the pane as it is');
+      for (const again of [wake, peek]) await again();
+      assert.equal(pane.keys, 1, 'none beside it');
+      rig.held();
+      await slow;
+      rig.clock += 1999;
+      holding();
+      assert.equal(pane.keys, 1, 'the survey may only not have been redrawn yet');
+      rig.clock += 1;
+      holding();
+      assert.equal(pane.keys, 2, 'it is still there: that key was lost');
+    });
+  }
+
+  for (const [who, read] of [['a monitor', wake], ['a peek', peek], ['one that holds the thread', holding]]) {
+    it(`may have arrived though sending it failed for ${who}`, async () => {
+      const rig = surveyTmux();
+      const pane = rig.pane(NAME);
+      pane.goes = false;
+      rig.lost = true;
+      await read();
+      assert.equal(pane.keys, 1);
+      rig.clock += 1000;
+      for (const again of [wake, peek, holding]) await again();
+      assert.equal(pane.keys, 1, 'so no other follows it at once');
+      rig.clock += 1000;
+      await read();
+      assert.equal(pane.keys, 2, 'and it does not stand in the way for ever');
+    });
+  }
+
+  it('is sent again for a survey that comes later', async () => {
+    const rig = surveyTmux();
+    const pane = rig.pane(NAME);
+    for (const [n, read] of [wake, peek, holding].entries()) {
+      pane.survey = true;
+      assert.deepEqual(await read(), AT_REST);
+      assert.equal(pane.keys, n + 1);
+      rig.clock += 2000;
+    }
+  });
+
+  it('is counted for each pane by itself', async () => {
+    const rig = surveyTmux();
+    rig.together = 2;
+    await Promise.all([wake(), tmux.capturePaneAsync('tc-pane-b', DEEP)]);
+    assert.deepEqual([rig.pane(NAME).keys, rig.pane('tc-pane-b').keys], [1, 1]);
+  });
+
+  for (const [where, create, folder] of [
+    ['an ordinary folder', createSession, 'code'],
+    ['a protected folder', createSessionWithTccBootstrap, 'Documents']
+  ]) {
+    it(`starts afresh in the new pane of a name that is used again, in ${where}`, async () => {
+      const rig = surveyTmux();
+      tmux._tccSeams.homedir = () => dir;
+      const name = uniqueSessionName('survey_replaced');
+      const pane = rig.pane(name);
+      const replace = () => {
+        pane.live = false;
+        assert.equal(create(name, { cwd: path.join(dir, folder, 'x') }), true);
+      };
+      rig.hold = 'capture-pane -t';
+      const late = tmux.readPaneAsync(name, DEEP);
+      await until(() => rig.held, 'the capture of the old pane');
+      replace();
+      rig.held();
+      await late;
+      assert.equal(pane.keys, 0, 'what the old pane showed is no reason to type into the new one');
+      tmux.capturePane(name, DEEP);
+      assert.equal(pane.keys, 1);
+      replace();
+      tmux.capturePane(name, DEEP);
+      assert.equal(pane.keys, 2, 'the key sent to the old pane says nothing about this one');
+    });
+  }
+
+  it('is forgotten after a while, and by then no reading from before it sends one', async () => {
+    const rig = surveyTmux();
+    rig.hold = 'capture-pane -t';
+    const late = wake();
+    await until(() => rig.held, 'the capture that shows the survey');
+    holding();
+    rig.clock += 61999;
+    tmux.capturePane('tc-pane-b', DEEP);
+    assert.deepEqual([...tmux._surveyKeys.keys()], [NAME, 'tc-pane-b'], 'kept for longer than that reading may act');
+    rig.clock += 1;
+    tmux.capturePane('tc-pane-c', DEEP);
+    assert.deepEqual([...tmux._surveyKeys.keys()], ['tc-pane-b', 'tc-pane-c']);
+    rig.held();
+    await late;
+    assert.equal(rig.pane(NAME).keys, 1);
   });
 });
 
