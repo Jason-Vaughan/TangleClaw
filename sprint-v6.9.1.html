@@ -522,14 +522,14 @@
 </head>
 <body>
   <!-- AUTO_GENERATED_LIVE_SPRINT_REPORT -->
-  <script type="application/json" id="observer-live-state">{"version": "6.9.1", "merged": 0, "total": 19, "ready": 0, "updatedAt": "2026-12-27 23:38 UTC", "summary": "The sprint started at 23:05 UTC on 27 December. 21 issues are planned. No pull request is open yet."}</script>
+  <script type="application/json" id="observer-live-state">{"version": "6.9.1", "merged": 0, "total": 19, "ready": 0, "updatedAt": "2026-12-27 23:48 UTC", "summary": "The sprint started at 23:05 UTC on 27 December. 21 issues are planned. No pull request is open yet."}</script>
   <header class="topnav">
     <div class="topnav-inner">
       <div class="brand">
         <div class="brand-badge">TC</div>
         <div>
           <div style="font-size:0.94rem;">TangleClaw Sprint Report</div>
-          <div style="font-size:0.74rem;color:var(--text-dim);font-weight:500;">v6.9.1 · Live · 2026-12-27 23:38 UTC</div>
+          <div style="font-size:0.74rem;color:var(--text-dim);font-weight:500;">v6.9.1 · Live · 2026-12-27 23:48 UTC</div>
         </div>
       </div>
       <nav class="nav-links" id="navLinks" aria-label="Report sections">
@@ -554,7 +554,7 @@
     <section class="hero" id="overview">
       <div class="hero-top">
         <div>
-          <div class="eyebrow">LIVE REPORT · UPDATED 2026-12-27 23:38 UTC</div>
+          <div class="eyebrow">LIVE REPORT · UPDATED 2026-12-27 23:48 UTC</div>
           <h1>TangleClaw Sprint v6.9.1: Fewer Pauses, and Repairs for Sessions and Fleets</h1>
           <p class="hero-subtitle">The sprint started at 23:05 UTC on 27 December. 21 issues are planned. No pull request is open yet. This page is updated while the sprint runs, so its numbers will change.</p>
         </div>
@@ -638,7 +638,7 @@
         </div>
       </div>
       <div class="svg-wrap">
-        <div class="svg-caption"><span>The planned changes, in the planned order</span><span>As of 2026-12-27 23:38 UTC</span></div>
+        <div class="svg-caption"><span>The planned changes, in the planned order</span><span>As of 2026-12-27 23:48 UTC</span></div>
 <svg viewBox="0 0 1080 320" role="img" aria-label="0 of 19 changes merged, shown as tiles" class="w-full" style="min-width:820px">
 <text x="10.0" y="34.0" font-size="15" fill="#f8fafc" text-anchor="start" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">Wave 1</text>
 <text x="10.0" y="53.0" font-size="12" fill="#94a3b8" text-anchor="start" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">0 of 10 merged</text>
@@ -837,8 +837,8 @@
         <p style="margin:0;">This score divides closed issues by hours and cost, so it means nothing until the sprint ends. The final report will show it.</p>
       </div>
       <div class="svg-wrap">
-        <div class="svg-caption"><span>Each pull request from opened to merged</span><span>As of 2026-12-27 23:38 UTC</span></div>
-<svg viewBox="0 0 1080 562" role="img" aria-label="Timeline of each pull request from opened to merged, or to 2026-12-27 23:38 UTC if still open" class="w-full" style="min-width:820px">
+        <div class="svg-caption"><span>Each pull request from opened to merged</span><span>As of 2026-12-27 23:48 UTC</span></div>
+<svg viewBox="0 0 1080 562" role="img" aria-label="Timeline of each pull request from opened to merged, or to 2026-12-27 23:48 UTC if still open" class="w-full" style="min-width:820px">
 <line x1="76.0" y1="34" x2="76.0" y2="502" stroke="#1e293b"/>
 <text x="76.0" y="24.0" font-size="12" fill="#94a3b8" text-anchor="middle" font-weight="400" font-family="ui-sans-serif,system-ui,sans-serif">22:00</text>
 <line x1="538.0" y1="34" x2="538.0" y2="502" stroke="#1e293b"/>
@@ -1345,6 +1345,10 @@
             <h4>4. One change could have loosened a rule of this team</h4>
             <p><a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4404">#4404</a> lets each fleet choose how it merges. The first plan did not say when TangleClaw's own fleet gets its limit to true merges. <strong>Fix:</strong> the limit is set before the change or together with it, and a test must show that other ways are refused.</p>
           </div>
+          <div class="pm-item warn">
+            <h4>5. Two test runs failed because of their setup</h4>
+            <p>In the first half hour the runs for <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4403">#4403</a> and <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/issues/4305">#4305</a> stopped with failures the changes had not caused. One had its temporary folder inside the home folder, the other made every new folder private. <strong>Fix:</strong> both were repeated with a corrected setup and passed. Two runs were lost.</p>
+          </div>
         </div>
       </div>
       <h3 class="block">Release gates</h3>
@@ -1428,7 +1432,7 @@
                 <td>Give a replaced session the Operator's yes together with its work.</td></tr>
             <tr><td>10</td><td>Wrong Triage / Scope Fields</td>
                 <td><span class="badge badge-amber">LIVE TRACKING</span></td>
-                <td>Expected: 0.<br/>The milestone holds only issues of this version, and one that was closed before the start. 6 issues filed since the live check of v6.9.0 ended.</td>
+                <td>Expected: 0.<br/>The milestone holds only issues of this version, and one that was closed before the start. 9 issues filed since the live check of v6.9.0 ended.</td>
                 <td>Change the roadmap file first, then the milestones.</td></tr>
             <tr><td>11</td><td>Rule Breaches &amp; Governance Discipline</td>
                 <td><span class="badge badge-amber">LIVE TRACKING</span></td>
@@ -1468,7 +1472,7 @@
             </tr>
           </thead>
           <tbody>
-            <tr><td>6 so far</td><td>Listed by number and title in the final report</td>
+            <tr><td>9 so far</td><td>Listed by number and title in the final report</td>
                 <td>–</td></tr>
           </tbody>
         </table>
@@ -1760,7 +1764,7 @@
         <div>
           <span class="section-tag">Section 07 · Next Sprint</span>
           <h2 class="section-title">What v6.9.2 may take on</h2>
-          <p class="section-desc">v6.9.2 collects the next small repairs. It needs its own yes from the Operator. <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/milestone/180">Milestone #180</a> holds 50 open issues.</p>
+          <p class="section-desc">v6.9.2 collects the next small repairs. It needs its own yes from the Operator. <a class="pr-link" href="https://github.com/Jason-Vaughan/TangleClaw/milestone/180">Milestone #180</a> holds 53 open issues.</p>
         </div>
       </div>
       <div class="grid-3">
@@ -1806,7 +1810,7 @@
 
   <footer class="footer">
     <div>
-      <strong>TangleClaw Sprint v6.9.1 · Live Report</strong> · Written by TC-Lane-Obsr, 2026-12-27 23:38 UTC
+      <strong>TangleClaw Sprint v6.9.1 · Live Report</strong> · Written by TC-Lane-Obsr, 2026-12-27 23:48 UTC
     </div>
     <div style="margin-top:0.5rem;"><a href="../">← All Sprint Reports</a></div>
   </footer>
