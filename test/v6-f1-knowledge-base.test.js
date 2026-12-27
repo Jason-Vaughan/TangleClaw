@@ -152,6 +152,54 @@ describe('search', () => {
   });
 });
 
+describe('_pack: per-section share of the remaining budget (#3484, A690-LA R1 §2)', () => {
+  /** A manifest over one page whose first section is huge and the rest short. */
+  function skewedKb() {
+    const man = {
+      schema: 'tc.manual-manifest/v1',
+      pages: [{ id: 'g', path: 'docs/g.md', title: 'Engine Guide', audience: ['human', 'nhe'], surfaces: ['lib/engines.js'], sections: [] }]
+    };
+    const md = [
+      '# Engine Guide',
+      '## Switching engines',
+      `Switch the default engine carefully. ${'The engine switch has many steps and caveats. '.repeat(120)}`,
+      '## Default engine (defaultEngine)',
+      'Change the default engine with PATCH /api/config. Default: "claude".',
+      '## Change the default engine',
+      'From Settings, pick the engine; the default engine applies to new projects.'
+    ].join('\n');
+    return kbm.createKnowledgeBase([kbm.buildSnapshot(man, { 'docs/g.md': md }, '6.9.0')]);
+  }
+
+  it('no single section consumes the whole budget while other ranked results remain', () => {
+    const out = kbm.search(skewedKb(), 'change the default engine', { audience: 'human', budgetTokens: 300 });
+    assert.equal(out.ok, true);
+    assert.ok(out.results.length >= 3, `expected all three sections, got ${out.results.map((r) => r.citation).join(', ')}`);
+    const big = out.results.find((r) => r.citation === 'g#switching-engines');
+    assert.ok(big.truncated, 'the long section is cut to its share');
+    assert.ok(Math.ceil(big.text.length / 4) <= Math.ceil(300 / 2) + 1, 'and its share is at most half of what was left');
+    assert.ok(out.results.some((r) => r.citation === 'g#change-the-default-engine' && !r.truncated));
+    assert.ok(out.usedTokens <= 300);
+  });
+
+  it('preserves truncated and omittedForBudget semantics, and the last result takes whatever remains', () => {
+    const tiny = kbm.search(skewedKb(), 'change the default engine', { audience: 'human', budgetTokens: 12 });
+    assert.ok(tiny.usedTokens <= 12);
+    assert.ok(tiny.results.length >= 1 && tiny.results[0].truncated);
+    assert.ok(tiny.omittedForBudget >= 1, 'a header that no longer fits is counted, never silently dropped');
+    const one = kbm.search(skewedKb(), 'caveats', { audience: 'human', budgetTokens: 2000 });
+    assert.equal(one.results.length, 1);
+    assert.equal(one.results[0].truncated, false, 'a lone result is not capped');
+  });
+
+  it('a section that fits inside its share is kept whole, and the unused share rolls forward', () => {
+    const out = kbm.search(skewedKb(), 'default engine', { audience: 'human', budgetTokens: 400 });
+    const short = out.results.filter((r) => ['g#default-engine-defaultengine', 'g#change-the-default-engine'].includes(r.citation));
+    assert.ok(short.length === 2 && short.every((r) => !r.truncated), JSON.stringify(out.results.map((r) => [r.citation, r.truncated])));
+    assert.ok(out.usedTokens > 200, 'the long section still gets the room the short ones left');
+  });
+});
+
 describe('contextualHelp', () => {
   const kb = twoVersionKb();
 

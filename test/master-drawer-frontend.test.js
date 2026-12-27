@@ -109,7 +109,7 @@ describe('Project Master drawer — session page (chunk G slice 3, #331)', () =>
       assert.equal(ids.masterBackdrop.classList.contains('open'), true);
       assert.equal(ids.masterDrawer.classList.contains('open'), true);
       assert.equal(ids.masterBtn.getAttribute('aria-expanded'), 'true');
-      assert.deepEqual(barCalls[0], ['setStatus', 'pending', 'Starting master session…', undefined]);
+      assert.deepEqual(barCalls[0], ['setStatus', 'pending', 'Starting the Admin-PM session…', undefined]);
       await run;
       assert.equal(apiCalls.length, 1);
       assert.deepEqual(apiCalls[0], ['/api/master/ensure', { method: 'POST' }]);

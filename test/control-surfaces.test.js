@@ -21,7 +21,7 @@ const control = require('../lib/control-state');
 const gate = require('../lib/control-gate');
 const sessions = require('../lib/sessions');
 const serverInfo = require('../lib/server-info');
-const updateApplier = require('../lib/update-applier');
+const updateRunner = require('../lib/update-runner');
 const updateChecker = require('../lib/update-checker');
 const controlApi = require('../lib/control-api');
 const { createServer } = require('../server');
@@ -87,11 +87,11 @@ describe('control surfaces (#1861)', () => {
     control.hold({ assignmentId, requestId: rid(), reasonCode: 'boundary' }, { principal: `project:${pm.id}` });
 
     saved.detect = serverInfo.detectRestartMechanism;
-    saved.apply = updateApplier.applyUpdate;
+    saved.apply = updateRunner._internal.run;
     saved.refresh = updateChecker.refreshIfStale;
     saved.send = controlApi._internal.sendSystemMessage;
     serverInfo.detectRestartMechanism = () => null;
-    updateApplier.applyUpdate = () => ({ ok: true, stubbed: true });
+    updateRunner._internal.run = async (_opts, over) => { over(); return { ok: true, stubbed: true }; };
     updateChecker.refreshIfStale = (_age, cb) => cb(updateChecker.getCachedStatus());
     controlApi._internal.sendSystemMessage = async () => ({ status: 'received' });
 
@@ -102,7 +102,7 @@ describe('control surfaces (#1861)', () => {
 
   after(async () => {
     serverInfo.detectRestartMechanism = saved.detect;
-    updateApplier.applyUpdate = saved.apply;
+    updateRunner._internal.run = saved.apply;
     updateChecker.refreshIfStale = saved.refresh;
     controlApi._internal.sendSystemMessage = saved.send;
     await new Promise((resolve) => server.close(resolve));

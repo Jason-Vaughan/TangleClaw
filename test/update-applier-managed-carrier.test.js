@@ -290,6 +290,7 @@ describe('applyUpdate wires the containment test in (#1241)', () => {
       integrityCheck: applier._internal.integrityCheck,
       readBackupFile: applier._internal.readBackupFile,
       chmodBackupFile: applier._internal.chmodBackupFile,
+      finishBackup: applier._internal.finishBackup,
       backupDir: applier._internal.backupDir,
       repoDir: applier._internal.repoDir
     };
@@ -298,6 +299,7 @@ describe('applyUpdate wires the containment test in (#1241)', () => {
     applier._internal.integrityCheck = () => ['ok'];
     applier._internal.readBackupFile = () => Buffer.from('stub-backup-content');
     applier._internal.chmodBackupFile = () => {};
+    applier._internal.finishBackup = () => {};
     applier._internal.backupDir = () => path.join(scratchDir, 'backups');
     applier._internal.repoDir = scratchDir;
   });
