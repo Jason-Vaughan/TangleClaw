@@ -55,10 +55,10 @@ const state = {
 
 // ── API Helpers ──
 // Bound from the shared factory in /api-helper.js (loaded before this file).
-// `setConnected` is a function declaration below and is hoisted, so the
+// `reportConnection` is a function declaration below and is hoisted, so the
 // factory captures the live reference. See PR for #82 for rationale.
 
-const api = window.tcCreateApi({ setConnected });
+const api = window.tcCreateApi({ setConnected: reportConnection });
 const apiMutate = window.tcCreateApiMutate(api);
 
 // #3515: one tab polls /api/projects and /api/ports for every dashboard tab on
@@ -164,6 +164,10 @@ const updateBeacon = window.tcCreateUpdateBeacon({
 // page supplies only how to probe and what to render.
 const reconnectPolicy = tcCreateReconnectPolicy({
   probe: () => loadProjects(),
+  // A request of its own, so it never writes the page's `api.lastError`.
+  confirm: () => window.tcCreateApi({ setConnected: reportConnection })('/api/version'),
+  onDown: () => setConnected(false),
+  onUp: () => setConnected(true),
   onEscalate: () => renderUnreachableState(),
   onRecover: () => hideUnreachableState()
 });
@@ -235,6 +239,21 @@ async function retryConnectionNow() {
   }
 }
 
+/**
+ * Take one request's outcome, answered or not (#4418). Every `api()` of this
+ * page reports here and never to `setConnected`: the policy decides when
+ * missing answers are an outage, and `setConnected` only shows it.
+ * @param {boolean} answered
+ */
+function reportConnection(answered) {
+  reconnectPolicy.report(answered);
+}
+
+/**
+ * Show whether the server answers: the toast, and the retry loop behind it.
+ * Called by the policy, see `reportConnection`.
+ * @param {boolean} connected
+ */
 function setConnected(connected) {
   if (state.connected === connected) return;
   state.connected = connected;
@@ -1174,7 +1193,7 @@ let isolationOverrideBannerRead = 0;
  */
 async function refreshIsolationOverrideBanner() {
   const read = ++isolationOverrideBannerRead;
-  const once = window.tcCreateApi({ setConnected });
+  const once = window.tcCreateApi({ setConnected: reportConnection });
   const settings = await once('/api/launch/isolation-overrides');
   const failure = { error: once.lastError, code: once.lastErrorCode };
   if (read !== isolationOverrideBannerRead) return false;
@@ -2833,7 +2852,7 @@ async function doLaunchProject(name, launchMode, continuityMode, acknowledgeStra
       return;
     }
 
-    setConnected(true);
+    reportConnection(true);
     closeStrandedLaunchModal();
     // #2401: carry the warning across navigation instead of showing it here
     // — navigateToSession's hard `window.location` assignment tears this
@@ -2849,7 +2868,7 @@ async function doLaunchProject(name, launchMode, continuityMode, acknowledgeStra
   } catch (err) {
     if (btn) { btn.textContent = originalText; btn.classList.remove('is-launching'); }
     if (err.name === 'TypeError' || err.message === 'Failed to fetch') {
-      setConnected(false);
+      reportConnection(false);
     }
     if (acknowledgeStranded && strandedLaunch && strandedLaunch.name === name) {
       showStrandedLaunchError(`Launch failed: ${err.message}`);

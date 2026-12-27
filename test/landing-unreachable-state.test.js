@@ -122,12 +122,16 @@ function installConnectionState(sandbox, extra) {
     // The page's OWN construction — callbacks and all.
     liftCall(LANDING_SRC, 'const reconnectPolicy = tcCreateReconnectPolicy('),
     liftDeclaration(LANDING_SRC, 'async function retryConnectionNow()'),
+    liftDeclaration(LANDING_SRC, 'function reportConnection(answered)'),
     liftDeclaration(LANDING_SRC, 'function setConnected(connected)'),
     'globalThis.reconnectPolicy = reconnectPolicy;',
     'globalThis.setConnected = setConnected;',
     'globalThis.retryConnectionNow = retryConnectionNow;'
   ].join('\n'), sandbox);
   controls.advance = (ms) => { controls.clock += ms; };
+  // Every request since `ms` ago went unanswered: age the suspicion past the
+  // policy's grace, so the next missing answer is the outage.
+  controls.pastGrace = () => controls.advance(sandbox.TC_RECONNECT_DEFAULTS.graceMs);
   return controls;
 }
 
@@ -317,9 +321,8 @@ function loadFullChain(fetchImpl) {
   vm.runInContext(API_HELPER_SRC, sandbox);
 
   const controls = installConnectionState(sandbox, [
-    // The page's real wiring shape: api() is created from the factory with
-    // the page's setConnected, and loadProjects rides on it.
-    'const api = tcCreateApi({ setConnected });',
+    // The page's own creation of api(); loadProjects rides on it.
+    liftCall(LANDING_SRC, 'const api = window.tcCreateApi('),
     'async function loadProjects() { await api("/api/projects"); }',
     'globalThis.api = api;'
   ]);
@@ -328,12 +331,20 @@ function loadFullChain(fetchImpl) {
   return sandbox;
 }
 
+/** Two unanswered project polls, a grace apart: an outage by the page's own rule. */
+async function outage(ctx) {
+  await ctx.loadProjects();
+  assert.equal(ctx.state.connected, true, 'one missing answer shows nothing yet (#4418)');
+  ctx.controls.pastGrace();
+  await ctx.loadProjects();
+}
+
 describe('escalation works through the real service-worker response shapes (#709 R-1)', () => {
   it('the synthetic 503 counts as disconnected and reaches the overlay', async () => {
     const sw = swBuilders();
     const ctx = loadFullChain(async () => sw.err(new Error('Failed to fetch')));
 
-    await ctx.loadProjects();
+    await outage(ctx);
     await probePastCeiling(ctx);
 
     assert.equal(ctx.state.connected, false,
@@ -352,6 +363,8 @@ describe('escalation works through the real service-worker response shapes (#709
     const first = await ctx.api('/api/projects');
     assert.equal(first, null,
       'cache-fallback data must not be handed to the renderer as a live answer');
+    ctx.controls.pastGrace();
+    await ctx.api('/api/projects');
     assert.equal(ctx.state.connected, false,
       'a marked cache fallback means the server did not answer');
 
@@ -368,7 +381,7 @@ describe('escalation works through the real service-worker response shapes (#709
         { status: 200, headers: { 'Content-Type': 'application/json' } })
       : sw.err(new Error('Failed to fetch')));
 
-    await ctx.loadProjects();
+    await outage(ctx);
     await probePastCeiling(ctx);
     assert.equal(overlay(ctx).classList.contains('visible'), true);
 
@@ -422,6 +435,8 @@ describe('escalation works through the gateway shapes (#924)', () => {
 
     const first = await ctx.api('/api/projects');
     assert.equal(first, null, 'a gateway page is not data');
+    ctx.controls.pastGrace();
+    await ctx.api('/api/projects');
     assert.equal(ctx.state.connected, false,
       'the gate answering FOR the backend is the backend not answering');
 
@@ -434,7 +449,7 @@ describe('escalation works through the gateway shapes (#924)', () => {
     for (const status of [503, 504]) {
       const ctx = loadFullChain(async () => new Response('<html><body>error</body></html>',
         { status, headers: { 'Content-Type': 'text/html' } }));
-      await ctx.api('/api/projects');
+      await outage(ctx);
       assert.equal(ctx.state.connected, false, `HTML ${status} must classify as an outage`);
     }
   });
@@ -465,7 +480,7 @@ describe('escalation works through the gateway shapes (#924)', () => {
       : new Response(JSON.stringify({ projects: [] }),
         { status: 200, headers: { 'Content-Type': 'application/json' } }));
 
-    await ctx.loadProjects();
+    await outage(ctx);
     await probePastCeiling(ctx);
     assert.equal(overlay(ctx).classList.contains('visible'), true);
 
@@ -474,6 +489,55 @@ describe('escalation works through the gateway shapes (#924)', () => {
     assert.equal(ctx.state.connected, true);
     assert.equal(overlay(ctx).classList.contains('visible'), false,
       'the backend returning through the gate dismisses the state');
+  });
+});
+
+describe('a short stall shows nothing on the dashboard (#4418)', () => {
+  /** The dashboard's chain on a server that is up or down as the case says. */
+  function chain() {
+    const asked = [];
+    const server = { up: false };
+    const ctx = loadFullChain(async (url) => {
+      asked.push(url);
+      if (!server.up) throw new TypeError('Failed to fetch');
+      return new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } });
+    });
+    return { ctx, asked, server };
+  }
+
+  it('several polls failing in one stall, and the next one answered: no toast at all', async () => {
+    const { ctx, server } = chain();
+    await Promise.all([ctx.loadProjects(), ctx.api('/api/ports'), ctx.api('/api/awareness')]);
+    assert.equal(ctx.state.connected, true);
+    assert.equal(toast(ctx).classList.contains('visible'), false);
+    ctx.controls.advance(3500);
+    server.up = true;
+    await ctx.loadProjects();
+    ctx.controls.advance(60000);
+    server.up = false;
+    await ctx.loadProjects();
+    assert.equal(toast(ctx).classList.contains('visible'), false, 'neither "Connection lost" nor "Reconnected"');
+    assert.equal(ctx.reconnectPolicy.isOutage(), false);
+  });
+
+  it('a failure makes the page check by itself, with a light request that leaves api.lastError alone', async () => {
+    const { ctx, asked } = chain();
+    await ctx.loadProjects();
+    ctx.api.lastError = 'the reason of another request';
+    const check = ctx.controls.scheduled.find((t) => t.ms < ctx.TC_RECONNECT_DEFAULTS.graceMs);
+    ctx.controls.pastGrace();
+    await check.fn();
+    assert.deepEqual(asked, ['/api/projects', '/api/version'], 'not the whole project list, on a host that is already slow');
+    assert.equal(ctx.api.lastError, 'the reason of another request');
+    assert.equal(ctx.state.connected, false, 'the check found the outage; no poll was needed');
+    assert.match(toast(ctx).textContent, /Connection lost/);
+  });
+
+  it('every request path of the page reports to the policy, never straight to the toast', () => {
+    assert.equal(LANDING_SRC.match(/window\.tcCreateApi\(\{ setConnected: reportConnection \}\)/g).length, 3);
+    assert.doesNotMatch(LANDING_SRC, /tcCreateApi\(\{ setConnected \}/);
+    const calls = LANDING_SRC.match(/^.*\bsetConnected\((true|false)\).*$/gm).map((l) => l.trim());
+    assert.deepEqual(calls, ['onDown: () => setConnected(false),', 'onUp: () => setConnected(true),']);
   });
 });
 

@@ -778,6 +778,11 @@
     // behavior: `setConnected(false)` on the very first failure. A caller
     // that wants debouncing opts in explicitly.
     //
+    // The dashboard and the session page do not use them: they hand every
+    // outcome to the shared policy (`reconnect-policy.js#report`, #4418),
+    // which counts time without any answer. A count kept here is per `api()`
+    // instance and per request, and one stall fails several requests at once.
+    //
     // `disconnectThreshold` (default 1 — fire on the first failure): require
     // this many CONSECUTIVE failures before reporting disconnected.
     const disconnectThreshold = (opts && Number.isInteger(opts.disconnectThreshold) && opts.disconnectThreshold > 1)

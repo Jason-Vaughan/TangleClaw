@@ -85,6 +85,7 @@ function page(launch) {
       if (launch && launch.throws) throw launch.throws;
       return { ok: false, status: 409, json: async () => (launch && launch.refusal) || { error: 'refused' } };
     },
+    reportConnection: (answered) => ctx.setConnected(answered),
     navigateToSession: () => {},
     closeStrandedLaunchModal: () => {}
   };

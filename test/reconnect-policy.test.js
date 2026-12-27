@@ -564,3 +564,228 @@ describe('both pages are wired to the one policy (#941 root cause)', () => {
       'reconnect-policy.js must be network-first like the other shared frontend bases');
   });
 });
+
+/**
+ * A policy on a simulated clock that fires every timer when it is due, wired
+ * the way both pages wire it: `onDown` begins the outage, `onUp` ends it.
+ * `answer` says what a request gets at the moment it is made: `true` (an
+ * answer), `false` (none), `'refused'` (the server answered with a refusal,
+ * which `api()` reports to nobody) or `'hangs'`.
+ * @param {(at: number) => (boolean|string)} answer
+ * @param {object} [opts] - Overrides for the policy.
+ * @returns {object}
+ */
+function makeSuspicionHarness(answer, opts = {}) {
+  const mod = loadModule();
+  const timers = [];
+  const h = { clock: 0, shown: [], checks: [], escalatedAt: null, probes: 0, timers, defaults: mod.TC_RECONNECT_DEFAULTS };
+  let id = 0;
+  let down = false;
+  h.request = async () => {
+    const got = answer(h.clock);
+    if (got === 'hangs') await new Promise(() => {});
+    if (got === 'throws') throw new Error('planted');
+    if (got !== 'refused') h.policy.report(got);
+  };
+  h.policy = mod.tcCreateReconnectPolicy({
+    probe: () => { h.probes++; return h.request(); },
+    confirm: () => { h.checks.push(h.clock); return h.request(); },
+    onDown: () => { if (!down) { down = true; h.shown.push(['down', h.clock]); h.policy.begin(); } },
+    onUp: () => { if (down) { down = false; h.shown.push(['up', h.clock]); h.policy.end(); } },
+    onEscalate: () => { h.escalatedAt = h.clock; },
+    now: () => h.clock,
+    random: () => 0.5,
+    schedule: (fn, ms) => { timers.push({ id: ++id, at: h.clock + ms, fn }); return id; },
+    cancel: (n) => { const i = timers.findIndex((t) => t.id === n); if (i !== -1) timers.splice(i, 1); },
+    ...opts
+  });
+  /** Let `ms` pass, firing what falls due in order. */
+  h.pass = async (ms) => {
+    const end = h.clock + ms;
+    for (;;) {
+      const next = timers.filter((t) => t.at <= end).sort((a, b) => a.at - b.at || a.id - b.id)[0];
+      if (!next) break;
+      timers.splice(timers.indexOf(next), 1);
+      h.clock = next.at;
+      next.fn();
+      await new Promise((r) => setImmediate(r));
+    }
+    h.clock = end;
+  };
+  return h;
+}
+
+describe('one missing answer is a suspicion, not an outage (#4418)', () => {
+  for (const stall of [500, 2500, 4500]) {
+    it(`a stall of ${stall} ms shows nothing, however many requests it fails`, async () => {
+      const h = makeSuspicionHarness((at) => at >= stall);
+      for (let i = 0; i < 12; i++) h.policy.report(false);
+      assert.equal(h.policy.isSuspected(), true);
+      assert.equal(h.policy.isOutage(), false, 'twelve failures in one instant are one stall');
+      await h.pass(30000);
+      assert.deepEqual(h.shown, []);
+      assert.equal(h.policy.isSuspected(), false);
+      assert.equal(h.timers.length, 0, 'an answered suspicion leaves no timer behind');
+    });
+  }
+
+  it('stalls that keep coming back show nothing while answers come between them', async () => {
+    // 3 s without an answer, 1 s with: host load, not an outage.
+    const h = makeSuspicionHarness((at) => at % 4000 >= 3000);
+    for (let i = 0; i < 60; i++) {
+      h.request();
+      await h.pass(1000);
+    }
+    assert.deepEqual(h.shown, []);
+  });
+
+  it('a server that is gone is shown within seconds, by the checks alone', async () => {
+    const h = makeSuspicionHarness(() => false);
+    h.policy.report(false);
+    await h.pass(h.defaults.graceMs - 1);
+    assert.deepEqual(h.shown, [], 'not before the grace has passed');
+    await h.pass(h.defaults.confirmDelayMs);
+    assert.deepEqual(h.shown.map(([what]) => what), ['down']);
+    assert.deepEqual(h.checks, [2000, 4000, 6000], 'the page made no request of its own');
+    assert.equal(h.policy.isOutage(), true);
+    assert.equal(h.policy.isSuspected(), false);
+  });
+
+  it('any missing answer past the grace is enough: it need not be a check', async () => {
+    const h = makeSuspicionHarness(() => false);
+    h.policy.report(false);
+    await h.pass(h.defaults.graceMs);
+    h.policy.report(false);
+    assert.deepEqual(h.shown, [['down', h.defaults.graceMs]]);
+  });
+
+  it('a check that never ends is an outage too, not an endless suspicion', async () => {
+    const h = makeSuspicionHarness(() => 'hangs');
+    h.policy.report(false);
+    await h.pass(h.defaults.confirmDelayMs + h.defaults.confirmTimeoutMs);
+    assert.deepEqual(h.shown.map(([what]) => what), ['down']);
+  });
+
+  it('a check that throws counts as unanswered and does not stop the checks', async () => {
+    const h = makeSuspicionHarness(() => 'throws');
+    h.policy.report(false);
+    await h.pass(10000);
+    assert.deepEqual(h.shown.map(([what]) => what), ['down']);
+  });
+
+  it('a refusal is an answer: it ends the suspicion', async () => {
+    const h = makeSuspicionHarness(() => 'refused');
+    h.policy.report(false);
+    await h.pass(20000);
+    assert.deepEqual(h.shown, []);
+    assert.equal(h.checks.length, 1);
+    assert.equal(h.policy.isSuspected(), false);
+  });
+
+  it('a check that ends after its suspicion was answered says nothing about the next one', async () => {
+    const h = makeSuspicionHarness(() => 'hangs');
+    h.policy.report(false);
+    await h.pass(h.defaults.confirmDelayMs); // the check is out and hangs
+    h.policy.report(true);
+    h.policy.report(false); // a new suspicion, at 2000
+    await h.pass(h.defaults.confirmTimeoutMs);
+    assert.deepEqual(h.shown, [], 'the old check may not close or age the new suspicion');
+    assert.equal(h.policy.isSuspected(), true);
+  });
+
+  // `api()` reports a refusal to nobody, so the check itself is all that says it.
+  for (const [how, end] of [['a refusal', (c) => c.resolve()], ['an error', (c) => c.reject(new Error('planted'))]]) {
+    /**
+     * A policy whose first check stays out until the test ends it, while a
+     * second suspicion is already open.
+     * @returns {Promise<{h: object, old: {resolve: Function, reject: Function}}>}
+     */
+    const withOldCheckOut = async () => {
+      const out = [];
+      const h = makeSuspicionHarness(() => false, {
+        confirm: () => new Promise((resolve, reject) => { out.push({ resolve, reject }); })
+      });
+      h.policy.report(false);
+      await h.pass(h.defaults.confirmDelayMs);
+      assert.equal(out.length, 1, 'the first check is out');
+      h.policy.report(true);
+      h.policy.report(false);
+      return { h, old: out[0] };
+    };
+
+    it(`an old check that ends with ${how} neither closes nor ages the next suspicion`, async () => {
+      const { h, old } = await withOldCheckOut();
+      await h.pass(h.defaults.graceMs); // old enough for one more missing answer to show it
+      assert.equal(h.policy.isSuspected(), true);
+      const armed = h.timers.length;
+      end(old);
+      await new Promise((r) => setImmediate(r));
+      assert.equal(h.policy.isSuspected(), true, 'still open');
+      assert.deepEqual(h.shown, [], 'and not shown on the word of an old check');
+      assert.equal(h.timers.length, armed, 'its own check is still armed, and only once');
+    });
+
+    it(`an old check that ends with ${how} changes nothing once the next outage is shown`, async () => {
+      const { h, old } = await withOldCheckOut();
+      await h.pass(h.defaults.graceMs);
+      h.policy.report(false);
+      assert.deepEqual(h.shown.map(([what]) => what), ['down']);
+      const armed = h.timers.length;
+      end(old);
+      await new Promise((r) => setImmediate(r));
+      assert.equal(h.policy.isOutage(), true);
+      assert.equal(h.policy.isSuspected(), false, 'no second suspicion beside the outage');
+      assert.equal(h.shown.length, 1);
+      assert.equal(h.timers.length, armed);
+    });
+  }
+
+  it('a check already counted as unanswered does not touch the next one when it ends', async () => {
+    const out = [];
+    const h = makeSuspicionHarness(() => false, {
+      graceMs: 60000, // long enough for a second check inside one suspicion
+      confirm: () => new Promise((resolve) => { out.push(resolve); })
+    });
+    h.policy.report(false);
+    await h.pass(2 * h.defaults.confirmDelayMs + h.defaults.confirmTimeoutMs);
+    assert.equal(out.length, 2, 'the first check timed out and the second is out');
+    const armed = h.timers.map((t) => t.at);
+    out[0]();
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(h.timers.map((t) => t.at), armed, 'the deadline of the second check stands');
+  });
+
+  it('the ceiling counts from the first missing answer, not from the moment it was shown', async () => {
+    const h = makeSuspicionHarness(() => false);
+    h.policy.report(false);
+    await h.pass(h.defaults.ceilingMs - 1);
+    assert.equal(h.escalatedAt, null);
+    await h.pass(1);
+    assert.equal(h.escalatedAt, h.defaults.ceilingMs);
+  });
+
+  it('recovery is shown at the first answer, and Retry now can bring it', async () => {
+    let up = false;
+    const h = makeSuspicionHarness(() => up);
+    h.policy.report(false);
+    await h.pass(8000);
+    up = true;
+    await h.policy.retryNow();
+    assert.deepEqual(h.shown.map(([what]) => what), ['down', 'up']);
+    assert.equal(h.shown[1][1], 8000, 'no waiting on the way back');
+    assert.equal(h.timers.length, 0);
+  });
+
+  it('a failure right after a recovery is a suspicion again', async () => {
+    let up = false;
+    const h = makeSuspicionHarness(() => up);
+    h.policy.report(false);
+    await h.pass(8000);
+    h.policy.report(true);
+    h.policy.report(false);
+    assert.equal(h.shown.length, 2, 'down, up, and no second down');
+    up = true;
+    await h.pass(8000);
+    assert.equal(h.shown.length, 2);
+  });
+});

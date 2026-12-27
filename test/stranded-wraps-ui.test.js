@@ -186,7 +186,7 @@ describe('dashboard: acknowledge and launch (#1539)', () => {
       tcStrandedKeys: helpers.tcStrandedKeys,
       tcStrandedItemsMarkup: helpers.tcStrandedItemsMarkup,
       tcStrandedWrapNotice: helpers.tcStrandedWrapNotice,
-      setConnected: () => {},
+      reportConnection: () => {},
       setTimeout: () => {},
       navigateToSession(name) { sandbox.navigated.push(name); },
       async tcFetch(url, opts) {
