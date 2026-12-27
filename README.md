@@ -177,7 +177,7 @@ What TangleClaw *does* ship as structural support for running that pattern at sc
 - **Native sprint wave tracking** ([`lib/native-sprint-tracker.js`](lib/native-sprint-tracker.js), #2644) — the dashboard's own view of which car in a wave is dispatched, working, or merged
 - **Coordinator rotation & continuity capsules** ([`lib/coordinator-rotation.js`](lib/coordinator-rotation.js), #2821) — a PM or Architect session can hand off to a fresh one mid-sprint without losing its place
 - **Resource leases** ([`lib/resource-leases.js`](lib/resource-leases.js), #2014) — runtime-enforced, delegated claims on a shared resource, so two lanes can't silently step on the same one
-- **Merge-role-guard** (`lib/merge-role-guard.js`, Rule #282) — a `gh` PATH wrapper that mechanically blocks `gh pr merge` from a pane that isn't the project's designated merge executor, rather than relying on every session remembering not to
+- **Merge-role-guard** (`lib/merge-role-guard.js`, Rule #282) — a `gh` PATH wrapper that mechanically blocks `gh pr merge` from a pane that isn't the project's designated merge executor, rather than relying on every session remembering not to. A repository that merges only by squash or rebase says so in its checkout's `.tangleclaw/project.json` (`mergeMethods`); TangleClaw's own fleet stays true-merge-only whatever a checkout configures (#4404).
 
 None of this *is* a selectable "Builder" or "PR Reviewer" template — it's the plumbing a project's own rules lean on to make an informally-defined fleet of roles actually hold together across sessions, restarts, and engines.
 
