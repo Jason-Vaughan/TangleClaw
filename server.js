@@ -14164,15 +14164,22 @@ const FLEET_GOVERNANCE_PATTERNS = new Set([
     resolveCaller: (req) => sharedDocsAccess.resolveAccess(req),
     coordinatorRefused: (req, res, projectId) => coordinatorGateRefused(req, res, projectId, 'control-mutate'),
     // #4364: Admin-PM adds seats to a fleet under the Operator's grant. Making
-    // them takes minutes, so the whole grant can be asked for again, with the
-    // authority number this call was made with.
+    // them takes minutes, so all of it can be asked for again: that the session
+    // which made this call is still the live Admin-PM, and the grant with the
+    // authority number the call was made with. A session that cannot be read
+    // counts as gone, as it does when the call comes in.
     admitAdminFleet: (req, res) => {
       const action = 'fleet-seat-add';
       const admission = _masterFleetProvisioningAdmission(req, res, 'add seats to a fleet for its coordinator', action);
       if (!admission.admitted) return null;
-      const again = () => masterAuthority.evaluateFleetProvisioningCall(store.config.load(),
-        { headers: req.headers, action, expectedGeneration: admission.generation });
-      return { kind: 'master', generation: admission.generation, refusal: () => { const now = again(); return now.allowed ? null : now.code; } };
+      const refusal = () => {
+        const caller = sharedDocsAccess.resolveBinding(req);
+        if (caller.kind !== sharedDocsAccess.KINDS.MASTER) return `LAUNCH_BINDING_INVALID, ${caller.reason}`;
+        const now = masterAuthority.evaluateFleetProvisioningCall(store.config.load(),
+          { headers: req.headers, action, expectedGeneration: admission.generation });
+        return now.allowed ? null : now.code;
+      };
+      return { kind: 'master', generation: admission.generation, refusal };
     },
     authorizeOperator: (req, res, action) => _requireOperatorPageRead(req, res, {
       logEvent: 'Refused a fleet governance request',

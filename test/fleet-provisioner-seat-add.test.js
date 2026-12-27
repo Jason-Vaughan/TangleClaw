@@ -353,7 +353,15 @@ describe('the coordinator\'s baton', () => {
 });
 
 describe('what ends while seats are made (C2)', () => {
+  /** From now on tmux says this about the live Admin-PM session. */
+  const adminSession = (launchId, answered = true) => { master.liveMasterLaunchId = () => ({ launchId, answered, cause: answered ? null : 'timeout' }); };
+  const sessionEndings = [
+    ['Admin-PM\'s session ends', () => adminSession(null), 'ADMIN_GRANT_WITHDRAWN', /LAUNCH_BINDING_INVALID, master-launch-stale/],
+    ['another session of Admin-PM takes its place', () => adminSession('a-newer-launch'), 'ADMIN_GRANT_WITHDRAWN', /LAUNCH_BINDING_INVALID, master-launch-stale/],
+    ['Admin-PM\'s session cannot be read', () => adminSession(null, false), 'ADMIN_GRANT_WITHDRAWN', /LAUNCH_BINDING_INVALID, master-unverifiable/]
+  ];
   const endings = [
+    ...sessionEndings,
     ['the switch is turned off', () => setGrant(false), 'ADMIN_GRANT_WITHDRAWN'],
     ['the switch is turned off and on, which makes a new number', () => { setGrant(false); setGrant(true); }, 'ADMIN_GRANT_WITHDRAWN'],
     ['the token is turned off', () => changeMaster((config) => { config.master.apiTokenEnabled = false; }), 'ADMIN_GRANT_WITHDRAWN'],
@@ -362,18 +370,38 @@ describe('what ends while seats are made (C2)', () => {
     ['the coordinator loses its authority', () => setCoordinator(pm, false), 'NOT_FLEET_COORDINATOR'],
     ['the coordinator leaves the group', () => store.projectGroups.removeMember(group.id, pm.id), 'SHARED_GROUP_UNRESOLVED']
   ];
-  for (const [what, end, code] of endings) {
+  for (const [what, end, code, why] of endings) {
     it(`${what}: the seat under way gets no assignment and no group, and the next is not begun`, async () => {
       const out = await whileMaking('Ariadne-Builder-b', end, () => ask({ roles: [{ role: 'Builder', count: 3 }] }));
       assert.equal(out.status, 207, JSON.stringify(out.data));
       assert.deepEqual(out.data.seats.map((s) => s.name), ['Ariadne-Builder-a']);
       assert.equal(out.data.failed[0].code, code);
+      if (why) assert.match(out.data.failed[0].message, why);
       assert.deepEqual(out.data.failed.map((f) => f.name), ['Ariadne-Builder-b', 'Ariadne-Builder-c']);
       const cut = byName('Ariadne-Builder-b');
       assert.equal(store.control.getOpenForProject(cut.id), null);
       assert.deepEqual(store.projectGroups.getByProject(cut.id), []);
       assert.deepEqual(events('master.fleet-provisioning-mutation')[0].detail.failed.map((f) => f.name), ['Ariadne-Builder-b', 'Ariadne-Builder-c']);
       assert.deepEqual(fs.readdirSync(projectsDir).sort(), ['Ariadne-Builder-a', 'Ariadne-Builder-b']);
+    });
+  }
+
+  for (const [what, end, code, why] of [...sessionEndings, ['the switch is turned off', () => setGrant(false), 'ADMIN_GRANT_WITHDRAWN']]) {
+    it(`${what} between two seats: the finished one stays whole, and the next is not begun`, async () => {
+      const join = store.projectGroups.addMember;
+      // Joining the group is the last thing done for a seat.
+      store.projectGroups.addMember = (...args) => { const joined = join(...args); end(); return joined; };
+      let out;
+      try { out = await ask(twoSeats); } finally { store.projectGroups.addMember = join; }
+      assert.equal(out.status, 207, JSON.stringify(out.data));
+      assert.deepEqual(out.data.seats.map((s) => s.name), ['Ariadne-Builder-a']);
+      assert.deepEqual(out.data.failed.map((f) => [f.name, f.code]), [['Ariadne-Builder-b', code]]);
+      if (why) assert.match(out.data.failed[0].message, why);
+      const whole = byName('Ariadne-Builder-a');
+      assert.ok(store.control.getOpenForProject(whole.id));
+      assert.deepEqual(store.projectGroups.getByProject(whole.id).map((g) => g.id), [group.id]);
+      assert.ok(!byName('Ariadne-Builder-b'));
+      assert.deepEqual(fs.readdirSync(projectsDir), ['Ariadne-Builder-a'], 'no checkout was begun');
     });
   }
 
