@@ -183,6 +183,7 @@ describe('#4364 — the switch "May set up projects and fleets" in Admin Fleet S
     assert.equal(asked.length, 1, 'one confirmation');
     assert.match(asked[0], /folder trust/);
     assert.match(asked[0], /switch it off here at any time/);
+    assert.match(asked[0], /Archiving a project, unregistering a project and removing a group member still happen only on your own word, given in your own window/, 'A-690-W3-3: the direct-Operator requirement is in the confirmation');
     assert.deepEqual(page.server.posts.map((p) => [p.method, p.body]), [['POST', { enabled: true, permissionsVersion: 1 }]],
       'A-690-AF-B: the consent carries the version of the list the page showed');
     assert.equal(page.server.posts[0].headers['X-TC-Open-Token'], 'open-token-1', 'the operator\'s proof travels with it');
@@ -299,19 +300,26 @@ describe('#4364 — the switch "May set up projects and fleets" in Admin Fleet S
       assert.match(page.markup, /id="masterFleetProvisioning" checked/, 'still on: the old consent still covers the old actions');
     });
 
-    it('sends the version it showed, so a later server list is consented to only after the page is reopened', async () => {
-      const page = await openModal({ fleet: { enabled: false, canEnable: true, currentPermissionsVersion: 1 }, confirm: () => true });
-      // The list moved on after the page was drawn.
-      page.server.state.currentPermissionsVersion = 2;
+    it('A-690-W3-3: the version is the one of the words the page shows; a server list of another version refuses switching on, off still works', async () => {
+      // The page's words are version 1 whatever the server says: the server's
+      // version never changes the number drawn, and a server at version 2 has
+      // actions these words do not name, so nothing is consented to.
+      const page = await openModal({ fleet: { enabled: false, canEnable: true, currentPermissionsVersion: 2 }, confirm: () => true });
+      assert.match(page.markup, /This is version 1 of the list above/, 'drawn from the page, not from the server');
+      assert.doesNotMatch(page.markup, /This is version 2 of the list above/);
       await flip(page, true);
-      assert.equal(page.server.posts.length, 0, 'nothing posted: the operator read version 1, the server now has 2');
-      assert.match(page.status.textContent, /^Not switched on: the permissions list changed since this page was opened/);
+      assert.equal(page.server.posts.length, 0, 'nothing posted: the words say version 1, the server has version 2');
+      assert.match(page.status.textContent, /^Not switched on: this page describes version 1 of the permissions list, but the server's list is version 2/);
       assert.equal(page.input.checked, false);
-      // Reopened, the page shows version 2 and consents to that.
-      const again = await openModal({ fleet: { enabled: false, canEnable: true, currentPermissionsVersion: 2 }, confirm: () => true });
-      assert.match(again.markup, /This is version 2 of the list above/);
-      await flip(again, true);
-      assert.deepEqual(again.server.posts.map((p) => p.body), [{ enabled: true, permissionsVersion: 2 }]);
+      // A grant already on under a newer server list can still be switched off.
+      const on = await openModal({ fleet: { enabled: true, canEnable: true, currentPermissionsVersion: 2, consentedPermissionsVersion: 2 }, confirm: () => { throw new Error('off must not ask'); } });
+      await flip(on, false);
+      assert.deepEqual(on.server.posts.map((p) => p.body), [{ enabled: false }]);
+      assert.equal(on.input.checked, false);
+      // When the server and the page agree, the consent posted is the page's version.
+      const agree = await openModal({ fleet: { enabled: false, canEnable: true, currentPermissionsVersion: 1 }, confirm: () => true });
+      await flip(agree, true);
+      assert.deepEqual(agree.server.posts.map((p) => p.body), [{ enabled: true, permissionsVersion: 1 }]);
     });
 
     it('an older server that reports no version is drawn as version 1 and consents to nothing newer', async () => {

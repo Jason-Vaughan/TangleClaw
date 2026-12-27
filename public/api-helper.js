@@ -3583,11 +3583,6 @@
       // the model/effort picker is: `renderMasterSettingsBody` is lifted and run
       // alone by several tests.
       bindFleetProvisioningSwitch();
-      // A-690-AF-B: the version of the permissions list this render SHOWED is
-      // what a switch-on consents to; it travels with the POST, and a list that
-      // changed meanwhile refuses the switch until the page is reopened.
-      shownFleetPermissionsVersion = s.fleetProvisioning && Number.isInteger(s.fleetProvisioning.currentPermissionsVersion)
-        ? s.fleetProvisioning.currentPermissionsVersion : null;
     }
 
     /**
@@ -3873,7 +3868,7 @@
         <input type="checkbox" id="masterFleetProvisioning"${fleet.enabled ? ' checked' : ''}${fleet.enabled || fleet.canEnable ? '' : ' disabled'}>
         <span class="toggle-switch"></span>
       </label>
-      <div class="form-hint">Lets Admin-PM create, import, archive and unregister projects (never delete files); change a project's engine, Medusa, Medusa wake, tags, default launch mode and launch-mode picker; plan the move of a project's folder out of a protected place (you run the move); create groups; change a group's name, description and shared folder; add or remove members; sync a group's shared folder; register shared documents; propose rules (you still activate them); and open a new seat's first assignment. Projects created this way start with folder trust. Needs access level write and an API token; a lower access level switches it off. Takes effect at once, after a confirmation, not on Save. This is version ${esc(String(fleet.currentPermissionsVersion || 1))} of the list above: anything added to it later stays refused until you switch it off and on again under the new text.</div>
+      <div class="form-hint">Lets Admin-PM create, import, archive and unregister projects (never delete files); change a project's engine, Medusa, Medusa wake, tags, default launch mode and launch-mode picker; plan the move of a project's folder out of a protected place (you run the move); create groups; change a group's name, description and shared folder; add or remove members; sync a group's shared folder; register shared documents; propose rules (you still activate them); and open a new seat's first assignment. Projects created this way start with folder trust. Needs access level write and an API token; a lower access level switches it off. Takes effect at once, after a confirmation, not on Save. This is version 1 of the list above: anything added to it later stays refused until you switch it off and on again under the new text.</div>
       <div class="form-hint${fleet.enabled && fleet.tokenInForce === false ? '' : ' hidden'}" id="masterFleetProvisioningNoToken">Switched on, but Admin-PM has no API token in force, so every call under this grant is refused until a token is in force again or the switch is turned off.</div>
       <div class="form-hint${fleet.enabled && fleet.consentOutdated ? '' : ' hidden'}" id="masterFleetProvisioningOutdated">Switched on under version ${esc(String(fleet.consentedPermissionsVersion || 1))} of this list; the current list is version ${esc(String(fleet.currentPermissionsVersion || 1))}. Actions added since are refused until you switch it off and on again.</div>
       <div class="form-hint${fleet.enabled || fleet.canEnable ? ' hidden' : ''}" id="masterFleetProvisioningWhy">Unavailable: ${esc(fleet.cannotEnableReason || 'the server did not report whether it can be switched on.')}</div>
@@ -4134,7 +4129,13 @@
     // as the control bar's access flip (`flip()` further down): re-read,
     // confirm, post, re-read, paint the truth.
     let fleetProvisioningBusy = false;
-    let shownFleetPermissionsVersion = null;
+    // A-690-W3-3: the version of the permissions list THIS PAGE'S TEXT is. The
+    // hint and the confirmation below are fixed words, so the version the page
+    // shows is the version of those words, never a number the server sends;
+    // switching on is allowed only while the server's current list is this
+    // same version, and the consent posted is this version. Raise it with
+    // the words, together with lib/master-authority.js's version.
+    const TC_FLEET_PERMISSIONS_LIST_VERSION = 1;
 
     const TC_FLEET_PROVISIONING_CONFIRM = 'Switch on "May set up projects and fleets"?\n\n'
       + 'Admin-PM may then create, import, archive and unregister projects (never delete files); '
@@ -4143,6 +4144,8 @@
       + 'description and shared folder; add or remove members; sync a group\'s shared folder; register shared '
       + 'documents; propose rules (you still activate them); and open a new seat\'s first assignment, '
       + 'across this whole install, without asking you each time. Projects it creates start with folder trust.\n\n'
+      + 'Archiving a project, unregistering a project and removing a group member still happen only on your '
+      + 'own word, given in your own window: never on a request that reaches Admin-PM from Discord or from another session.\n\n'
       + 'You can switch it off here at any time; lowering the access level also switches it off.';
 
     /**
@@ -4233,10 +4236,18 @@
             return;
           }
           if (!ask(TC_FLEET_PROVISIONING_CONFIRM)) return;
-          // The consent is to the list THIS page showed. A list that moved on
-          // since the page was opened is not what the operator read.
-          if (shownFleetPermissionsVersion === null || current.currentPermissionsVersion !== shownFleetPermissionsVersion) {
-            status('Not switched on: the permissions list changed since this page was opened. Close and reopen the settings, read the list again, then switch it on.', false);
+          // The consent is to the list THIS page's words are: version
+          // TC_FLEET_PERMISSIONS_LIST_VERSION. A server whose current list is
+          // another version has actions these words do not name (or names
+          // actions it does not have), so switching on is refused until the
+          // page and the server agree; switching off is never refused.
+          // A server that reports no version is refused too: nothing is guessed.
+          const serverVersion = Number.isInteger(current.currentPermissionsVersion) ? current.currentPermissionsVersion : null;
+          if (serverVersion !== TC_FLEET_PERMISSIONS_LIST_VERSION) {
+            if (input) input.checked = false;
+            status(serverVersion === null
+              ? `Not switched on: this page describes version ${TC_FLEET_PERMISSIONS_LIST_VERSION} of the permissions list, but the server did not report the version of its list. Update TangleClaw so the page and the server agree, then switch it on.`
+              : `Not switched on: this page describes version ${TC_FLEET_PERMISSIONS_LIST_VERSION} of the permissions list, but the server's list is version ${serverVersion}. Update TangleClaw so the page and the server agree, then switch it on.`, false);
             return;
           }
         }
@@ -4246,7 +4257,7 @@
         const answer = await api('/api/master/fleet-provisioning', {
           method: 'POST',
           headers: await tcOperatorProofHeaders(api),
-          body: JSON.stringify(wanted ? { enabled: true, permissionsVersion: shownFleetPermissionsVersion } : { enabled: false })
+          body: JSON.stringify(wanted ? { enabled: true, permissionsVersion: TC_FLEET_PERMISSIONS_LIST_VERSION } : { enabled: false })
         });
         if (!answer) {
           // A lost answer is not a refused change: the server may have saved
