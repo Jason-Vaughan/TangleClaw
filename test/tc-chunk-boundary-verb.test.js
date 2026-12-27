@@ -12,7 +12,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const { VERB_ROSTER, CHUNK_BOUNDARY_SUBVERBS, CHUNK_BOUNDARY_SYNTAX, receiptVerbLabel } = require('../lib/tc-verbs');
-const { subverbManifest } = require('../lib/operating-primer');
+const { subverbsFor } = require('../lib/operating-primer');
 
 const verb = VERB_ROSTER.find((v) => v.id === 'chunk-boundary');
 const SHA = 'a'.repeat(40);
@@ -101,7 +101,7 @@ describe('tc chunk-boundary (#4406)', () => {
       assert.equal(receiptVerbLabel('chunk-boundary', [sub, 'cbr_1']), `chunk-boundary.${sub}`);
     }
     assert.equal(receiptVerbLabel('chunk-boundary', ['cbr_secret']), 'chunk-boundary');
-    const listed = subverbManifest()['chunk-boundary'];
+    const listed = subverbsFor('chunk-boundary');
     assert.deepEqual(listed.map((s) => s.id), CHUNK_BOUNDARY_SUBVERBS);
     for (const s of listed) assert.equal(s.syntax, `tc chunk-boundary ${s.id} ${CHUNK_BOUNDARY_SYNTAX[s.id]}`);
   });
