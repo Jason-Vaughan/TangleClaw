@@ -242,7 +242,7 @@ Background: [control state](control-state.md).
 
 ### Chunk boundaries
 
-The chunk-boundary protocol from a pane. The server decides who may do what and in which order; these commands only ask it. A refusal prints the server's code and exits 2, and nothing has changed. `--project <name>` names another project's lane; without it, the pane's own project is meant.
+The chunk-boundary protocol from a pane. The server decides who may do what and in which order; these commands only ask it. A refusal prints the server's code and exits 2, and nothing has changed. No answer exits 2 as well. If it was missing before the change was sent, the command says that nothing was sent. If the wait ran out after that, it says that the change may have been recorded: look with `show` before you repeat it. After `clear`, record `uncertain` instead. For `reconcile`, and when the connection failed while another change was being sent, only the general API error is printed: look before you repeat it there too. `tc chunk-boundary <subverb> --help` prints that subverb's arguments. `--project <name>` names another project's lane; without it, the pane's own project is meant.
 
 The normal course: the Builder runs `create` and `ready-to-clear`. The coordinator runs `clear-intent`, `clear` and `clear-outcome`. The Builder, back with a fresh context, runs `ready-after-clear`. Before sending the next chunk, the coordinator runs `validate-next-dispatch`.
 

@@ -40,7 +40,10 @@ function receipt(over = {}) {
 async function run(argv, answers = {}) {
   const calls = [];
   const request = (method) => async (p, body) => {
-    if (p.startsWith('/api/tc/whoami')) return answers.whoami || { project: { id: 7, name: 'Lane B' }, sessionId: 41 };
+    if (p.startsWith('/api/tc/whoami')) {
+      if (answers.whoami instanceof Error) throw answers.whoami;
+      return answers.whoami || { project: { id: 7, name: 'Lane B' }, sessionId: 41 };
+    }
     calls.push(method === 'GET' ? [method, p] : [method, p, body]);
     const answer = answers[`${method} ${p}`];
     if (answer === undefined) throw new Error(`unexpected ${method} ${p}`);
@@ -104,6 +107,9 @@ describe('tc chunk-boundary (#4406)', () => {
     const listed = subverbsFor('chunk-boundary');
     assert.deepEqual(listed.map((s) => s.id), CHUNK_BOUNDARY_SUBVERBS);
     for (const s of listed) assert.equal(s.syntax, `tc chunk-boundary ${s.id} ${CHUNK_BOUNDARY_SYNTAX[s.id]}`);
+    for (const id of ['create', 'ready-to-clear', 'clear-intent', 'clear', 'clear-outcome', 'ready-after-clear']) {
+      assert.match(listed.find((s) => s.id === id).exitRefusal, /\bno (clear )?answer\b/, `${id}: a missing answer is not a refusal`);
+    }
   });
 
   describe('create', () => {
@@ -215,6 +221,41 @@ describe('tc chunk-boundary (#4406)', () => {
     assert.match(open.stderr, /may have been recorded all the same/);
     await assert.rejects(run(['show', 'cbr_1'], { [`GET ${BASE}/cbr_1`]: noAnswer() }), /no answer/, 'a read leaves nothing open');
     await assert.rejects(run(['ready-to-clear', 'cbr_1'], { [`POST ${BASE}/cbr_1/ready-to-clear`]: refused(503, 'X', 'down') }));
+  });
+
+  it('says that nothing was sent when it is a lookup before the change that got no answer', async () => {
+    const intent = { receipt: receipt({ state: 'clear_intent_sent', clearAttempts: 1, clearTargetSessionId: 41 }) };
+    for (const [argv, answers] of [
+      [good, { whoami: noAnswer() }],
+      [['ready-to-clear', 'cbr_1'], { whoami: noAnswer() }],
+      [['clear', 'cbr_1'], { [`GET ${BASE}/cbr_1`]: noAnswer() }],
+      [['clear', 'cbr_1'], { [`GET ${BASE}/cbr_1`]: intent, 'GET /api/sessions/Lane%20B/status': noAnswer() }]
+    ]) {
+      const r = await run(argv, answers);
+      assert.deepEqual([r.code, r.stdout, r.calls.filter((c) => c[0] === 'POST')], [2, '', []], argv[0]);
+      assert.match(r.stderr, /sent nothing.*\[API_UNREACHABLE_FROM_CONTEXT\]: no answer within 10 s/);
+      assert.doesNotMatch(r.stderr, /may have been recorded/);
+    }
+  });
+
+  it('passes on any other failure as it is, sent or not', async () => {
+    const down = Object.assign(new Error('refused'), { code: 'API_UNREACHABLE_FROM_CONTEXT' });
+    await assert.rejects(run(['ready-to-clear', 'cbr_1'], { [`POST ${BASE}/cbr_1/ready-to-clear`]: down }), /refused/);
+    await assert.rejects(run(['ready-to-clear', 'cbr_1'], { whoami: new TypeError('a fault of ours') }), /a fault of ours/);
+  });
+
+  it('prints the arguments of one subverb with --help and asks the server nothing, and names a subverb it does not have', async () => {
+    for (const sub of CHUNK_BOUNDARY_SUBVERBS) {
+      for (const flag of ['--help', '-h']) {
+        const r = await run([sub, flag]);
+        assert.deepEqual([r.code, r.stderr, r.calls], [0, '', []]);
+        assert.equal(r.stdout, `usage: tc chunk-boundary ${sub} ${CHUNK_BOUNDARY_SYNTAX[sub]}\n`);
+      }
+    }
+    assert.match((await run([])).stderr, /^tc: chunk-boundary needs a subverb\.\nusage: /);
+    const unknown = await run(['supersede', 'cbr_1']);
+    assert.equal(unknown.code, 1);
+    assert.match(unknown.stderr, /^tc: chunk-boundary has no subverb 'supersede'\.\nusage: /);
   });
 
   describe('clear', () => {
