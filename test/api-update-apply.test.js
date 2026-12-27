@@ -11,6 +11,7 @@ setLevel('error');
 
 const server = require('../server');
 const applier = require('../lib/update-applier');
+const updateRunner = require('../lib/update-runner');
 const store = require('../lib/store');
 const decisionRouting = require('../lib/decision-routing');
 const { bindProject } = require('./_shared-docs-callers');
@@ -32,9 +33,9 @@ after(() => {
 /**
  * Invoke the matched route handler with a mock res that captures the status +
  * parsed JSON body, driving the real applier through its `_internal` seam.
- * @returns {{ status: number, body: object }}
+ * @returns {Promise<{ status: number, body: object }>}
  */
-function callRoute(body = null) {
+async function callRoute(body = null) {
   const matched = server.matchRoute('POST', '/api/update/apply');
   assert.ok(matched, 'POST /api/update/apply should be registered');
   const cap = {};
@@ -42,23 +43,28 @@ function callRoute(body = null) {
     writeHead: (status) => { cap.status = status; },
     end: (out) => { cap.body = out ? JSON.parse(out) : null; }
   };
-  matched.handler({}, res, matched.params, body);
+  await matched.handler({}, res, matched.params, body);
   return cap;
 }
 
 describe('POST /api/update/apply (UB #228/#229)', () => {
-  let origGit, origCheck;
+  let origGit, origCheck, origRun;
 
   beforeEach(() => {
     origGit = applier._internal.git;
     origCheck = applier._internal.checkForUpdate;
+    // The update runs in a process of its own, which these stubs do not reach
+    // (`test/update-runner.test.js` has that half). Here it runs in this one.
+    origRun = updateRunner._internal.run;
+    updateRunner._internal.run = async (opts, over) => { over(); return applier.applyUpdate(opts); };
   });
   afterEach(() => {
     applier._internal.git = origGit;
     applier._internal.checkForUpdate = origCheck;
+    updateRunner._internal.run = origRun;
   });
 
-  it('returns 200 with the shas on a successful apply', () => {
+  it('returns 200 with the shas on a successful apply', async () => {
     applier._internal.checkForUpdate = () => ({ updateAvailable: true, latestVersion: '9.9.9' });
     let revParseCount = 0;
     applier._internal.git = (args) => {
@@ -73,7 +79,7 @@ describe('POST /api/update/apply (UB #228/#229)', () => {
       if (key === 'diff --name-only old new') return ''; // #711: provisioning diff
       throw new Error(`unexpected git: ${key}`);
     };
-    const { status, body } = callRoute();
+    const { status, body } = await callRoute();
     assert.equal(status, 200);
     assert.equal(body.ok, true);
     assert.equal(body.toRef, 'v9.9.9');
@@ -110,17 +116,17 @@ describe('POST /api/update/apply (UB #228/#229)', () => {
       if (key === 'checkout --no-overwrite-ignore v9.9.9') head = to;
       return '';
     };
-    assert.equal(callRoute().status, 500);
+    assert.equal((await callRoute()).status, 500);
     assert.equal((await settled()).state, 'waiting_decision');
 
     fetchFails = false;
-    assert.equal(callRoute().status, 200);
+    assert.equal((await callRoute()).status, 200);
     const closed = await settled();
     assert.deepEqual([closed.state, closed.answer], ['superseded', null]);
     assert.match(closed.auditRationale, /^TangleClaw v9\.9\.9 \(bbbbbbbbb\) was installed\./);
   });
 
-  it('the route discard gate is a strict boolean — a truthy string changes nothing (#711)', () => {
+  it('the route discard gate is a strict boolean — a truthy string changes nothing (#711)', async () => {
     applier._internal.checkForUpdate = () => ({ updateAvailable: true, latestVersion: '9.9.9' });
     const calls = [];
     applier._internal.git = (args) => {
@@ -139,7 +145,7 @@ describe('POST /api/update/apply (UB #228/#229)', () => {
     applier._internal.readFile = () => JSON.stringify({});
     let status, body;
     try {
-      ({ status, body } = callRoute({ discardDirty: 'yes' }));
+      ({ status, body } = await callRoute({ discardDirty: 'yes' }));
     } finally {
       applier._internal.readFile = origRead;
     }
@@ -150,7 +156,7 @@ describe('POST /api/update/apply (UB #228/#229)', () => {
     assert.equal(calls.some((c) => c.startsWith('checkout --')), false, 'and nothing is discarded');
   });
 
-  it('returns 409 with a stable code on a refused guard (dirty tree)', () => {
+  it('returns 409 with a stable code on a refused guard (dirty tree)', async () => {
     applier._internal.checkForUpdate = () => ({ updateAvailable: true, latestVersion: '9.9.9' });
     applier._internal.git = (args) => {
       const key = args.join(' ');
@@ -158,13 +164,13 @@ describe('POST /api/update/apply (UB #228/#229)', () => {
       if (key === 'status --porcelain') return ' M lib/x.js\n';
       throw new Error(`unexpected git: ${key}`);
     };
-    const { status, body } = callRoute();
+    const { status, body } = await callRoute();
     assert.equal(status, 409);
     assert.equal(body.ok, false);
     assert.equal(body.code, 'dirty-tree');
   });
 
-  it('returns 500 on an unexpected git failure mid-flow', () => {
+  it('returns 500 on an unexpected git failure mid-flow', async () => {
     applier._internal.checkForUpdate = () => ({ updateAvailable: true, latestVersion: '9.9.9' });
     applier._internal.git = (args) => {
       const key = args.join(' ');
@@ -174,7 +180,7 @@ describe('POST /api/update/apply (UB #228/#229)', () => {
       if (key === 'fetch --tags origin') throw new Error('network down');
       throw new Error(`unexpected git: ${key}`);
     };
-    const { status, body } = callRoute();
+    const { status, body } = await callRoute();
     assert.equal(status, 500);
     assert.equal(body.code, 'git-error');
     assert.equal(body.fromSha, 'old');
@@ -185,19 +191,19 @@ describe('POST /api/update/apply (UB #228/#229)', () => {
     beforeEach(() => { origApply = applier.applyUpdate; });
     afterEach(() => { applier.applyUpdate = origApply; });
 
-    it('reconcile-required is a 409, with every reconcile entry intact', () => {
+    it('reconcile-required is a 409, with every reconcile entry intact', async () => {
       const result = {
         ok: false, code: 'reconcile-required', error: 'the update needs these files reconciled first — nothing was changed',
         fromSha: 'old', toRef: null, toSha: null,
         reconcile: [{ path: 'data/global-rules.md', reason: 'merge-conflict', action: 'Open Global Rules…' }]
       };
       applier.applyUpdate = () => result;
-      const { status, body } = callRoute();
+      const { status, body } = await callRoute();
       assert.equal(status, 409, 'a refusal that changed nothing is a 409');
       assert.deepEqual(body, result);
     });
 
-    it('recovery-failed is a 500, never a 409, with recovery intact', () => {
+    it('recovery-failed is a 500, never a 409, with recovery intact', async () => {
       // THE MUTATION THIS CATCHES: dropping recovery-failed from the 500 set.
       // A 409 tells every consumer that nothing moved, which is exactly what
       // this code exists to say it cannot promise.
@@ -210,7 +216,7 @@ describe('POST /api/update/apply (UB #228/#229)', () => {
         }
       };
       applier.applyUpdate = () => result;
-      const { status, body } = callRoute();
+      const { status, body } = await callRoute();
       assert.equal(status, 500);
       assert.deepEqual(body, result);
     });
