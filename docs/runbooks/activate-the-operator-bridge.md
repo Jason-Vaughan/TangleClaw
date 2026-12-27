@@ -3,7 +3,7 @@
 Tier 3: it updates the live install, changes who may post to the operator's Discord and replaces
 an operator rule. Three people act. The **release executor** takes the snapshot and does any
 manual install step. The **Operator**, signed in to the dashboard with an account session, does
-every step marked **Operator**. The **Admin-PM** is the Admin-PM session. The Architect
+every step marked **Operator**. **Admin-PM** runs the bridge commands in its own pane. The Architect
 supervises and changes nothing on the live install.
 
 ## When to use this
@@ -207,8 +207,8 @@ If any step's expected result does not appear, stop and go to
 
 ## Phase B: prepare
 
-6. <a id="master-rule"></a>**Operator:** bring Admin-PM's first hard rule to the shipped text. Open Admin-PM panel,
-   its settings, **Hard rules**. First copy the current rule list into the cutover notes.
+6. <a id="master-rule"></a>**Operator:** bring Admin-PM's first hard rule to the shipped text. Open **Admin Fleet Settings**
+   and select **Hard rules**. First copy the current rule list into the cutover notes.
    This is Admin-PM's first hard rule as shipped, whole, word for word. The asterisks are
    part of it:
 
@@ -303,7 +303,7 @@ If any step's expected result does not appear, stop and go to
     account writes one. The **Admin-PM** runs `tc bridge routes`, then
     `tc bridge close <route-id> --version <n>` for the Operator's route.
     → Expected: a ✅ on the Operator's message and exactly one new route, shown as
-    `awaiting-master` with `suggested: master (by default). Nothing is sent until you route it.`
+    `awaiting-master` with `suggested: Admin-PM (by default). Nothing is sent until you route it.`
     Nothing at all for the second account's message: no reaction, no route. After the close,
     `tc bridge routes` prints `No routes in those states.`
     Why close it: a route left open posts "Still waiting on an answer to your message…" after
@@ -366,7 +366,7 @@ If any step's expected result does not appear, stop and go to
     the new route, takes it with `tc bridge route <route-id> --version <n> --to master`, and
     answers with `tc bridge answer <route-id> --version <n> --text "<text>"`.
     → Expected: `read` shows `answers posted milestone <candidate-id>` and
-    `suggested: master (by outbound-correlation)`; the answer appears in the same Discord
+    `suggested: Admin-PM (by outbound-correlation)`; the answer appears in the same Discord
     conversation.
     → `answer` is refused before the `route`: every message waits for Admin-PM's route
     decision, its own included. Run the `route` line, then answer with the version it gives.

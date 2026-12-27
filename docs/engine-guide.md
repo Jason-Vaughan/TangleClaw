@@ -935,7 +935,7 @@ drawn like rest* under the wake's limits below.
 | `promptPattern` | Regex **source** for a BARE prompt line — compiled once when the profile is read |
 | `promptGlyph` | The composer's glyph, used to *locate* the composer line |
 | `promptPad` | The separator the prompt itself draws before the first input column, or `null` when it has never been measured |
-| `placeholderSgr` | SGR attributes this engine renders text the operator did **not** type in |
+| `placeholderSgr` | SGR attributes this engine renders text the operator did **not** type in. One entry in force is enough. A string names attributes that must all be in force: `"3;38;2;88;88;88"` is italic in that one true colour, which is how Grok draws its suggested next prompt, while its typed text is coloured too (#4393) |
 | `idleMarker` | A POSITIVE at-rest signal, or `null` when nothing was found that is present at rest and absent mid-turn |
 | `pasteRejectedMarker` | Optional — see below |
 | `decorativePattern` | Optional — a regex source matching cells the engine ANIMATES at rest (decoration the operator did not type). Declare it only where you have watched an idle pane and seen it move |

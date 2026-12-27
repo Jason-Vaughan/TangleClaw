@@ -300,7 +300,7 @@ describe('the Master\'s standing instructions for the bridge (#2031)', () => {
 
     assert.match(await line({ suggestion: { by: 'alias', to: 'project', projectId: 12, reason: null } }),
       /rt_1 {2}awaiting-master {2}v2 {2}unresolved {2}received [^\n]+\n {6}suggested: project #12 \(by alias\)\. Nothing is sent until you route it\.\n$/);
-    assert.match(await line({ suggestion: { by: 'default', to: 'master', projectId: null, reason: null } }), /suggested: master \(by default\)\. Nothing is sent until you route it\./);
+    assert.match(await line({ suggestion: { by: 'default', to: 'master', projectId: null, reason: null } }), /suggested: Admin-PM \(by default\)\. Nothing is sent until you route it\./);
     assert.match(await line({ suggestion: { by: 'pin', to: 'project', projectId: 7, reason: null } }), /suggested: project #7 \(by pin\)\./);
     assert.match(await line({ suggestion: { by: null, to: null, projectId: null, reason: 'address-ambiguous' } }), /suggested: nothing \(address-ambiguous\)\. Nothing is sent until you route it\./);
     // No suggestion on record, or a route already decided: nothing is shown as a suggestion.
@@ -308,7 +308,8 @@ describe('the Master\'s standing instructions for the bridge (#2031)', () => {
     assert.ok(!/suggested:/.test(await line({
       state: 'routed', resolvedBy: 'master', destination: { kind: 'project', projectId: 12, workspaceId: 'w' }, suggestion: { by: 'alias', to: 'project', projectId: 3, reason: null }
     })), 'once the Master has decided, its decision is what is shown, not what the gateway had found');
-    assert.match(await line({ state: 'routed', resolvedBy: 'master', destination: { kind: 'project', projectId: 12, workspaceId: 'w' } }), /routed {2}v2 {2}project #12 \(by master\)/);
+    assert.match(await line({ state: 'routed', resolvedBy: 'master', destination: { kind: 'project', projectId: 12, workspaceId: 'w' } }), /routed {2}v2 {2}project #12 \(by Admin-PM\)/);
+    assert.match(await line({ state: 'routed', resolvedBy: 'master', destination: { kind: 'master' } }), /Admin-PM \(by Admin-PM\)/);
     // `read` shows it too.
     const read = (await bridge.run({
       argv: ['read', 'rt_1'], postJson: async () => ({}),

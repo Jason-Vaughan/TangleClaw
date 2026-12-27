@@ -281,6 +281,10 @@ describe('fleet awareness view (store + GET /api/awareness)', () => {
     for (const state of ['confirmed', 'sent', 'unverified', 'no-rules', 'unaware', 'not-running', 'unknown']) {
       assert.ok(res.body.states[state], `the response defines '${state}' in words`);
     }
+    for (const state of ['not-running', 'unknown']) {
+      assert.match(res.body.states[state], /Admin-PM/);
+      assert.doesNotMatch(res.body.states[state], /\bmaster\b/i);
+    }
     // The Master entry (#1141): composed live, so its state depends on this
     // machine's tmux — the contract here is presence and shape, not a value.
     assert.ok(res.body.master, 'the Master appears in the fleet view');

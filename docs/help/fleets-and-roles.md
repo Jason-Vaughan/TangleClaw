@@ -1,0 +1,43 @@
+# Fleets and roles
+
+How a set of projects becomes a fleet, who coordinates it, and which roles carry authority.
+
+## Admin-PM
+
+Admin-PM leads the Admin Fleet across all projects. In Admin Fleet Settings, choose its access level (`read-only`, `suggest` or `write`), an optional pinned engine, model and effort, its launch mode, its scope and whether it starts at boot. Choose `write` carefully. It gives a persistent agent write access across the fleet.
+
+**May set up projects and fleets** is off by default. Only the Operator can turn it on after reviewing the list of actions. It requires `write` access and an active API token. Save leaves the switch alone. The Operator can turn it off at any time, and lowering access below `write` turns it off automatically.
+
+The switch grants API permission only. Stricter Hard rules can still prevent Admin-PM from using it. For example, the shipped “Read-only” rule limits changes to session lifecycle actions.
+
+With this permission, Admin-PM can ask the API to do the following.
+
+- Create, import, archive and unregister projects without deleting files. New projects start with folder trust.
+- Change a project's engine, Medusa, Medusa wake, tags, default launch mode and launch-mode picker. Admin-PM can plan a folder move. The Operator runs it.
+- Create groups, change a group's name, description and shared folder, add or remove members, sync the shared folder and register shared documents.
+- Propose rules for the Operator to activate and open a new seat's first assignment.
+- Add seats to an existing fleet with a Fleet Coordinator. The seats answer to that coordinator and start in Bypass by default, without permission questions.
+
+Version 2 added the ability to add seats. If the Operator approved an earlier list, the server refuses this action until the Operator turns the switch off and back on to consent to version 2.
+
+Admin-PM must wait for a direct instruction from the Operator in the Operator's own window before archiving or unregistering a project or removing a group member. Discord and other sessions cannot give that instruction. The server checks the switch, access level, API token, authority generation and consent version. It cannot verify who gave the instruction.
+
+## Fleet coordinators
+
+A project with `fleetCoordinator` enabled, and an active `project-manager` coordinator role, may provision and govern its own sibling fleet. Only a signed-in operator grants it, through the Fleet Coordinator toggle in Project Settings or `POST /api/tc/fleet/coordinator`. Coordinator roles (`architect`, `project-manager`) are the operator's durable statements of who decides; a rotation may be prepared only under an active role.
+
+## Reviewer roles and release leases
+
+Release-qualification receipts are signed by three independent roles: PRR-A, PRR-B and the Architect. The Architect is an operator-granted coordinator role; the two PRR roles are operator grants in the release-lease registry, never inferred from a project's name. Grant both PRR roles before enabling the Release Lease policy; the Release Leases panel's policy card says whether that precondition is met.
+
+## Workload receipts and nudges
+
+Every lane reports its workload (`working`, `waiting-external`, `blocked`, `complete`) with a clearance; a coordinator reads the fleet's capacity from those receipts. A project's `workloadNudge` setting decides whether a lane whose report expired is nudged, and which coordinator is told after how long when the nudge goes unanswered. With no coordinator to tell, TangleClaw records that the operator is owed the news, and a notice goes out only while the Discord bridge is on.
+
+## Utility seats and tags
+
+Project `tags` filter the project list. The `admin-fleet-utility-seat` tag marks a utility seat that ordinary lists and wizards hide while the Admin Fleet pill keeps it reachable.
+
+## Groups and shared documents
+
+A project group links related projects and can inject shared documents into their engine configs at launch. Lock a shared document before editing its contents, attest the edit, and unlock it so other sessions can proceed.

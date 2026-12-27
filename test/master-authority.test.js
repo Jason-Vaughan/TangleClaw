@@ -94,7 +94,11 @@ describe('lib/master-authority.js', () => {
         // #2127 — additive; see lib/master.js#ORCHESTRATOR_ROLE_TERMINOLOGY.
         roleTerminology: ORCHESTRATOR_ROLE_TERMINOLOGY,
         // #3697 — additive fleet-provisioning capability, off by default.
-        fleetProvisioningEnabled: false
+        fleetProvisioningEnabled: false,
+        // #4364 / A-690-AF-B — the permissions-list version the grant was
+        // switched on under (none yet) and the current list's version.
+        fleetProvisioningPermissionsVersion: null,
+        fleetProvisioningPermissionsCurrent: masterAuthority.FLEET_PROVISIONING_PERMISSIONS_VERSION
       });
     });
 
@@ -519,7 +523,8 @@ describe('lib/master-authority.js', () => {
         'project-create', 'project-import', 'project-patch-safe', 'project-archive', 'project-unregister',
         'workspace-relocate',
         'group-create', 'group-update', 'group-member-add', 'group-member-remove',
-        'shared-doc-create', 'group-sync', 'session-rule-propose', 'control-assignment-create'
+        'shared-doc-create', 'group-sync', 'session-rule-propose', 'control-assignment-create',
+        'fleet-seat-add'
       ]);
     });
 

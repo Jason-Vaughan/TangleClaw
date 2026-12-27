@@ -322,7 +322,10 @@ describe('buildMasterClaudeMd', () => {
       assert.match(md, /Authorization: Bearer \$TANGLECLAW_MASTER_API_TOKEN/);
       assert.match(md, /x-tangleclaw-role: master/);
       assert.match(md, /x-tangleclaw-launch-id: \$TANGLECLAW_LAUNCH_ID/);
-      assert.match(md, /x-tangleclaw-authority-generation: 3/);
+      // A-690-W3-3: no written number, the example carries the fresh-read placeholder.
+      assert.match(md, /x-tangleclaw-authority-generation: <number just read from GET \/api\/master\/authority>/);
+      assert.doesNotMatch(md, /x-tangleclaw-authority-generation: \d/, 'a generation number written into the file goes stale');
+      assert.match(md, /There is no number to copy from this file/);
       assert.doesNotMatch(md, new RegExp(RAW_TOKEN), 'the raw secret must never appear in generated identity content');
     });
 
@@ -331,7 +334,24 @@ describe('buildMasterClaudeMd', () => {
         serverPort: 3101, master: { accessLevel: 'write', apiTokenEnabled: true, apiToken: RAW_TOKEN }
       });
       assert.match(active, /read-only except for the/);
+      assert.match(active, /except for the\s+session-lifecycle authority below/);
       assert.doesNotMatch(active, /which you use read-only\. You are NOT a/, 'the unconditional phrasing must not survive alongside an active grant');
+    });
+
+    it('A-690-W3-3: the intro names every grant the Operator switched on, and the provisioning section says a stricter rule keeps binding', () => {
+      const both = master.buildMasterClaudeMd({
+        serverPort: 3101, master: { accessLevel: 'write', apiTokenEnabled: true, apiToken: RAW_TOKEN, fleetProvisioningEnabled: true }
+      });
+      assert.match(both, /read-only except for the\s+session-lifecycle authority and the grant "Setting up projects and fleets" below/);
+      assert.match(both, /## Setting up projects and fleets/);
+      assert.match(both, /A rule under "Hard rules" below that is[\s\S]{0,40}stricter than this section keeps binding you/);
+      const onlyProvisioning = master.buildMasterClaudeMd({
+        serverPort: 3101, master: { accessLevel: 'write', apiTokenEnabled: false, fleetProvisioningEnabled: true }
+      });
+      assert.match(onlyProvisioning, /read-only except for the\s+grant "Setting up projects and fleets" below/);
+      assert.doesNotMatch(onlyProvisioning, /## Session lifecycle authority/);
+      const none = master.buildMasterClaudeMd({ serverPort: 3101, master: { accessLevel: 'write' } });
+      assert.match(none, /which you use read-only\. You are NOT a/);
     });
 
     it('the shipped baseline rule text points at the conditional section rather than asserting an absolute (#2950)', () => {
@@ -1791,6 +1811,7 @@ describe('readMasterGuardPosture — a degraded guard is visible (#755 chunk 3, 
     const p = master.readMasterGuardPosture('write', 'structural', { home });
     assert.equal(p.guardDegraded, true);
     assert.equal(p.guardDegradedCode, 'guard-missing');
+    assert.match(p.guardDegradedReason, /Admin-PM's writes/);
     assert.equal(p.guardLevel, null, 'a guard that is gone enforces no level at all');
     assert.match(p.guardDegradedReason, /not there|nothing is bounding/i,
       'the reason has to say the boundary is absent, not merely that something differs');
@@ -1834,6 +1855,7 @@ describe('readMasterGuardPosture — a degraded guard is visible (#755 chunk 3, 
     const p = master.readMasterGuardPosture('write', 'structural', { home });
     assert.equal(p.guardDegraded, true);
     assert.equal(p.guardDegradedCode, 'guard-unwired');
+    assert.match(p.guardDegradedReason, /Admin-PM's writes/);
     assert.equal(p.guardLevel, null, 'a hook that never runs enforces no level');
   });
 

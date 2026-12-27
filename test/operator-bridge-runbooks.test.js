@@ -49,7 +49,7 @@ describe('the operator bridge runbooks (#2031)', () => {
     it('the Discord rule is the approved template, word for word, with no channel or user id in it', () => {
       assert.ok(flat(ACTIVATE).includes(DISCORD_RULE), 'the approved template, exactly');
       // Only the verbatim approved rule keeps the old seat name (#4016).
-      assert.doesNotMatch(flat(ACTIVATE).replace(DISCORD_RULE, ''), /\bProject Master\b/i);
+      assert.doesNotMatch(flat(ACTIVATE).replace(DISCORD_RULE, ''), /\b(?:project|the|this|a|running) (?:\*\*)?master\b|\bmaster (?:session|panel|settings)\b/i);
       for (const [name, text] of [['activation', ACTIVATE], ['rollback', ROLLBACK]]) {
         assert.ok(!/\b\d{17,20}\b/.test(text), `${name}: no Discord id in a tracked runbook`);
       }
@@ -950,9 +950,9 @@ describe('the operator bridge runbooks (#2031)', () => {
       assert.match(text, /A refusal, or Admin-PM declines to run it: the rule or the relaunch did not take\. Repeat steps 6 and 7\. Do not enable the bridge\./);
       assert.match(text, /then `tc bridge close <route-id> --version <n>` for the Operator's route/);
       // Every inbound waits for the Master's route decision: the steps show it waiting, and the final one routes before it answers.
-      assert.match(text, /shown as `awaiting-master` with `suggested: master \(by default\)\. Nothing is sent until you route it\.`/);
+      assert.match(text, /shown as `awaiting-master` with `suggested: Admin-PM \(by default\)\. Nothing is sent until you route it\.`/);
       assert.match(text, /takes it with `tc bridge route <route-id> --version <n> --to master`, and answers with `tc bridge answer <route-id> --version <n> --text "<text>"`/);
-      assert.match(text, /`suggested: master \(by outbound-correlation\)`/);
+      assert.match(text, /`suggested: Admin-PM \(by outbound-correlation\)`/);
       assert.ok(text.indexOf('--to master`, and answers') > text.indexOf('18. Final acceptance'));
       assert.ok(read('lib/tc-verbs.js').includes("'. Nothing is sent until you route it.'") && read('lib/tc-verbs.js').includes('suggested: ${s.to ?'));
       assert.match(text, /Other posts headed `TangleClaw` may appear: those are the server's own notices\./);

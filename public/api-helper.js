@@ -2290,11 +2290,13 @@
      */
     async function postServerRestart() {
       let resp = await apiMutate('/api/server/restart', 'POST', {});
-      if (!resp && api.lastErrorCode === 'WRAP_RESTART_BLOCKED') {
-        const proceed = win.confirm(
-          `${api.lastError}\n\nForce the restart anyway? The running wrap will be killed mid-pipeline.`
-        );
-        if (!proceed) return null;
+      const risk = {
+        WRAP_RESTART_BLOCKED: 'Force the restart anyway? The running wrap will be killed mid-pipeline.',
+        // The server has already waited for the update by now (#4207).
+        UPDATE_RUNNING: 'Restart anyway? Only do this if the update is stuck: the server could start from a half-updated checkout.'
+      }[api.lastErrorCode];
+      if (!resp && risk) {
+        if (!win.confirm(`${api.lastError}\n\n${risk}`)) return null;
         resp = await apiMutate('/api/server/restart', 'POST', { force: true });
       }
       if (resp && typeof resp.mechanism === 'string') lastRestartMechanism = resp.mechanism;
@@ -3576,6 +3578,11 @@
       // own synchronous template literal cannot make room for without
       // breaking every one of those pre-existing lifts.
       renderMasterModelEffort();
+      // #4364 — the body is rebuilt on every open, so the switch is bound fresh
+      // each time with no double binding. A separate call for the same reason
+      // the model/effort picker is: `renderMasterSettingsBody` is lifted and run
+      // alone by several tests.
+      bindFleetProvisioningSwitch();
     }
 
     /**
@@ -3771,6 +3778,11 @@
      */
     function renderMasterSettingsBody(s, groups) {
       const body = document.getElementById('masterSettingsBody');
+      // #4364 — the "May set up projects and fleets" switch is painted from
+      // `settings.fleetProvisioning` (GET /api/master/status). An answer
+      // without it (an older server) draws the switch off and unavailable,
+      // never on: unknown is not permission.
+      const fleet = s.fleetProvisioning || { enabled: false, canEnable: false, cannotEnableReason: null, currentPermissionsVersion: null };
       // WHEN a change binds, read from the server rather than asserted. Both
       // hints used to promise "its next tool call" on every engine; that is the
       // structural answer, and on an instructional master the level travels in
@@ -3849,6 +3861,18 @@
     <div class="form-group">
       <div class="form-label">Access level</div>
       <div class="master-access-grid">${accessRadios}</div>
+    </div>
+    <div class="form-group" id="masterFleetProvisioningGroup">
+      <label class="gs-toggle-label">
+        <span>May set up projects and fleets</span>
+        <input type="checkbox" id="masterFleetProvisioning"${fleet.enabled ? ' checked' : ''}${fleet.enabled || fleet.canEnable ? '' : ' disabled'}>
+        <span class="toggle-switch"></span>
+      </label>
+      <div class="form-hint">Lets Admin-PM create, import, archive and unregister projects (never delete files); change a project's engine, Medusa, Medusa wake, tags, default launch mode and launch-mode picker; plan the move of a project's folder out of a protected place (you run the move); create groups; change a group's name, description and shared folder; add or remove members; sync a group's shared folder; register shared documents; propose rules (you still activate them); open a new seat's first assignment; and add seats to a fleet that has a Fleet Coordinator. Projects created this way start with folder trust. The added seats answer to that coordinator, not to Admin-PM, and start without permission questions (Bypass), as the coordinator's own do. This gives permission at the API only. A stricter Hard rule still binds Admin-PM: the shipped "Read-only" rule, which limits changes to the session lifecycle actions, can keep it from using this. Archiving a project, unregistering a project and removing a group member happen only on your own word, given in your own window; that is Admin-PM's instruction, not a check of the server. Needs access level write and an API token; a lower access level switches it off. Takes effect at once, after a confirmation, not on Save. This is version 2 of the list above; it added the seats, which a switch turned on under version 1 does not cover. Anything added later stays refused until you switch it off and on again under the new text.</div>
+      <div class="form-hint${fleet.enabled && fleet.tokenInForce === false ? '' : ' hidden'}" id="masterFleetProvisioningNoToken">Switched on, but Admin-PM has no API token in force, so every call under this grant is refused until a token is in force again or the switch is turned off.</div>
+      <div class="form-hint${fleet.enabled && fleet.consentOutdated ? '' : ' hidden'}" id="masterFleetProvisioningOutdated">Switched on under version ${esc(String(fleet.consentedPermissionsVersion || 1))} of this list; the current list is version ${esc(String(fleet.currentPermissionsVersion || 1))}. Actions added since are refused until you switch it off and on again.</div>
+      <div class="form-hint${fleet.enabled || fleet.canEnable ? ' hidden' : ''}" id="masterFleetProvisioningWhy">Unavailable: ${esc(fleet.cannotEnableReason || 'the server did not report whether it can be switched on.')}</div>
+      <div id="masterFleetProvisioningStatus" class="rules-status hidden" role="status"></div>
     </div>
     <div class="form-group">
       <label class="form-label" for="masterEngineSelect">Engine</label>
@@ -4097,6 +4121,187 @@
       // #2874 — opens the Advisor's own settings strip; a no-op where the
       // host page wires nothing (an older page, or a test's bare deps).
       else if (action === 'open-advisor-settings' && e.type === 'click' && deps.onOpenAdvisorSettings) deps.onOpenAdvisorSettings();
+    }
+
+    // #4364 — the "May set up projects and fleets" switch (Architect plan
+    // A-690-AF part A). Never part of Save: it posts to its own route at once,
+    // after a confirmation, and paints only what the server answers. Same shape
+    // as the control bar's access flip (`flip()` further down): re-read,
+    // confirm, post, re-read, paint the truth.
+    let fleetProvisioningBusy = false;
+    // A-690-W3-3: the version of the permissions list THIS PAGE'S TEXT is. The
+    // hint and the confirmation below are fixed words, so the version the page
+    // shows is the version of those words, never a number the server sends;
+    // switching on is allowed only while the server's current list is this
+    // same version, and the consent posted is this version. Raise it with
+    // the words, together with lib/master-authority.js's version.
+    const TC_FLEET_PERMISSIONS_LIST_VERSION = 2;
+
+    const TC_FLEET_PROVISIONING_CONFIRM = 'Switch on "May set up projects and fleets"?\n\n'
+      + 'Admin-PM may then create, import, archive and unregister projects (never delete files); '
+      + 'change a project\'s engine, Medusa, Medusa wake, tags, default launch mode and launch-mode picker; '
+      + 'plan the move of a project\'s folder (you run the move); create groups; change a group\'s name, '
+      + 'description and shared folder; add or remove members; sync a group\'s shared folder; register shared '
+      + 'documents; propose rules (you still activate them); open a new seat\'s first assignment; and add '
+      + 'seats to a fleet that has a Fleet Coordinator, across this whole install, without asking you each time. '
+      + 'Projects it creates start with folder trust. The added seats answer to that coordinator, not to '
+      + 'Admin-PM, and start without permission questions (Bypass), as the coordinator\'s own do.\n\n'
+      + 'Archiving a project, unregistering a project and removing a group member still happen only on your '
+      + 'own word, given in your own window: never on a request that reaches Admin-PM from Discord or from another session. '
+      + 'That is Admin-PM\'s instruction; the server checks the access level, the token and this switch, not whose word was given.\n\n'
+      + 'This gives permission at the API only. A stricter Hard rule still binds Admin-PM: the shipped "Read-only" '
+      + 'rule, which limits changes to the session lifecycle actions, can keep it from using this.\n\n'
+      + 'You agree to version 2 of this list, which added the seats. Anything added later needs your agreement again.\n\n'
+      + 'You can switch it off here at any time; lowering the access level also switches it off.';
+
+    /**
+     * Paint the switch from the server's answer: checked when the grant is on,
+     * pressable when it is on (switching off always works) or may be switched
+     * on, and the reason shown when it may not.
+     * @param {{enabled: boolean, canEnable: boolean, cannotEnableReason: string|null}} state
+     * @returns {void}
+     */
+    function paintFleetProvisioningSwitch(state) {
+      const input = document.getElementById('masterFleetProvisioning');
+      const why = document.getElementById('masterFleetProvisioningWhy');
+      if (!input) return;
+      input.checked = state.enabled === true;
+      input.disabled = !(state.enabled === true || state.canEnable === true);
+      if (why) {
+        why.textContent = `Unavailable: ${state.cannotEnableReason || 'the server did not report whether it can be switched on.'}`;
+        why.classList.toggle('hidden', !input.disabled);
+      }
+      const noToken = document.getElementById('masterFleetProvisioningNoToken');
+      if (noToken) noToken.classList.toggle('hidden', !(state.enabled === true && state.tokenInForce === false));
+      const outdated = document.getElementById('masterFleetProvisioningOutdated');
+      if (outdated) {
+        const stale = state.enabled === true && state.consentOutdated === true;
+        if (stale) {
+          outdated.textContent = `Switched on under version ${state.consentedPermissionsVersion || 1} of this list; `
+            + `the current list is version ${state.currentPermissionsVersion || 1}. Actions added since are refused until you switch it off and on again.`;
+        }
+        outdated.classList.toggle('hidden', !stale);
+      }
+    }
+
+    /**
+     * Bind the switch once the body is rendered. Bound on the input itself
+     * rather than through the body's delegated handler: a change on this one
+     * control must reach its handler whatever the page's event plumbing does.
+     * @returns {void}
+     */
+    function bindFleetProvisioningSwitch() {
+      const input = document.getElementById('masterFleetProvisioning');
+      if (!input) return;
+      input.addEventListener('change', () => { flipFleetProvisioning(input.checked); });
+    }
+
+    /**
+     * Switch the grant on or off through `POST /api/master/fleet-provisioning`.
+     *
+     * The control never shows a state the server has not confirmed: it is
+     * re-read before and after, a refused change leaves it on the re-read
+     * truth, and switching ON with no confirmation function is a refusal, not
+     * a pass (the same fail-closed bound as the access flip). Switching off
+     * asks nothing: off is always allowed and always safe.
+     * @param {boolean} wanted - What the operator just asked for.
+     * @returns {Promise<void>}
+     */
+    async function flipFleetProvisioning(wanted) {
+      if (fleetProvisioningBusy) return;
+      fleetProvisioningBusy = true;
+      const input = document.getElementById('masterFleetProvisioning');
+      if (input) input.disabled = true;
+      const status = (text, ok) => tcSetRulesStatus(document, 'masterFleetProvisioningStatus', text, ok);
+      let painted = null;
+      try {
+        const fresh = await api('/api/master/status');
+        const current = fresh && fresh.settings && fresh.settings.fleetProvisioning;
+        if (!current) {
+          // Nothing was changed, so the switch shows the state from before the
+          // press: the box was already moved by the operator's click, and a
+          // box left where the click put it would claim a change the server
+          // never saw (PRR-A, #4383 W1 a).
+          if (input) input.checked = !wanted;
+          status(api.lastError || 'Could not read whether Admin-PM may set up projects and fleets, so nothing was changed.', false);
+          return;
+        }
+        painted = current;
+        paintFleetProvisioningSwitch(current);
+        if (current.enabled === wanted) return;
+        if (wanted) {
+          if (!current.canEnable) {
+            status(`Not switched on: ${current.cannotEnableReason || 'the server refuses it right now.'}`, false);
+            return;
+          }
+          // No confirmation available means no switch-on; see `flip()` for why
+          // the obvious one-line spelling of this check fails open.
+          const ask = deps.confirm || (typeof global.confirm === 'function' ? global.confirm : null);
+          if (typeof ask !== 'function') {
+            status('Not switched on: this page cannot show the confirmation that switching it on requires.', false);
+            return;
+          }
+          if (!ask(TC_FLEET_PROVISIONING_CONFIRM)) return;
+          // The consent is to the list THIS page's words are: version
+          // TC_FLEET_PERMISSIONS_LIST_VERSION. A server whose current list is
+          // another version has actions these words do not name (or names
+          // actions it does not have), so switching on is refused until the
+          // page and the server agree; switching off is never refused.
+          // A server that reports no version is refused too: nothing is guessed.
+          const serverVersion = Number.isInteger(current.currentPermissionsVersion) ? current.currentPermissionsVersion : null;
+          if (serverVersion !== TC_FLEET_PERMISSIONS_LIST_VERSION) {
+            if (input) input.checked = false;
+            status(serverVersion === null
+              ? `Not switched on: this page describes version ${TC_FLEET_PERMISSIONS_LIST_VERSION} of the permissions list, but the server did not report the version of its list. Update TangleClaw so the page and the server agree, then switch it on.`
+              : `Not switched on: this page describes version ${TC_FLEET_PERMISSIONS_LIST_VERSION} of the permissions list, but the server's list is version ${serverVersion}. Reload this page and read the list again; if that does not help, update TangleClaw.`, false);
+            return;
+          }
+        }
+        // The operator's own proof travels with the request, as it does for the
+        // access flip and the token replacement: this route is the operator's
+        // alone, and the server refuses it without the proof.
+        const answer = await api('/api/master/fleet-provisioning', {
+          method: 'POST',
+          headers: await tcOperatorProofHeaders(api),
+          body: JSON.stringify(wanted ? { enabled: true, permissionsVersion: TC_FLEET_PERMISSIONS_LIST_VERSION } : { enabled: false })
+        });
+        if (!answer) {
+          // A lost answer is not a refused change: the server may have saved
+          // it. Read the state again before saying anything (PRR-A, #4383 W1 b);
+          // when that read fails too, the state is unknown and the page says
+          // so instead of painting either guess as the truth.
+          const lost = api.lastError || 'The switch was not changed.';
+          const again = await api('/api/master/status');
+          const seen = again && again.settings && again.settings.fleetProvisioning;
+          if (seen) {
+            painted = seen;
+            paintFleetProvisioningSwitch(seen);
+            // A refusal reads back unchanged and its message stands alone; a
+            // change the server saved while its answer was lost is named.
+            status(seen.enabled === current.enabled ? lost : `${lost} The server now says the switch is ${seen.enabled ? 'on' : 'off'}.`, false);
+          } else {
+            if (input) input.checked = !wanted;
+            status(`${lost} The state could not be read back either: whether the switch is on is unknown until you reopen the settings.`, false);
+          }
+          return;
+        }
+        const after = await api('/api/master/status');
+        const next = after && after.settings && after.settings.fleetProvisioning;
+        if (next) {
+          painted = next;
+          paintFleetProvisioningSwitch(next);
+          const identityNote = answer.identityRefreshed === true
+            ? ' Admin-PM\u2019s identity was regenerated; a running Admin-PM reads it at its next start.'
+            : '';
+          status((next.enabled ? 'Switched on.' : 'Switched off.') + identityNote, true);
+        } else {
+          status('The change was saved, but the state could not be read back \u2014 reopen to confirm it.', false);
+        }
+      } finally {
+        fleetProvisioningBusy = false;
+        if (painted) paintFleetProvisioningSwitch(painted);
+        else if (input) input.disabled = false;
+      }
     }
 
     /** Persist the settings form via PATCH /api/config { master }. */

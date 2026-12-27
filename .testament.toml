@@ -107,9 +107,11 @@ files = [
   "test/global-settings-workspace-ui.test.js",
   "test/governance-drift-badge.test.js",
   "test/governance-methodology-capability.test.js",
+  "test/grok-prompt-suggestion.test.js",
   "test/handoff-lockfile.test.js",
   "test/handoff-publication.test.js",
   "test/health-panel.test.js",
+  "test/help-spotlight-and-privacy-ui.test.js",
   "test/history-drawer-transcript-badge.test.js",
   "test/history-drawer-uploads.test.js",
   "test/host-gui-dialog-probe.test.js",
@@ -139,6 +141,7 @@ files = [
   "test/launch-rule-drift.test.js",
   "test/launch-waits.test.js",
   "test/launchagent-scan.test.js",
+  "test/lessons-check.test.js",
   "test/lift-helper.test.js",
   "test/linux-systemd-install.test.js",
   "test/linux-systemd.test.js",
@@ -153,6 +156,7 @@ files = [
   "test/master-guard-source.test.js",
   "test/master-pane-frontend.test.js",
   "test/master-settings-css-parity.test.js",
+  "test/master-settings-fleet-provisioning-switch-4364.test.js",
   "test/master-settings-frontend.test.js",
   "test/master-settings-mount.test.js",
   "test/master-unknown-frontend.test.js",
@@ -494,7 +498,7 @@ merge-governance = ["test/merge-inbox*", "test/merge-role*"]
 adversarial = ["test/adversarial*"]
 roadmap = ["test/roadmap-admission*", "test/roadmap-sync*"]
 roadmap-feed = ["test/roadmap-feed*"]
-docs-manual = ["test/product*"]
+docs-manual = ["test/help*", "test/product*"]
 linux-systemd = ["test/linux*"]
 sprint-tracking = ["test/sprint-wave-routes*"]
 sprint-report-gate = ["test/kaizen*", "test/lane*", "test/sprint-dispatch*"]
@@ -565,6 +569,7 @@ files = [
   "test/handoff-epoch.test.js",
   "test/handoff-repairs.test.js",
   "test/handoff-store.test.js",
+  "test/help-routes-and-settings-parity.test.js",
   "test/host-inventory.test.js",
   "test/import-banner-buttons.test.js",
   "test/ingress-provision.test.js",
@@ -637,6 +642,7 @@ files = [
   "test/session-rules-selfimprove.test.js",
   "test/session-rules.test.js",
   "test/session-wrapper.test.js",
+  "test/settings-api-and-help-parity.test.js",
   "test/shared-docs-access.test.js",
   "test/shared-docs-events.test.js",
   "test/sidecar-openclaw.test.js",
@@ -758,6 +764,7 @@ fleet-provisioning = ["test/fleet-provisioning*"]
 delegate-assignment = ["test/delegate-assignment*"]
 delegate-succession = ["test/delegate-succession*"]
 resource-leases = ["test/resource*"]
+docs-manual = ["test/help*"]
 sprint-report-gate = ["test/sprint-report*"]
 v6 = ["test/tanglelens*", "test/v6*"]
 
@@ -769,6 +776,7 @@ files = [
   "test/actions-invoke-critic.test.js",
   "test/activity-observer.test.js",
   "test/admin-fleet-utility-seats-routes.test.js",
+  "test/admin-pm-self-learning-wrap.test.js",
   "test/advisor-discord-ip-and-ratelimit.test.js",
   "test/advisor.test.js",
   "test/advisory-ready-audit.test.js",
@@ -903,10 +911,13 @@ files = [
   "test/eval-audit-reachable.test.js",
   "test/exec-timeout.test.js",
   "test/exec.test.js",
+  "test/export-public-help-kb.test.js",
   "test/feature-index.test.js",
   "test/fleet-coordinator-sibling-reconfigure.test.js",
   "test/fleet-governance-routes-mount.test.js",
   "test/fleet-lifecycle-deferral-cli.test.js",
+  "test/fleet-provisioner-seat-add.test.js",
+  "test/fleet-provisioner-shared-group.test.js",
   "test/fleet-provisioner.test.js",
   "test/fleet-recovery-panel.test.js",
   "test/gate-fallback-command.test.js",
@@ -930,6 +941,7 @@ files = [
   "test/ingress-cutover.test.js",
   "test/install-sh-platform-guard.test.js",
   "test/install-sh.test.js",
+  "test/kaizen-pings.test.js",
   "test/landing-projects-load.test.js",
   "test/launch-baseline.test.js",
   "test/launch-binding-dispatch.test.js",
@@ -968,6 +980,7 @@ files = [
   "test/master-control-bar.test.js",
   "test/master-fleet-map.test.js",
   "test/master-fleet-provisioning-part2.test.js",
+  "test/master-fleet-provisioning-switch-4364.test.js",
   "test/master-medusa.test.js",
   "test/master.test.js",
   "test/medusa-wake-async.test.js",
@@ -1068,6 +1081,7 @@ files = [
   "test/sessions-wrap.test.js",
   "test/sessionstart-prime-claude-hook.test.js",
   "test/setting-disposition.test.js",
+  "test/settings-registry-routes.test.js",
   "test/setup-credential-uniformity.test.js",
   "test/setup-ingress-state-endpoint.test.js",
   "test/setup-provisioning.test.js",
@@ -1144,7 +1158,9 @@ files = [
   "test/update-applier-global-rules-carry.test.js",
   "test/update-applier-managed-carrier.test.js",
   "test/update-checker.test.js",
+  "test/update-gate.test.js",
   "test/update-release-link.test.js",
+  "test/update-runner.test.js",
   "test/usage-windows-serving.test.js",
   "test/usage-windows.test.js",
   "test/v5670-car67a-control-roadmap-merge-gate.test.js",

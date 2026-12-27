@@ -174,6 +174,9 @@ an Architect, some Builders, a PR reviewer — on a machine that already runs Ta
    as its shared directory.
    Expected: the group's row shows that path under its name.
 
+   `tc fleet provision` puts new seats in `Acme-Shared` by itself. A fleet whose group has another
+   name says which one: `tc fleet provision --member Acme-<role> --shared-group <name or id>`.
+
 8. In the same panel, add every project from step 5 to the group. Then, from a fleet project's pane:
 
    ```sh

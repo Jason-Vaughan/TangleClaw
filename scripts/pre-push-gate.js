@@ -20,17 +20,22 @@
  * (A473-A1), W1-B ships this gate standalone; W2-B wires it into
  * `lib/control-hooks.js`'s dispatcher after W1-C merges, closing #2595.
  *
+ * The check of this checkout's own lessons files (`scripts/lessons-check.js`,
+ * #4365) comes first: it takes milliseconds, and it has to run here because the
+ * files are git-ignored, so CI never has them. It passes where there are none.
+ *
  * Stage 1 (static: dead-export ratchet, tier ledger, syntax, conflict
- * markers, the static ring) runs first; Stage 2 (the diff's touched tests,
+ * markers, the static ring) runs next; Stage 2 (the diff's touched tests,
  * each tier under its guard) runs only if Stage 1 is green, against
- * `--base` (default `origin/main`). Either stage red blocks the push.
+ * `--base` (default `origin/main`). Any of the three red blocks the push.
  *
  * Usage: node scripts/pre-push-gate.js [--base <ref>]
  *   --base <ref>  passed to Stage 2 (default `origin/main`)
- * Exit 0 when both stages are green; 1 otherwise.
+ * Exit 0 when the lessons and both stages are green; 1 otherwise.
  */
 
 const testStage = require('./test-stage');
+const lessonsCheck = require('./lessons-check');
 
 /**
  * Parse argv.
@@ -49,14 +54,19 @@ function parseArgs(argv) {
 }
 
 /**
- * Run Stage 1, then (only if green) Stage 2 against `base`.
+ * Check the lessons files, then run Stage 1, then Stage 2 against `base`; the first red one ends it.
  *
  * @param {string} base - The ref Stage 2 diffs against
- * @param {{stdout?: {write: function(string): any}, root?: string, touchedIo?: object}} [io] - Seams, passed through to `scripts/test-stage.js`
- * @returns {number} 0 when both stages are green, 1 when either is red
+ * @param {{stdout?: {write: function(string): any}, root?: string, touchedIo?: object, lessons?: function(object): number}} [io] - Seams; `lessons` stands in for the check of the lessons files, the rest is passed through to `scripts/test-stage.js`
+ * @returns {number} 0 when all are green, 1 when one is red
  */
 function runGate(base, io = {}) {
   const out = io.stdout || process.stdout;
+  const lessons = io.lessons || ((lessonsIo) => lessonsCheck.main([], lessonsIo));
+  if (lessons({ stdout: out, root: io.root }) !== 0) {
+    out.write('pre-push gate: the lessons files are not in order; push blocked\n');
+    return 1;
+  }
   out.write('pre-push gate: stage 1 (static)\n');
   const stage1 = testStage.main(['1'], { stdout: out, root: io.root });
   if (stage1 !== 0) {
@@ -77,7 +87,7 @@ function runGate(base, io = {}) {
  * Run the command end to end and return the process exit code.
  *
  * @param {string[]} argv - Arguments after the script name
- * @param {{stdout?: {write: function(string): any}, root?: string, touchedIo?: object}} [io] - Injection seams
+ * @param {{stdout?: {write: function(string): any}, root?: string, touchedIo?: object, lessons?: function(object): number}} [io] - Injection seams
  * @returns {number} The exit code
  */
 function main(argv, io = {}) {
