@@ -41,6 +41,51 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 <!-- Older entries live in .prawduct/change-log-archive/YYYY-MM.md, moved there verbatim by `prawduct-hook archive-change-log`. -->
 
+## 2026-12-27 — v6.9.0 is live, exit records
+
+<!-- prawduct: type=docs | scope=release-v690 -->
+
+- Published at 15:53:57Z. The old server stopped at 15:54:35.3Z, and the new one answers since 15:54:38.7Z on
+  `7963b6d474228b11056100320a2285c1b336697e`, the merge of #4416. The database went from schema 89 to 90. The first
+  project list after the restart took 3.5 s. The list was complete after 13.9 s by the Integrator's measure, and 14.6 s
+  after the first request by QA's. During the restart the proxy answered 15 requests with 502.
+- The first measured hour, from 16:15Z, was stopped at 16:28:21Z and is not complete. In 13 min 21 s the server paused
+  17 times for a second or more, 2.7 s at most and 3.5 % of the time. Six of 383 project lists took over 4 s, 14.7 s at
+  most, and the usage totals took 1.19 s at the 99th percentile at the proxy, where the limit is 1 s. No server error in
+  6,593 answers. The computer was short of memory at the end of that stretch, and other large jobs were running.
+- Before a second hour could begin, ten calm minutes were needed, with at most three attempts. Two failed, one on memory
+  and one on a pause of 1.0 s. The third passed, from 19:53Z to 20:03Z.
+- The second measured hour, 20:15Z to 21:15Z, met every limit: 15,301 answers of the server and 7,121 of the proxy, no
+  server error, no pause of a second, no project list over 4 s (at most 933 ms at the server and 1,074 ms at the proxy),
+  usage totals 0.41 s at the 99th percentile. Four sessions were started: Codex, Grok in Bypass and in its default
+  mode, and Claude. All got ready and answered a message without a hand. Two or more Builders were at work in 74 % of
+  QA's readings and in 65 % of the last quarter, without the runs that broke a rule.
+- What the second hour does not show: the other large jobs were not running, and the sessions had fewer unread messages.
+  From the update to 19:21Z the same version paused 104 times in all, the 17 above among them. 63 of them name the
+  reading of a session's screen, which holds the server and is the same code as in v6.8.29 (#4417). Others name work
+  that reads the messages of sessions, where v6.9.0 does more than v6.8.29 (#4419). The share of each is open. A page
+  can show Disconnected during such a pause (#4418). The slower typical usage answer (#4395) stays open too.
+- The repair for messages to Grok (#4393) was tried with the real Grok before the merge. In the live check no Grok
+  session showed a suggestion of its own, so the case did not come up on the live server.
+- Only the server may open the live database in a measured hour. In the second hour nobody else was seen, with a look
+  about once a second; shorter uses can be missed. In the first hour one other process had it open for a moment, and its
+  origin was not found. Between the hours two programs of the team read it directly, five times in all. At 18:38Z the
+  team committed to use the API only from then on. That is a promise, not a measurement.
+- Three short local checks ran without the Integrator's go, two of them in the second hour. They are not counted.
+- The Architect accepted the second hour. The first stays recorded as stopped. No condition for going back was met.
+- The one real Wrap & Relaunch of Admin-PM (#3876) ran at 21:37:17Z, started by the Operator. The server
+  answered the wrap request with status 200 after 283 ms, which is the time of that answer and not of the whole restart.
+  The 30 memory files of Admin-PM were copied and compared before. `learnings.md` grew from 10,461 to 11,988 bytes by
+  three entries, `kb-gap-proposals.json` stayed the same, and no secret or launch ID was found in either. The new
+  session sent its READY message at 21:46:04.7Z and named both files. No miss.
+- The first reviewer moved to Grok after that. The old session ended at 21:50:28Z with nothing open. The new one was
+  launched at 21:50:31Z, was ready at 21:52:21Z, took a message without a hand and confirmed the handover at 21:55Z.
+  The Architect accepted the move and recorded one deviation beside it: the first turn used 70,906 of 256,000 tokens
+  (27.7 %), and the ceiling of the continuity protocol is 10 %. The protocol asks such a session to stop and report the
+  excess before it begins project work. The launch was not repeated.
+- The two reviewers stay independent, in separate seats, but both now run on the same engine. The notice of this to the
+  Operator is kept.
+
 ## 2026-12-27 — Prepare v6.9.0 for release
 
 <!-- prawduct: type=chore | scope=release-v690 -->
