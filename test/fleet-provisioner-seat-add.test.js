@@ -373,7 +373,7 @@ describe('what ends while seats are made (C2)', () => {
       assert.equal(store.control.getOpenForProject(cut.id), null);
       assert.deepEqual(store.projectGroups.getByProject(cut.id), []);
       assert.deepEqual(events('master.fleet-provisioning-mutation')[0].detail.failed.map((f) => f.name), ['Ariadne-Builder-b', 'Ariadne-Builder-c']);
-      if (code !== 'SHARED_GROUP_UNRESOLVED') assert.deepEqual(fs.readdirSync(projectsDir).sort(), ['Ariadne-Builder-a', 'Ariadne-Builder-b']);
+      assert.deepEqual(fs.readdirSync(projectsDir).sort(), ['Ariadne-Builder-a', 'Ariadne-Builder-b']);
     });
   }
 
