@@ -411,7 +411,9 @@ describe('injected update prompt (#730)', () => {
     // version of this test pinned five codes and silently blessed the omission
     // of `no-tag`, so an agent hitting it would hold a code the instructions
     // said did not exist.
-    for (const code of applierCodes()) {
+    // `update-running` is given by the applier's callers (#4207), so it is not in
+    // its source.
+    for (const code of [...applierCodes(), 'update-running']) {
       assert.match(prompt, new RegExp(code), `prompt omits the "${code}" refusal code`);
     }
   });
