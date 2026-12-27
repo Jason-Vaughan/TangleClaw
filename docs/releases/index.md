@@ -1,6 +1,6 @@
 # Release notes
 
-Known issue since v6.8.27: in the launch modes Interactive and Full Auto, Codex's sandbox gives the commands of a Codex 0.180.0 session no network access, with Codex's standard settings. So a start can wait for an approval or not become ready, and a message can stay unread. Since v6.8.29 TangleClaw names the sandbox as the cause; it does not open it ([#4344](https://github.com/Jason-Vaughan/TangleClaw/issues/4344), [#4367](https://github.com/Jason-Vaughan/TangleClaw/issues/4367)). Sessions in the launch mode Bypass are not affected.
+Known issue since v6.8.27: in the launch modes Interactive and Full Auto, Codex's sandbox gives the commands of a Codex 0.180.0 session no network access, with Codex's standard settings. So a start can wait for an approval or not become ready, and a message can stay unread. Since v6.8.29 TangleClaw names the sandbox as the cause; it does not open it ([#4344](https://github.com/Jason-Vaughan/TangleClaw/issues/4344), [#4367](https://github.com/Jason-Vaughan/TangleClaw/issues/4367)). Sessions in the launch mode Bypass are not affected. Correction, 2026-12-26: the launch mode picker offers the launch modes of the install's default engine for every project, whatever engine the project uses (#4302). So the note about Codex's sandbox does not appear for a Codex project where another engine is the default, and where Codex is the default it also appears for projects on other engines. `tc start status` and `tc` name the sandbox as described.
 
 ## Current release
 
