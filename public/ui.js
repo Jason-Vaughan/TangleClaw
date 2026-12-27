@@ -5880,7 +5880,7 @@ function isolationOverrideHtml(view) {
   const own = install ? settings.install : settings.projects.find((row) => row.projectId === view.projectId);
   const id = install ? 'isolationOverrideInstall' : 'isolationOverrideProject';
   const covers = install
-    ? 'in every project on this install, and for the Project Master'
+    ? 'in every project on this install, and for Admin-PM'
     : 'in this project only';
   const lines = [
     `<small class="session-rule-meta" id="${id}What">TangleClaw refuses to start an engine it cannot show is kept off `
@@ -5908,7 +5908,7 @@ function isolationOverrideHtml(view) {
       + 'and you are signed in. Turning it off works without one.</small>');
   }
   const label = install
-    ? 'Start launches that cannot be shown isolated, for every project and the Project Master'
+    ? 'Start launches that cannot be shown isolated, for every project and Admin-PM'
     : 'Start this project\'s launches that cannot be shown isolated';
   return notice + item('<label class="isolation-override-switch">'
     + `<input type="checkbox" role="switch" id="${id}" data-isolation-override="${install ? 'install' : 'project'}" `
@@ -6003,7 +6003,7 @@ async function refreshIsolationOverride(box, scope, projectId) {
 function isolationOverrideConfirmText(scope, projectId) {
   const project = scope === 'project' ? state.projects.find((p) => p.id === projectId) : null;
   const where = scope === 'install'
-    ? 'for every project on this install, and for the Project Master'
+    ? 'for every project on this install, and for Admin-PM'
     : `for this project only${project ? ` ("${project.name}")` : ''}`;
   return `Turn on the launch isolation override ${where}?\n\n`
     + 'A launch it covers that TangleClaw cannot show is kept off the engine\'s shared background process will start '
@@ -7810,8 +7810,8 @@ function _loadAdminFleetDefaultsCard() {
   const card = document.getElementById('gsAdminFleetDefaultsCard');
   if (!card) return;
   card.innerHTML = `
-    <div class="form-hint"><strong>Admin-PM</strong> model/effort is pinned from Master Settings, alongside its
-      engine, launch mode and scope. <button type="button" class="btn btn-small" id="gsOpenMasterSettingsBtn">Open Master Settings &rarr;</button></div>
+    <div class="form-hint"><strong>Admin-PM</strong> model/effort is pinned from Admin Fleet Settings, alongside its
+      engine, launch mode and scope. <button type="button" class="btn btn-small" id="gsOpenMasterSettingsBtn">Open Admin Fleet Settings &rarr;</button></div>
     <div class="form-hint"><strong>Admin utility seats</strong> (Admin-Claude/Codex/AGY/Grok) are pinned to the
       minimum model tier at low reasoning effort, with automatic self-healing enabled. This policy is fixed
       and not operator-configurable.</div>`;
@@ -8581,7 +8581,7 @@ function openGlobalSettings() {
     <section class="gs-category-section" data-gs-category="security" aria-label="Security &amp; Auth" hidden>
     <div class="gs-section-label">Launch isolation override</div>
     <div class="form-group">
-      <div class="form-hint">Whether launches start, in every project and for the Project Master, when TangleClaw cannot show them isolated. Each project also has its own, in its Settings.</div>
+      <div class="form-hint">Whether launches start, in every project and for Admin-PM, when TangleClaw cannot show them isolated. Each project also has its own, in its Settings.</div>
       <div class="session-rules-list" id="gsIsolationOverrideSection" aria-live="polite">
         <div class="form-hint">Reading the override…</div>
       </div>
@@ -10832,7 +10832,7 @@ function onMasterKilled() {
 async function ensureMasterAttached() {
   if (state.masterEnsuring) return;
   state.masterEnsuring = true;
-  setMasterStatus('pending', 'Starting master session…');
+  setMasterStatus('pending', 'Starting the Admin-PM session…');
   // #3541 Dual-PRR R4: same shared-ticket ordering protection
   // `ensureAdvisorAttached`/`refreshAdvisorDot`/`refreshMasterDot` already
   // carry — a slower, earlier `refreshMasterDot()` call (page load) can
@@ -10850,7 +10850,7 @@ async function ensureMasterAttached() {
     // whole change removes, re-entered by the panel's own error path.
     const unknown = api.lastErrorCode === 'MASTER_LIVENESS_UNKNOWN';
     setMasterStatus(unknown ? '' : 'down',
-      api.lastError || 'Failed to start the master session', true);
+      api.lastError || 'Failed to start the Admin-PM session', true);
     return;
   }
   setMasterStatus('live', result.created ? 'Admin-PM session started' : 'Admin-PM session live');
@@ -10913,19 +10913,19 @@ async function ensureMasterAttached() {
 async function relaunchMaster() {
   if (state.masterEnsuring) return;
   if (!window.confirm(
-    'Relaunch the Project Master?\n\n'
+    'Relaunch Admin-PM?\n\n'
     + 'This stops the current session and starts a fresh one in its place, in one step. '
     + 'Its durable notes under memory/ survive; the conversation it is holding does not.'
   )) return;
   state.masterEnsuring = true;
-  setMasterStatus('pending', 'Relaunching master session…');
+  setMasterStatus('pending', 'Relaunching the Admin-PM session…');
   try {
     await api('/api/master/kill', { method: 'POST' });
     const result = await api('/api/master/ensure', { method: 'POST' });
     if (!result) {
       const unknown = api.lastErrorCode === 'MASTER_LIVENESS_UNKNOWN';
       setMasterStatus(unknown ? '' : 'down',
-        api.lastError || 'Failed to relaunch the master session', true);
+        api.lastError || 'Failed to relaunch the Admin-PM session', true);
       return;
     }
     setMasterStatus('live', 'Admin-PM session relaunched');
@@ -10934,7 +10934,7 @@ async function relaunchMaster() {
   } catch (err) {
     // A thrown rejection (rather than api()'s own resolved-null failure
     // shape) still must not leave the retry latch stuck closed (#3540).
-    setMasterStatus('down', api.lastError || (err && err.message) || 'Failed to relaunch the master session', true);
+    setMasterStatus('down', api.lastError || (err && err.message) || 'Failed to relaunch the Admin-PM session', true);
   } finally {
     state.masterEnsuring = false;
   }
@@ -11010,38 +11010,10 @@ function reattachMasterFrame() {
 
 // ── Admin Fleet / Admin-PM: governed Wrap & Relaunch, attachments (#3137) ──
 //
-// index.html's static Master markup ("🧠 Master", aria-label="Project
-// Master", the iframe's title) sits outside this car's file envelope, same
-// as public/api-helper.js's shared control bar. `renameMasterSurfacesToAdminFleet`
-// below reaches into that already-rendered DOM and relabels it from script,
-// the same technique `addMasterRelaunchButton` already established for the
-// bar. The identifiers it does NOT touch — MASTER_TMUX_SESSION, every
-// `/api/master/*` route, the Medusa workspace — stay exactly as they are, for
-// the same backward-compatibility reasons `lib/master.js`'s Orchestrator
-// vocabulary contract already documents for the layer beneath this one.
-
-/**
- * Rename the Master's visible static surfaces to Admin Fleet / Admin-PM.
- * Mutates text/attributes only — never replaces a child element (the
- * `masterDot` span inside the toggle button survives untouched).
- * @returns {void}
- */
-function renameMasterSurfacesToAdminFleet() {
-  const toggle = document.getElementById('masterToggle');
-  if (toggle) {
-    toggle.title = 'Admin Fleet, led by Admin-PM — the global assistant above all projects; '
-      + 'what it may write is the access level on its control bar';
-    for (const node of toggle.childNodes) {
-      if (node.nodeType === Node.TEXT_NODE && node.textContent.includes('Master')) {
-        node.textContent = node.textContent.replace('Master', 'Admin Fleet');
-      }
-    }
-  }
-  const panel = document.getElementById('masterPanel');
-  if (panel) panel.setAttribute('aria-label', 'Admin Fleet');
-  const frame = document.getElementById('masterFrame');
-  if (frame) frame.title = 'Admin-PM terminal';
-}
+// A person reads Admin Fleet and Admin-PM here (#4016). The identifiers stay
+// as they were: MASTER_TMUX_SESSION, every `/api/master/*` route, the element
+// ids and the Medusa workspace, for the backward-compatibility reasons
+// `lib/master.js`'s Orchestrator vocabulary contract documents.
 
 /**
  * Insert the utility seats row and the low-context warning banner, once,
@@ -13100,7 +13072,7 @@ masterBar = window.tcCreateMasterControlBar({
   doc: document,
   rootId: 'masterPanelBar',
   prefix: 'masterPanel',
-  title: 'Project Master',
+  title: 'Admin-PM',
   api,
   apiMutate,
   esc,
@@ -13123,7 +13095,6 @@ masterBar = window.tcCreateMasterControlBar({
 });
 masterBar.mount();
 addMasterRelaunchButton('masterPanel');
-renameMasterSurfacesToAdminFleet();
 addMasterFleetRow('masterPanel');
 addMasterAttachmentStrip();
 addMasterChatWorkspace();

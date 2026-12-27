@@ -250,7 +250,7 @@ describe('tcCreateMedusaControl — a receive-only participant says so (#996)', 
   it('the Master at read-only carries the refusal in its label and the server\'s reason in its title', () => {
     const ids = G.tcMedusaIds('masterPanel');
     const w = world(ids);
-    const c = G.tcCreateMedusaControl({ doc: w.doc, api: w.api, apiBase: '/api/master/medusa', ids, subject: 'the Master' });
+    const c = G.tcCreateMedusaControl({ doc: w.doc, api: w.api, apiBase: '/api/master/medusa', ids, subject: 'Admin-PM' });
     c.applyStatus({ state: 'listening', unread: 0, outbound: { allowed: false, reason: 'The Project Master is at access level "read-only", which can receive switchboard messages but not send them.' } });
     assert.match(w.el.masterPanelMedusaHeads.getAttribute('aria-label'), /receive-only at this access level/);
     assert.match(w.el.masterPanelMedusaHeads.title, /Sending is disabled: The Project Master is at access level "read-only"/);
@@ -259,19 +259,19 @@ describe('tcCreateMedusaControl — a receive-only participant says so (#996)', 
   it('a sending participant carries no such caveat', () => {
     const ids = G.tcMedusaIds('masterPanel');
     const w = world(ids);
-    const c = G.tcCreateMedusaControl({ doc: w.doc, api: w.api, apiBase: '/api/master/medusa', ids, subject: 'the Master' });
+    const c = G.tcCreateMedusaControl({ doc: w.doc, api: w.api, apiBase: '/api/master/medusa', ids, subject: 'Admin-PM' });
     c.applyStatus({ state: 'listening', unread: 0, outbound: { allowed: true, reason: null } });
     assert.doesNotMatch(w.el.masterPanelMedusaHeads.getAttribute('aria-label'), /receive-only/);
     assert.doesNotMatch(w.el.masterPanelMedusaHeads.title, /Sending is disabled/);
   });
 
-  it('names its host in the off-state help — "the Master", not "this session"', () => {
+  it('names its host in the off-state help — "Admin-PM", not "this session"', () => {
     const ids = G.tcMedusaIds('masterPanel');
     const w = world(ids);
-    const c = G.tcCreateMedusaControl({ doc: w.doc, api: w.api, apiBase: '/api/master/medusa', ids, subject: 'the Master' });
+    const c = G.tcCreateMedusaControl({ doc: w.doc, api: w.api, apiBase: '/api/master/medusa', ids, subject: 'Admin-PM' });
     c.applyStatus({ state: 'off', unread: 0 });
-    assert.match(w.el.masterPanelMedusaHeads.title, /Off — the Master can't send or receive/);
-    assert.match(w.el.masterPanelMedusaHeads.title, /connect the Master/);
+    assert.match(w.el.masterPanelMedusaHeads.title, /Off — Admin-PM can't send or receive/);
+    assert.match(w.el.masterPanelMedusaHeads.title, /connect Admin-PM/);
   });
 });
 
@@ -1243,16 +1243,16 @@ describe('tcMedusaLoopIds — combines the base control ids with the modal\'s ow
 describe('tcMedusaLoopsControlMarkup / tcMedusaLoopModalMarkup', () => {
   it('the inline markup carries every id the component mounts on', () => {
     const ids = L.tcMedusaLoopIds('masterPanel');
-    const html = L.tcMedusaLoopsControlMarkup(ids, 'the Master');
+    const html = L.tcMedusaLoopsControlMarkup(ids, 'Admin-PM');
     for (const key of ['loop', 'loopsChip', 'loopsPanel']) {
       assert.match(html, new RegExp(`id="${ids[key]}"`), `${key} missing`);
     }
-    assert.match(html, /aria-label="Set up a loop for the Master"/);
+    assert.match(html, /aria-label="Set up a loop for Admin-PM"/);
     assert.doesNotMatch(html, /master-bar-pending|aria-disabled/, 'no pending treatment by default');
   });
   it('the modal markup carries every form field id, and escapes a subject with markup-looking text', () => {
     const ids = L.tcMedusaLoopIds('masterDrawer');
-    const html = L.tcMedusaLoopModalMarkup(ids, 'a Master loop');
+    const html = L.tcMedusaLoopModalMarkup(ids, 'an Admin-PM loop');
     for (const key of ['modal', 'target', 'rosterStatus', 'task', 'done', 'size', 'mode', 'maxRounds', 'maxMinutes', 'guardHint', 'error', 'cancelBtn', 'launchBtn']) {
       assert.match(html, new RegExp(`id="${ids[key]}"`), `${key} missing`);
     }

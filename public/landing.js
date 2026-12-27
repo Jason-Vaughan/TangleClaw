@@ -1228,7 +1228,7 @@ function renderIsolationOverrideBanner(settings, failure) {
 
   const items = [];
   if (settings.install.allowed === true) {
-    items.push({ what: 'every project on this install, and the Project Master', label: 'Global Settings',
+    items.push({ what: 'every project on this install, and Admin-PM', label: 'Global Settings',
       aria: 'Open Global Settings at the install-wide launch isolation override',
       open: typeof openGlobalSettings === 'function' ? openInstallOverrideSettings : null });
   }

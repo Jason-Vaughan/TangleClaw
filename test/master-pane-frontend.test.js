@@ -19,6 +19,9 @@ const { makeDocument, withIdParsingInnerHTML } = require('./_mini-dom');
 const { liftDeclaration } = require('./helpers/lift');
 const loadApiHelperGlobals = require('./_api-helper-globals');
 
+/** @returns {string} The page's own prompt pattern, so a test cannot keep an old copy of it. */
+const promptPrefixLine = (js) => js.match(/^const MASTER_TERMINAL_PROMPT_PREFIX = .*$/m)[0];
+
 describe('Project Master pane — landing page (chunk G slice 2, #331)', () => {
   let html;
   let js;
@@ -167,7 +170,7 @@ describe('Project Master pane — landing page (chunk G slice 2, #331)', () => {
         masterSection.indexOf('function addMasterRelaunchButton')
       );
       assert.match(fn, /api\.lastErrorCode === 'MASTER_LIVENESS_UNKNOWN'/);
-      assert.match(fn, /api\.lastError \|\| 'Failed to relaunch the master session'/);
+      assert.match(fn, /api\.lastError \|\| 'Failed to relaunch the Admin-PM session'/);
     });
 
     it('the button is inserted as a sibling of Kill, outside the shared bar component, and wired after mount', () => {
@@ -264,12 +267,14 @@ describe('Project Master pane — landing page (chunk G slice 2, #331)', () => {
   });
 
   describe('Admin Fleet rename, governed Wrap & Relaunch, attachments (#3137)', () => {
-    it('relabels the static Master surfaces from script rather than editing index.html', () => {
-      assert.match(masterSection, /function renameMasterSurfacesToAdminFleet\(\)/);
-      assert.match(masterSection, /document\.getElementById\('masterToggle'\)/);
-      assert.match(masterSection, /node\.textContent\.replace\('Master', 'Admin Fleet'\)/);
-      assert.match(masterSection, /panel\.setAttribute\('aria-label', 'Admin Fleet'\)/);
-      assert.match(js, /addMasterRelaunchButton\('masterPanel'\);[\s\S]*renameMasterSurfacesToAdminFleet\(\);/);
+    it('both pages carry the names in their markup, so nothing shows another name before a script runs (#4016)', () => {
+      const session = fs.readFileSync(path.join(__dirname, '..', 'public', 'session.html'), 'utf8');
+      const led = 'title="Admin Fleet, led by Admin-PM — the global assistant above all projects; what it may write is the access level on its control bar"';
+      for (const page of [html, session]) assert.ok(page.includes(led) && page.includes('title="Admin-PM terminal"'));
+      assert.match(html, /&#129504; Admin Fleet <span class="master-dot" id="masterDot"/);
+      assert.match(html, /id="masterPanel" class="master-panel" aria-label="Admin Fleet"/);
+      assert.match(session, /id="masterDrawer" role="dialog" aria-label="Admin Fleet"/);
+      assert.match(session, /<span class="master-drawer-title">&#129504; Admin Fleet<\/span>/);
     });
 
     it('the shared bar\'s own (newly un-pended) Wrap/Upload buttons are wired to this page\'s handlers via deps', () => {
@@ -570,7 +575,7 @@ describe('Project Master pane — landing page (chunk G slice 2, #331)', () => {
       /** Built lazily (not at describe-registration time, before the outer before() hook has read `js`). */
       function partition(delta, turns) {
         return new Function(`
-          const MASTER_TERMINAL_PROMPT_PREFIX = /^(?:.*?(?:Admin-PM|tangleclaw-master)\\s*[:>$❯#]|[\\s>$❯#%]+)\\s*/i;
+          ${promptPrefixLine(js)}
           ${liftDeclaration(js, 'function isMasterTerminalEchoLine(')}
           ${liftDeclaration(js, 'function _partitionMasterTerminalDelta(')}
           return _partitionMasterTerminalDelta;
@@ -748,7 +753,7 @@ describe('Project Master pane — landing page (chunk G slice 2, #331)', () => {
           ${liftDeclaration(js, 'function _armMasterSettleTimer(')}
           ${liftDeclaration(js, 'function _armMasterNoReplyTimer(')}
           ${liftDeclaration(js, 'function _masterTerminalLineDelta(')}
-          const MASTER_TERMINAL_PROMPT_PREFIX = /^(?:.*?(?:Admin-PM|tangleclaw-master)\\s*[:>$❯›#]|[\\s>$❯›#%]+)\\s*/i;
+          ${promptPrefixLine(js)}
           ${liftDeclaration(js, 'function isMasterTerminalEchoLine(')}
           ${liftDeclaration(js, 'function _isMasterPromptLine(')}
           const MASTER_ENGINE_BUSY_SUBSTRINGS = ['esc to interrupt', 'esc to cancel'];
