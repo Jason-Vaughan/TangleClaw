@@ -748,7 +748,7 @@ See the [Configuration Reference](configuration-reference.md) for all config fie
 When Admin-PM wraps, the optional `learning` step saves redacted notes in `memory/learnings.md`
 and proposes help topics in `memory/kb-gap-proposals.json`. Only the Operator and the live
 Admin-PM can read these files through `GET /api/master/learnings`. A failure in this step
-appears in the wrap result and the wrap continues. The proposals await human review.
+appears in the API response and the wrap continues. The proposals await human review.
 
 Tap **Wrap** to trigger the session wrap. This:
 

@@ -21,7 +21,7 @@ TangleClaw uses a layered configuration system: global config for system-wide se
 Everything in the table above that begins `~/.tangleclaw/` hangs off one base
 directory, derived in one place (`lib/tangleclaw-home.js`). Set `TANGLECLAW_HOME`
 to move all of it at once — the database, `config.json`, engine and orchestration
-profiles, logs, the PID file, master state, the git template, the ttyd attach
+profiles, logs, the PID file, Admin-PM state, the git template, the ttyd attach
 script, memory backups, and the workspaces a wrap falls back to:
 
 ```bash
@@ -335,7 +335,7 @@ configured at all the check does not apply.
 
 **If you roll TangleClaw back to a build older than #755, set `accessLevel` to `read-only` first.**
 `PATCH /api/config { master: … }` validates the *merged* settings object, so an older build — whose
-enabled set is `['read-only']` — rejects **every** master patch while `suggest` or `write` is stored,
+enabled set is `['read-only']` — rejects **every** patch to `master` while `suggest` or `write` is stored,
 including one that only toggles `autoStart`. The Admin Fleet Settings modal is then unsavable until you
 edit this file by hand. The boundary itself stays safe (an older build's guard is baked read-only),
 so this is a usability trap rather than a security one. Two other artifacts simply go inert on a
