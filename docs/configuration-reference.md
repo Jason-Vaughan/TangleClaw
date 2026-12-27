@@ -275,7 +275,7 @@ it saves nothing and answers 409 `CONFIG_CHANGED`: read the config again and rep
 | `httpsEnabled` | boolean | `true` | Enable HTTPS on TangleClaw's own listener. Has no effect in `caddy` ingress mode, where Caddy terminates TLS and TangleClaw serves plain HTTP on the loopback behind it. |
 | `httpsCertPath` | string\|null | `null` | Path to TLS certificate file (PEM) |
 | `httpsKeyPath` | string\|null | `null` | Path to TLS private key file (PEM) |
-| `master` | object | see below | Project Admin Fleet Settings — see **The Admin-PM** below. Contains the switch that grants a persistent fleet-wide agent write access. |
+| `master` | object | see below | Admin Fleet Settings — see **The Admin-PM** below. Contains the switch that grants a persistent fleet-wide agent write access. |
 | `medusaWatchdog` | object | absent (defaults) | The Medusa delivery watchdog's switch and thresholds (#1839): `enabled`, `tickMs`, `rearmAfterMs`, `backoffMs`, `maxRearms`, and the escalation thresholds (`agedNormalMs`, `operatorNormalMs`, `agedBlockingMs`, `escalateBlockingMs`, `operatorBlockingMs`, `operatorCriticalMs`, `replyBlockingMs`, `replyCriticalMs`). Every key is optional and bounded. A `PATCH /api/config` value merges over what is stored and refuses unknown keys and out-of-range numbers. A bad value already on disk is ignored, with a logged warning. `enabled: false` stops re-arms and escalation but not recording. `tickMs` applies at the next start. Defaults and meanings: [docs/medusa-delivery.md](medusa-delivery.md#settings). |
 | `checkWatch` | object | absent (nobody) | Who is told when a watched pull request's checks pass or fail: `coordinatorProject` and `architectProject`, each the name of a project with one live session. Set it here by hand: `PATCH /api/config` does not take it. |
 
@@ -361,7 +361,7 @@ the access level, and the answer does not contain the new one. Nothing else abou
 Where there is no token to replace, the button is not shown and the route answers
 409 `MASTER_API_TOKEN_NOT_SET`.
 
-**an Admin-PM that is running does not get the new token until its session is restarted.** Until then
+**An Admin-PM that is running does not get the new token until its session is restarted.** Until then
 TangleClaw refuses its requests to start, stop or wrap sessions. The control bar says so until the
 restart. `GET /api/master/status` reports it as `settings.apiTokenStale`: `true`, `false`, or `null`
 when tmux did not answer, with the time of the replacement in `settings.apiTokenReplacedAt`.

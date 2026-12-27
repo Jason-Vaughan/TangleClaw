@@ -12,7 +12,7 @@ The switch grants API permission only. Stricter Hard rules can still prevent Adm
 
 With this permission, Admin-PM can ask the API to do the following.
 
-- Create, import, archive and unregister projects without deleting files. New projects start with folder trust.
+- Create, import, archive and unregister projects without deleting files. Projects that Admin-PM creates start with folder trust enabled. Imported projects start with it disabled. Only the Operator can change that setting.
 - Change a project's engine, Medusa, Medusa wake, tags, default launch mode and launch-mode picker. Admin-PM can plan a folder move. The Operator runs it.
 - Create groups, change a group's name, description and shared folder, add or remove members, sync the shared folder and register shared documents.
 - Propose rules for the Operator to activate and open a new seat's first assignment.

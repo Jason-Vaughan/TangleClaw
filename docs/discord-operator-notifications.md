@@ -1,6 +1,6 @@
 # Discord operator notifications
 
-Status: **the bridge shipped in v5.31.0; cutover is per install.** Admin-PM-mediated bridge is
+Status: **the bridge shipped in v5.31.0; cutover is per install.** The Admin-PM-mediated bridge is
 off by default; the operator enables it by completing
 [Activate the operator bridge](runbooks/activate-the-operator-bridge.md). The direct procedure below
 applies only on an install with an existing, explicitly authorized direct procedure. A fresh install

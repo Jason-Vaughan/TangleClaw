@@ -274,6 +274,21 @@ describe('fleet awareness view (store + GET /api/awareness)', () => {
     assert.equal(ok.sessions[0].state, 'confirmed');
   });
 
+  it('GET /api/awareness names Admin-PM when the pane start time is unreadable', async (t) => {
+    const tmux = require('../lib/tmux');
+    t.mock.method(tmux, 'probeSessionAsync', async () => ({ answered: true, live: true }));
+    t.mock.method(tmux, 'sessionCreatedAtAsync', async () => ({ answered: true, createdAt: null, cause: 'unparseable' }));
+    store.awarenessReceipts.record({ verb: 'whoami', source: 'tc-cli', role: 'master' });
+
+    const res = await getJson(server, '/api/awareness');
+    assert.equal(res.status, 200);
+    const { master } = res.body;
+    assert.equal(master.state, 'confirmed');
+    assert.equal(master.startedAt, null);
+    assert.equal(master.receiptCount, 1);
+    assert.match(master.basis, /pane start time unreadable so all Admin-PM receipts counted/);
+  });
+
   it('GET /api/awareness serves the view with the vocabulary spelled out', async () => {
     const res = await getJson(server, '/api/awareness');
     assert.equal(res.status, 200);
