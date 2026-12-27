@@ -8,7 +8,7 @@
 
 const { describe, it, before, after, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
-const { spawn } = require('node:child_process');
+const { execFileSync, spawn, spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -71,6 +71,24 @@ function stubRestart() {
   };
 }
 
+/** For `node -e`: the gate of another process, on this test's lock file. @returns {string} */
+const otherGate = () => `const gate = require(${JSON.stringify(require.resolve('../lib/update-gate'))}); gate._internal.home = () => ${JSON.stringify(home)};`;
+
+/**
+ * Ask from another process whether an update runs, and try to start one.
+ * @returns {{there: boolean, held: boolean, took: boolean}} Is there a lock
+ *   file, is its holder at work, and could that process take it?
+ */
+function askElsewhere() {
+  const out = execFileSync(process.execPath, ['-e', `${otherGate()}
+    const there = require('node:fs').existsSync(${JSON.stringify(lockFile())});
+    const held = gate.isUpdating();
+    const release = gate.acquire();
+    if (release) release();
+    console.log('answer ' + JSON.stringify({ there, held, took: release !== null }));`], { encoding: 'utf8' });
+  return JSON.parse(/^answer (.*)$/m.exec(out)[1]);
+}
+
 /** @returns {Promise<void>} Long enough for a request to arrive and be waiting. */
 const aMoment = () => new Promise((resolve) => { setTimeout(resolve, 120); });
 
@@ -103,7 +121,7 @@ describe('the update gate (#4207)', () => {
 
   afterEach(() => {
     Object.assign(gate._internal, saved);
-    fs.rmSync(lockFile(), { force: true });
+    for (const file of fs.readdirSync(home)) if (file.startsWith('update.lock')) fs.rmSync(path.join(home, file));
     wrapRunRegistry._resetForTests();
   });
 
@@ -183,17 +201,148 @@ describe('the update gate (#4207)', () => {
       }
     });
 
-    it('is put back when another process took it in the moment a dead one was removed', () => {
+    it('is left where it is when another process took it since its dead holder was judged', () => {
       const startedAt = gate._internal.startedAt;
+      const { renameSync } = fs;
       const taken = JSON.stringify({ pid: process.pid, startedAt: startedAt(process.pid), group: false });
+      let moved = 0;
       fs.writeFileSync(lockFile(), JSON.stringify({ pid: 4711, startedAt: 'some time', group: false }));
       gate._internal.startedAt = (pid) => {
         if (pid !== 4711) return startedAt(pid);
         fs.writeFileSync(lockFile(), taken);
         return null;
       };
-      assert.equal(gate.acquire(), null);
+      fs.renameSync = (from, to) => {
+        if (from === lockFile() || to === lockFile()) moved++;
+        renameSync(from, to);
+      };
+      try {
+        assert.equal(gate.acquire(), null);
+      } finally {
+        fs.renameSync = renameSync;
+      }
+      assert.equal(moved, 0, 'the living holder never lost its place');
       assert.equal(fs.readFileSync(lockFile(), 'utf8'), taken);
+      assert.deepEqual(fs.readdirSync(home).filter((f) => f.startsWith('update.lock')), ['update.lock']);
+    });
+
+    it('is there all the time while a dead holder is replaced, and nobody else can take it', () => {
+      const startedAt = gate._internal.startedAt;
+      const { renameSync } = fs;
+      const seen = [];
+      let judged = 0;
+      fs.writeFileSync(lockFile(), JSON.stringify({ pid: 4711, startedAt: 'some time', group: false }));
+      gate._internal.startedAt = (pid) => {
+        if (pid !== 4711) return startedAt(pid);
+        judged++;
+        return null;
+      };
+      fs.renameSync = (from, to) => {
+        const own = from === lockFile() || to === lockFile();
+        if (own) seen.push(askElsewhere());
+        renameSync(from, to);
+        if (own) seen.push(askElsewhere());
+      };
+      let release;
+      try {
+        release = gate.acquire();
+      } finally {
+        fs.renameSync = renameSync;
+      }
+      assert.equal(judged, 2, 'judged again once this process alone may replace it');
+      assert.deepEqual(seen, [{ there: true, held: false, took: false }, { there: true, held: true, took: false }]);
+      assert.equal(gate.isUpdating(), true);
+      release();
+      assert.deepEqual(fs.readdirSync(home).filter((f) => f.startsWith('update.lock')), []);
+    });
+
+    it('goes to one of many processes that find a dead holder at the same time', async () => {
+      const dead = JSON.stringify({ pid: 4711, startedAt: 'some time', group: false });
+      fs.writeFileSync(lockFile(), dead);
+      const rivals = Array.from({ length: 6 }, () => {
+        const child = spawn(process.execPath, ['-e', `${otherGate()}
+          console.log('ready');
+          process.stdin.once('data', () => {
+            const release = gate.acquire();
+            console.log(release ? 'took it' : 'refused');
+            process.stdin.once('data', () => { if (release) release(); process.exit(0); });
+          });`], { stdio: ['pipe', 'pipe', 'inherit'] });
+        const rival = { child, said: '', gone: new Promise((resolve) => { child.on('exit', resolve); }) };
+        child.stdout.on('data', (chunk) => { rival.said += chunk; });
+        return rival;
+      });
+      const texts = new Set();
+      /** Read the lock again and again until all have said it. @param {RegExp} what @returns {Promise<void>} */
+      const untilAllSaid = async (what) => {
+        const limit = Date.now() + 30000;
+        while (!rivals.every((r) => what.test(r.said))) {
+          assert.ok(Date.now() < limit, `still waiting for ${what}`);
+          // Throws when the file is not there.
+          texts.add(fs.readFileSync(lockFile(), 'utf8'));
+          await new Promise(setImmediate);
+        }
+      };
+      try {
+        await untilAllSaid(/^ready$/m);
+        for (const { child } of rivals) child.stdin.write('go\n');
+        await untilAllSaid(/^(took it|refused)$/m);
+        const winners = rivals.filter((r) => /^took it$/m.test(r.said));
+        assert.equal(winners.length, 1);
+        const now = fs.readFileSync(lockFile(), 'utf8');
+        assert.equal(JSON.parse(now).pid, winners[0].child.pid);
+        assert.deepEqual([...texts].filter((text) => text !== dead && text !== now), [], 'nobody else had it in between');
+      } finally {
+        for (const { child } of rivals) child.stdin.end('end\n');
+        await Promise.all(rivals.map((r) => r.gone));
+      }
+      assert.deepEqual(fs.readdirSync(home).filter((f) => f.startsWith('update.lock')), []);
+    });
+
+    it('is not replaced by two at once, but a process that died while it replaced one stops nobody', () => {
+      const dead = JSON.stringify({ pid: process.pid, startedAt: 'Thu Jan  1 00:00:00 1970', group: false });
+      const replacing = `${lockFile()}.replace`;
+      fs.writeFileSync(lockFile(), dead);
+      fs.writeFileSync(replacing, JSON.stringify({ pid: process.pid, startedAt: gate._internal.startedAt(process.pid), group: false }));
+      assert.equal(gate.acquire(), null);
+      assert.equal(fs.readFileSync(lockFile(), 'utf8'), dead);
+      fs.writeFileSync(replacing, dead);
+      const release = gate.acquire();
+      assert.equal(gate.isUpdating(), true);
+      release();
+      assert.deepEqual(fs.readdirSync(home).filter((f) => f.startsWith('update.lock')), []);
+    });
+
+    it('can still be taken after a process was killed anywhere in the middle of replacing it', () => {
+      const dead = JSON.stringify({ pid: process.pid, startedAt: 'Thu Jan  1 00:00:00 1970', group: false });
+      const beside = (n) => lockFile() + '.replace'.repeat(n);
+      const locks = () => fs.readdirSync(home).filter((f) => /^update\.lock(\.replace)*$/.test(f)).sort();
+      const underItsLock = (n) => `const { linkSync } = fs;
+        fs.linkSync = (from, to) => { linkSync(from, to); if (to === ${JSON.stringify(beside(n))}) die(); };`;
+      const afterTheRename = (n) => `const { renameSync } = fs;
+        fs.renameSync = (from, to) => { renameSync(from, to); if (to === ${JSON.stringify(beside(n))}) die(); };`;
+      for (const [name, deadBefore, killedAt, left] of [
+        ['with the lock beside it just taken', 1, underItsLock(1), 2],
+        ['right after it was replaced', 1, afterTheRename(0), 2],
+        ['while a dead lock beside it was being replaced', 2, underItsLock(2), 3],
+        ['right after a dead lock beside it was replaced', 2, afterTheRename(1), 3],
+        ['with several dead ones beside it', 4, underItsLock(4), 5]
+      ]) {
+        for (let n = 0; n < deadBefore; n++) fs.writeFileSync(beside(n), dead);
+        const killed = spawnSync(process.execPath, ['-e', `${otherGate()}
+          const fs = require('node:fs');
+          const die = () => { process.kill(process.pid, 'SIGKILL'); Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0); };
+          ${killedAt}
+          gate.acquire();`]);
+        assert.equal(killed.signal, 'SIGKILL', name);
+        assert.equal(locks().length, left, `${name}: what it left`);
+        assert.equal(gate.isUpdating(), false, `${name}: it holds nothing back`);
+        const release = gate.acquire();
+        assert.ok(release, `${name}: it can be taken`);
+        assert.deepEqual(locks(), ['update.lock'], `${name}: the others are gone`);
+        assert.equal(gate.isUpdating(), true, name);
+        release();
+        assert.deepEqual(locks(), [], name);
+      }
     });
 
     it('counts for the holder when its start time cannot be asked', () => {
@@ -542,6 +691,93 @@ describe('the update gate (#4207)', () => {
       Object.assign(behindOrigin, { pullFastForward, isCheckEnabled });
       updateRunner._internal.run = run;
     }
+  });
+
+  describe('the background check for new commits', () => {
+    const git = { ...behindOrigin._internal };
+    let paused; let fetches; let over;
+
+    beforeEach(() => {
+      paused = {};
+      fetches = 0;
+      over = () => {};
+      behindOrigin._reset();
+      Object.assign(behindOrigin._internal, {
+        gitSymbolicRef: (cb) => { paused.branch = () => cb(null, 'refs/heads/main\n'); },
+        gitFetch: (cb) => { fetches++; paused.fetch = () => cb(null, ''); },
+        gitRevList: (cb) => cb(null, '3\n')
+      });
+    });
+
+    afterEach(() => {
+      over();
+      Object.assign(behindOrigin._internal, git);
+      behindOrigin._reset();
+    });
+
+    it('keeps an update waiting from its first step until its fetch has ended', async () => {
+      const run = updateRunner._internal.run;
+      let started = 0;
+      updateRunner._internal.run = async (_opts, over) => { started++; over(); return { ok: false, code: 'no-update' }; };
+      try {
+        const check = behindOrigin.refresh();
+        const update = send('POST', '/api/update/apply', {});
+        await aMoment();
+        assert.deepEqual([started, fetches], [0, 0], 'before its fetch');
+        paused.branch();
+        await new Promise((resolve) => { setTimeout(resolve, 400); });
+        assert.deepEqual([started, fetches], [0, 1], 'during its fetch');
+        paused.fetch();
+        assert.deepEqual([(await check).state, (await check).commitsAhead], ['measured', 3]);
+        assert.equal((await update).body.code, 'no-update');
+        assert.equal(started, 1);
+      } finally {
+        updateRunner._internal.run = run;
+      }
+    });
+
+    it('starts no fetch when an update began since its first step, and keeps the last answer', async () => {
+      // An update of this server, and one that another process runs.
+      for (const start of [() => gate.begin(), () => gate.acquire()]) {
+        behindOrigin._reset();
+        fetches = 0;
+        let check = behindOrigin.refresh();
+        over = start();
+        paused.branch();
+        assert.equal(fetches, 0);
+        assert.deepEqual(await check, { commitsAhead: 0, skipped: null, state: 'unknown', reason: 'an update is being applied', checkedAt: null });
+        assert.equal(behindOrigin.snapshot({}).state, 'pending', 'it counts as not measured');
+        over();
+
+        check = behindOrigin.refresh();
+        paused.branch();
+        paused.fetch();
+        const last = await check;
+        assert.deepEqual([last.state, last.commitsAhead, fetches], ['measured', 3, 1]);
+
+        check = behindOrigin.refresh();
+        over = start();
+        paused.branch();
+        assert.equal(fetches, 1);
+        assert.equal(await check, last);
+        over();
+      }
+    });
+
+    it('holds nothing back once it has ended, however it ended', async () => {
+      const fail = (cb) => cb(new Error('no'), '');
+      const crash = () => { throw new Error('spawn refused'); };
+      const good = { gitSymbolicRef: (cb) => cb(null, ''), gitFetch: (cb) => cb(null, ''), gitRevList: (cb) => cb(null, '0\n') };
+      const ends = [{}, { gitRevList: (cb) => cb(null, 'x') }, { gitSymbolicRef: (cb) => cb(Object.assign(new Error('detached'), { code: 1 }), '') }];
+      for (const step of Object.keys(good)) ends.push({ [step]: fail }, { [step]: crash });
+      for (const end of ends) {
+        Object.assign(behindOrigin._internal, good, end);
+        const check = behindOrigin.measure();
+        assert.equal(gate.isAtWork(), true);
+        await check;
+        assert.equal(gate.isAtWork(), false, JSON.stringify(Object.keys(end)));
+      }
+    });
   });
 
   it('an update waits for a launch that was answered before it began', async () => {
