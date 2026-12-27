@@ -267,7 +267,7 @@ describe('route security', () => {
   }
 
   const server = read('server.js');
-  const KB_GUARD = "  if (!operatorProjectCaller(req, res, 'search the knowledge base')) return;\n";
+  const KB_GUARD = "  if (!helpReadCaller(req, res, 'search the knowledge base')) return;\n";
 
   it('finds the v6 routes', () => {
     assert.ok(unguardedV6Routes(server).routes >= 134, 'fewer /api/v6 routes than v6.2.0 shipped');
@@ -281,39 +281,39 @@ describe('route security', () => {
     assert.ok(server.includes(KB_GUARD), 'mutation anchor missing from server.js');
     const flagged = (src) => unguardedV6Routes(src).unguarded;
     assert.deepEqual(flagged(server.replace(KB_GUARD, '')), ['GET /api/v6/kb/search'], 'guard removed');
-    assert.deepEqual(flagged(server.replace(KB_GUARD, "  operatorProjectCaller(req, res, 'search the knowledge base');\n")),
+    assert.deepEqual(flagged(server.replace(KB_GUARD, "  helpReadCaller(req, res, 'search the knowledge base');\n")),
       ['GET /api/v6/kb/search'], 'result ignored');
-    assert.deepEqual(flagged(server.replace(KB_GUARD, "  if (operatorProjectCaller(req, res, 'search the knowledge base')) return;\n")),
+    assert.deepEqual(flagged(server.replace(KB_GUARD, "  if (helpReadCaller(req, res, 'search the knowledge base')) return;\n")),
       ['GET /api/v6/kb/search'], 'test inverted');
     assert.deepEqual(flagged(server.replace(KB_GUARD,
-      "  const ok = operatorProjectCaller(req, res, 'search the knowledge base');\n  if (ok) return;\n")),
+      "  const ok = helpReadCaller(req, res, 'search the knowledge base');\n  if (ok) return;\n")),
     ['GET /api/v6/kb/search'], 'const form inverted');
     assert.deepEqual(flagged(server.replace(KB_GUARD,
-      "  const ok = operatorProjectCaller(req, res, 'search the knowledge base');\n  if (!ok) return;\n")),
+      "  const ok = helpReadCaller(req, res, 'search the knowledge base');\n  if (!ok) return;\n")),
     [], 'the const fail-closed form is accepted');
     const create = "  if (!operatorProjectCaller(req, res, 'create a logical project')) return;\n  const b = _v6Body(body);\n";
     assert.ok(server.includes(create), 'mutation anchor missing from server.js');
     assert.deepEqual(flagged(server.replace(KB_GUARD,
-      "  if (req) {\n  if (!operatorProjectCaller(req, res, 'search the knowledge base')) return;\n  }\n")),
+      "  if (req) {\n  if (!helpReadCaller(req, res, 'search the knowledge base')) return;\n  }\n")),
     ['GET /api/v6/kb/search'], 'guard nested in a branch');
     assert.deepEqual(flagged(server.replace(KB_GUARD,
-      "  [0].forEach(() => { if (!operatorProjectCaller(req, res, 'search the knowledge base')) return; });\n")),
+      "  [0].forEach(() => { if (!helpReadCaller(req, res, 'search the knowledge base')) return; });\n")),
     ['GET /api/v6/kb/search'], 'guard nested in a callback');
     assert.deepEqual(flagged(server.replace(KB_GUARD,
-      "  if (req) if (!operatorProjectCaller(req, res, 'search the knowledge base')) return;\n")),
+      "  if (req) if (!helpReadCaller(req, res, 'search the knowledge base')) return;\n")),
     ['GET /api/v6/kb/search'], 'guard in a brace-less branch');
     assert.deepEqual(flagged(server.replace(KB_GUARD,
-      "  if (req) ; else if (!operatorProjectCaller(req, res, 'search the knowledge base')) return;\n")),
+      "  if (req) ; else if (!helpReadCaller(req, res, 'search the knowledge base')) return;\n")),
     ['GET /api/v6/kb/search'], 'guard in a brace-less else branch');
     assert.deepEqual(flagged(server.replace(KB_GUARD,
-      "  if (!operatorProjectCaller(req, res, 'search the knowledge base', body && body.q)) return;\n")),
+      "  if (!helpReadCaller(req, res, 'search the knowledge base', body && body.q)) return;\n")),
     ['GET /api/v6/kb/search'], 'a body read inside the guard call itself');
     assert.deepEqual(flagged(server.replace(KB_GUARD,
-      "  if (!operatorProjectCaller(req, res, _v6Lookup(req))) return;\n")),
+      "  if (!helpReadCaller(req, res, _v6Lookup(req))) return;\n")),
     ['GET /api/v6/kb/search'], 'another call inside the guard call itself');
     for (const [label, guard] of [
-      ['a parenthesised callee inside the guard call', "  if (!operatorProjectCaller(req, res, (_v6Lookup)())) return;\n"],
-      ['a non-literal action inside the guard call', "  if (!operatorProjectCaller(req, res, action)) return;\n"],
+      ['a parenthesised callee inside the guard call', "  if (!helpReadCaller(req, res, (_v6Lookup)())) return;\n"],
+      ['a non-literal action inside the guard call', "  if (!helpReadCaller(req, res, action)) return;\n"],
       ['a parenthesised callee before the guard', "  (_v6Lookup)();\n" + KB_GUARD],
       ['a computed callee before the guard', "  _v6[name]();\n" + KB_GUARD],
       ['an optional call before the guard', "  _v6Lookup?.();\n" + KB_GUARD],
@@ -322,10 +322,10 @@ describe('route security', () => {
       ['a member call named like an approved read before the guard', "  untrusted.parseQuery();\n" + KB_GUARD],
       ['a property read (a possible getter) before the guard', "  req.x;\n" + KB_GUARD],
       ['an empty statement before the guard', "  ;\n" + KB_GUARD],
-      ['a guard that does not return when the check fails', "  if (!operatorProjectCaller(req, res, 'search the knowledge base')) res.end();\n"],
-      ['a guard that returns a call', "  if (!operatorProjectCaller(req, res, 'search the knowledge base')) return _v6Lookup();\n"],
-      ['a const-form guard that returns a call', "  const ok = operatorProjectCaller(req, res, 'search the knowledge base');\n  if (!ok) return _v6Lookup();\n"],
-      ['a const-form guard chained without a semicolon', "  const ok = operatorProjectCaller(req, res, 'search the knowledge base')\n  if (!ok) return;\n"]
+      ['a guard that does not return when the check fails', "  if (!helpReadCaller(req, res, 'search the knowledge base')) res.end();\n"],
+      ['a guard that returns a call', "  if (!helpReadCaller(req, res, 'search the knowledge base')) return _v6Lookup();\n"],
+      ['a const-form guard that returns a call', "  const ok = helpReadCaller(req, res, 'search the knowledge base');\n  if (!ok) return _v6Lookup();\n"],
+      ['a const-form guard chained without a semicolon', "  const ok = helpReadCaller(req, res, 'search the knowledge base')\n  if (!ok) return;\n"]
     ]) {
       assert.deepEqual(flagged(server.replace(KB_GUARD, guard)), ['GET /api/v6/kb/search'], label);
     }

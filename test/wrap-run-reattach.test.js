@@ -86,6 +86,35 @@ describe('wrap-run reattach wiring (#583)', () => {
       assert.equal(resp.ok, true);
     });
 
+    it('offers the way out when an update does not end, and no other refusal (#4207) — executed', async () => {
+      for (const [code, asked] of [['UPDATE_RUNNING', 1], ['UPDATE_NEEDS_RECOVERY', 0]]) {
+        const confirms = [];
+        const bodies = [];
+        const sandbox = {
+          console, Response, Headers,
+          confirm: (msg) => { confirms.push(msg); return true; },
+          fetch: async (url, init) => {
+            bodies.push(JSON.parse(init.body));
+            return new Response(JSON.stringify(bodies.length === 1 ? { error: 'not now', code } : { ok: true }), {
+              status: bodies.length === 1 ? 409 : 200, headers: { 'Content-Type': 'application/json' }
+            });
+          }
+        };
+        sandbox.window = sandbox;
+        vm.createContext(sandbox);
+        vm.runInContext(apiHelperSrc, sandbox);
+        const resp = await vm.runInContext(`
+          const api = tcCreateApi({});
+          tcCreateRestartFlow({ api, apiMutate: tcCreateApiMutate(api), win: window })
+            .postServerRestart();
+        `, sandbox);
+        assert.equal(confirms.length, asked, code);
+        assert.deepEqual(bodies, asked ? [{}, { force: true }] : [{}]);
+        if (asked) assert.match(confirms[0], /half-updated checkout/);
+        else assert.equal(resp, null);
+      }
+    });
+
     it('declining the force leaves the wrap alone — executed', async () => {
       const bodies = [];
       const sandbox = {

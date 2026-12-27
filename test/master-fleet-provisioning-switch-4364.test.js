@@ -274,8 +274,11 @@ describe('the switch "May set up projects and fleets" at POST /api/master/fleet-
 
   it('point 5: the switch raises the generation; a session that reads it fresh keeps its authority, a kept number is refused as stale', async () => {
     setLevel('write');
-    const kept = Number(/x-tangleclaw-authority-generation: (\d+)/.exec(identity())[1]);
-    assert.equal(kept, authority().generation, 'precondition: the identity carries the generation of its writing');
+    // A-690-W3-3: the identity writes no generation number in either example; a
+    // session that nonetheless kept the number of its writing is refused once
+    // the switch raises it.
+    assert.doesNotMatch(identity(), /x-tangleclaw-authority-generation: \d/, 'no written number anywhere in the identity');
+    const kept = authority().generation;
     assert.equal((await post(true)).status, 200);
 
     const config = store.config.load();

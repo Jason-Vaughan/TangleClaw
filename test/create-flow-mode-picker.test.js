@@ -125,7 +125,7 @@ describe('create flow routes through the launch gate (#401)', () => {
     const sandbox = {
       console,
       state: {
-        projects: [{ name: 'proj-x', engineId: 'claude', session: null }],
+        projects: [{ name: 'proj-x', engine: { id: 'claude' }, session: null }],
         config: { defaultEngine: 'claude' },
         engines: [{ id: 'claude', launchModes: CLAUDE_PROFILE.launchModes,
           defaultLaunchMode: CLAUDE_PROFILE.defaultLaunchMode }]
@@ -140,6 +140,7 @@ describe('create flow routes through the launch gate (#401)', () => {
       // The gate asks the shared helper which modes the engine will run, so it
       // comes along: running the REAL gate is the point of this test.
       liftDeclaration(API_HELPER_SRC, 'function tcHonoredLaunchModes(engine)'),
+      liftDeclaration(API_HELPER_SRC, 'function tcResolveEngineProfile('),
       liftDeclaration(LANDING_SRC, 'function proceedWithLaunchModeCheck(name, project, continuityMode)'),
       liftDeclaration(LANDING_SRC, 'async function launchProject(name)'),
       'globalThis.launchProject = launchProject;'
@@ -161,7 +162,7 @@ describe('create flow routes through the launch gate (#401)', () => {
     const sandbox = {
       console,
       state: {
-        projects: [{ name: 'proj-x', engineId: 'claude', session: null,
+        projects: [{ name: 'proj-x', engine: { id: 'claude' }, session: null,
           showLaunchModePicker: false }],
         config: { defaultEngine: 'claude' },
         engines: [{ id: 'claude', launchModes: CLAUDE_PROFILE.launchModes,
@@ -177,6 +178,7 @@ describe('create flow routes through the launch gate (#401)', () => {
       // The gate asks the shared helper which modes the engine will run, so it
       // comes along: running the REAL gate is the point of this test.
       liftDeclaration(API_HELPER_SRC, 'function tcHonoredLaunchModes(engine)'),
+      liftDeclaration(API_HELPER_SRC, 'function tcResolveEngineProfile('),
       liftDeclaration(LANDING_SRC, 'function proceedWithLaunchModeCheck(name, project, continuityMode)'),
       liftDeclaration(LANDING_SRC, 'async function launchProject(name)'),
       'globalThis.launchProject = launchProject;'

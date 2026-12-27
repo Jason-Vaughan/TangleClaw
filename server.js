@@ -144,7 +144,8 @@ const sessionHistoryBackfill = require('./lib/session-history-backfill');
 const portScanner = require('./lib/port-scanner');
 const modelStatus = require('./lib/model-status');
 const updateChecker = require('./lib/update-checker');
-const updateApplier = require('./lib/update-applier');
+const updateGate = require('./lib/update-gate');
+const updateRunner = require('./lib/update-runner');
 const serverInfo = require('./lib/server-info');
 const tangleclawHome = require('./lib/tangleclaw-home');
 const behindOrigin = require('./lib/behind-origin');
@@ -224,6 +225,7 @@ const launchAgentScan = require('./lib/launchagent-scan');
 const v3Validator = require('./lib/v6/sprint-report-validator-v3');
 const c1 = require('./lib/v6/c1-logical-projects');
 const e5 = require('./lib/v6/e5-kaizen-ledger');
+const e5Pings = require('./lib/v6/e5-kaizen-pings');
 const authorityService = require('./lib/v6/authority-service');
 const transitionLedger = require('./lib/v6/transition-ledger');
 const incidentRegistry = require('./lib/v6/incident-registry');
@@ -247,6 +249,8 @@ const d3Openweight = require('./lib/v6/d3-openweight-qualification');
 const b3Settings = require('./lib/v6/b3-settings-assistant');
 const e6bAsk = require('./lib/v6/e6b-report-narrative-synthesizer');
 const f1Kb = require('./lib/v6/f1-knowledge-base');
+const helpIndex = require('./lib/help-index');
+const helpRoutes = require('./lib/routes/help');
 const f2Parity = require('./lib/v6/f2-code-doc-parity');
 const f3Support = require('./lib/v6/f3-support-diagnostic-scrubber');
 const h2Walkthroughs = require('./lib/v6/h2-educational-walkthroughs');
@@ -1838,6 +1842,15 @@ route('POST', '/api/server/restart', async (req, res, _params, body) => {
     return true;
   };
   if (refuseIfWrapping()) return;
+  // The update this request waited for may have left a checkout that no server
+  // should start from (#4207). Asked again after the 202 below.
+  const force = !!(body && body.force === true);
+  const updateBroke = () => !force && updateRunner.brokeSince(req.tcReceivedAt);
+  if (updateBroke()) {
+    return errorResponse(res, 409,
+      'Not restarted: the update that was running did not finish and left the checkout in need of a manual recovery. '
+      + 'Restart when that is done.', 'UPDATE_NEEDS_RECOVERY');
+  }
   const mechanism = serverInfo.detectRestartMechanism();
   if (!mechanism) {
     jsonResponse(res, 501, {
@@ -1880,7 +1893,21 @@ route('POST', '/api/server/restart', async (req, res, _params, body) => {
   // operator (the dialog closes, then ~300ms later polling begins —
   // visually instantaneous). Bumped from 80ms after Critic-flagged
   // remote-truncation risk on #235.
-  setTimeout(() => {
+  setTimeout(async () => {
+    // An update can have begun since the 202 (#4207). Restart onto the finished
+    // checkout; `force` is the way out if it never ends.
+    while (!force && updateGate.isUpdating()) await updateGate.waitUntilFree();
+    // That can have taken minutes, so what could refuse the request is asked
+    // once more. Nobody waits for the answer now; the log has it.
+    const wrapping = !force && wrapRunRegistry.anyRunning();
+    const held = controlGate.checkMutation({ surface: 'server-restart', subject: { kind: 'caller', caller: resolveControlCaller(req) } });
+    const reason = (updateBroke() && 'an update left the checkout in need of a manual recovery')
+      || (wrapping && `a session wrap is running for "${wrapping}"`)
+      || (held && held.message);
+    if (reason) {
+      log.error('The scheduled restart was dropped; ask for it again later', { reason });
+      return;
+    }
     // #2140 — execSync blocked the event loop for up to its own 5s timeout,
     // which kept this process from receiving SIGTERM the instant the restart
     // actually lands, so a successful restart could still spawnSync-ETIMEDOUT
@@ -1903,7 +1930,7 @@ route('POST', '/api/server/restart', async (req, res, _params, body) => {
       console.error('[server-restart] exec failed:', err.message, reason ? `— ${reason}` : '');
     });
   }, 300);
-});
+}, { waitsForUpdate: (body) => !(body && body.force === true), endsWraps: true });
 
 // The config routes are registered from their own module, at the position they
 // held; the setup credential decision and the ingress door reader the handlers
@@ -3156,7 +3183,7 @@ route('PUT', '/api/rules/global', (req, res, _params, body) => {
   // successful save into a failed response.
   const carrierSync = rulesRefresh.refreshGlobalRulesCarriers();
   jsonResponse(res, 200, { ok: true, carrierSync });
-}, { maxBodySize: 256 * 1024, signedInOperator: { action: 'change the global rules' } });
+}, { waitsForUpdate: true, maxBodySize: 256 * 1024, signedInOperator: { action: 'change the global rules' } });
 
 // POST /api/rules/global/reset
 route('POST', '/api/rules/global/reset', (req, res) => {
@@ -4831,14 +4858,16 @@ route('POST', '/api/update/check', (_req, res, _params, body) => {
 // where that cannot be promised: `git-error`, an unexpected git failure with the
 // pre-update `fromSha`, and `recovery-failed`, where putting the checkout back
 // after a failed step did not fully succeed and `recovery` says what is where.
-route('POST', '/api/update/apply', (req, res, _params, body) => {
+// The update runs in a process of its own (#4207): the server answers other
+// requests meanwhile, and finishes this one also when the browser has gone.
+route('POST', '/api/update/apply', async (req, res, _params, body) => {
   // #1861 — the same caller gate as restart. Checking for an update is not a
   // governed mutation and stays open; applying one is.
   if (controlRefused(res, { surface: 'update-apply', subject: { kind: 'caller', caller: resolveControlCaller(req) } })) return;
   // `discardDirty` opts into removing TangleClaw-written files that block the
   // update (#711 chunk 03). A strict-boolean gate like bindAllInterfaces': a
   // truthy string from a sloppy client must not authorize a discard.
-  const result = updateApplier.applyUpdate({
+  const result = await updateRunner.applyUpdate({
     discardDirty: !!(body && body.discardDirty === true)
   });
   if (result.ok) {
@@ -4848,7 +4877,7 @@ route('POST', '/api/update/apply', (req, res, _params, body) => {
     return;
   }
   jsonResponse(res, result.code === 'git-error' || result.code === 'recovery-failed' ? 500 : 409, result);
-});
+}, { waitsForUpdate: true, waitsForInstallWrap: true });
 
 // POST /api/update/pull — the safe fast-forward Pull action (#1223). Shown
 // only when the dashboard's last poll said `canFastForwardPull: true`; this
@@ -4889,7 +4918,7 @@ route('POST', '/api/update/pull', async (req, res) => {
     toSha: result.toSha,
     restartMechanism: serverInfo.detectRestartMechanism()
   });
-});
+}, { waitsForUpdate: true, holdsUpdatesBack: true });
 
 // POST /api/tmux/mouse — set a session-level mouse value, or `unset: true`
 // to remove the override so the session inherits the global again (#579).
@@ -9366,6 +9395,272 @@ function _serveViewPage(res, file) {
 // ── Request Handler ──
 
 /**
+ * The routes under one project that write to its checkout, or start something
+ * that does: its settings and engine files, a session launch, a wrap. When the
+ * project is the checkout this server runs from, they wait for an update
+ * (#4207). A route missing here is still safe, only less polite: the launch,
+ * the wrap, the engine files and the hook repair ask `lib/update-gate.js`
+ * themselves.
+ */
+const CHECKOUT_WRITING_ROUTES = new Set([
+  'PATCH /api/projects/:name',
+  'DELETE /api/projects/:name',
+  'POST /api/projects/:name/unarchive',
+  'POST /api/projects/:name/migrate-to-plugin',
+  'POST /api/projects/:name/actions/:command',
+  'POST /api/projects/:project/stranded-wraps/open-pr',
+  'POST /api/sessions/:project',
+  'POST /api/sessions/:project/engine-failover',
+  'POST /api/sessions/:project/switch-model',
+  'POST /api/sessions/:project/recover-retired-model',
+  'POST /api/sessions/:project/lifecycle-handoff/:handoffId/launch-replacement',
+  'POST /api/sessions/:project/wrap',
+  'POST /api/sessions/:project/governed-wrap',
+  'POST /api/sessions/:project/governed-wrap/:requestId/decision'
+]);
+
+/**
+ * Does this request change the checkout this server runs from?
+ * @param {object} matched - `matchRoute`'s answer.
+ * @returns {boolean}
+ */
+function _writesToInstall(matched) {
+  if (!CHECKOUT_WRITING_ROUTES.has(`${matched.method} ${matched.pattern}`)) return false;
+  const project = store.projects.getByName(matched.params.project || matched.params.name);
+  return !!project && updateGate.isInstallCheckout(project.path);
+}
+
+/**
+ * What a request has to wait for before its handler may run, if anything. An
+ * update that itself still waits here is not being applied yet and holds
+ * nothing back, so the work it waits for can finish.
+ * @param {object} matched - `matchRoute`'s answer.
+ * @param {object|null} body - The request's body.
+ * @returns {string|null} A sentence for the operator.
+ */
+function _updateInTheWay(matched, body) {
+  const rule = matched.options.waitsForUpdate;
+  const always = typeof rule === 'function' ? rule(body) : rule === true;
+  if ((always || _writesToInstall(matched)) && updateGate.isUpdating()) {
+    const wrapping = matched.options.endsWraps && wrapRunRegistry.runningProject();
+    return updateGate.UPDATE_RUNNING_MESSAGE
+      + (wrapping ? ` A session wrap is running too, for "${wrapping}": a forced restart would kill it mid-pipeline.` : '');
+  }
+  if (matched.options.waitsForInstallWrap) {
+    // The other way round: a wrap that is writing to this checkout goes first.
+    const wrapping = store.projects.list().find((p) => wrapRunRegistry.get(p.name).running && updateGate.isInstallCheckout(p.path));
+    if (wrapping) {
+      return `A session wrap is running for "${wrapping.name}", the project TangleClaw itself runs from. `
+        + 'The update was not started; update again when the wrap has finished.';
+    }
+    if (updateGate.isAtWork()) {
+      return 'A change to the project TangleClaw itself runs from is still being made, for example a session launch, a model switch or a pull. '
+        + 'The update was not started; update again when it has finished.';
+    }
+  }
+  return null;
+}
+
+/**
+ * The session gate: who is asking, and may they come in. Leaves its answer on
+ * the request (`tcSession`, `tcGateState`, `tcGateActive`). Asked when a request
+ * arrives, and again when one had to wait for an update, because a login can
+ * end meanwhile (#4207).
+ * @param {http.IncomingMessage} req
+ * @param {http.ServerResponse} res
+ * @param {object} asked
+ * @param {string} asked.method - The real method
+ * @param {string} asked.dispatchMethod - The method the routes are matched by
+ * @param {string} asked.pathname - The request's path
+ * @param {boolean} asked.looksLikeBrowser - `_looksLikeBrowser`'s answer
+ * @returns {boolean} False when the request has been refused and answered.
+ */
+function _passSessionGate(req, res, { method, dispatchMethod, pathname, looksLikeBrowser }) {
+  let tcSession = null;
+  const gateState = authGate.resolveGateState(_gateConfig, store.authSessions, _gateIngress,
+    () => _gateFallback(req.socket));
+  // The external GitHub webhook (#2990) carries no TangleClaw session at
+  // all — its own authentication IS the mandatory HMAC-SHA256 signature
+  // _handleGithubWebhook verifies, never this gate's cookie/CSRF model.
+  // Exempted from the challenge below so a real GitHub delivery reaches
+  // that verification instead of a 401 it could never satisfy (Ruling
+  // A610-PR3020-R1-HOLD-RECONCILED, PRR-A 5039bb93) — scoped to a non-
+  // browser POST at the exact Caddy-canonical path, and only while the
+  // gate is already stood down or merely ARMED (ordinary operation);
+  // LOCKED is deliberately excluded, since that state means the operator
+  // chose to shut even external integrations out.
+  const isGithubWebhookRequest = dispatchMethod === 'POST' && !looksLikeBrowser
+    && caddy.caddyCanonicalPath(req.url) === '/api/v6/webhooks/github';
+  const webhookGateExempt = isGithubWebhookRequest
+    && (authGate.standsDown(gateState) || gateState === authGate.GATE_STATES.ARMED);
+  // A phone scanning the slide has no TangleClaw session. The question page
+  // and its submit route are the whole public door: a well-formed code only,
+  // and submit still has to pass the rate limit inside the handler. Skipping
+  // the challenge here does not attach a session and does not admit any other
+  // path. The cross-site write above this block still refuses a foreign page.
+  const audienceQaExempt = tanglelensRoutes.isPublicAudienceRequest(dispatchMethod, pathname);
+  if (!authGate.standsDown(gateState) && !webhookGateExempt && !audienceQaExempt) {
+    // Resolved by the helper `handleUpgrade`'s gate also calls, so the two
+    // transports judge the same facts — see `_gateIdentity`.
+    const identity = _gateIdentity(req, req.socket, pathname);
+    tcSession = identity.session;
+    const verdict = authGate.evaluate({
+      method,
+      rawUrl: req.url,
+      pathname,
+      gateState,
+      session: tcSession,
+      submittedCsrf: authSession.csrfTokenFromRequest(req),
+      // The fleet carve-out (#1418 Critic R-1) — see `authGate.isMachineClient`.
+      machineClient: identity.machineClient
+    });
+    if (verdict.action === 'refuse-csrf') {
+      log.warn('Refused session-authenticated write with no valid CSRF token', {
+        method, path: pathname, username: tcSession.username
+      });
+      errorResponse(res, 403,
+        'This request is missing a valid CSRF token.', 'CSRF_TOKEN_INVALID');
+      return false;
+    }
+    if (verdict.action === 'challenge') {
+      log.info('Unauthenticated request refused', { method, path: pathname, gateState });
+      const setup = verdict.for === 'account-setup';
+      if (verdict.as === 'json') {
+        if (setup) {
+          errorResponse(res, 401,
+            'No account exists yet. Open this address in a browser to create one.', 'ACCOUNT_REQUIRED');
+        } else {
+          errorResponse(res, 401, 'Sign in to continue.', 'UNAUTHENTICATED');
+        }
+        return false;
+      }
+      // 401, not 200: a login page served as a success tells caches and uptime
+      // monitors the request worked. The body is the page a person needs.
+      if (setup) _serveAuthPage(res, 401, 'account-setup.html');
+      else _serveLoginPage(res, 401);
+      return false;
+    }
+  }
+  // Readable by the routes below, which must never re-derive identity: ADR 0016
+  // records that `users.getByName` returns the password hash, so anything
+  // asking "who is this" reads the session and not the user row.
+  req.tcSession = tcSession;
+  // Carried beside the session so a route reads THIS request's decision rather
+  // than asking again. `/api/auth/me` recomputed it, which was both a second
+  // config read and a seam where the two answers could one day disagree.
+  req.tcGateState = gateState;
+  req.tcGateActive = !authGate.standsDown(gateState);
+  return true;
+}
+
+/**
+ * The checks every API request passes before its handler runs. Also run again
+ * for a request that had to wait for an update.
+ * @param {http.IncomingMessage} req
+ * @param {http.ServerResponse} res
+ * @param {object} matched - `matchRoute`'s answer.
+ * @param {string} method - The request's method, for the log.
+ * @param {string} pathname - The request's path.
+ * @returns {object|null} What admitted the caller, or null when the request has
+ *   been refused and answered.
+ */
+function _admitApiRequest(req, res, matched, method, pathname) {
+  /**
+   * @param {...*} answer - `errorResponse`'s arguments after the response.
+   * @returns {null}
+   */
+  const refuse = (...answer) => {
+    errorResponse(res, ...answer);
+    return null;
+  };
+
+  // AUTH-4 — M2M service-token gate on the PortHub + shared-docs surfaces. A
+  // no-op when serviceTokenEnabled is false (default), so the surfaces stay
+  // byte-for-byte open until the operator opts in.
+  // Whether a service token was actually checked on this request: the gate is
+  // on AND the token matched. Read from the one config load that made the
+  // decision, so the guard below cannot see a gate the check above did not.
+  let serviceTokenVerified = false;
+  if (serviceToken.requiresServiceToken(pathname)) {
+    // Outside the handler's error boundary below, like the launch-binding
+    // check after it: a config read that throws is answered here, or the
+    // request gets no response at all.
+    let tokenConfig;
+    let gate;
+    try {
+      tokenConfig = store.config.load();
+      gate = serviceToken.validateRequest(req.headers, tokenConfig);
+    } catch (err) { // prawduct:allow prawduct/broad-except -- the dispatcher's boundary for a read that sits ahead of the route's own: any failure must still answer the request
+      log.error('Service-token check failed: the request is refused', {
+        method, path: pathname, error: err.message, stack: err.stack
+      });
+      return refuse(500, 'Internal server error', 'INTERNAL_ERROR');
+    }
+    if (!gate.ok) {
+      // Log the denial (never the token) — the gate returns before the normal
+      // access-log line below, so without this a rejected M2M caller leaves no
+      // trace for the operator to debug.
+      log.warn('Service-token gate denied request', { method, path: pathname, code: gate.code });
+      return refuse(gate.status, gate.message, gate.code);
+    }
+    serviceTokenVerified = Boolean(tokenConfig && tokenConfig.serviceTokenEnabled);
+  }
+
+  // #2819, Charter A496 section 3 (Architect Ruling A2819, R1): the
+  // Advisor is mechanically refused on every /api/* route except its own
+  // (/api/advisor/*) -- GET included, not just mutations. Genuinely ahead
+  // of the mutating-only binding.allowed check below now (an R1 finding:
+  // an earlier version of this comment claimed the ordering this code did
+  // not yet have) -- otherwise a verified Advisor's own MUTATING request
+  // (POST/PUT/PATCH/DELETE) hits launchBindingGuard.judge first and is
+  // refused as a generic 403 LAUNCH_BINDING_INVALID/project-claim-missing,
+  // never reaching this route's own ADVISOR_SCOPE_VIOLATION message, since
+  // sharedDocsAccess.resolveBinding has no concept of an advisor caller to
+  // resolve to. Session launch/kill/wrap is also independently refused in
+  // lib/routes/_callers.js#_requireSessionLifecycleCaller (that route
+  // family has its own, more specific message); this is the blanket floor
+  // behind it, covering every other route family (Medusa send,
+  // project/group mutations, non-advisory bridge routes, and any future
+  // route) with one check rather than a per-family list that could go
+  // stale as new routes are added.
+  if (!pathname.startsWith('/api/advisor/') && advisor.isAdvisorRequest(req)) {
+    log.warn('Request refused: the Advisor role may act only through its own API', { method, path: pathname });
+    return refuse(403, 'The Advisor role may act only through its own API (/api/advisor/*).', 'ADVISOR_SCOPE_VIOLATION');
+  }
+  // The floor under every mutating route (#2233): the caller must be known
+  // before a handler runs. It establishes who is asking and nothing more; each
+  // route's own check of what that caller may touch still runs after it.
+  // The check reads the store, and this call sits outside the handler's
+  // error boundary below. A read that throws is answered here: left to
+  // escape, the request gets no response and the caller's socket stays open.
+  // The answer is a refusal, because who is asking was never established.
+  let binding;
+  try {
+    binding = launchBindingGuard.judge(req, { ...matched, serviceTokenVerified });
+  } catch (err) {
+    log.error('Launch binding check failed: the request is refused', {
+      method, path: pathname, error: err.message, stack: err.stack
+    });
+    return refuse(500, 'Internal server error', 'INTERNAL_ERROR');
+  }
+  if (!binding.allowed) {
+    log.warn('Mutating request refused: the caller is not bound to a live, current launch', {
+      method, path: pathname, code: binding.code, reason: binding.reason
+    });
+    return refuse(binding.status, binding.message, binding.code, { reason: binding.reason });
+  }
+  // A route that grants or approves authority over sessions (#2378) admits the
+  // operator only signed in. Keyed on what admitted the request: a project,
+  // the Project Master or a service token never meets this check, so a
+  // session's own proposal or an authority's own release is unchanged.
+  if (matched.options.signedInOperator && binding.via === sharedDocsAccess.KINDS.OPERATOR
+    && !_requireSignedInOperator(req, res, matched.options.signedInOperator)) {
+    return null;
+  }
+  return binding;
+}
+
+/**
  * Main HTTP request handler: the outer edge of every request.
  *
  * Node calls this directly and answers nothing itself when it fails. Whatever
@@ -9420,6 +9715,8 @@ function _routeOf(method, pathname) {
  */
 async function _dispatchRequest(req, res, urlObj) {
   const startTime = Date.now();
+  // For a route that must know what happened while it waited (#4207).
+  req.tcReceivedAt = startTime;
   const pathname = urlObj.pathname;
   const method = req.method.toUpperCase();
   serverPauses.rename(_addressKind(pathname));
@@ -9634,74 +9931,7 @@ async function _dispatchRequest(req, res, urlObj) {
   // The session is resolved for EVERY request once the gate is live, including
   // ones it then waves through, because the CSRF check needs it and because
   // `/api/auth/me` answers from it.
-  let tcSession = null;
-  const gateState = authGate.resolveGateState(_gateConfig, store.authSessions, _gateIngress,
-    () => _gateFallback(req.socket));
-  // The external GitHub webhook (#2990) carries no TangleClaw session at
-  // all — its own authentication IS the mandatory HMAC-SHA256 signature
-  // _handleGithubWebhook verifies, never this gate's cookie/CSRF model.
-  // Exempted from the challenge below so a real GitHub delivery reaches
-  // that verification instead of a 401 it could never satisfy (Ruling
-  // A610-PR3020-R1-HOLD-RECONCILED, PRR-A 5039bb93) — scoped to a non-
-  // browser POST at the exact Caddy-canonical path, and only while the
-  // gate is already stood down or merely ARMED (ordinary operation);
-  // LOCKED is deliberately excluded, since that state means the operator
-  // chose to shut even external integrations out.
-  const isGithubWebhookRequest = dispatchMethod === 'POST' && !looksLikeBrowser
-    && caddy.caddyCanonicalPath(req.url) === '/api/v6/webhooks/github';
-  const webhookGateExempt = isGithubWebhookRequest
-    && (authGate.standsDown(gateState) || gateState === authGate.GATE_STATES.ARMED);
-  // A phone scanning the slide has no TangleClaw session. The question page
-  // and its submit route are the whole public door: a well-formed code only,
-  // and submit still has to pass the rate limit inside the handler. Skipping
-  // the challenge here does not attach a session and does not admit any other
-  // path. The cross-site write above this block still refuses a foreign page.
-  const audienceQaExempt = tanglelensRoutes.isPublicAudienceRequest(dispatchMethod, pathname);
-  if (!authGate.standsDown(gateState) && !webhookGateExempt && !audienceQaExempt) {
-    // Resolved by the helper `handleUpgrade`'s gate also calls, so the two
-    // transports judge the same facts — see `_gateIdentity`.
-    const identity = _gateIdentity(req, req.socket, pathname);
-    tcSession = identity.session;
-    const verdict = authGate.evaluate({
-      method,
-      rawUrl: req.url,
-      pathname,
-      gateState,
-      session: tcSession,
-      submittedCsrf: authSession.csrfTokenFromRequest(req),
-      // The fleet carve-out (#1418 Critic R-1) — see `authGate.isMachineClient`.
-      machineClient: identity.machineClient
-    });
-    if (verdict.action === 'refuse-csrf') {
-      log.warn('Refused session-authenticated write with no valid CSRF token', {
-        method, path: pathname, username: tcSession.username
-      });
-      return errorResponse(res, 403,
-        'This request is missing a valid CSRF token.', 'CSRF_TOKEN_INVALID');
-    }
-    if (verdict.action === 'challenge') {
-      log.info('Unauthenticated request refused', { method, path: pathname, gateState });
-      const setup = verdict.for === 'account-setup';
-      if (verdict.as === 'json') {
-        return setup
-          ? errorResponse(res, 401,
-            'No account exists yet. Open this address in a browser to create one.', 'ACCOUNT_REQUIRED')
-          : errorResponse(res, 401, 'Sign in to continue.', 'UNAUTHENTICATED');
-      }
-      // 401, not 200: a login page served as a success tells caches and uptime
-      // monitors the request worked. The body is the page a person needs.
-      return setup ? _serveAuthPage(res, 401, 'account-setup.html') : _serveLoginPage(res, 401);
-    }
-  }
-  // Readable by the routes below, which must never re-derive identity: ADR 0016
-  // records that `users.getByName` returns the password hash, so anything
-  // asking "who is this" reads the session and not the user row.
-  req.tcSession = tcSession;
-  // Carried beside the session so a route reads THIS request's decision rather
-  // than asking again. `/api/auth/me` recomputed it, which was both a second
-  // config read and a seam where the two answers could one day disagree.
-  req.tcGateState = gateState;
-  req.tcGateActive = !authGate.standsDown(gateState);
+  if (!_passSessionGate(req, res, { method, dispatchMethod, pathname, looksLikeBrowser })) return;
 
   // The login page itself, on the one path `lib/auth-gate.js` exempts for it.
   // Served whether or not the gate is live, so the path does not blink into
@@ -9709,7 +9939,7 @@ async function _dispatchRequest(req, res, urlObj) {
   // nothing to sign in to, so the same path answers with the first-account
   // page rather than a login form that can only fail.
   if (dispatchMethod === 'GET' && pathname === '/login') {
-    return gateState === authGate.GATE_STATES.ACCOUNT_REQUIRED
+    return req.tcGateState === authGate.GATE_STATES.ACCOUNT_REQUIRED
       ? _serveAuthPage(res, 200, 'account-setup.html')
       : _serveLoginPage(res, 200);
   }
@@ -9765,92 +9995,27 @@ async function _dispatchRequest(req, res, urlObj) {
       recordTcAwareness(req.headers);
     }
 
-    // AUTH-4 — M2M service-token gate on the PortHub + shared-docs surfaces. A
-    // no-op when serviceTokenEnabled is false (default), so the surfaces stay
-    // byte-for-byte open until the operator opts in.
-    // Whether a service token was actually checked on this request: the gate is
-    // on AND the token matched. Read from the one config load that made the
-    // decision, so the guard below cannot see a gate the check above did not.
-    let serviceTokenVerified = false;
-    if (serviceToken.requiresServiceToken(pathname)) {
-      // Outside the handler's error boundary below, like the launch-binding
-      // check after it: a config read that throws is answered here, or the
-      // request gets no response at all.
-      let tokenConfig;
-      let gate;
-      try {
-        tokenConfig = store.config.load();
-        gate = serviceToken.validateRequest(req.headers, tokenConfig);
-      } catch (err) { // prawduct:allow prawduct/broad-except -- the dispatcher's boundary for a read that sits ahead of the route's own: any failure must still answer the request
-        log.error('Service-token check failed: the request is refused', {
-          method, path: pathname, error: err.message, stack: err.stack
-        });
-        return errorResponse(res, 500, 'Internal server error', 'INTERNAL_ERROR');
-      }
-      if (!gate.ok) {
-        // Log the denial (never the token) — the gate returns before the normal
-        // access-log line below, so without this a rejected M2M caller leaves no
-        // trace for the operator to debug.
-        log.warn('Service-token gate denied request', { method, path: pathname, code: gate.code });
-        return errorResponse(res, gate.status, gate.message, gate.code);
-      }
-      serviceTokenVerified = Boolean(tokenConfig && tokenConfig.serviceTokenEnabled);
-    }
+    let binding = _admitApiRequest(req, res, matched, method, pathname);
+    if (!binding) return;
 
-    // #2819, Charter A496 section 3 (Architect Ruling A2819, R1): the
-    // Advisor is mechanically refused on every /api/* route except its own
-    // (/api/advisor/*) -- GET included, not just mutations. Genuinely ahead
-    // of the mutating-only binding.allowed check below now (an R1 finding:
-    // an earlier version of this comment claimed the ordering this code did
-    // not yet have) -- otherwise a verified Advisor's own MUTATING request
-    // (POST/PUT/PATCH/DELETE) hits launchBindingGuard.judge first and is
-    // refused as a generic 403 LAUNCH_BINDING_INVALID/project-claim-missing,
-    // never reaching this route's own ADVISOR_SCOPE_VIOLATION message, since
-    // sharedDocsAccess.resolveBinding has no concept of an advisor caller to
-    // resolve to. Session launch/kill/wrap is also independently refused in
-    // lib/routes/_callers.js#_requireSessionLifecycleCaller (that route
-    // family has its own, more specific message); this is the blanket floor
-    // behind it, covering every other route family (Medusa send,
-    // project/group mutations, non-advisory bridge routes, and any future
-    // route) with one check rather than a per-family list that could go
-    // stale as new routes are added.
-    if (!pathname.startsWith('/api/advisor/') && advisor.isAdvisorRequest(req)) {
-      log.warn('Request refused: the Advisor role may act only through its own API', { method, path: pathname });
-      return errorResponse(res, 403, 'The Advisor role may act only through its own API (/api/advisor/*).', 'ADVISOR_SCOPE_VIOLATION');
-    }
-    // The floor under every mutating route (#2233): the caller must be known
-    // before a handler runs. It establishes who is asking and nothing more; each
-    // route's own check of what that caller may touch still runs after it.
-    // The check reads the store, and this call sits outside the handler's
-    // error boundary below. A read that throws is answered here: left to
-    // escape, the request gets no response and the caller's socket stays open.
-    // The answer is a refusal, because who is asking was never established.
-    let binding;
-    try {
-      binding = launchBindingGuard.judge(req, { ...matched, serviceTokenVerified });
-    } catch (err) {
-      log.error('Launch binding check failed: the request is refused', {
-        method, path: pathname, error: err.message, stack: err.stack
-      });
-      return errorResponse(res, 500, 'Internal server error', 'INTERNAL_ERROR');
-    }
-    if (!binding.allowed) {
-      log.warn('Mutating request refused: the caller is not bound to a live, current launch', {
-        method, path: pathname, code: binding.code, reason: binding.reason
-      });
-      return errorResponse(res, binding.status, binding.message, binding.code, { reason: binding.reason });
-    }
-    // A route that grants or approves authority over sessions (#2378) admits the
-    // operator only signed in. Keyed on what admitted the request: a project,
-    // the Project Master or a service token never meets this check, so a
-    // session's own proposal or an authority's own release is unchanged.
-    if (matched.options.signedInOperator && binding.via === sharedDocsAccess.KINDS.OPERATOR
-      && !_requireSignedInOperator(req, res, matched.options.signedInOperator)) {
-      return;
-    }
-
+    let workDone = null;
     try {
       const body = await parseBody(req, matched.options.maxBodySize);
+      // Asked once more right before the handler, in the same step: something
+      // else can have started since the wait ended.
+      do {
+        const { outcome, reason, waited } = await updateGate.waitUntilFree({ res, reason: () => _updateInTheWay(matched, body) });
+        if (outcome === 'gone') return;
+        if (outcome === 'busy') return errorResponse(res, 409, reason, 'UPDATE_RUNNING');
+        // The caller may have lost its launch or its login while it waited. What
+        // the route asks for itself, it asks from here on.
+        if (waited) {
+          if (!_passSessionGate(req, res, { method, dispatchMethod, pathname, looksLikeBrowser })) return;
+          binding = _admitApiRequest(req, res, matched, method, pathname);
+          if (!binding) return;
+        }
+      } while (_updateInTheWay(matched, body));
+      if (matched.options.holdsUpdatesBack || _writesToInstall(matched)) workDone = updateGate.beginWork();
       await matched.handler(req, res, matched.params, body);
     } catch (err) {
       if (err.status) {
@@ -9860,6 +10025,10 @@ async function _dispatchRequest(req, res, urlObj) {
         method, path: pathname, error: err.message, stack: err.stack
       });
       return errorResponse(res, 500, 'Internal server error', 'INTERNAL_ERROR');
+    } finally {
+      // A launch can answer after its handler has returned.
+      if (workDone && !res.writableEnded && !res.destroyed) res.once('close', workDone);
+      else if (workDone) workDone();
     }
 
     const duration = Date.now() - startTime;
@@ -11336,6 +11505,88 @@ route('GET', '/api/v6/kaizen/gate0-feed', (req, res) => {
   const visible = scope.allowedLogicalProjectIds === null
     ? rows : rows.filter((r) => _v6KaizenOwns(scope.allowedLogicalProjectIds, r.logical_project_id));
   jsonResponse(res, 200, visible);
+});
+
+// ── Friction pings (#3551) ──
+
+/**
+ * Prove a friction-ping write is the operator's own, or refuse it. A request
+ * carrying a launch binding is refused first, so no session can triage by
+ * dressing its request up as the dashboard's. Triage is the operator's alone:
+ * no server record names an Observer yet, and a project's name is not one.
+ * @param {http.IncomingMessage} req
+ * @param {http.ServerResponse} res - Written on refusal.
+ * @param {string} action - What the route does.
+ * @returns {{clearance: string, actor: (string|null)}|null}
+ */
+function _v6KaizenPingOperator(req, res, action) {
+  return _requireOperatorWriteExcludingLaunchBinding(req, res, {
+    logEvent: 'Refused a friction ping write',
+    logContext: { action },
+    fallbackAction: action,
+    sameOriginWhat: 'A friction ping write',
+    unauthenticated: `Sign in to ${action}.`,
+    machineClient: `Only the operator or a launched session may ${action}, and this local process is neither.`,
+    openToken: `This install has no login, so a request to ${action} must carry the anti-forgery token its dashboard was issued. `
+      + 'Reload the dashboard and try again.',
+    gateUnsupported: (gateState) => `Nobody can ${action} while the login gate is "${gateState}".`
+  });
+}
+
+/**
+ * Answer a friction-ping result, with the module's own sentence on a refusal.
+ * @param {http.ServerResponse} res
+ * @param {object} result - From `lib/v6/e5-kaizen-pings.js`.
+ * @param {number} [successStatus]
+ * @returns {void}
+ */
+function _v6RespondPing(res, result, successStatus = 200) {
+  if (result.ok) return jsonResponse(res, successStatus, result);
+  if (result.retryAfterSeconds) res.setHeader('Retry-After', String(result.retryAfterSeconds));
+  const { ok: _ok, code, ...extra } = result;
+  errorResponse(res, V6_STATUS_BY_CODE[code] || 400, e5Pings.describeRefusal(result), code, extra);
+}
+
+route('POST', '/api/v6/kaizen/pings', (req, res, _params, body) => {
+  const scope = kaizenScopeCaller(req, res, 'record a friction ping');
+  if (!scope) return;
+  const access = sharedDocsAccess.resolveAccess(req);
+  let caller = { source: 'operator', projectId: null, sessionId: null, lane: null };
+  if (access.kind === sharedDocsAccess.KINDS.PROJECT) {
+    const project = store.projects.get(access.projectId);
+    caller = { source: 'session', projectId: access.projectId, sessionId: access.sessionId, lane: project ? project.name : null };
+  } else if (!_v6KaizenPingOperator(req, res, 'record a friction ping')) {
+    return;
+  }
+  _v6RespondPing(res, e5Pings.createPing(v6Db(), { caller, report: _v6Body(body) }), 201);
+});
+
+route('GET', '/api/v6/kaizen/pings', (req, res) => {
+  const scope = kaizenScopeCaller(req, res, 'list friction pings');
+  if (!scope) return;
+  _v6RespondPing(res, e5Pings.listPings(v6Db(), {
+    query: parseQuery(reqUrl(req).search), logicalProjectIds: scope.allowedLogicalProjectIds
+  }));
+});
+
+route('POST', '/api/v6/kaizen/pings/:id/promote', (req, res, params, body) => {
+  const scope = kaizenScopeCaller(req, res, 'promote a friction ping');
+  if (!scope) return;
+  const proof = _v6KaizenPingOperator(req, res, 'promote a friction ping');
+  if (!proof) return;
+  _v6RespondPing(res, e5Pings.promotePing(v6Db(), {
+    id: params.id, fields: _v6Body(body), triagedBy: proof.actor || proof.clearance
+  }), 201);
+});
+
+route('POST', '/api/v6/kaizen/pings/:id/dismiss', (req, res, params, body) => {
+  const scope = kaizenScopeCaller(req, res, 'dismiss a friction ping');
+  if (!scope) return;
+  const proof = _v6KaizenPingOperator(req, res, 'dismiss a friction ping');
+  if (!proof) return;
+  _v6RespondPing(res, e5Pings.dismissPing(v6Db(), {
+    id: params.id, reason: _v6Body(body).reason, triagedBy: proof.actor || proof.clearance
+  }));
 });
 
 // ── Sprint Report Validator v3 (#2979) ──
@@ -14073,17 +14324,12 @@ let _v6KnowledgeBase = null;
 function _v6GetKnowledgeBase() {
   if (_v6KnowledgeBase) return _v6KnowledgeBase;
   try {
-    const manifest = productManual.readManualManifest(path.join(__dirname, 'docs', 'manual-manifest.json'));
-    const contents = {};
-    for (const page of manifest.pages) {
-      try {
-        contents[page.path] = fs.readFileSync(path.join(__dirname, page.path), 'utf8');
-      } catch {
-        // missing page: buildSnapshot reports it in missingPages
-      }
-    }
+    // #3485 Part A (A690-LA-W2A condition 1): ONE knowledge base. The manual's
+    // pages and the settings registry's virtual pages enter one snapshot
+    // through lib/help-index.js, and both the kb/* and help/* routes read
+    // this instance.
     const version = /^\d+\.\d+\.\d+$/.test(String(_getVersion())) ? String(_getVersion()) : '0.0.0';
-    _v6KnowledgeBase = f1Kb.createKnowledgeBase([f1Kb.buildSnapshot(manifest, contents, version)]);
+    _v6KnowledgeBase = helpIndex.buildHelpKnowledgeBase({ root: __dirname, version }).kb;
   } catch (err) {
     log.warn('v6 knowledge base unavailable', { error: err.message });
     return null;
@@ -14104,9 +14350,26 @@ function _v6KbContext(query) {
   return ctx;
 }
 
+/**
+ * The caller gate of the knowledge-base reads (#3485 Part A, A690-LA-W2A-1):
+ * the canonical kb/* routes admit the same callers as their /api/v6/help/*
+ * alias — the operator, the Project Master and a launch-bound active
+ * session — through ONE implementation, `lib/routes/help.js#helpReadCaller`.
+ * This bare name exists so the route-security scan
+ * (test/v6-master-release-qualification.test.js) reads the guard as the
+ * handler's first statement, exactly as it reads `operatorProjectCaller`.
+ * @param {http.IncomingMessage} req
+ * @param {http.ServerResponse} res
+ * @param {string} action - Completes a refusal sentence
+ * @returns {object|null} The caller's access, or null once a refusal was written
+ */
+function helpReadCaller(req, res, action) {
+  return helpRoutes.helpReadCaller(req, res, action);
+}
+
 route('GET', '/api/v6/kb/search', (req, res, _params) => {
   const query = parseQuery(reqUrl(req).search);
-  if (!operatorProjectCaller(req, res, 'search the knowledge base')) return;
+  if (!helpReadCaller(req, res, 'search the knowledge base')) return;
   const kb = _v6GetKnowledgeBase();
   if (!kb) return errorResponse(res, 503, 'The knowledge base could not be built from docs/manual-manifest.json', 'KB_UNAVAILABLE');
   _v6Respond(res, f1Kb.search(kb, (query && query.q) || '', _v6KbContext(query)));
@@ -14114,11 +14377,14 @@ route('GET', '/api/v6/kb/search', (req, res, _params) => {
 
 route('GET', '/api/v6/kb/contextual-help', (req, res, _params) => {
   const query = parseQuery(reqUrl(req).search);
-  if (!operatorProjectCaller(req, res, 'read contextual help')) return;
+  if (!helpReadCaller(req, res, 'read contextual help')) return;
   const kb = _v6GetKnowledgeBase();
   if (!kb) return errorResponse(res, 503, 'The knowledge base could not be built from docs/manual-manifest.json', 'KB_UNAVAILABLE');
   _v6Respond(res, f1Kb.contextualHelp(kb, (query && query.surface) || '', _v6KbContext(query)));
 });
+
+// #3485 Part A: the read-only /api/v6/help/* routes, over the same knowledge base.
+helpRoutes.register({ getKnowledgeBase: _v6GetKnowledgeBase });
 
 // ── F2: Code-to-doc parity (#2998) ──
 
