@@ -67,7 +67,7 @@
     },
     "bridge": {
       "label": "area:discord-bridge",
-      "why": "The operator bridge: Discord relay, the Project Master's structured surface, candidates and routes.",
+      "why": "The operator bridge: Discord relay, Admin-PM's structured surface, candidates and routes.",
       "paths": [
         "lib/bridge-*.js",
         "lib/bridge-helper/**",
@@ -145,7 +145,7 @@
     },
     "sessions": {
       "label": "area:sessions",
-      "why": "Session lifecycle in tmux and ttyd, the Project Master, transcripts, continuity, workload receipts, engine error watching, host-level causes of an apparently-idle session (#1112: a blocking macOS GUI dialog no pane capture can see), and the secure clipboard / secret uploader (#1032): a project's private `.tangleclaw/secrets/` store and the tmux-paste delivery path, alongside its `lib/uploads*.js` sibling (the ordinary, unprotected uploads folder). Also Admin-PM's experiential memory (#3500, `lib/admin-learnings.js`): untrusted notes a wrap distils for the next Admin-PM, which never become rules, unlike `area:session-rules`' Operator-rule learnings store.",
+      "why": "Session lifecycle in tmux and ttyd, Admin-PM, transcripts, continuity, workload receipts, engine error watching, host-level causes of an apparently-idle session (#1112: a blocking macOS GUI dialog no pane capture can see), and the secure clipboard / secret uploader (#1032): a project's private `.tangleclaw/secrets/` store and the tmux-paste delivery path, alongside its `lib/uploads*.js` sibling (the ordinary, unprotected uploads folder). Also Admin-PM's experiential memory (#3500, `lib/admin-learnings.js`): untrusted notes a wrap distils for the next Admin-PM, which never become rules, unlike `area:session-rules`' Operator-rule learnings store.",
       "paths": [
         "lib/routes/sessions.js",
         "lib/sessions.js",
@@ -356,7 +356,7 @@
     },
     "config": {
       "label": "area:config",
-      "why": "The global config routes: the settings read and save, with the secret redaction, bind state, protected roots and Master-settings validation they carry.",
+      "why": "The global config routes: the settings read and save, with the secret redaction, bind state, protected roots and Admin Fleet Settings validation they carry.",
       "paths": [
         "lib/routes/config.js",
         "lib/config-write.js"
@@ -407,7 +407,7 @@
     },
     "fleet-views": {
       "label": "area:fleet-views",
-      "why": "Fleet and dashboard view projections for the landing page and Master fleet view (#349, #1923), opt-in switchboard auto-inject gating and swarm stats (#801), a visible project-version-cache write-failure diagnostic (#1046), and recorded test-suite duration stats (#1784) -- the `v5.60.0 Fleet and dashboard views` milestone's own Car 60-C. Distinct from `sessions`' `lib/workload*.js` (asserted lane availability for dispatch) and `medusa`'s `lib/medusa*.js` (the switchboard engine itself): these are read-only projections over already-fetched facts from both, built for display rather than dispatch. Owned by no other family. `lib/fleet-visibility-routes.js` (#2858, Ruling A503-R1, Car 66-C) is the Slice 2 route adapter this area's own text already named as a tracked follow-up: composed controller functions over all four libraries here, ready for Milestone #54's real route mount.",
+      "why": "Fleet and dashboard view projections for the landing page and Admin Fleet view (#349, #1923), opt-in switchboard auto-inject gating and swarm stats (#801), a visible project-version-cache write-failure diagnostic (#1046), and recorded test-suite duration stats (#1784) -- the `v5.60.0 Fleet and dashboard views` milestone's own Car 60-C. Distinct from `sessions`' `lib/workload*.js` (asserted lane availability for dispatch) and `medusa`'s `lib/medusa*.js` (the switchboard engine itself): these are read-only projections over already-fetched facts from both, built for display rather than dispatch. Owned by no other family. `lib/fleet-visibility-routes.js` (#2858, Ruling A503-R1, Car 66-C) is the Slice 2 route adapter this area's own text already named as a tracked follow-up: composed controller functions over all four libraries here, ready for Milestone #54's real route mount.",
       "paths": [
         "lib/fleet-workload-view.js",
         "lib/switchboard-swarm-stats.js",

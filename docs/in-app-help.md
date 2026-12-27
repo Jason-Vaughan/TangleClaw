@@ -15,11 +15,12 @@ offer there.
 
 ## The ? beside a setting
 
-In Global Settings and Project Settings, each setting Help knows has a **?**.
-It shows what the setting does, its value now, its default, and whether the
-value is the built-in default, set for the whole install, or set for this
-project. A secret is only ever shown as set or not set. A risk level is shown
-when the settings registry gives one.
+In Global Settings and Project Settings, select **?** beside a marked setting
+to see what it does. Where available, Help also shows the current value,
+the default and whether the value comes from the built-in default, the
+installation or this project. For **Eval audit mode**, Help provides details about
+the setting without showing its current value. For a secret, it shows only
+whether a value is set. It includes a risk level when the registry gives one.
 
 ## Show me
 
