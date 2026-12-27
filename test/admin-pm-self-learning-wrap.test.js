@@ -424,6 +424,15 @@ describe('the generated identity', () => {
     for (const r of ['search', 'topics', 'topic/:slug', 'setting/:key']) assert.ok(md.includes(`\`GET /api/v6/help/${r}\``), r);
   });
 
+  it('says in Layer 1 which headers the help routes need, and that a 404 there is one miss', () => {
+    // Layer 1 alone: other parts of the identity name the same headers.
+    const layer1 = identity().split('- **Layer 1, ')[1].split('- **Layer 2, ')[0].replace(/\s+/g, ' ');
+    for (const header of ['x-tangleclaw-role: master', 'x-tangleclaw-launch-id: $TANGLECLAW_LAUNCH_ID']) assert.ok(layer1.includes(`\`${header}\``), header);
+    for (const code of ['TOPIC_NOT_FOUND', 'SETTING_NOT_FOUND', 'VERSION_NOT_COVERED']) assert.ok(layer1.includes(`\`${code}\``), code);
+    assert.match(layer1, /Say what was not found, then try `topics` or `search`\./);
+    assert.doesNotMatch(layer1, /no live help/);
+  });
+
   it('states that Layers 1-3 override Layer 4 and that learnings change nothing', () => {
     assert.match(identity(), /Precedence:\*\* Layers 1-3 always override Layer 4:.*Learnings never edit rules or help\./);
   });
