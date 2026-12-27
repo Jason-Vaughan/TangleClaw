@@ -54,9 +54,9 @@ flags a short list of injection-attempt signatures (a literal closing-fence tag,
 token, a shell-invocation lookalike naming `tc`, `curl`, `gh pr merge`, `git push`, or `rm -rf`) —
 but these are informational `warnings` for operator triage, not the thing that makes a breakout
 impossible. A denylist of known-bad strings can always be misspelled past; escaping the characters
-that give text structural meaning cannot. See `.claude/rules/learnings/core.md`'s "A
-trust-boundary parser that scans for the ABSENCE of bad signals never converges" for why this
-module is built that way on purpose.
+that give text structural meaning cannot. This module is built that way on purpose: a check that
+looks for the absence of bad signals is never finished, because each review finds one more spelling
+that it misses.
 
 **WARNING — escaping closes a structural gap, not a semantic one.** Escaping `<`, `>` and `&`
 guarantees that no substring of untrusted text can be parsed as a tag: it cannot splice content
