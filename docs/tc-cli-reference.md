@@ -26,7 +26,7 @@ This page lists every top-level verb `tc --help` shows, including the restricted
 | `sessions`, `freshness` | Inspect the fleet and its checkout or launch-isolation state. |
 | `message` | Exchange and account for switchboard messages. |
 | `control` | Inspect or, with authority, change durable HOLD/STOP state. |
-| `chunk-boundary` | Reconcile a legacy completed wrap from durable handoff and successor READY evidence. |
+| `chunk-boundary` | Record a completed chunk, govern the clear after it, and ask whether the next chunk may be dispatched. |
 | `start` | Read and attest launch context; re-read it after a clear. |
 | `workload` | Report this session's work and clearance state. |
 | `decision` | Record, read and answer a durable interactive decision this lane is blocked on. |
@@ -240,13 +240,26 @@ Background: [control state](control-state.md).
 | `tc control release <assignment-id> <expected-generation> <reason-code> <hold-id...>` | With authority, releases named holds using the generation just observed. |
 | `tc control stop <assignment-id> <reason-code>` | With authority, permanently stops the assignment. A new assignment is required to work again. |
 
-### Chunk-boundary reconciliation
+### Chunk boundaries
 
-Reconciles a legacy completed final wrap that predates chunk-boundary receipts. The server reads the target assignment, wrapped predecessor, published handoff and bound successor READY receipts from durable records. The caller must be an active coordinator with lifecycle authority delegated by the target assignment. Incomplete, unrelated or replay-conflicting evidence is refused.
+The chunk-boundary protocol from a pane. The server decides who may do what and in which order; these commands only ask it. A refusal prints the server's code and exits 2, and nothing has changed. `--project <name>` names another project's lane; without it, the pane's own project is meant.
+
+The normal course: the Builder runs `create` and `ready-to-clear`. The coordinator runs `clear-intent`, `clear` and `clear-outcome`. The Builder, back with a fresh context, runs `ready-after-clear`. Before sending the next chunk, the coordinator runs `validate-next-dispatch`.
 
 | Command | What it does |
 | --- | --- |
+| `tc chunk-boundary create --assignment <assignment-id> --train <vX.Y.Z> --chunk <n> --commit <40-hex-sha> --plan <ref> --verification-file <json> --checkpoint-file <json> --reflection-complete --children-accounted --acknowledge` | Records this lane's receipt for a completed chunk. Both files hold a JSON object. The last three flags are statements only the Builder can make; none is assumed, and without all three nothing is sent. `--reflection-detail` and `--children-detail` add text. `--lane` and `--builder` default to the project's name. Repeating the same command is harmless. If the chunk already has a receipt that differs, nothing is recorded and the command exits 2. |
+| `tc chunk-boundary ready-to-clear <receipt-id>` | The lane is ready for its clear. |
+| `tc chunk-boundary clear-intent <receipt-id> --session <id> [--project <name>]` | The coordinator records which session it is about to clear. Nothing is typed yet. After an attempt that ended `uncertain` or `failed`, a new intent starts the next one. |
+| `tc chunk-boundary clear <receipt-id> [--project <name>]` | Types `/clear` into the session the intent names. It is sent only for an intent without an outcome whose session is still the lane's live one, and the server then checks that the caller may clear the lane, that the lane is safe to clear and that no HOLD stands. If no clear answer arrives, it may have been typed: do not repeat it, record `uncertain`. |
+| `tc chunk-boundary clear-outcome <receipt-id> --outcome <success\|uncertain\|failed> [--detail <text>] [--project <name>]` | Records how the attempt ended. Only `success` lets the Builder complete the boundary. |
+| `tc chunk-boundary ready-after-clear <receipt-id> [--generation <id>]` | The Builder's own word that it is back after the clear. This completes the boundary. |
+| `tc chunk-boundary show <receipt-id>` | One receipt with its evidence. `--assignment <assignment-id> --chunk <n>` finds it by chunk, `--json` prints it as the server holds it. |
+| `tc chunk-boundary list --assignment <assignment-id> [--project <name>]` | An assignment's receipts from chunk 1 on. It ends at the first chunk without a receipt and says so. |
+| `tc chunk-boundary validate-next-dispatch --assignment <assignment-id> --train <vX.Y.Z> --next-chunk <n> [--lane <name>] [--builder <name>] [--expected-commit <40-hex-sha>] [--project <name>]` | Whether the next chunk may be dispatched. Exits 0 only when it may; a HOLD exits 2 with its reason. |
 | `tc chunk-boundary reconcile --assignment <assignment-id> --train <vX.Y.Z>` | Records the next completed chunk boundary when the target assignment's wrapped predecessor has a digest-matched complete final handoff consumed by its READY successor. Prints the receipt and publication IDs; API refusals are reported as failures. |
+
+`reconcile` is for a completed final wrap from before receipts existed. The server reads the target assignment, wrapped predecessor, published handoff and bound successor READY receipts from durable records. The caller must be an active coordinator with lifecycle authority delegated by the target assignment. Incomplete, unrelated or replay-conflicting evidence is refused.
 
 ## Launch onboarding and re-entry
 

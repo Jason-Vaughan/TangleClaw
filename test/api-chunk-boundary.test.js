@@ -20,6 +20,7 @@ setLevel('error');
 
 const store = require('../lib/store');
 const cb = require('../lib/chunk-boundary');
+const { VERB_ROSTER } = require('../lib/tc-verbs');
 const { createServer } = require('../server');
 const { bindProject, sendAs, operatorOf, operatorHeaders } = require('./_shared-docs-callers');
 
@@ -63,6 +64,58 @@ describe('#2888: /api/sessions/:project/chunk-boundary/* routes (lib/routes/sess
       ...overrides
     };
   }
+
+  /**
+   * Run `tc chunk-boundary` in-process against this file's real routes.
+   * @param {object} headers - The caller's launch headers
+   * @param {object} caller - The caller's project row
+   * @returns {function(...string): Promise<{code: number, stdout?: string, stderr?: string}>}
+   */
+  function tcAs(headers, caller) {
+    const request = (method) => async (p, sent) => {
+      if (p.startsWith('/api/tc/whoami')) return { project: { id: caller.id, name: caller.name }, sessionId: null };
+      const r = await sendAs(server, method, p, sent, headers);
+      if (r.status < 400) return r.data;
+      throw Object.assign(new Error(`answered ${r.status}`), { status: r.status, code: r.data.code, body: r.data });
+    };
+    const verb = VERB_ROSTER.find((v) => v.id === 'chunk-boundary');
+    return (...argv) => verb.run({ argv, env: {}, getJson: request('GET'), postJson: request('POST') });
+  }
+
+  it('tc chunk-boundary takes a chunk through the whole protocol, and is held to the same refusals (#4406)', async () => {
+    const own = tcAs(binding.headers, project);
+    const evidence = path.join(tmpDir, 'evidence.json');
+    fs.writeFileSync(evidence, '{"passed":1}');
+    const create = (commit) => own('create', '--assignment', 'asg-tc', '--train', 'v6.9.1', '--chunk', '1', '--commit', commit, '--plan', 'p.md',
+      '--verification-file', evidence, '--checkpoint-file', evidence, '--reflection-complete', '--children-accounted', '--acknowledge');
+    const next = () => own('validate-next-dispatch', '--assignment', 'asg-tc', '--train', 'v6.9.1', '--next-chunk', '2');
+
+    const created = await create('c'.repeat(40));
+    assert.equal(created.code, 0, created.stderr);
+    const id = /receipt (cbr_[0-9a-f]+)/.exec(created.stdout)[1];
+    assert.match((await create('c'.repeat(40))).stdout, /^Already recorded/);
+    assert.match((await create('d'.repeat(40))).stderr, /differs in commitSha/);
+    assert.match((await next()).stderr, /HOLD \[boundary-incomplete\]/);
+
+    const strangerDir = fs.mkdtempSync(path.join(tmpDir, 'tc-stranger-'));
+    const stranger = store.projects.create({ name: 'chunk-boundary-tc-stranger', path: strangerDir, engine: 'claude' });
+    const refusedStranger = await tcAs(bindProject(stranger).headers, stranger)('clear-intent', id, '--session', '1', '--project', project.name);
+    assert.deepEqual([refusedStranger.code, /\[FORBIDDEN\]/.test(refusedStranger.stderr)], [2, true], refusedStranger.stderr);
+
+    assert.match((await own('clear-intent', id, '--session', String(binding.sessionId))).stderr, /CHUNK_BOUNDARY_TRANSITION_INVALID/, 'not before ready-to-clear');
+    assert.equal((await own('ready-to-clear', id)).code, 0);
+    assert.equal((await own('clear-intent', id, '--session', String(binding.sessionId))).code, 0);
+    const ownClear = await own('clear', id);
+    assert.equal(ownClear.code, 2, 'a lane may not clear itself');
+    assert.match(ownClear.stderr, /was not typed\. Refused \[SLASH_COMMAND_OPERATOR_ONLY\]/);
+    assert.match((await own('ready-after-clear', id)).stderr, /CHUNK_BOUNDARY_OUTCOME_NOT_SUCCESSFUL/);
+    assert.equal((await own('clear-outcome', id, '--outcome', 'success')).code, 0);
+    assert.match((await own('clear-outcome', id, '--outcome', 'failed')).stderr, /CHUNK_BOUNDARY_OUTCOME_ALREADY_RECORDED/);
+    assert.equal((await own('ready-after-clear', id)).code, 0);
+    const admitted = await next();
+    assert.deepEqual([admitted.code, /may be dispatched/.test(admitted.stdout)], [0, true], admitted.stderr);
+    assert.match((await own('list', '--assignment', 'asg-tc')).stdout, /^Chunk 1 .*ready_after_clear[^\n]*\nChunk 2 of asg-tc has no receipt/);
+  });
 
   it('404s for an unknown project', async () => {
     const r = await sendAs(server, 'GET', '/api/sessions/does-not-exist/chunk-boundary/does-not-exist', undefined, writeHeaders);

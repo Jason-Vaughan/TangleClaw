@@ -306,6 +306,7 @@
     "test/tanglelens-stage-relay-races.test.js",
     "test/tanglelens-stage.test.js",
     "test/tc-check-verb.test.js",
+    "test/tc-chunk-boundary-verb.test.js",
     "test/tc-control.test.js",
     "test/tc-finalize-verb.test.js",
     "test/tc-queue-verb.test.js",
