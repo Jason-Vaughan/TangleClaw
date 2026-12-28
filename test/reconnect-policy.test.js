@@ -1091,3 +1091,168 @@ describe('landing.js: its two requests beside the shared api() count too (#4418)
     });
   }
 });
+
+describe('landing.js: the project list\'s own message does not flash in a stall either (#4418)', () => {
+  const LIST = '/api/projects?archived=true';
+  const FAILED = 'Could not load the project list — retrying…';
+  const LOST = 'Connection lost. Retrying…';
+  const landing = fs.readFileSync(path.join(__dirname, '..', 'public', 'landing.js'), 'utf8');
+  const ui = fs.readFileSync(path.join(__dirname, '..', 'public', 'ui.js'), 'utf8');
+
+  /**
+   * The dashboard's own list loader, `setConnected` and toast on `loadPage`. A
+   * poll gets `ctx.otherTab` in place of a request, and ends only with `ctx.hold`.
+   * @returns {object} The page with `said` (every message with its time),
+   *   `visible()`, `load(opts)` (sends a list request and returns it) and
+   *   `fail(at)` (at that time, a list request that is cut)
+   */
+  function listPage() {
+    const h = loadPage('landing.js', [
+      liftDeclaration(landing, 'async function loadProjects()'),
+      liftDeclaration(landing, 'function setConnected(connected)'),
+      liftDeclaration(ui, 'function showToast(text, kind, ms, opts)'),
+      liftDeclaration(ui, 'function hideToast(only)'),
+      `const state = { connected: true, orphanHooksRepairInFlight: true };
+       const ARCHIVED_REFRESH_EVERY_POLLS = 3;
+       const pollCoalescer = {
+         async run(key, ask) {
+           const list = globalThis.otherTab || await ask();
+           await globalThis.hold;
+           return list;
+         }
+       };
+       function collectTags() {} function collectEngines() {} function renderProjects() {}
+       function renderSessionCount() {} function updateUnregisteredToggle() {} function sendBootBeacon() {}
+       globalThis.loadProjects = loadProjects; globalThis.showToast = showToast;`
+    ]);
+    const said = [];
+    let cls = 'toast';
+    const toast = {
+      textContent: '',
+      get className() { return cls; },
+      set className(v) { cls = v; said.push([toast.textContent, h.clock]); },
+      classList: { remove: (c) => { cls = cls.split(' ').filter((x) => x !== c).join(' '); } }
+    };
+    h.ctx.document.getElementById = (elId) => (elId === 'toast' ? toast : null);
+    const page = Object.assign(h, {
+      said,
+      visible: () => (cls.split(' ').includes('visible') ? toast.textContent : null),
+      load(opts) { h.ctx.loadProjects(opts); return h.sent(LIST); },
+      async fail(at) { await h.pass(at - h.clock); await h.cut(h.load()); }
+    });
+    return page;
+  }
+
+  it('a stall under five seconds shows nothing, however often the list is asked for', async () => {
+    const h = listPage();
+    for (const at of [0, 1000, 3000, 4999]) await h.fail(at);
+    await h.answer(h.load(), 'ok');
+    assert.deepEqual([h.said, h.visible(), h.policy.isSuspected()], [[], null, false]);
+  });
+
+  it('an outage has one message, and "Reconnected" then stays its three seconds', async () => {
+    const h = listPage();
+    for (const at of [0, 4999, 5000, 9000, 12000]) await h.fail(at);
+    assert.deepEqual(h.said, [[LOST, 5000]]);
+    await h.answer(h.load(), 'ok');
+    assert.deepEqual(h.said.slice(1), [['Reconnected', 12000]]);
+    await h.pass(2999);
+    assert.equal(h.visible(), 'Reconnected');
+    await h.pass(1);
+    assert.equal(h.visible(), null);
+  });
+
+  for (const [at, said] of [[4999, []], [5000, [[FAILED, 5000]]]]) {
+    it(`the list alone unanswered for ${at} ms, while the server answers others: ${said.length ? 'told' : 'not told'}`, async () => {
+      const h = listPage();
+      await h.fail(0);
+      await h.pass(2000);
+      await h.answer(h.sent('/api/version'), 'ok');
+      await h.fail(at);
+      assert.deepEqual([h.said, h.policy.isOutage()], [said, false]);
+    });
+  }
+
+  it('that is told once for the whole streak, and hidden when the list comes', async () => {
+    const h = listPage();
+    for (const at of [0, 10000, 20000]) {
+      await h.fail(at);
+      await h.answer((h.api('/api/ports'), h.sent('/api/ports')), 'ok');
+    }
+    assert.deepEqual([h.said, h.visible()], [[[FAILED, 10000]], FAILED]);
+    await h.answer(h.load(), 'ok');
+    assert.equal(h.visible(), null);
+    await h.fail(30000);
+    assert.equal(h.visible(), null, 'the next streak counts from its own beginning');
+  });
+
+  for (const kind of ['refusal', 'ownError']) {
+    it(`an answered failure (${kind}) is told at once, and once`, async () => {
+      const h = listPage();
+      await h.answer(h.load(), kind);
+      await h.answer(h.load(), kind);
+      assert.deepEqual(h.said, [[FAILED, 0]]);
+    });
+  }
+
+  it('each list request speaks for itself, whatever another says before the page reads the list', async () => {
+    for (const [list, other, said] of [['cut', 'answer', []], ['answer', 'cut', [[FAILED, 0]]]]) {
+      const h = listPage();
+      let release;
+      h.ctx.hold = new Promise((resolve) => { release = resolve; });
+      await h[list](h.load({ poll: true }), 'refusal');
+      h.api('/api/ports');
+      await h[other](h.sent('/api/ports'), 'refusal');
+      assert.deepEqual(h.said, [], 'the poll is still held back');
+      release();
+      await new Promise((r) => setImmediate(r));
+      assert.deepEqual(h.said, said, `the list: ${list}, the other: ${other}`);
+    }
+  });
+
+  it('of two overlapping list requests, a late failure of the older one says and counts nothing', async () => {
+    for (const end of [(h, r) => h.cut(r), (h, r) => h.answer(r, 'refusal')]) {
+      const h = listPage();
+      const older = h.load();
+      await h.answer(h.load(), 'ok');
+      await h.pass(1000);
+      await end(h, older);
+      await h.answer((h.api('/api/ports'), h.sent('/api/ports')), 'ok');
+      await h.fail(6000);
+      assert.deepEqual(h.said, []);
+    }
+  });
+
+  it('a list that fails after an outage counts from there, not from before', async () => {
+    const h = listPage();
+    await h.fail(0);
+    await h.fail(5000);
+    await h.answer((h.api('/api/ports'), h.sent('/api/ports')), 'ok');
+    await h.fail(9000);
+    assert.deepEqual(h.said.map(([text]) => text), [LOST, 'Reconnected']);
+    await h.answer((h.api('/api/ports'), h.sent('/api/ports')), 'ok');
+    await h.fail(14000);
+    assert.deepEqual(h.said.slice(2), [[FAILED, 14000]]);
+  });
+
+  it('a list that comes hides no message but its own', async () => {
+    const h = listPage();
+    await h.answer(h.load(), 'refusal');
+    h.ctx.showToast('Could not launch alpha', 'warn');
+    await h.answer(h.load(), 'ok');
+    assert.equal(h.visible(), 'Could not launch alpha');
+  });
+
+  it('a list taken over from another tab ends the streak without a request', async () => {
+    const h = listPage();
+    await h.fail(0);
+    const sent = h.out.length;
+    h.ctx.otherTab = { projects: [] };
+    await h.ctx.loadProjects({ poll: true });
+    assert.equal(h.out.slice(sent).filter((r) => r.url.startsWith('/api/projects')).length, 0);
+    h.ctx.otherTab = null;
+    await h.answer((h.api('/api/ports'), h.sent('/api/ports')), 'ok');
+    await h.fail(6000);
+    assert.deepEqual(h.said, []);
+  });
+});

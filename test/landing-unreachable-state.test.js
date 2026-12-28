@@ -535,7 +535,9 @@ describe('a short stall shows nothing on the dashboard (#4418)', () => {
 
   it('every request path of the page reports to the policy, never straight to the toast', () => {
     assert.equal(LANDING_SRC.match(/window\.tcCreateApi\(\{ setConnected: reportConnection \}\)/g).length, 2);
-    assert.equal(LANDING_SRC.match(/window\.tcCreateApi\(/g).length, 3, 'the third is the policy\'s own check, which reports to the policy\'s callback');
+    assert.match(LANDING_SRC, /window\.tcCreateApi\(\{\s*setConnected: \(up\) => \{ answered = up; reportConnection\(up\); \}\s*\}\)/,
+      'the project list\'s request keeps its own outcome and reports it all the same');
+    assert.equal(LANDING_SRC.match(/window\.tcCreateApi\(/g).length, 4, 'the fourth is the policy\'s own check, which reports to the policy\'s callback');
     assert.doesNotMatch(LANDING_SRC, /tcCreateApi\(\{ setConnected \}/);
     const calls = LANDING_SRC.match(/^.*\bsetConnected\((true|false)\).*$/gm).map((l) => l.trim());
     assert.deepEqual(calls, ['onDown: () => setConnected(false),', 'onUp: () => setConnected(true),']);

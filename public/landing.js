@@ -2227,6 +2227,12 @@ function renderHeldWakeBadge(project) {
  * open, and whenever there is none yet. The argument is read from
  * `arguments`, so the declaration stays `loadProjects()`, the exact text
  * several tests lift it by.
+ *
+ * A list that does not come has a message of its own, but not for a request
+ * that nobody answered while the server is in doubt or gone: that is the
+ * connection's message (`reportConnection`, #4418). Only a list that stays
+ * unanswered as long as an outage would, while the server answers others, is
+ * told here. A refusal is told at once.
  * @returns {Promise<void>}
  */
 async function loadProjects() {
@@ -2263,9 +2269,18 @@ async function loadProjects() {
   // one anyone wants that can go stale out from under it.
   const myAwarenessGeneration = (state._awarenessGeneration || 0) + 1;
   state._awarenessGeneration = myAwarenessGeneration;
+  // The list is asked for by an `api()` of its own, so its outcome is known for
+  // this very request, whatever others end at the same moment (#4418). Null:
+  // it was not asked for here, or ended without saying.
+  let answered = null;
+  const askList = window.tcCreateApi({
+    setConnected: (up) => { answered = up; reportConnection(up); }
+  });
+  const ticket = (state._projectsTicket || 0) + 1;
+  state._projectsTicket = ticket;
   const projectsPromise = (poll && pollCoalescer)
-    ? pollCoalescer.run(projectsUrl, () => api(projectsUrl))
-    : api(projectsUrl);
+    ? pollCoalescer.run(projectsUrl, () => askList(projectsUrl))
+    : askList(projectsUrl);
   // #3655: same cross-tab sharing as the project list just above while
   // polling. NOT also wrapped in `coalesceInFlight` — unlike server-info
   // and orphan-hooks-scan below, this fetch already has its own two
@@ -2298,20 +2313,36 @@ async function loadProjects() {
   // body back as it was instead of a ReferenceError.
   const fetched0 = await projectsPromise;
   const data = typeof tcHydrateProjectEngines === 'function' ? tcHydrateProjectEngines(fetched0) : fetched0;
+  const failedText = 'Could not load the project list — retrying…';
   if (!data) {
+    // A later request has the list already, so this failure is old news.
+    if (ticket < (state._projectsLoadedTicket || 0)) return;
+    if (answered === false) {
+      // An outage speaks for the list too, and what fails after it counts anew.
+      if (reconnectPolicy.isOutage()) {
+        state._projectsUnansweredSince = null;
+        state._projectsLoadFailing = false;
+        return;
+      }
+      if (typeof state._projectsUnansweredSince !== 'number') state._projectsUnansweredSince = Date.now();
+      if (Date.now() - state._projectsUnansweredSince < window.TC_RECONNECT_DEFAULTS.graceMs) return;
+    }
     // A failed fetch used to return here with zero visible sign of it — the
     // project list simply stayed whatever it last was, indistinguishable from
     // "nothing changed." One toast per failing STREAK, not one per poll: a
     // sustained outage would otherwise retoast every ten seconds.
     if (!state._projectsLoadFailing) {
       state._projectsLoadFailing = true;
-      showToast('Could not load the project list — retrying…', 'warn');
+      showToast(failedText, 'warn');
     }
     return;
   }
+  state._projectsLoadedTicket = Math.max(state._projectsLoadedTicket || 0, ticket);
+  state._projectsUnansweredSince = null;
   if (state._projectsLoadFailing) {
     state._projectsLoadFailing = false;
-    hideToast();
+    // Another message may have taken the place since, such as "Reconnected".
+    hideToast(failedText);
   }
   // #3515: a registered-only answer is folded together with the last archived
   // list this tab has, so the Archived section keeps its count between the
