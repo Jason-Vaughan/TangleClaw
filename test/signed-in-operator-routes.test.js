@@ -25,6 +25,7 @@ const { createServer, _routePatterns, _sharedDocWatchers, _sharedDocDebounceTime
 const { operatorHeaders, bindProject, sendAs, signInOperator } = require('./_shared-docs-callers');
 
 const REFUSED_BY_THIS_CHECK = new Set(['LOGIN_GATE_REQUIRED', 'GATE_FALLBACK']);
+const CROSS_FLEET_POLICY = '/api/config/medusa-cross-fleet-policy';
 
 // The refusal the launch-isolation override PUTs shipped with (#2229), kept
 // byte for byte in every no-login state.
@@ -58,7 +59,7 @@ function snapshot(home) {
     }
   };
   walk(home);
-  return { rows, globalRules: store.globalRules.load(), files };
+  return { rows, globalRules: store.globalRules.load(), files, medusaCrossFleetPolicy: store.config.load().medusaCrossFleetPolicy };
 }
 
 /**
@@ -158,6 +159,10 @@ describe('operator routes that grant authority need a signed-in operator (#2378)
       r('PUT', '/api/shared-docs/:id', `/api/shared-docs/${doc.id}`, { description: 'Changed registration.' }),
       r('POST', '/api/groups/:id/members', `/api/groups/${group.id}/members`, { projectId: beta.id }),
       r('PATCH', '/api/projects/:name', `/api/projects/${alpha.name}`, { launchSequence: { recoveryMode: 'advisory' } }),
+      // Ask for a real change in both the open and fallback refusal loops.
+      r('PATCH', CROSS_FLEET_POLICY, CROSS_FLEET_POLICY, {
+        medusaCrossFleetPolicy: store.config.load().medusaCrossFleetPolicy === 'blocked' ? 'opt-in' : 'blocked'
+      }),
       // #2937: grants Fleet Coordinator authority (coordinatorRoles + the
       // fleetCoordinator flag) — must leave zero trace when refused, same as
       // every other authority grant in this list.
@@ -256,7 +261,7 @@ describe('operator routes that grant authority need a signed-in operator (#2378)
       .sort();
     const tested = classA().map((r) => `${r.method} ${r.pattern}`).filter((k) => k !== 'PATCH /api/projects/:name').sort();
     assert.deepEqual(tested, registered);
-    assert.equal(classA().length, 33);
+    assert.equal(classA().length, 34);
   });
 
   describe('the release-lease routes (#3831) are Class A and fail closed behind their own policy gate', () => {
@@ -472,6 +477,10 @@ describe('operator routes that grant authority need a signed-in operator (#2378)
       for (const req of classA()) {
         const res = await sendAs(server, req.method, req.url, req.body, session);
         assert.ok(!REFUSED_BY_THIS_CHECK.has(res.data && res.data.code), `${req.method} ${req.url}: ${JSON.stringify(res.data)}`);
+        if (req.url === CROSS_FLEET_POLICY) {
+          assert.equal(res.status, 200);
+          assert.equal(store.config.load().medusaCrossFleetPolicy, req.body.medusaCrossFleetPolicy);
+        }
       }
     });
 

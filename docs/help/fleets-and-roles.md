@@ -22,6 +22,10 @@ Version 2 added the ability to add seats. If the Operator approved an earlier li
 
 Admin-PM must wait for a direct instruction from the Operator in the Operator's own window before archiving or unregistering a project or removing a group member. Discord and other sessions cannot give that instruction. The server checks the switch, access level, API token, authority generation and consent version. It cannot verify who gave the instruction.
 
+A separate action, `medusa-cross-fleet-policy-set`, lets Admin-PM set the global policy for project messages. Send `PATCH /api/config/medusa-cross-fleet-policy` with only `{"medusaCrossFleetPolicy":"blocked"}` or `{"medusaCrossFleetPolicy":"opt-in"}`. The latter restores the default, which requires explicit consent on each send outside the fleet.
+
+Admin-PM needs a current launch binding, an enabled API bearer token and recorded write authority. The request must include the authority generation header with a positive integer matching the current generation. Fleet provisioning alone grants no such right. The action grants no general settings access. The Operator can also use this route with an active signed-in session and CSRF token. Keep the two identities separate. Changes apply to subsequent sends immediately.
+
 ## Fleet coordinators
 
 A project with `fleetCoordinator` enabled, and an active `project-manager` coordinator role, may provision and govern its own sibling fleet. Only a signed-in operator grants it, through the Fleet Coordinator toggle in Project Settings or `POST /api/tc/fleet/coordinator`. Coordinator roles (`architect`, `project-manager`) are the operator's durable statements of who decides; a rotation may be prepared only under an active role.

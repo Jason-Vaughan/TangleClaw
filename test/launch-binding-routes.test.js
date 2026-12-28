@@ -158,6 +158,7 @@ const SIGNED_IN_OPERATOR = Object.freeze([
   'DELETE /api/release-leases/:leaseId',
   'DELETE /api/release-leases/reviewer-roles/:projectId',
   'DELETE /api/session-rules/:id',
+  'PATCH /api/config/medusa-cross-fleet-policy',
   'POST /api/caddy-drift/resolve',
   'POST /api/control/assignments/:id/close',
   'POST /api/control/assignments/:id/release',

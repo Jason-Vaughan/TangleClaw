@@ -114,6 +114,13 @@ describe('docs/tc-cli-reference.md names every IMPLEMENTED subverb too, not just
   }
 });
 
+it('shows intentional cross-fleet sends and replies and the blocked policy', () => {
+  assert.match(PAGE, /tc message send --cross-fleet <workspace-id>/);
+  assert.match(PAGE, /--allow-cross-fleet/);
+  assert.match(PAGE, /--cross-fleet --in-reply-to/);
+  assert.match(PAGE, /blocked.*CROSS_FLEET_FORBIDDEN/);
+});
+
 describe('docs/tc-cli-reference.md documents --no-wake and single-action-owner targeting (#3155)', () => {
   it('has a row for `tc message send --no-wake`', () => {
     assert.match(PAGE, /\| `tc message send --no-wake /);

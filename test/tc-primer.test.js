@@ -176,6 +176,7 @@ describe('SUBVERB_MANIFEST — the structured command/subcommand schema (Archite
   it('"message"/"send" names --no-wake in its own syntax (#3155)', () => {
     const send = subverbsFor('message').find((s) => s.id === 'send');
     assert.match(send.syntax, /--no-wake/);
+    assert.match(send.syntax, /--cross-fleet\|--allow-cross-fleet.*<workspace-id>/);
     assert.match(send.purpose, /without typing an active pane wake/);
   });
 });

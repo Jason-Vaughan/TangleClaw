@@ -73,6 +73,26 @@ describe('lib/master-authority.js', () => {
     });
   });
 
+  it('keeps policy writes separate and requires canonical authority and a positive generation', () => {
+    const action = 'medusa-cross-fleet-policy-set';
+    assert.equal(masterAuthority.isLifecycleAction(action), false);
+    assert.equal(masterAuthority.isFleetProvisioningAction(action), false);
+    const masterConfig = { accessLevel: 'write', apiTokenEnabled: true, apiToken: masterAuthority.generateToken(),
+      lifecycleGeneration: 4, lifecycleUpdatedAt: new Date().toISOString(), lifecycleUpdatedBy: 'operator' };
+    const headers = { authorization: `Bearer ${masterConfig.apiToken}` };
+    const check = (expectedGeneration, overrides = {}) => masterAuthority.evaluateMedusaCrossFleetPolicySet(
+      { master: { ...masterConfig, ...overrides } }, { headers, expectedGeneration });
+    assert.equal(check(4).allowed, true);
+    for (const value of [undefined, null, 0, -1, '4', 4.5, Number.MAX_SAFE_INTEGER + 1]) {
+      assert.equal(check(value).code, 'AUTHORITY_GENERATION_REQUIRED');
+    }
+    assert.equal(check(3).code, 'AUTHORITY_GENERATION_STALE');
+    assert.equal(check(4, { lifecycleUpdatedBy: '' }).allowed, false);
+    assert.equal(check(4, { accessLevel: 'read-only', fleetProvisioningEnabled: true }).code, 'AUTHORITY_READ_ONLY');
+    assert.equal(check(4, { apiTokenEnabled: false }).code, 'MASTER_API_TOKEN_DISABLED');
+    assert.equal(check(4, { apiToken: 'replaced' }).allowed, false);
+  });
+
   describe('toggleStateFor (Ruling A491-W1B-R2 mapping)', () => {
     it('maps write to read-write, and both read-only and suggest to read-only', () => {
       assert.equal(masterAuthority.toggleStateFor('write'), 'read-write');
