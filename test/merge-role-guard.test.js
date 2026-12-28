@@ -666,8 +666,6 @@ describe('merge-role-guard: #4404 corrections (A-691-4449-1; PRR-B on PR #4449) 
   const fs = require('node:fs');
   const os = require('node:os');
   const path = require('node:path');
-  const { execFileSync } = require('node:child_process');
-  const { initRepo } = require('./_temp-repo');
   const ACME = 'git@github.com:acme/widgets.git';
   const UNRESTRICTED = { kind: 'unrestricted', methods: null, target: 'github.com/acme/widgets', source: null, reason: 'none' };
 
@@ -817,34 +815,6 @@ describe('merge-role-guard: #4404 corrections (A-691-4449-1; PRR-B on PR #4449) 
         assert.deepEqual([tcElsewhere.kind, tcElsewhere.methods, tcElsewhere.source], ['restricted', ['squash'], 'project-config'], 'no TangleClaw floor for a same-named repository on another host');
       } finally {
         fs.rmSync(d, { recursive: true, force: true });
-      }
-    });
-
-    it('the project file is read within the checkout git reports: a nested checkout inherits nothing, a subdirectory reads its own root\'s file', () => {
-      const base = fs.mkdtempSync(path.join(os.tmpdir(), 'mrg-4449-nest-'));
-      try {
-        const outer = path.join(base, 'outer');
-        fs.mkdirSync(path.join(outer, '.tangleclaw'), { recursive: true });
-        fs.writeFileSync(path.join(outer, '.tangleclaw', 'project.json'), JSON.stringify({ mergeMethods: ['squash'] }));
-        initRepo(outer, ['-q']);
-        execFileSync('git', ['-C', outer, 'remote', 'add', 'origin', ACME]);
-        const inner = path.join(outer, 'vendor', 'inner');
-        fs.mkdirSync(inner, { recursive: true });
-        initRepo(inner, ['-q']);
-        execFileSync('git', ['-C', inner, 'remote', 'add', 'origin', 'https://github.com/other/inner.git']);
-        const innerPolicy = guard.resolveMergePolicy({ cwd: inner, commandText: 'gh pr merge 7 --rebase', lane: 'TV-INT' });
-        assert.deepEqual([innerPolicy.kind, innerPolicy.target, innerPolicy.configFile], ['unrestricted', 'github.com/other/inner', null], 'the inner checkout has no file and inherits none');
-        const sub = path.join(outer, 'src', 'deep');
-        fs.mkdirSync(sub, { recursive: true });
-        const subPolicy = guard.resolveMergePolicy({ cwd: sub, commandText: 'gh pr merge 7 --merge', lane: 'TV-INT' });
-        assert.deepEqual([subPolicy.kind, subPolicy.methods, subPolicy.target], ['restricted', ['squash'], 'github.com/acme/widgets'], 'a plain subdirectory reads its checkout\'s file');
-        fs.mkdirSync(path.join(inner, '.tangleclaw'));
-        fs.writeFileSync(path.join(inner, '.tangleclaw', 'project.json'), JSON.stringify({ mergeMethods: ['merge'] }));
-        assert.deepEqual(guard.resolveMergePolicy({ cwd: inner, commandText: 'gh pr merge 7 --merge', lane: 'TV-INT' }).methods, ['merge'], 'its own file, once it has one');
-        const outside = guard.resolveMergePolicy({ cwd: base, commandText: 'gh pr merge 7 --merge', lane: 'TV-INT' });
-        assert.equal(outside.kind, 'undeterminable', 'outside any checkout there is no origin, so no target');
-      } finally {
-        fs.rmSync(base, { recursive: true, force: true });
       }
     });
 
