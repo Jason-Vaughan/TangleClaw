@@ -28,6 +28,7 @@ const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const { execFileSync, spawn } = require('node:child_process');
+const { initRepo } = require('./_temp-repo');
 
 /** Upper bound on one wrapper child, and on one stub request to the stand-in server: a hang is a failure, never a wait. */
 const CHILD_TIMEOUT_MS = 20_000;
@@ -70,7 +71,7 @@ function writeStub(name, body) {
 function checkout(name, opts = {}) {
   const dir = path.join(ROOT, 'checkouts', name);
   fs.mkdirSync(path.join(dir, '.tangleclaw'), { recursive: true });
-  execFileSync('git', ['-C', dir, 'init', '-q']);
+  initRepo(dir, ['-q']);
   execFileSync('git', ['-C', dir, 'remote', 'add', 'origin', opts.origin || 'https://github.com/acme/widgets.git']);
   if (opts.raw !== undefined) {
     fs.writeFileSync(path.join(dir, '.tangleclaw', 'project.json'), opts.raw);
