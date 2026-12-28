@@ -220,4 +220,141 @@ describe('#4405 — Report Friction: a refusal that comes after the dialog was c
       [['the sidebar hid the button', '#/projects/tc-lane'], ['the sidebar hid the button', '#/projects/tc-lane']],
       'sent again by the Operator, for the page it was about');
   });
+
+  // #4405, second review: a late refusal must not take the keys from a field
+  // the Operator has moved to. The shell's word is then a notice, not a dialog.
+  /**
+   * The shell with a late refusal on its way while the Operator types in
+   * another field of the page: a textarea on the body, focused, holding `x`.
+   * @returns {Promise<object>}
+   */
+  async function typingElsewhere() {
+    const ui = openSlow();
+    ui.open();
+    ui.pick('flake');
+    ui.type('the tab went blank');
+    await ui.press();
+    ui.closeByButton();
+    const other = ui.doc.createElement('textarea');
+    other.id = 'otherField';
+    other.value = 'x';
+    ui.doc.body.appendChild(other);
+    other.focus();
+    assert.equal(ui.doc.activeElement, other, 'test setup: the Operator is typing elsewhere');
+    return Object.assign(ui, {
+      other,
+      // Found through the tree, as the dialog is: the test DOM's id registry never forgets a removed element.
+      notices: () => ui.doc.body.querySelector('.v6-friction-notices'),
+      notice: () => { const n = ui.notices(); assert.ok(n, 'the notice is on screen'); return n; },
+      noticePart: (sel) => { const node = ui.notice().querySelector(sel); assert.ok(node, `the notice has its ${sel}`); return node; }
+    });
+  }
+
+  it('refusal while the Operator types in another field: a notice, no dialog, the field keeps its text and the focus, nothing sent again', async () => {
+    const ui = await typingElsewhere();
+    await ui.answer(0, { ok: false, message: 'Too many friction pings.' });
+    assert.equal(ui.dialog(), null, 'no dialog opened over the field');
+    assert.equal(ui.noticePart('.v6-friction-notice-text').text,
+      'Your friction line, \u201cthe tab went blank\u201d, was not recorded: Too many friction pings.');
+    assert.equal(ui.notice().getAttribute('role'), 'status');
+    assert.equal(ui.doc.activeElement, ui.other, 'focus stays in the field');
+    assert.equal(ui.other.value, 'x', 'and so does its text');
+    assert.equal(ui.sent.length, 1, 'nothing was sent again by itself');
+  });
+
+  it('Bring it back: the dialog returns with the refused kind, line, reason and page, focus on the line, the notice gone', async () => {
+    const ui = await typingElsewhere();
+    await ui.answer(0, { ok: false, message: 'Too many friction pings.' });
+    ui.noticePart('.v6-friction-notice-reopen').dispatch('click');
+    assert.ok(ui.dialog(), 'the dialog came back');
+    assert.equal(ui.part('input').value, 'the tab went blank');
+    assert.equal(ui.part('select').value, 'flake');
+    assert.equal(ui.status(), 'Not recorded: Too many friction pings.');
+    assert.match(ui.dialog().text, /Sent with this page's address: #\/projects\/tc-lane/, 'the page it was filed from');
+    assert.equal(ui.doc.activeElement, ui.part('input'), 'focus is on the line, now that the Operator asked for it');
+    assert.equal(ui.notices(), null, 'the notice is gone');
+    assert.equal(ui.sent.length, 1, 'nothing was sent again by itself');
+  });
+
+  it('Dismiss: the notice goes, nothing opens, the field is untouched', async () => {
+    const ui = await typingElsewhere();
+    await ui.answer(0, { ok: false, message: 'Too many friction pings.' });
+    ui.noticePart('.v6-friction-notice-dismiss').dispatch('click');
+    assert.equal(ui.notices(), null);
+    assert.equal(ui.dialog(), null);
+    // A synthetic click moves no focus in this DOM; that the browser leaves the field focused is the browser run's to prove.
+    assert.equal(ui.doc.activeElement, ui.other, 'the focus record is unchanged');
+    assert.equal(ui.other.value, 'x');
+  });
+
+  it('two refusals while typing elsewhere: two notices in order; dismissing one keeps the other, which brings back its own line, nothing sent again', async () => {
+    const ui = openSlow();
+    ui.open();
+    ui.pick('flake');
+    ui.type('the first');
+    await ui.press();
+    ui.closeByButton();
+    ui.open();
+    ui.pick('cli');
+    ui.type('the second');
+    await ui.press();
+    ui.closeByButton();
+    const other = ui.doc.createElement('textarea');
+    other.value = 'x';
+    ui.doc.body.appendChild(other);
+    other.focus();
+    await ui.answer(0, { ok: false, message: 'Too many friction pings.' });
+    await ui.answer(1, { ok: false, message: 'The server is busy.' });
+    const notices = () => ui.doc.body.querySelector('.v6-friction-notices');
+    const items = () => notices().querySelectorAll('.v6-friction-notice');
+    assert.equal(items().length, 2, 'one notice per refused line');
+    assert.deepEqual(items().map((n) => n.querySelector('.v6-friction-notice-text').text), [
+      'Your friction line, \u201cthe first\u201d, was not recorded: Too many friction pings.',
+      'Your friction line, \u201cthe second\u201d, was not recorded: The server is busy.'
+    ], 'in order of arrival');
+    assert.equal(ui.dialog(), null, 'no dialog opened over the field');
+    items()[0].querySelector('.v6-friction-notice-dismiss').dispatch('click');
+    assert.equal(items().length, 1, 'the dismissed one is gone');
+    assert.equal(items()[0].querySelector('.v6-friction-notice-text').text,
+      'Your friction line, \u201cthe second\u201d, was not recorded: The server is busy.', 'the other stays');
+    items()[0].querySelector('.v6-friction-notice-reopen').dispatch('click');
+    assert.ok(ui.dialog(), 'the dialog came back');
+    assert.equal(ui.part('input').value, 'the second', 'with that notice\'s own line');
+    assert.equal(ui.part('select').value, 'cli', 'and its kind');
+    assert.equal(ui.status(), 'Not recorded: The server is busy.');
+    assert.equal(notices(), null, 'the last notice took the holder with it');
+    assert.equal(ui.sent.length, 2, 'nothing was sent again by itself');
+  });
+
+  it('the notice repeats the line and the reason as text, never as markup, and teardown takes it away', async () => {
+    const ui = openSlow();
+    ui.open();
+    ui.type('<b>bold</b> line');
+    await ui.press();
+    ui.closeByButton();
+    const other = ui.doc.createElement('input');
+    ui.doc.body.appendChild(other);
+    other.focus();
+    await ui.answer(0, { ok: false, message: '<img src=x onerror=1>' });
+    const notices = ui.doc.body.querySelector('.v6-friction-notices');
+    assert.ok(notices, 'the notice is on screen');
+    assert.equal(notices.querySelector('.v6-friction-notice-text').text,
+      'Your friction line, \u201c<b>bold</b> line\u201d, was not recorded: <img src=x onerror=1>');
+    assert.equal(notices.querySelectorAll('img').length, 0);
+    assert.equal(notices.querySelectorAll('b').length, 0);
+    ui.shell.destroy();
+    assert.equal(ui.doc.body.querySelector('.v6-friction-notices'), null, 'teardown took the notice away');
+  });
+
+  it('focus on a button, not a field: the dialog still comes back on its own', async () => {
+    const ui = openSlow();
+    ui.open();
+    ui.type('the first');
+    await ui.press();
+    ui.closeByButton();
+    assert.equal(ui.doc.activeElement, ui.button(), 'test setup: focus is on the flag, a button');
+    await ui.answer(0, { ok: false, message: 'Too many friction pings.' });
+    assert.ok(ui.dialog(), 'the dialog came back');
+    assert.equal(ui.doc.body.querySelector('.v6-friction-notices'), null, 'and no notice was needed');
+  });
 });

@@ -3107,6 +3107,12 @@ body.master-popout-mode #masterPanelFullscreenBtn {
   margin-bottom: 16px;
   line-height: 1.5;
 }
+/* #4405: the Report Friction dialog repeats back the line and the page
+   address the Operator typed. A run with no space in it wraps inside the box
+   instead of running past its edge. Scoped to that dialog's own text. */
+.v6-friction-text {
+  overflow-wrap: anywhere;
+}
 .modal-actions {
   display: flex;
   gap: 8px;
@@ -8384,6 +8390,48 @@ p.v6-history-secret {
 }
 .v6-connection-saturation-banner button {
   margin-left: auto;
+}
+
+/* #4405: word of a refused friction line while the Operator is typing in
+   some other field. Not a dialog: it takes no focus and no keys, keeps to the
+   foot of the viewport inside its width, and offers to bring the dialog back. */
+.v6-friction-notices {
+  position: fixed;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  width: min(92vw, 440px);
+  /* Several refused lines stack; the stack scrolls rather than growing past
+     the viewport, so the first notice and its buttons stay reachable. */
+  max-height: 40vh;
+  overflow-y: auto;
+  /* Under any dialog: a dialog opened later must cover it. */
+  z-index: calc(var(--z-modal-backdrop) - 1);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+/* The stack keeps clear of the field being typed in: at the top when that
+   field is in the lower half of the viewport (a chat composer on a phone). */
+.v6-friction-notices.is-top {
+  top: 16px;
+  bottom: auto;
+}
+.v6-friction-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid #d4a72c;
+  border-radius: var(--radius-btn);
+  background: var(--card-bg);
+  color: var(--text);
+  font-size: 0.9em;
+}
+.v6-friction-notice-text {
+  flex: 1 1 100%;
+  overflow-wrap: anywhere;
 }
 
 /* Per-session Context % pill (#3413 D3) in .v6-chat-identity, beside the
