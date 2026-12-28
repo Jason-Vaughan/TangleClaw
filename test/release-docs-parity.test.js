@@ -11,6 +11,10 @@
  * documentation runs `test/release-*.test.js` and no other test of the
  * documentation (`.github/workflows/test.yml`). `test/ci-workflow.test.js`
  * holds the two together.
+ *
+ * What a group needs is read or built inside its tests, or at the top of this
+ * file. Node does not count an error in the body of a `describe` as a failure:
+ * the run would end with 0.
  */
 
 const { describe, it } = require('node:test');
@@ -31,6 +35,7 @@ const SCREENS = 'docs/ui-surfaces.json';
 const read = (file) => fs.readFileSync(path.join(ROOT, file), 'utf8');
 
 const { pages } = JSON.parse(read('docs/manual-manifest.json'));
+const { version } = JSON.parse(read('version.json'));
 
 describe('the command reference and tc agree (#4409)', () => {
   it('has every command and flag in the section of its verb, and nothing else', () => {
@@ -53,11 +58,12 @@ describe('the manual and the dashboard agree (#4409)', () => {
 });
 
 describe('the export for the website and the manual agree (#4409)', () => {
-  const { version } = JSON.parse(read('version.json'));
-  const { files } = buildBundle({ root: ROOT, version, privateNames: false });
-  const inBundle = (file) => JSON.parse(files[file]);
+  /** The files of the export, by name. */
+  const build = () => buildBundle({ root: ROOT, version, privateNames: false }).files;
 
   it('holds the guides and the settings, in the order of the manual, for this version', () => {
+    const files = build();
+    const inBundle = (file) => JSON.parse(files[file]);
     const { snapshot } = helpIndex.buildHelpKnowledgeBase({ version });
     assert.deepEqual(snapshot.missingPages, []);
     const settings = Object.values(helpIndex.VIRTUAL_PAGES).map(({ id }) => id);
@@ -70,6 +76,7 @@ describe('the export for the website and the manual agree (#4409)', () => {
 
   // What a guide says about a command or a screen in its own words is meant to be there.
   it('holds neither the lists of commands, operations and screens nor the two reference pages', () => {
+    const files = build();
     assert.deepEqual(Object.keys(files).filter((file) => /cli|api|route|screen|surface/.test(file)), []);
     const all = Object.values(files).join('\n');
     for (const list of ['docs/cli-help-index.json', 'docs/api-route-index.json', SCREENS]) {

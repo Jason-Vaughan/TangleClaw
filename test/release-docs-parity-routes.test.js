@@ -9,6 +9,10 @@
  * documentation runs `test/release-*.test.js` and no other test of the
  * documentation (`.github/workflows/test.yml`). `test/ci-workflow.test.js`
  * holds the two together.
+ *
+ * What a group needs is read or built inside its tests, or at the top of this
+ * file. Node does not count an error in the body of a `describe` as a failure:
+ * the run would end with 0.
  */
 
 const { describe, it, before, after } = require('node:test');
@@ -47,6 +51,7 @@ const guide = read(index.guide.file);
 const cli = JSON.parse(read('docs/cli-help-index.json'));
 const { screens } = JSON.parse(read('docs/ui-surfaces.json'));
 const manual = JSON.parse(read('docs/manual-manifest.json')).pages;
+const { version } = JSON.parse(read('version.json'));
 
 /** The programs that call the API, and the pages of the manual but the guide itself. */
 const clients = [
@@ -70,17 +75,15 @@ describe('the API guide and the server agree (#4409)', () => {
 });
 
 describe('the settings and the code agree (#4409)', () => {
-  const registry = helpIndex.loadRegistry();
-
   it('lists every setting with the default the code has', () => {
-    const { problems } = helpIndex.validateRegistry(registry, { globalDefaults: store.DEFAULT_CONFIG, projectDefaults: DEFAULT_PROJECT_CONFIG });
+    const { problems } = helpIndex.validateRegistry(helpIndex.loadRegistry(), { globalDefaults: store.DEFAULT_CONFIG, projectDefaults: DEFAULT_PROJECT_CONFIG });
     assert.deepEqual(problems, []);
   });
 
   it('names only routes the server has and sections the manual has', () => {
     const registered = new Set(_routePatterns().map(({ method, pattern }) => `${method} ${pattern}`));
     const sections = new Set(helpIndex.buildHelpKnowledgeBase({ version: '0.0.0' }).snapshot.sections.map(({ citation }) => citation));
-    const lost = registry.entries.flatMap(({ key, routes, help }) => [
+    const lost = helpIndex.loadRegistry().entries.flatMap(({ key, routes, help }) => [
       ...routes.filter((operation) => !registered.has(operation)), ...(sections.has(help) ? [] : [help])
     ].map((what) => `${key}: ${what}`));
     assert.deepEqual(lost, []);
@@ -88,20 +91,23 @@ describe('the settings and the code agree (#4409)', () => {
 });
 
 describe('Help returns the section of a family, a command and a screen (#4409)', () => {
-  const { version } = JSON.parse(read('version.json'));
-  const headings = new Map(extractHeadings(guide).map(({ anchor, text }) => [anchor, text]));
-  // What to ask for, the section that has to come back, and what its text has to name.
-  // The page alone is not enough, nor a part of the section that says nothing of the thing.
-  const wanted = [
-    ...index.families.map(({ anchor, members }) => ({
-      query: `API ${headings.get(anchor)}`, citation: `${index.guide.page}#${anchor}`, names: members.map((operation) => `\`${operation.split(' ')[1]}\``)
-    })),
-    ...Object.entries(cli.verbs).map(([verb, anchor]) => ({
-      query: `tc ${verb}`, citation: `${cli.reference.page}#${anchor}`, names: [`\`tc ${verb}\``, `\`tc ${verb} `]
-    })),
-    { query: 'finding a tc command', citation: `${cli.guide.page}#${cli.guide.anchor}`, names: ['tc Command Reference'] },
-    ...screens.map(({ title, help }) => ({ query: title, citation: help, names: [`**${title}**`] }))
-  ];
+  /**
+   * What to ask for, the section that has to come back, and what its text has to name.
+   * The page alone is not enough, nor a part of the section that says nothing of the thing.
+   */
+  function sectionsToFind() {
+    const headings = new Map(extractHeadings(guide).map(({ anchor, text }) => [anchor, text]));
+    return [
+      ...index.families.map(({ anchor, members }) => ({
+        query: `API ${headings.get(anchor)}`, citation: `${index.guide.page}#${anchor}`, names: members.map((operation) => `\`${operation.split(' ')[1]}\``)
+      })),
+      ...Object.entries(cli.verbs).map(([verb, anchor]) => ({
+        query: `tc ${verb}`, citation: `${cli.reference.page}#${anchor}`, names: [`\`tc ${verb}\``, `\`tc ${verb} `]
+      })),
+      { query: 'finding a tc command', citation: `${cli.guide.page}#${cli.guide.anchor}`, names: ['tc Command Reference'] },
+      ...screens.map(({ title, help }) => ({ query: title, citation: help, names: [`**${title}**`] }))
+    ];
+  }
   let dir;
   let server;
 
@@ -135,7 +141,7 @@ describe('Help returns the section of a family, a command and a screen (#4409)',
   for (const audience of ['human', 'nhe']) {
     it(`finds each by a search with the usual budget, for ${audience}`, async () => {
       const lost = [];
-      for (const { query, citation, names } of wanted) {
+      for (const { query, citation, names } of sectionsToFind()) {
         const { results } = await ask(`/api/v6/help/search?audience=${audience}&q=${encodeURIComponent(query)}`);
         const own = results.find((result) => result.citation === citation);
         if (!own || !names.some((name) => own.text.includes(name))) lost.push(`${query}: ${citation}`);
@@ -144,6 +150,7 @@ describe('Help returns the section of a family, a command and a screen (#4409)',
     });
 
     it(`shows each in its topic, for ${audience}`, async () => {
+      const wanted = sectionsToFind();
       const shown = new Map();
       for (const page of new Set(wanted.map(({ citation }) => citation.split('#')[0]))) {
         const { sections } = await ask(`/api/v6/help/topic/${page}?audience=${audience}`);
