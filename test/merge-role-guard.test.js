@@ -394,6 +394,7 @@ describe('merge-role-guard: merge-method policy for the actual target, TangleCla
   it('locateProjectConfig tells absence from a lookup failure: a symlink loop is a failure, never "no configuration"', () => {
     const base = fs.mkdtempSync(path.join(os.tmpdir(), 'mrg-4404-lookup-'));
     try {
+      fs.mkdirSync(path.join(base, 'plain'));
       const absent = guard.locateProjectConfig(path.join(base, 'plain'));
       assert.deepEqual(absent, { configFile: null, error: null }, 'nothing above the directory: absent, no error');
       const fileInTheWay = path.join(base, 'file-in-the-way');
@@ -403,6 +404,7 @@ describe('merge-role-guard: merge-method policy for the actual target, TangleCla
       const loop = path.join(base, 'loop');
       fs.mkdirSync(path.join(loop, '.tangleclaw'), { recursive: true });
       fs.symlinkSync('project.json', path.join(loop, '.tangleclaw', 'project.json'));
+      fs.mkdirSync(path.join(loop, 'sub'));
       const failed = guard.locateProjectConfig(path.join(loop, 'sub'));
       assert.equal(failed.configFile, null);
       assert.match(failed.error, /project\.json: ELOOP$/, 'the failure names the path and the code');
@@ -545,7 +547,8 @@ describe('merge-role-guard: merge-method policy for the actual target, TangleCla
         assert.deepEqual([byRestOwn.kind, byRestOwn.methods], ['restricted', ['merge']]);
         assert.equal(acme !== null, true);
         const both = guard.resolveMergePolicy({ cwd: widened, commandText: 'gh pr merge 4404 --squash', lane: 'TC-Lane-INT', originUrl: TC });
-        assert.equal(both.source, 'tangleclaw-fleet+tangleclaw-repository');
+        assert.equal(both.source, 'tangleclaw-fleet+tangleclaw-repository+project-config', 'the configured list is a consulted source even when it names all three methods');
+        assert.deepEqual(both.methods, ['merge'], 'the floor still wins over the widened list');
       } finally {
         fs.rmSync(widened, { recursive: true, force: true }); fs.rmSync(acme, { recursive: true, force: true });
       }

@@ -266,7 +266,7 @@ describe('#4404: the generated gh wrapper resolves the policy for the actual tar
     assert.equal((await run('gh', ['pr', 'merge', '4404'], { lane: 'TC-Lane-INT', cwd })).status, 1, 'a TangleClaw lane must name --merge');
     assert.equal(ghCalls().length, before + 1, 'only the true merge reached gh');
     const tcLast = blocked().filter((b) => b.lane === 'TC-Lane-INT').pop();
-    assert.equal(tcLast.mergePolicySource, 'tangleclaw-fleet+tangleclaw-repository');
+    assert.equal(tcLast.mergePolicySource, 'tangleclaw-fleet+tangleclaw-repository+project-config', 'the configured list is a consulted source even when it names all three methods');
     assert.equal(tcLast.mergePolicyBasis, 'standalone-restricted+tangleclaw-floor', 'the checkout\'s own (widened) list and the floor both applied');
   });
 
