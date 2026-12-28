@@ -158,6 +158,10 @@ describe('tc chunk-boundary (#4406)', () => {
       const same = await run(good, { [`POST ${BASE}`]: { ok: true, replay: true, receipt: receipt() } });
       assert.equal(same.code, 0);
       assert.match(same.stdout, /^Already recorded\./);
+      const shouted = await run(good.map((arg) => (arg === SHA ? SHA.toUpperCase() : arg)), { [`POST ${BASE}`]: { ok: true, replay: true, receipt: receipt() } });
+      assert.deepEqual([shouted.code, shouted.stderr], [0, ''], 'the server keeps the commit in lower case');
+      assert.match(shouted.stdout, /^Already recorded\./);
+      assert.equal(shouted.calls[0][2].commitSha, SHA.toUpperCase());
       for (const [over, field] of [[{ commitSha: 'b'.repeat(40) }, 'commitSha'], [{ verificationReceipt: { passed: 11 } }, 'verificationReceipt'], [{ train: 'v6.9.0' }, 'train']]) {
         const other = await run(good, { [`POST ${BASE}`]: { ok: true, replay: true, receipt: receipt(over) } });
         assert.deepEqual([other.code, other.stdout], [2, '']);
