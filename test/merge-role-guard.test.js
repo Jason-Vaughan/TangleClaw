@@ -1008,7 +1008,7 @@ describe('merge-role-guard: #4404 corrections (A-691-4449-1; PRR-B on PR #4449) 
       const c = guard.summarizeMergeCommand('curl -X PUT https://api.github.com/repos/acme/widgets/pulls/7/merge -H "Authorization: token SECRET" -d \'{"merge_method":"squash","commit_title":"private"}\'');
       assert.equal(c.text, 'curl -X PUT https://api.github.com/repos/acme/widgets/pulls/7/merge -d {"merge_method":"squash"}');
       assert.doesNotMatch(c.text, /SECRET|private/);
-      assert.deepEqual(guard.summarizeMergeCommand('gh pr view 7 --repo acme/widgets'), { text: 'gh pr', withheld: 3 });
+      assert.deepEqual(guard.summarizeMergeCommand('gh pr view 7 --repo acme/widgets'), { text: 'gh pr', withheld: 4 }, 'six tokens, two retained');
       const d = root();
       try {
         const file = path.join(d, 'blocked.jsonl');
