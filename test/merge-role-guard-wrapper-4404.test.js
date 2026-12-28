@@ -225,6 +225,7 @@ describe('#4404: the generated gh wrapper resolves the policy for the actual tar
     assert.equal(ok.status, 0, ok.stderr);
     const last = blocked().filter((b) => b.lane === 'TV-INT').pop();
     assert.equal(last.mergePolicy, 'restricted');
+    assert.equal(last.mergePolicyBasis, 'standalone-restricted', 'the repository\'s own list, told apart from a TangleClaw floor in the log');
     assert.equal(last.mergePolicySource, 'project-config');
     assert.equal(last.mergeTarget, 'acme/widgets');
   });
@@ -243,7 +244,9 @@ describe('#4404: the generated gh wrapper resolves the policy for the actual tar
     }
     assert.equal(run('gh', ['pr', 'merge', '4404'], { lane: 'TC-Lane-INT', cwd }).status, 1, 'a TangleClaw lane must name --merge');
     assert.equal(ghCalls().length, before + 1, 'only the true merge reached gh');
-    assert.equal(blocked().filter((b) => b.lane === 'TC-Lane-INT').pop().mergePolicySource, 'tangleclaw-fleet+tangleclaw-repository');
+    const tcLast = blocked().filter((b) => b.lane === 'TC-Lane-INT').pop();
+    assert.equal(tcLast.mergePolicySource, 'tangleclaw-fleet+tangleclaw-repository');
+    assert.equal(tcLast.mergePolicyBasis, 'standalone-restricted+tangleclaw-floor', 'the checkout\'s own (widened) list and the floor both applied');
   });
 
   it('\u00a73 the TangleClaw repository as target is true-merge-only from any lane and checkout, even one listing squash', () => {
@@ -251,11 +254,18 @@ describe('#4404: the generated gh wrapper resolves the policy for the actual tar
     const r = run('gh', ['pr', 'merge', '4404', '--squash'], { lane: 'TV-INT', cwd });
     assert.equal(r.status, 1);
     assert.match(r.stderr, /the TangleClaw repository \(Jason-Vaughan\/TangleClaw\) merges only via a true merge commit/);
+    const own = checkout('tc-by-flag-own', { mergeMethods: ['merge', 'squash'], origin: 'https://github.com/Jason-Vaughan/TangleClaw.git' });
+    assert.equal(run('gh', ['pr', 'merge', '4404', '--repo', 'jason-vaughan/tangleclaw', '--squash'], { lane: 'TV-INT', cwd: own }).status, 1, 'named, but it is this checkout: the floor applies');
+    assert.equal(run('gh', ['pr', 'merge', '4404', '--repo', 'jason-vaughan/tangleclaw', '--merge'], { lane: 'TV-INT', cwd: own }).status, 0);
     const other = checkout('tc-by-flag', { mergeMethods: ['squash'], origin: 'git@github.com:acme/widgets.git' });
-    const flagged = run('gh', ['pr', 'merge', '4404', '--repo', 'Jason-Vaughan/TangleClaw', '--squash'], { lane: 'TV-INT', cwd: other });
-    assert.equal(flagged.status, 1);
-    assert.match(flagged.stderr, /the TangleClaw repository/);
-    assert.equal(run('gh', ['pr', 'merge', '4404', '--repo', 'Jason-Vaughan/TangleClaw', '--merge'], { lane: 'TV-INT', cwd: other }).status, 0);
+    const before = ghCalls().length;
+    for (const method of ['--squash', '--merge']) {
+      const flagged = run('gh', ['pr', 'merge', '4404', '--repo', 'Jason-Vaughan/TangleClaw', method], { lane: 'TV-INT', cwd: other });
+      assert.equal(flagged.status, 1, method);
+      assert.match(flagged.stderr, /MERGE_POLICY_UNDETERMINED/, 'from another checkout the TangleClaw repository\'s further restrictions cannot be read: a known floor waives nothing');
+    }
+    assert.equal(ghCalls().length, before, 'nothing reached gh');
+    assert.equal(blocked().pop().mergePolicyBasis, 'undeterminable');
   });
 
   it('role first: a Builder is refused for the role under an unrestricted, a restricted and an undeterminable policy', () => {
@@ -288,6 +298,8 @@ describe('#4404: the generated gh wrapper resolves the policy for the actual tar
     assert.equal(run('gh', ['pr', 'merge', '7', '--rebase'], { lane: 'TV-INT', cwd: none }).status, 0);
     const empty = checkout('absent-empty', { raw: '{}' });
     assert.equal(run('gh', ['pr', 'merge', '7', '--rebase'], { lane: 'TV-INT', cwd: empty }).status, 0);
+    const nul = checkout('absent-null', { raw: JSON.stringify({ mergeMethods: null }) });
+    assert.equal(run('gh', ['pr', 'merge', '7', '--rebase'], { lane: 'TV-INT', cwd: nul }).status, 0, 'an explicit null is "no restriction", not invalid');
     for (const [name, raw, re] of [['invalid-value', JSON.stringify({ mergeMethods: 'squash' }), /must be a non-empty array/], ['invalid-json', '{not json', /could not be read as JSON/]]) {
       const cwd = checkout(name, { raw });
       for (const method of ['--merge', '--squash']) {
