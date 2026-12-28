@@ -356,6 +356,68 @@ describe('CI workflow (.github/workflows/test.yml)', () => {
     }
   });
 
+  /**
+   * Whether the job for changes to documentation alone runs a test file, and
+   * fails when it does. Only the form this job has today is understood: its own
+   * condition, one step with commands and without a condition, commands that
+   * start a script or, at the end, name the tests one by one. Anything else (a
+   * comment, a second command on a line, another option) reads as "no", so
+   * whoever changes the form has to come here.
+   * @param {string} src - workflowSource()
+   * @param {string} file - Its path in the repository
+   * @returns {boolean}
+   */
+  function recordsGateRuns(src, file) {
+    const [head, ...steps] = jobBody(src, 'test-records').split(/^ {6}- /m);
+    const keys = (text, indent) => [...text.matchAll(new RegExp(`^ {${indent}}([^\\s#][^:\\n]*):`, 'gm'))].map((m) => m[1]).join();
+    const running = steps.filter((step) => /^(?: {8})?\W?run\W/m.test(step));
+    if (/^(?:env|defaults)\b/m.test(src) || running.length !== 1) return false;
+    if (keys(head, 4) !== 'needs,if,runs-on,timeout-minutes,steps' || !head.includes("\n    if: needs.precheck.outputs.docs_only == 'true'\n")) return false;
+    const [fields, script, ...more] = running[0].split('\n        run: |\n');
+    const isField = fields.split('\n').filter((line) => !/^\s*#/.test(line));
+    if (script === undefined || more.length > 0 || isField.length !== 3 || !isField[0].startsWith('name: ')
+      || isField[1] !== '        env:' || !isField[2].startsWith('          BASE_SHA: ')) return false;
+    const commands = script.split('\n').filter((line) => line !== '');
+    const tests = /^ {10}node --test(?: --test-reporter(?:-destination)?=[\w.-]+)+((?: test\/[\w.*-]+\.test\.js)+)$/.exec(commands.pop() || '');
+    if (!tests || !commands.every((line) => /^ {10}node scripts\/[\w-]+\.js(?: (?:[\w-]+|"\$BASE_SHA"))*$/.test(line))) return false;
+    return tests[1].trim().split(' ').some((pattern) => (
+      new RegExp(`^${pattern.split('*').map((part) => part.replace(/[./-]/g, '\\$&')).join('[^/]*')}$`).test(file)));
+  }
+
+  it('#4409: a change to documentation alone still runs the two files that hold the documentation to the code', () => {
+    const src = workflowSource();
+    const files = ['test/release-docs-parity.test.js', 'test/release-docs-parity-routes.test.js'];
+    for (const file of files) {
+      assert.ok(fs.existsSync(path.join(__dirname, '..', file)), `${file} is gone or has another name: such a change would then be judged by nobody`);
+      assert.ok(recordsGateRuns(src, file), `the Records Gate does not run ${file}, or has a form this test does not know`);
+    }
+    for (const file of ['test/docs-parity.test.js', 'test/release-docs-parity.js', 'test/sub/release-docs-parity.test.js']) assert.ok(!recordsGateRuns(src, file), file);
+  });
+
+  it('#4409: sees a Records Gate that names those files and does not run them, or passes over their failure', () => {
+    const src = workflowSource();
+    const glob = ' test/release-*.test.js';
+    const named = '- name: Run the Records Gate (docs/records/release-metadata diff only)\n';
+    const first = '          node scripts/test-stage.js 1\n          node scripts/verify-features-index.js --base "$BASE_SHA"\n';
+    const own = "    if: needs.precheck.outputs.docs_only == 'true'\n";
+    const made = [
+      // The pattern is narrower, gone, or no longer an argument.
+      [glob, ' test/release-process.test.js'], [glob, ''], [glob, ` #${glob}`], [glob, ` "${glob.trim()}"`],
+      // The tests run, and their failure does not count, or only some of them run.
+      [glob, `${glob} || true`], [glob, `${glob} ; true`], [glob, `${glob} &`], [glob, `${glob} | cat`], [glob, ` --test-name-pattern=x${glob}`],
+      [`${first}          node --test`, `${first}          # node --test`], [first, `          exit 0\n${first}`], [first, `${first}          if false; then\n`],
+      // The step or the job does not run, or runs in another way.
+      ...['if: false', 'if: ${{ false }}', '"if": false', 'continue-on-error: true', 'shell: cat {0}', 'working-directory: docs'].map((field) => [named, `${named}        ${field}\n`]),
+      [own, '    if: false\n'], [own, `${own}    continue-on-error: true\n`], ['\njobs:\n', '\ndefaults:\n  run:\n    shell: cat {0}\njobs:\n'],
+      [named, `- run: exit 0\n      ${named}`]
+    ];
+    for (const [from, to] of made) {
+      assert.equal(src.split(from).length, 2, `the workflow has to have this once: ${from}`);
+      const changed = src.split(from).join(to);
+      for (const file of ['test/release-docs-parity.test.js', 'test/release-docs-parity-routes.test.js']) assert.ok(!recordsGateRuns(changed, file), `${from} -> ${to}`);
+    }
+  });
+
   it('pins Node 22 (node:sqlite floor / production runtime)', () => {
     assert.match(workflowSource(), /node-version: 22/);
   });

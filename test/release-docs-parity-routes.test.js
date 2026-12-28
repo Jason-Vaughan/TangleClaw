@@ -1,9 +1,9 @@
 'use strict';
 
 /*
- * #4409: this repository's API guide covers what its server answers, and a
- * person or an agent finds the section of an operation, and of a screen of the
- * dashboard, through Help.
+ * #4409: this repository's API guide covers what its server answers, the list
+ * of the settings fits the code, and a person or an agent finds the section of
+ * an operation, a command and a screen of the dashboard through Help.
  *
  * The name starts with `release-` on purpose: a pull request that changes only
  * documentation runs `test/release-*.test.js` and no other test of the
@@ -23,6 +23,7 @@ setLevel('error');
 const store = require('../lib/store');
 const helpIndex = require('../lib/help-index');
 const { extractHeadings } = require('../lib/product-manual');
+const { DEFAULT_PROJECT_CONFIG } = require('../lib/project-config');
 const { checkRouteDocs, directChecksIn } = require('../lib/surface-docs-parity');
 const { createServer, _routePatterns } = require('../server');
 const { operatorHeaders, sendAs } = require('./_shared-docs-callers');
@@ -43,6 +44,7 @@ function filesUnder(dir, endings) {
 
 const index = JSON.parse(read(INDEX));
 const guide = read(index.guide.file);
+const cli = JSON.parse(read('docs/cli-help-index.json'));
 const { screens } = JSON.parse(read('docs/ui-surfaces.json'));
 const manual = JSON.parse(read('docs/manual-manifest.json')).pages;
 
@@ -67,7 +69,25 @@ describe('the API guide and the server agree (#4409)', () => {
   });
 });
 
-describe('Help returns the section of a family and of a screen (#4409)', () => {
+describe('the settings and the code agree (#4409)', () => {
+  const registry = helpIndex.loadRegistry();
+
+  it('lists every setting with the default the code has', () => {
+    const { problems } = helpIndex.validateRegistry(registry, { globalDefaults: store.DEFAULT_CONFIG, projectDefaults: DEFAULT_PROJECT_CONFIG });
+    assert.deepEqual(problems, []);
+  });
+
+  it('names only routes the server has and sections the manual has', () => {
+    const registered = new Set(_routePatterns().map(({ method, pattern }) => `${method} ${pattern}`));
+    const sections = new Set(helpIndex.buildHelpKnowledgeBase({ version: '0.0.0' }).snapshot.sections.map(({ citation }) => citation));
+    const lost = registry.entries.flatMap(({ key, routes, help }) => [
+      ...routes.filter((operation) => !registered.has(operation)), ...(sections.has(help) ? [] : [help])
+    ].map((what) => `${key}: ${what}`));
+    assert.deepEqual(lost, []);
+  });
+});
+
+describe('Help returns the section of a family, a command and a screen (#4409)', () => {
   const { version } = JSON.parse(read('version.json'));
   const headings = new Map(extractHeadings(guide).map(({ anchor, text }) => [anchor, text]));
   // What to ask for, the section that has to come back, and what its text has to name.
@@ -76,6 +96,10 @@ describe('Help returns the section of a family and of a screen (#4409)', () => {
     ...index.families.map(({ anchor, members }) => ({
       query: `API ${headings.get(anchor)}`, citation: `${index.guide.page}#${anchor}`, names: members.map((operation) => `\`${operation.split(' ')[1]}\``)
     })),
+    ...Object.entries(cli.verbs).map(([verb, anchor]) => ({
+      query: `tc ${verb}`, citation: `${cli.reference.page}#${anchor}`, names: [`\`tc ${verb}\``, `\`tc ${verb} `]
+    })),
+    { query: 'finding a tc command', citation: `${cli.guide.page}#${cli.guide.anchor}`, names: ['tc Command Reference'] },
     ...screens.map(({ title, help }) => ({ query: title, citation: help, names: [`**${title}**`] }))
   ];
   let dir;
