@@ -149,6 +149,7 @@
       "paths": [
         "lib/routes/sessions.js",
         "lib/sessions.js",
+        "lib/pane-read-queue.js",
         "lib/host-gui-dialog-probe.js",
         "lib/store/sessions.js",
         "lib/session-finalize.js",

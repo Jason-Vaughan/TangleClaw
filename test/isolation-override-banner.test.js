@@ -104,7 +104,7 @@ function sandbox(extra) {
   const given = extra || {};
   const ctx = {
     document: doc,
-    setConnected: () => {},
+    reportConnection: () => {},
     window: { tcCreateApi: () => (given.api ? given.api.create() : null) },
     ...given
   };
@@ -522,7 +522,7 @@ describe('The dashboard notice is on the main view and read at load (#2393)', ()
       + liftDeclaration(LANDING_SRC, 'function renderIsolationOverrideBanner');
     assert.deepEqual(body.match(/\/api\/[\w/-]+/g), ['/api/launch/isolation-overrides']);
     assert.doesNotMatch(body, /innerHTML/);
-    assert.match(body, /const once = window\.tcCreateApi\(\{ setConnected \}\);/, 'the read has an api() of its own, from the page\'s factory');
+    assert.match(body, /const once = window\.tcCreateApi\(\{ setConnected: reportConnection \}\);/, 'the read has an api() of its own, from the page\'s factory');
     assert.doesNotMatch(body, /\bapi\.last/, 'the page\'s shared failure fields are never read');
   });
 });

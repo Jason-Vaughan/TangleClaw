@@ -9475,10 +9475,12 @@ function showToast(text, kind, ms, opts) {
 /**
  * Hide the page toast and remove what its message added, so nothing
  * focusable stays in a message that has moved off screen.
+ * @param {string} [only] - Hide a message with exactly this text and no other,
+ *   for a caller whose own message may have been replaced meanwhile (#4418)
  */
-function hideToast() {
+function hideToast(only) {
   const t = document.getElementById('toast');
-  if (!t) return;
+  if (!t || (only !== undefined && t.textContent !== only)) return;
   if (t._tcHideTimer) clearTimeout(t._tcHideTimer);
   t._tcHideTimer = null;
   t.classList.remove('visible');
