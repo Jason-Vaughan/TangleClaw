@@ -172,6 +172,22 @@ describe('tmux — one session probe, two questions (#900)', () => {
     assert.equal(probe.live, false);
     assert.equal(probe.cause, null);
   });
+
+  it('a strict probe knows the words a real tmux has for "no such session" (#4417)', async () => {
+    const name = uniqueSessionName('strict-probe');
+    const absent = { live: false, answered: true, cause: null };
+    const strict = { strict: true };
+    try {
+      // With a server that runs, so that it is the session that is missing.
+      tmux.createSession(name, { command: 'exec sleep 60' });
+      assert.equal(tmux.probeSession(name, strict).live, true);
+      assert.equal((await tmux.probeSessionAsync(name, 5000, strict)).live, true);
+      assert.deepEqual(tmux.probeSession(`${name}-not-there`, strict), absent);
+      assert.deepEqual(await tmux.probeSessionAsync(`${name}-not-there`, 5000, strict), absent);
+    } finally {
+      try { tmux.killSession(name); } catch { /* it may never have started */ }
+    }
+  });
 });
 
 describe('tmux — one session listing serves a whole fleet (#890)', () => {

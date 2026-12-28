@@ -1,7 +1,8 @@
 'use strict';
 /* ── TangleClaw — Shared reconnect + escalation policy ── */
 /* Single source of truth for how every page behaves while the server is not */
-/* answering: how often it retries, and when it stops calling the outage a   */
+/* answering: when unanswered requests count as an outage, how often it       */
+/* retries, and when it stops calling the outage a                           */
 /* blip. Loaded as a plain script before any page script.                    */
 
 (function (global) {
@@ -11,6 +12,12 @@
   const DEFAULT_BASE_DELAY_MS = 5000;
   /** Fraction of the base delay each probe is randomly spread across. */
   const DEFAULT_JITTER_RATIO = 0.2;
+  /** How long the server must give no answer at all before the page says so. */
+  const DEFAULT_GRACE_MS = 5000;
+  /** Nominal gap between the checks made while an outage is only suspected. */
+  const DEFAULT_CONFIRM_DELAY_MS = 2000;
+  /** A check with no answer after this long counts as unanswered. */
+  const DEFAULT_CONFIRM_TIMEOUT_MS = 5000;
 
   /**
    * Create the reconnect policy for a page.
@@ -43,10 +50,32 @@
    * visible inconsistency at a fraction of the complexity a shared channel
    * would add.
    *
+   * **One failed request is not an outage (#4418).** A page hands every answer
+   * and every missing answer to `report()`. A first missing answer opens a
+   * SUSPICION, which shows nothing: a light check runs every couple of seconds,
+   * and any reported answer ends the suspicion. Only when no answer has been
+   * reported for `graceMs` is it an outage, and `onDown` tells the page. So a
+   * host that stalls for a few seconds does not flash "Connection lost" and
+   * "Reconnected", and a server that is really gone is still named seconds
+   * later, without waiting for the page's own next poll.
+   *
+   * The grace is time without an answer, not a number of failed requests. A
+   * page has several requests open at once, so one stall can fail many of them
+   * in the same instant, and a count would call that many outages in a row.
+   *
    * @param {object} opts
    * @param {() => Promise<void>} opts.probe - One reconnect attempt. Expected to
    *   flip the page's connection state through its own `setConnected`, which is
    *   what calls `end()` on success.
+   * @param {(report: (answered: boolean) => void) => Promise<*>} [opts.confirm] -
+   *   One light request, made while an outage is only suspected. It gives its
+   *   outcome to the `report` it is handed, never to the policy's own: that one
+   *   cannot tell a check that ends late from a request made just now. One that
+   *   ends without a word was answered with something unreadable. Without a
+   *   `confirm`, every check counts as unanswered.
+   * @param {() => void} [opts.onDown] - Called when a suspicion becomes an
+   *   outage. The page shows it and calls `begin()`.
+   * @param {() => void} [opts.onUp] - Called for every answer, outage or not.
    * @param {() => void} [opts.onEscalate] - Called once per outage, the first
    *   time a probe fails at or past the ceiling.
    * @param {() => void} [opts.onRecover] - Called by `end()` when the server
@@ -54,6 +83,9 @@
    * @param {number} [opts.ceilingMs] - Escalation ceiling in ms.
    * @param {number} [opts.baseDelayMs] - Nominal probe interval in ms.
    * @param {number} [opts.jitterRatio] - Spread applied to each interval.
+   * @param {number} [opts.graceMs] - Time without an answer that makes an outage.
+   * @param {number} [opts.confirmDelayMs] - Nominal gap between the checks.
+   * @param {number} [opts.confirmTimeoutMs] - When a check counts as unanswered.
    * @param {() => number} [opts.now] - Clock, injectable for tests.
    * @param {(fn: Function, ms: number) => any} [opts.schedule] - Timer factory.
    * @param {(handle: any) => void} [opts.cancel] - Timer canceller.
@@ -65,6 +97,12 @@
     const probe = typeof o.probe === 'function' ? o.probe : async () => {};
     const onEscalate = typeof o.onEscalate === 'function' ? o.onEscalate : () => {};
     const onRecover = typeof o.onRecover === 'function' ? o.onRecover : () => {};
+    const confirm = typeof o.confirm === 'function' ? o.confirm : async (report) => report(false);
+    const onDown = typeof o.onDown === 'function' ? o.onDown : () => {};
+    const onUp = typeof o.onUp === 'function' ? o.onUp : () => {};
+    const graceMs = typeof o.graceMs === 'number' ? o.graceMs : DEFAULT_GRACE_MS;
+    const confirmDelayMs = typeof o.confirmDelayMs === 'number' ? o.confirmDelayMs : DEFAULT_CONFIRM_DELAY_MS;
+    const confirmTimeoutMs = typeof o.confirmTimeoutMs === 'number' ? o.confirmTimeoutMs : DEFAULT_CONFIRM_TIMEOUT_MS;
     const ceilingMs = typeof o.ceilingMs === 'number' ? o.ceilingMs : DEFAULT_CEILING_MS;
     const baseDelayMs = typeof o.baseDelayMs === 'number' ? o.baseDelayMs : DEFAULT_BASE_DELAY_MS;
     const jitterRatio = typeof o.jitterRatio === 'number' ? o.jitterRatio : DEFAULT_JITTER_RATIO;
@@ -104,15 +142,111 @@
     // has lasted `ceilingMs` — and that fact is held in `outageStartedAt`,
     // which is the elsewhere the norm requires.
     let ceilingTimer = null;
+    // The open suspicion, or null: when the first unanswered request was
+    // reported, and its pending timer. A check compares its own suspicion with
+    // this one before it changes anything, so one that ends late cannot speak
+    // for a suspicion that was opened after it.
+    let suspicion = null;
+    // The suspicion the open outage grew from, or null. The answer to one of its
+    // own checks ends that outage, and no other.
+    let outageFrom = null;
+    // Who asked to hear of the next answer, see `onceAnswered`.
+    let waiting = [];
 
     /**
-     * Next probe delay, spread across ±`jitterRatio` of the base.
+     * Next delay, spread across ±`jitterRatio` of the base.
+     * @param {number} base - Nominal delay in ms.
      * @returns {number} Delay in ms, never negative.
      */
-    function nextDelayMs() {
-      const spread = baseDelayMs * jitterRatio;
-      const delay = baseDelayMs - spread + random() * spread * 2;
+    function nextDelayMs(base) {
+      const spread = base * jitterRatio;
+      const delay = base - spread + random() * spread * 2;
       return Math.max(0, Math.round(delay));
+    }
+
+    /** Drop the open suspicion and its timer, if there is one. */
+    function clearSuspicion() {
+      if (suspicion && suspicion.timer !== null) cancel(suspicion.timer);
+      suspicion = null;
+    }
+
+    /** Take one answer: whatever was suspected is over, and the page hears it. */
+    function answered() {
+      clearSuspicion();
+      onUp();
+      const due = waiting;
+      waiting = [];
+      for (const fn of due) fn();
+    }
+
+    /**
+     * Take one missing answer: open a suspicion, or, once nothing has answered
+     * for the grace, turn it into an outage. The suspicion is still open while
+     * `onDown` runs, so the `begin()` it calls counts the outage from the first
+     * missing answer and not from the moment the page said so.
+     */
+    function unanswered() {
+      if (outageStartedAt !== null) return;
+      if (!suspicion) {
+        suspicion = { since: now(), timer: null };
+        scheduleConfirm(suspicion);
+        return;
+      }
+      if (now() - suspicion.since < graceMs) return;
+      try {
+        onDown();
+      } finally {
+        clearSuspicion();
+      }
+    }
+
+    /**
+     * Arm the next check of a suspicion.
+     * @param {object} mine - The suspicion it belongs to.
+     */
+    function scheduleConfirm(mine) {
+      mine.timer = schedule(async () => {
+        mine.timer = null;
+        let settled = false;
+        /**
+         * Take this check's outcome, for its own suspicion only. A missing
+         * answer counts once. An answer counts even after the deadline below:
+         * the server is speaking now, so it ends the suspicion, or the outage
+         * the suspicion became.
+         * @param {boolean} ok - Whether the server answered.
+         */
+        const settle = (ok) => {
+          const late = settled;
+          settled = true;
+          if (ok) {
+            if (suspicion === mine || outageFrom === mine) answered();
+            return;
+          }
+          if (late || suspicion !== mine) return;
+          if (mine.timer !== null) cancel(mine.timer);
+          mine.timer = null;
+          unanswered();
+          if (suspicion === mine) scheduleConfirm(mine);
+        };
+        // `fetch` has no deadline: on a host that swallows packets the check
+        // itself would hang for minutes, and the suspicion with it.
+        mine.timer = schedule(() => {
+          mine.timer = null;
+          settle(false);
+        }, confirmTimeoutMs);
+        let threw = false;
+        try {
+          await confirm(settle);
+        } catch (err) {
+          // prawduct:allow prawduct/broad-except -- the check is caller-supplied
+          // and may fail in any way; it counts as unanswered, and is logged.
+          threw = true;
+          if (global.console && global.console.warn) {
+            global.console.warn('[tc] connection check threw; counting it as unanswered', err);
+          }
+        }
+        if (!settled) settle(!threw);
+      }, nextDelayMs(confirmDelayMs));
     }
 
     /**
@@ -184,18 +318,30 @@
         if (outageStartedAt === null || gen !== generation) return;
         await attempt();
         loop(gen);
-      }, nextDelayMs());
+      }, nextDelayMs(baseDelayMs));
     }
 
     return {
       /**
+       * Take one request's outcome: whether the server answered it. This is
+       * what a page gives its `api()` as `setConnected`.
+       * @param {boolean} wasAnswered
+       */
+      report(wasAnswered) {
+        if (wasAnswered) answered();
+        else unanswered();
+      },
+
+      /**
        * Enter (or stay in) the outage state. Idempotent: the outage clock is
        * stamped once, so a repeated disconnection signal cannot keep pushing
-       * the ceiling out of reach.
+       * the ceiling out of reach. An outage that was suspected first is counted
+       * from the first missing answer.
        */
       begin() {
         if (outageStartedAt === null) {
-          outageStartedAt = now();
+          outageStartedAt = suspicion ? suspicion.since : now();
+          outageFrom = suspicion;
           escalated = false;
           generation++;
           // Armed here rather than after a probe, so a stalled probe cannot
@@ -210,7 +356,7 @@
           ceilingTimer = schedule(() => {
             ceilingTimer = null;
             escalateIfDue();
-          }, ceilingMs);
+          }, Math.max(0, ceilingMs - elapsedMs()));
           loop(generation);
         }
       },
@@ -229,6 +375,7 @@
         // re-arm a chain after the server has come back.
         generation++;
         outageStartedAt = null;
+        outageFrom = null;
         escalated = false;
         onRecover();
       },
@@ -244,17 +391,26 @@
         await attempt();
       },
 
-      // The three reads below exist so this state machine can be ASSERTED on
+      /**
+       * Run something once, with the next answer from the server, for a caller
+       * that lost its request and wants to ask again when that makes sense.
+       * @param {() => void} fn
+       */
+      onceAnswered(fn) { waiting.push(fn); },
+
+      // The reads below exist so this state machine can be ASSERTED on
       // rather than inferred from what a page happened to render — the outage
-      // clock, the escalation latch and the open/closed flag are the whole of
-      // its state. A `ceilingMs()` accessor was dropped rather than shipped:
+      // clock, the escalation latch, the open/closed flag and the suspicion are
+      // the whole of its state. A `ceilingMs()` accessor was dropped rather than shipped:
       // neither surface names a duration to the operator, so it would have
       // been a reader with no reader.
       elapsedMs,
       /** @returns {boolean} Whether this outage has already escalated. */
       hasEscalated() { return escalated; },
       /** @returns {boolean} Whether an outage is currently open. */
-      isOutage() { return outageStartedAt !== null; }
+      isOutage() { return outageStartedAt !== null; },
+      /** @returns {boolean} Whether an answer is missing but no outage is open yet. */
+      isSuspected() { return suspicion !== null; }
     };
   }
 
@@ -262,6 +418,9 @@
   global.TC_RECONNECT_DEFAULTS = {
     ceilingMs: DEFAULT_CEILING_MS,
     baseDelayMs: DEFAULT_BASE_DELAY_MS,
-    jitterRatio: DEFAULT_JITTER_RATIO
+    jitterRatio: DEFAULT_JITTER_RATIO,
+    graceMs: DEFAULT_GRACE_MS,
+    confirmDelayMs: DEFAULT_CONFIRM_DELAY_MS,
+    confirmTimeoutMs: DEFAULT_CONFIRM_TIMEOUT_MS
   };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -205,7 +205,7 @@ describe('a successful launch carries a path-health warning via sessionStorage, 
     const sandbox = {
       console, setTimeout: () => 0, clearTimeout() {},
       document: { querySelector: () => null },
-      setConnected: () => {},
+      reportConnection: () => {},
       closeStrandedLaunchModal: () => {},
       navigateToSession: (name) => seq.push(`navigate:${name}`),
       sessionStorage: { setItem: (k, v) => { seq.push(`setItem:${k}`); store[k] = v; } },

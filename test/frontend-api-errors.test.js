@@ -131,11 +131,14 @@ describe('Frontend api() helper — lastError side-channel (#80)', () => {
       assert.ok(ctx.setConnectedCalls.includes(true), 'success must flip connected=true');
     });
 
-    it('does NOT flip setConnected on a 4xx (server reachable, just rejecting)', async () => {
-      const ctx = buildApi(async () => fakeResponse(409, { error: 'nope' }));
-      await ctx.api('/api/thing');
-      // Neither true nor false — server was reachable, just returned non-OK
-      assert.equal(ctx.setConnectedCalls.length, 0);
+    it('a refusal reports the server as answering, never as gone (#4418)', async () => {
+      const body = { error: 'nope', code: 'NOPE', files: ['a'] };
+      for (const status of [400, 409, 500, 503]) {
+        const ctx = buildApi(async () => ({ ...fakeResponse(status, body), headers: { get: (name) => (name === 'content-type' ? 'application/json' : null) } }));
+        assert.equal(await ctx.api('/api/thing'), null);
+        assert.deepEqual(ctx.setConnectedCalls, [true], `HTTP ${status}`);
+        assert.deepEqual([ctx.api.lastError, ctx.api.lastErrorCode, ctx.api.lastBody], ['nope', 'NOPE', body]);
+      }
     });
   });
 

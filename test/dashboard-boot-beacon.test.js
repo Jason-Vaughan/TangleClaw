@@ -260,6 +260,7 @@ describe('the dashboard sends the beacon after the shell boots, not before (#817
     helper.fetch = (url, init) => sandbox.fetch(url, init);
     helper.document = { cookie: 'tc_csrf=beacon-tok' };
     sandbox.tcFetch = helper.tcFetch;
+    sandbox.tcCreateApi = () => sandbox.api;
     if (opts.cacheKeys) sandbox.caches = { keys: async () => opts.cacheKeys };
     sandbox.navigator = { serviceWorker: { controller: opts.controlled ? {} : null } };
     sandbox.window = sandbox;
