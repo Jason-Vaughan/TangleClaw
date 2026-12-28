@@ -376,7 +376,7 @@ describe('#4403 — a stale refresh row from a non-rebindable launch does not fe
       // A session row that says claude but whose launch in fact ran a codex channel: the channel is the better evidence.
       const first = startDeciderSession(PM_PROJECT, { receiptState: 'complete', receiptAgeMs: MINUTE, nowMs, engineId: 'claude' });
       const channel = bindCoordinatorAdapter(first.session, 'codex');
-      const fired = await rotation.checkGovernedRefreshDue(PM_PROJECT, refreshDeps({ capturePane: async () => 'Context 8% left' }));
+      const fired = await rotation.checkGovernedRefreshDue(PM_PROJECT, refreshDeps({ capturePane: async () => '| 8% left' }));
       assert.equal(fired.due, true);
       assert.equal(rotation.isRefreshFenced(PM_PROJECT), true, 'the open codex channel makes the fence actionable');
       const closed = store.startupControlChannels.close(channel.id, 'launch ended', 'ok');
