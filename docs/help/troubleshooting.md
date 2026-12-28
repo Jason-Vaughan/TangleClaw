@@ -25,3 +25,7 @@ The live install serves whatever branch its checkout is on. The banner names the
 ## Finding the setting behind a behaviour
 
 Search the knowledge base for the behaviour; the settings registry is indexed beside the guides, so the answer names the setting, its default, its routes and the page that explains it.
+
+## Finding a `tc` command
+
+`tc` is the command a session uses in its own terminal: to read its mail, report its work, watch its quota or publish a document. Help inside TangleClaw has a topic named **tc Command Reference** with every command and flag of the installed version. Open Help and choose that topic, or search for `tc` and a word such as `message` or `usage`. In a session's terminal, `tc --help` prints the list and `tc <verb> --help` one entry of it.

@@ -1,0 +1,301 @@
+{
+  "schema": "tc.cli-help-index/v1",
+  "reference": {
+    "page": "tc-cli-reference",
+    "file": "docs/tc-cli-reference.md",
+    "overview": "command-families-at-a-glance"
+  },
+  "guide": {
+    "page": "help-troubleshooting",
+    "file": "docs/help/troubleshooting.md",
+    "anchor": "finding-a-tc-command"
+  },
+  "verbs": {
+    "help": "fast-help",
+    "whoami": "identity-and-discovery",
+    "capabilities": "identity-and-discovery",
+    "sessions": "identity-and-discovery",
+    "freshness": "identity-and-discovery",
+    "ports": "identity-and-discovery",
+    "rules": "identity-and-discovery",
+    "learnings": "identity-and-discovery",
+    "usage": "usage-and-quota",
+    "model": "model-switch",
+    "wrap": "starting-a-wrap",
+    "message": "switchboard-messaging",
+    "docs": "shared-documents",
+    "queue": "merge-queue",
+    "check": "check-watches",
+    "merge-gate": "merge-gate",
+    "roadmap": "roadmap",
+    "kaizen": "closed-loop-observer-kaizen-ledger",
+    "candidate": "operator-notification-candidates",
+    "bridge": "operator-bridge-admin-pm-only",
+    "control": "durable-control-state",
+    "chunk-boundary": "chunk-boundaries",
+    "start": "launch-onboarding-and-re-entry",
+    "workload": "workload-receipts",
+    "fleet": "fleet-coordinator-decider",
+    "launch": "companion-continuity-relaunch",
+    "handoff": "stale-lifecycle-handoff-recovery",
+    "decision": "durable-interactive-decisions",
+    "rotation": "managed-coordinator-rotation",
+    "finalize": "session-retirement",
+    "branch": "branch-safety",
+    "capture": "session-capture"
+  },
+  "helpForms": [
+    "tc",
+    "tc --help",
+    "tc -h",
+    "tc --help --json",
+    "tc -h --json",
+    "tc help --json",
+    "tc <verb> --help",
+    "tc <verb> -h",
+    "tc chunk-boundary <step> --help",
+    "tc chunk-boundary <step> -h"
+  ],
+  "flagBlocks": {
+    "bin/tc": {
+      "main": [
+        "help"
+      ]
+    },
+    "lib/tc-verbs.js": {
+      "runSessions": [
+        "sessions isolation"
+      ],
+      "runDocsNotice": [
+        "docs mute",
+        "docs unmute",
+        "docs subscribe",
+        "docs default"
+      ],
+      "runDocsLock": [
+        "docs lock"
+      ],
+      "parseDocsManifestArgs": [
+        "docs manual list",
+        "docs manual show",
+        "docs router topic",
+        "docs router role",
+        "docs router command"
+      ],
+      "runDocsRouter": [
+        "docs router topic"
+      ],
+      "runDocsWorkspacePublish": [
+        "docs workspace-publish"
+      ],
+      "runDocs": [
+        "docs attest"
+      ],
+      "parseCanonicalMessageFlag": [
+        "message send"
+      ],
+      "SEND_FLAGS": [
+        "message send"
+      ],
+      "RETRACT_FLAGS": [
+        "message retract"
+      ],
+      "READ_FLAGS": [
+        "message read"
+      ],
+      "runMessage": [
+        "message send"
+      ],
+      "reconcileChunkBoundary": [
+        "chunk-boundary reconcile"
+      ],
+      "createChunkReceipt": [
+        "chunk-boundary create"
+      ],
+      "validateNextChunk": [
+        "chunk-boundary validate-next-dispatch"
+      ],
+      "CHUNK_BOUNDARY_ARGS": [
+        "chunk-boundary clear-intent",
+        "chunk-boundary clear",
+        "chunk-boundary clear-outcome",
+        "chunk-boundary ready-after-clear",
+        "chunk-boundary show",
+        "chunk-boundary list",
+        "chunk-boundary validate-next-dispatch"
+      ],
+      "runChunkReceiptVerb": [
+        "chunk-boundary clear-intent",
+        "chunk-boundary clear",
+        "chunk-boundary clear-outcome",
+        "chunk-boundary ready-after-clear",
+        "chunk-boundary show",
+        "chunk-boundary list"
+      ],
+      "runStartReady": [
+        "start ready"
+      ],
+      "runStartReview": [
+        "start review"
+      ],
+      "runStart": [
+        "start next"
+      ],
+      "runWorkload": [
+        "workload set"
+      ],
+      "runFleetLifecycle": [
+        "fleet lifecycle status",
+        "fleet lifecycle defer"
+      ],
+      "runFleet": [
+        "fleet provision"
+      ],
+      "runDecision": [
+        "decision ask",
+        "decision list",
+        "decision answer"
+      ],
+      "runRotation": [
+        "rotation prepare",
+        "rotation resume"
+      ],
+      "runFinalize": [
+        "finalize"
+      ],
+      "runMergeGate": [
+        "merge-gate hold",
+        "merge-gate ack",
+        "merge-gate override",
+        "merge-gate list",
+        "merge-gate evaluate",
+        "merge-gate publish-status"
+      ],
+      "runBranch": [
+        "branch check"
+      ],
+      "runUsage": [
+        "usage windows",
+        "usage calibrate",
+        "usage refresh",
+        "usage probe"
+      ],
+      "runLaunch": [
+        "launch"
+      ],
+      "runModel": [
+        "model switch"
+      ],
+      "runWrap": [
+        "wrap"
+      ],
+      "runHandoff": [
+        "handoff cleanup"
+      ],
+      "runCapture": [
+        "capture"
+      ],
+      "KAIZEN_DETECT_FLAGS": [
+        "kaizen detect"
+      ],
+      "KAIZEN_DETECT_TEXT_FIELDS": [
+        "kaizen detect"
+      ],
+      "KAIZEN_GATE0_FEED_FLAGS": [
+        "kaizen gate0-feed"
+      ],
+      "KAIZEN_LIST_FLAGS": [
+        "kaizen list"
+      ],
+      "KAIZEN_DISPOSITION_FLAGS": [
+        "kaizen disposition"
+      ],
+      "KAIZEN_PING_FLAGS": [
+        "kaizen ping"
+      ],
+      "KAIZEN_PINGS_FLAGS": [
+        "kaizen pings"
+      ],
+      "runKaizen": [
+        "kaizen ping",
+        "kaizen disposition"
+      ],
+      "runCandidate": [
+        "candidate submit"
+      ],
+      "runQueue": [
+        "queue submit",
+        "queue withdraw",
+        "queue advance"
+      ],
+      "runCheck": [
+        "check watch",
+        "check list"
+      ],
+      "runBridge": [
+        "bridge nickname set",
+        "bridge nickname rename",
+        "bridge nickname forget",
+        "bridge routes",
+        "bridge route",
+        "bridge ask",
+        "bridge ask-launch",
+        "bridge launch",
+        "bridge decline",
+        "bridge answer",
+        "bridge release",
+        "bridge pin",
+        "bridge close",
+        "bridge approve",
+        "bridge reject",
+        "bridge merge",
+        "bridge requeue",
+        "bridge withdraw",
+        "bridge reset"
+      ],
+      "VERB_ROSTER": [
+        "help"
+      ]
+    },
+    "scripts/roadmap-sync-check.js": {
+      "runSync": [
+        "roadmap sync"
+      ],
+      "runAdmission": [
+        "roadmap admission"
+      ]
+    }
+  },
+  "otherFlags": [
+    {
+      "file": "bin/tc",
+      "block": "main",
+      "flag": "--help",
+      "reason": "a form of help; test/tc-cli-reference.test.js runs every form"
+    },
+    {
+      "file": "lib/tc-verbs.js",
+      "block": "_gitRoot",
+      "flag": "--show-toplevel",
+      "reason": "an argument of `git rev-parse`"
+    },
+    {
+      "file": "lib/tc-verbs.js",
+      "block": "_checkoutForPing",
+      "flag": "--short",
+      "reason": "an argument of `git symbolic-ref`"
+    },
+    {
+      "file": "lib/tc-verbs.js",
+      "block": "_checkoutForPing",
+      "flag": "--verify",
+      "reason": "an argument of `git rev-parse`"
+    },
+    {
+      "file": "lib/tc-verbs.js",
+      "block": "runChunkBoundary",
+      "flag": "--help",
+      "reason": "the help of one step; test/tc-cli-reference.test.js runs every form"
+    }
+  ]
+}

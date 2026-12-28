@@ -236,6 +236,18 @@
           "heading": "Identity and discovery"
         },
         {
+          "anchor": "usage-and-quota",
+          "heading": "Usage and quota"
+        },
+        {
+          "anchor": "model-switch",
+          "heading": "Model switch"
+        },
+        {
+          "anchor": "starting-a-wrap",
+          "heading": "Starting a wrap"
+        },
+        {
           "anchor": "switchboard-messaging",
           "heading": "Switchboard messaging"
         },
@@ -274,6 +286,10 @@
         {
           "anchor": "durable-control-state",
           "heading": "Durable control state"
+        },
+        {
+          "anchor": "chunk-boundaries",
+          "heading": "Chunk boundaries"
         },
         {
           "anchor": "launch-onboarding-and-re-entry",
@@ -622,6 +638,10 @@
         {
           "anchor": "finding-the-setting-behind-a-behaviour",
           "heading": "Finding the setting behind a behaviour"
+        },
+        {
+          "anchor": "finding-a-tc-command",
+          "heading": "Finding a `tc` command"
         }
       ]
     }
