@@ -75,20 +75,25 @@
       "runDocsLock": [
         "docs lock"
       ],
-      "parseDocsManifestArgs": [
-        "docs manual list",
-        "docs manual show",
-        "docs router topic",
-        "docs router role",
-        "docs router command"
-      ],
+      "parseDocsManifestArgs": {
+        "--file": [
+          "docs manual list",
+          "docs manual show",
+          "docs router topic",
+          "docs router role",
+          "docs router command"
+        ],
+        "--version": [
+          "docs router topic"
+        ]
+      },
       "runDocsRouter": [
         "docs router topic"
       ],
       "runDocsWorkspacePublish": [
         "docs workspace-publish"
       ],
-      "runDocs": [
+      "runDocs attest": [
         "docs attest"
       ],
       "parseCanonicalMessageFlag": [
@@ -103,7 +108,7 @@
       "READ_FLAGS": [
         "message read"
       ],
-      "runMessage": [
+      "runMessage send": [
         "message send"
       ],
       "reconcileChunkBoundary": [
@@ -115,13 +120,25 @@
       "validateNextChunk": [
         "chunk-boundary validate-next-dispatch"
       ],
-      "CHUNK_BOUNDARY_ARGS": [
-        "chunk-boundary clear-intent",
-        "chunk-boundary clear",
-        "chunk-boundary clear-outcome",
-        "chunk-boundary ready-after-clear",
-        "chunk-boundary show",
-        "chunk-boundary list",
+      "CHUNK_BOUNDARY_ARGS clear-intent": [
+        "chunk-boundary clear-intent"
+      ],
+      "CHUNK_BOUNDARY_ARGS clear": [
+        "chunk-boundary clear"
+      ],
+      "CHUNK_BOUNDARY_ARGS clear-outcome": [
+        "chunk-boundary clear-outcome"
+      ],
+      "CHUNK_BOUNDARY_ARGS ready-after-clear": [
+        "chunk-boundary ready-after-clear"
+      ],
+      "CHUNK_BOUNDARY_ARGS show": [
+        "chunk-boundary show"
+      ],
+      "CHUNK_BOUNDARY_ARGS list": [
+        "chunk-boundary list"
+      ],
+      "CHUNK_BOUNDARY_ARGS validate-next-dispatch": [
         "chunk-boundary validate-next-dispatch"
       ],
       "runChunkReceiptVerb": [
@@ -130,6 +147,15 @@
         "chunk-boundary clear-outcome",
         "chunk-boundary ready-after-clear",
         "chunk-boundary show",
+        "chunk-boundary list"
+      ],
+      "runChunkReceiptVerb show": [
+        "chunk-boundary show"
+      ],
+      "runChunkReceiptVerb clear-outcome": [
+        "chunk-boundary clear-outcome"
+      ],
+      "runChunkReceiptVerb list": [
         "chunk-boundary list"
       ],
       "runStartReady": [
@@ -144,42 +170,79 @@
       "runWorkload": [
         "workload set"
       ],
-      "runFleetLifecycle": [
-        "fleet lifecycle status",
+      "runFleetLifecycle status": [
+        "fleet lifecycle status"
+      ],
+      "runFleetLifecycle defer": [
         "fleet lifecycle defer"
       ],
-      "runFleet": [
+      "runFleet provision": [
         "fleet provision"
       ],
+      "runDecision ask": [
+        "decision ask"
+      ],
+      "runDecision list": [
+        "decision list"
+      ],
       "runDecision": [
-        "decision ask",
-        "decision list",
         "decision answer"
       ],
-      "runRotation": [
-        "rotation prepare",
-        "rotation resume"
+      "runRotation": {
+        "--checkpoint": [
+          "rotation prepare"
+        ],
+        "--key": [
+          "rotation prepare"
+        ],
+        "--receipt": [
+          "rotation resume"
+        ]
+      },
+      "runRotation prepare": [
+        "rotation prepare"
       ],
       "runFinalize": [
         "finalize"
       ],
+      "runMergeGate hold": [
+        "merge-gate hold"
+      ],
+      "runMergeGate ack": [
+        "merge-gate ack"
+      ],
+      "runMergeGate override": [
+        "merge-gate override"
+      ],
+      "runMergeGate list": [
+        "merge-gate list"
+      ],
+      "runMergeGate evaluate": [
+        "merge-gate evaluate"
+      ],
       "runMergeGate": [
-        "merge-gate hold",
-        "merge-gate ack",
-        "merge-gate override",
-        "merge-gate list",
-        "merge-gate evaluate",
         "merge-gate publish-status"
       ],
       "runBranch": [
         "branch check"
       ],
-      "runUsage": [
-        "usage windows",
-        "usage calibrate",
-        "usage refresh",
-        "usage probe"
-      ],
+      "runUsage": {
+        "--provider": [
+          "usage windows",
+          "usage calibrate",
+          "usage refresh",
+          "usage probe"
+        ],
+        "--weekly-pct": [
+          "usage calibrate"
+        ],
+        "--five-hour-pct": [
+          "usage calibrate"
+        ],
+        "--sprint-start": [
+          "usage windows"
+        ]
+      },
       "runLaunch": [
         "launch"
       ],
@@ -216,43 +279,120 @@
       "KAIZEN_PINGS_FLAGS": [
         "kaizen pings"
       ],
+      "runKaizen ping": [
+        "kaizen ping"
+      ],
       "runKaizen": [
-        "kaizen ping",
         "kaizen disposition"
       ],
       "runCandidate": [
         "candidate submit"
       ],
-      "runQueue": [
-        "queue submit",
-        "queue withdraw",
+      "runQueue advance": [
         "queue advance"
       ],
-      "runCheck": [
-        "check watch",
+      "runQueue withdraw": [
+        "queue withdraw"
+      ],
+      "runQueue": [
+        "queue submit"
+      ],
+      "runCheck list": [
         "check list"
       ],
-      "runBridge": [
-        "bridge nickname set",
-        "bridge nickname rename",
-        "bridge nickname forget",
-        "bridge routes",
-        "bridge route",
-        "bridge ask",
-        "bridge ask-launch",
-        "bridge launch",
-        "bridge decline",
-        "bridge answer",
-        "bridge release",
-        "bridge pin",
-        "bridge close",
-        "bridge approve",
-        "bridge reject",
-        "bridge merge",
-        "bridge requeue",
-        "bridge withdraw",
+      "runCheck": [
+        "check watch"
+      ],
+      "runBridge nickname": {
+        "--to": [
+          "bridge nickname set"
+        ],
+        "--answered-by": [
+          "bridge nickname set",
+          "bridge nickname rename",
+          "bridge nickname forget"
+        ],
+        "--request-id": [
+          "bridge nickname set",
+          "bridge nickname rename",
+          "bridge nickname forget"
+        ]
+      },
+      "runBridge routes": [
+        "bridge routes"
+      ],
+      "runBridge reset": [
         "bridge reset"
       ],
+      "runBridge requeue|withdraw": [
+        "bridge requeue",
+        "bridge withdraw"
+      ],
+      "runBridge BRIDGE_CANDIDATE_WRITES": {
+        "--version": [
+          "bridge approve",
+          "bridge reject",
+          "bridge merge"
+        ],
+        "--request-id": [
+          "bridge approve",
+          "bridge reject",
+          "bridge merge"
+        ],
+        "--into": [
+          "bridge merge"
+        ],
+        "--text": [
+          "bridge approve"
+        ],
+        "--text-file": [
+          "bridge approve"
+        ]
+      },
+      "runBridge BRIDGE_WRITES": {
+        "--version": [
+          "bridge route",
+          "bridge ask",
+          "bridge ask-launch",
+          "bridge launch",
+          "bridge decline",
+          "bridge answer",
+          "bridge release",
+          "bridge pin",
+          "bridge close"
+        ],
+        "--request-id": [
+          "bridge route",
+          "bridge ask",
+          "bridge ask-launch",
+          "bridge launch",
+          "bridge decline",
+          "bridge answer",
+          "bridge release",
+          "bridge pin",
+          "bridge close"
+        ],
+        "--to": [
+          "bridge route",
+          "bridge pin"
+        ],
+        "--text": [
+          "bridge ask",
+          "bridge answer"
+        ],
+        "--text-file": [
+          "bridge ask",
+          "bridge answer"
+        ],
+        "--answered-by": [
+          "bridge route",
+          "bridge launch",
+          "bridge decline"
+        ],
+        "--project": [
+          "bridge ask-launch"
+        ]
+      },
       "VERB_ROSTER": [
         "help"
       ]
@@ -266,6 +406,23 @@
       ]
     }
   },
+  "takesAny": [
+    {
+      "file": "lib/tc-verbs.js",
+      "block": "runDecision ask",
+      "reason": "takes whatever flag it is given and uses the ones it knows; a flag it only reads is one it has"
+    },
+    {
+      "file": "lib/tc-verbs.js",
+      "block": "runDecision list",
+      "reason": "takes whatever flag it is given and uses the ones it knows; a flag it only reads is one it has"
+    },
+    {
+      "file": "lib/tc-verbs.js",
+      "block": "runDecision",
+      "reason": "takes whatever flag it is given and uses the ones it knows; a flag it only reads is one it has"
+    }
+  ],
   "otherFlags": [
     {
       "file": "bin/tc",

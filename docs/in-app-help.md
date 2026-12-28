@@ -83,7 +83,7 @@ new, gone or renamed there fails until somebody has written it down. The limits 
 | The operations the server answers | the section of their family in `docs/api-guide.md` | `docs/api-route-index.json` |
 | The buttons, fields, tabs, panels and dialogs in the dashboard's files | the section that names their screen | `docs/ui-surfaces.json` |
 | The settings with a default in the code, and the routes an entry names | the entry, shown in Help | `docs/settings-registry.json` |
-| The export for the website | the guides in `docs/help/` and the settings | `docs/manual-manifest.json` |
+| The guides in the folder `docs/help/`, with their headings | the manual's list and the export for the website | `docs/manual-manifest.json` |
 
 They also search Help once for each `tc` verb, family of operations and screen, as a
 person and as an agent, and require the section that describes it. They do not search
@@ -101,7 +101,8 @@ needed" is refused.
 - a control that does something else than before under the same words
 - the single options of a selection field
 - two controls on one screen that are alike in everything: they are counted, not told apart
-- which command a flag belongs to when one piece of code reads the flags of several
+- whether a command makes use of a flag that only its own code lets through; where several commands share the code, each is run and checked
+- an example in a code block of the command reference
 - whether a description is right, and the order and values of arguments
 - whether the website has published the export
 

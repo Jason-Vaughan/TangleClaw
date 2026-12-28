@@ -258,6 +258,25 @@ describe('the screens and controls of a page (#4409)', () => {
       ['screen:dialog #askModal Ask', 'screen #notesDrawer', 'screen:tab t1']);
   });
 
+  it('gives a screen the words on it: of a tab, of the element it is labelled by, of a dialog without a role', () => {
+    assert.deepEqual(inPage('<div role="tab" id="reports">Reports</div><button role="tab" id="t2">Two</button><p role="tabpanel" aria-labelledby="reports">None</p>'),
+      ['screen:tab #reports Reports', 'screen:tab #t2', 'button #t2 Two', 'screen:tabpanel Reports'], 'a button has its words in its own entry');
+    assert.deepEqual(inPage('<div role="dialog" aria-labelledby="t1 t2"><h2 id="t1">Open <b>it</b></h2><button aria-labelledby="t1">×</button></div>'),
+      ['screen:dialog Open it t2', 'button × | labelled by: Open it']);
+    assert.deepEqual(inPage('<dialog><h3>Sure?</h3></dialog><dialog id="ask" aria-label="Ask"><h3>No</h3></dialog><dialog id="late"></dialog>'),
+      ['screen:dialog Sure?', 'screen:dialog #ask Ask', 'screen:dialog #late']);
+  });
+
+  it('gives a screen the words that a script puts on its label, also from another file', () => {
+    assert.deepEqual(controlsIn([
+      { file: 'public/a.html', text: '<div role="dialog" aria-labelledby="t1"></div><h2 id="t1">Open it</h2>' },
+      { file: 'public/a.js', text: "document.getElementById('t1').textContent = on ? 'Shut it' : `Open ${n}`; document.getElementById('t1').title = 'Not this';" }
+    ]), ['public/a.html: screen:dialog Open it / Shut it… Open …']);
+    assert.deepEqual(inScript("const d = document.createElement('dialog'); d.setAttribute('aria-label', 'Ask'); const box = el('div'); box.setAttribute('aria-label', `Help for ${n}`);\n"
+      + "box.setAttribute('role', 'dialog'); const t = el('h3', 'Report'); const b = el('div'); b.setAttribute('role', 'alertdialog'); b.setAttribute('aria-labelledby', t.id);"),
+    ['screen:dialog Ask', 'screen:dialog Help for …', 'screen:alertdialog Report']);
+  });
+
   it('finds a button with its words, also around other elements and in a role', () => {
     assert.deepEqual(inPage('<button data-b="2" data-a>Go <svg><title>x</title></svg>on</button><div role="button" onclick="open(1)">Open <div>more</div> now</div><a role="link">No</a>'),
       ['button [data-a data-b=2] Go on', 'div [onclick=open] Open more now']);
@@ -391,6 +410,19 @@ describe('the comparison of the screens with their index and the help (#4409)', 
     assert.deepEqual(differ({ script: SCRIPT.replace("'More'", "'Less'") }), ['missing-control: public/a.js: button Less', 'stale-control: public/a.js: button More']);
     assert.deepEqual(differ({ page: PAGE.replace('"Ask"', '"Question"') }),
       ['missing-control: public/a.html: screen:dialog #askModal Question', 'stale-control: public/a.html: screen:dialog #askModal Ask']);
+  });
+
+  it('finds other words on a screen whose id is the same', () => {
+    const more = '<div role="tab" id="reports">Reports</div><div role="dialog" aria-labelledby="t1"></div><h2 id="t1">Opening</h2><dialog id="sure"><h3>Sure?</h3></dialog>';
+    const controls = { 'public/a.html': [...ASK['public/a.html'], 'screen:tab #reports Reports', 'screen:dialog Opening', 'screen:dialog #sure Sure?'] };
+    const against = (page, script = SCRIPT) => differ({ page: PAGE + page, script, screens: [screen('Ask', controls, 'the question and both buttons are explained'), repeat()] });
+    assert.deepEqual(against(more), []);
+    for (const [was, is, before, after] of [
+      ['>Reports<', '>History<', 'tab #reports Reports', 'tab #reports History'], ['>Opening<', '>Closing<', 'dialog Opening', 'dialog Closing'], ['>Sure?<', '>Certain?<', 'dialog #sure Sure?', 'dialog #sure Certain?']
+    ]) assert.deepEqual(against(more.replace(was, is)), [`missing-control: public/a.html: screen:${after}`, `stale-control: public/a.html: screen:${before}`]);
+    assert.deepEqual(against(more, `${SCRIPT} document.getElementById('t1').textContent = 'Closing';`),
+      ['missing-control: public/a.html: screen:dialog Opening / Closing', 'stale-control: public/a.html: screen:dialog Opening']);
+    assert.deepEqual(against(`${more}<dialog><p>New</p></dialog>`), ['missing-control: public/a.html: screen:dialog (made in code)']);
   });
 
   it('finds each of these changes where a function, a table or a list gives a control its words', () => {

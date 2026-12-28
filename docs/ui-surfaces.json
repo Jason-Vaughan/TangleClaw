@@ -201,7 +201,7 @@
     {
       "title": "Stranded wraps",
       "help": "help-continuity#wrapping-a-session",
-      "checked": "df094f41bad5: opening a pull request and acknowledging are named, and the user guide has the whole story",
+      "checked": "3560bcbb49ad: opening a pull request and acknowledging are named, and the user guide has the whole story",
       "controls": {
         "public/index.html": [
           "button #strandedActionCancelBtn Cancel",
@@ -211,7 +211,7 @@
           "screen #strandedActionModal",
           "screen #strandedLaunchModal",
           "screen:dialog Stranded wraps",
-          "screen:dialog strandedActionTitle"
+          "screen:dialog Stranded wrap / Open a pull request… Acknowledge a stranded wrap"
         ],
         "public/session.js": [
           "input:checkbox [data-optionsKey=proceedPastStranded]"
@@ -260,7 +260,7 @@
     {
       "title": "Wrap pipeline",
       "help": "help-continuity#wrapping-a-session",
-      "checked": "8e219074593f: the steps that ask something (files, rules, learnings, plan, bump, retry) are in the wrap part of the user guide",
+      "checked": "6a1ec94dd26a: the steps that ask something (files, rules, learnings, plan, bump, retry) are in the wrap part of the user guide",
       "controls": {
         "public/session.html": [
           "button #wrapDrawerAbortBtn Cancel wrap",
@@ -324,7 +324,7 @@
           "label [rowLbl] …",
           "label [row] …",
           "select #wrapPlanPickSelect title: Pick the build plan this session was working from — it will be saved as this project’s active plan.",
-          "select [data-prNumber]",
+          "select [data-prNumber] labelled by: #…",
           "textarea #wrapDecisionInput_…",
           "textarea aria-label: Proposed … — edit before approving if needed"
         ],
@@ -565,7 +565,7 @@
     {
       "title": "Fleet Settings",
       "help": "help-fleets-and-roles#fleet-coordinators",
-      "checked": "e00d4bfa5b35: engine, folder trust and rules for many seats are named, and so are the decider of the fleet and its backups",
+      "checked": "e93de3ab0fe4: engine, folder trust and rules for many seats are named, and so are the decider of the fleet and its backups",
       "controls": {
         "public/ui.js": [
           "_fleetBulkSelect(Effort)",
@@ -603,7 +603,7 @@
           "renderFleetChainPicker(fleetBackup2, Backup #2)",
           "renderFleetChainPicker(fleetPrimaryDecider, Primary Decider)",
           "screen #fleetSettingsModal",
-          "screen:dialog fleetSettingsTitle",
+          "screen:dialog ⚙ Fleet Settings / ⚙ Fleet Settings — …",
           "select #fleetBulkEngine Engine",
           "select #fleetBulkFolderTrust Folder trust",
           "select #fleetFailoverPolicy Failover policy",
@@ -1413,7 +1413,7 @@
     {
       "title": "Report Friction",
       "help": "help-troubleshooting#finding-the-setting-behind-a-behaviour",
-      "checked": "f5c702074902: kind and one line are the two fields, and the text says who takes the report up",
+      "checked": "cfb04e7952d1: kind and one line are the two fields, and the text says who takes the report up",
       "controls": {
         "public/v6-shell.js": [
           "button [submit] btn btn-primary / Send / v6FrictionSend",
@@ -1423,7 +1423,7 @@
           "icon(v6ReportFriction, Report Friction, ⚑)",
           "input:text form-input / v6FrictionSummary",
           "label form-label / …",
-          "screen:dialog (made in code)",
+          "screen:dialog modal-title / Report Friction / v6FrictionTitle",
           "select form-select / v6FrictionKind"
         ]
       }
@@ -1731,7 +1731,7 @@
     {
       "title": "Help drawer",
       "help": "help-settings#finding-a-setting",
-      "checked": "a18e6a98d70e: search, topics, privacy switch and Show me are the drawer's own parts, each with its purpose",
+      "checked": "a8f527286918: search, topics, privacy switch and Show me are the drawer's own parts, each with its purpose",
       "controls": {
         "public/help-ui.js": [
           "button #…Privacy Hide private details for screen sharing",
@@ -1752,8 +1752,8 @@
           "createView(helpTab)",
           "input:search #…Search aria-label: Search the help | placeholder: Search the help…",
           "screen #helpDrawer",
-          "screen:dialog (made in code)",
-          "screen:dialog helpTitle",
+          "screen:dialog Help for …",
+          "screen:dialog Help",
           "select aria-label: Project"
         ]
       }

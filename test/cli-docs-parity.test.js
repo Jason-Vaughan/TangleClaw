@@ -79,6 +79,7 @@ const INDEX = {
   verbs: { help: 'help', ports: 'looking-around', sessions: 'looking-around', mail: 'talking', nick: 'talking', notice: 'talking' },
   helpForms: ['tc --help', 'tc <verb> -h'],
   flagBlocks: { 'x.js': { FLAGS: ['mail send'], isolation: ['sessions isolation'], nick: ['nick name set'] } },
+  takesAny: [],
   otherFlags: [{ file: 'x.js', block: 'nick', flag: '--short', reason: 'an argument of git' }]
 };
 
@@ -102,6 +103,20 @@ function sourceWith(from, to) {
 /** The manifest with one syntax changed. */
 const manifestWith = (verb, id, syntax) => MANIFEST.map((v) => (v.id !== verb ? v
   : { ...v, subverbs: v.subverbs.map((s) => (s.id === id ? { ...s, syntax } : s)) }));
+
+/** What agrees, with one more verb `job`: its subcommands, their code and whose the places of that code are. */
+const withJob = (syntaxes, source, places, takesAny = []) => ({
+  manifest: [...MANIFEST, { id: 'job', usage: 'tc job', subverbs: Object.entries(syntaxes).map(([id, flags]) => ({ id, syntax: `tc job ${id} ${flags}` })) }],
+  page: `${pageWith('| `mail`, `nick`', '| `job`, `mail`, `nick`')}${Object.entries(syntaxes).map(([id, flags]) => `| \`tc job ${id} ${flags}\` | Works. |\n`).join('')}`,
+  index: { ...INDEX, verbs: { ...INDEX.verbs, job: 'talking' }, takesAny, flagBlocks: { 'x.js': { ...INDEX.flagBlocks['x.js'], ...places } } },
+  sources: [{ file: 'x.js', source: `${SOURCE}${source}` }]
+});
+
+/** A text with one part replaced, which must be there. */
+function changed(text, from, to) {
+  assert.ok(text.includes(from), `setup: there is ${from}`);
+  return text.replace(from, to);
+}
 
 describe('the command reference against the manifest (#4409)', () => {
   it('finds nothing where both say the same', () => {
@@ -127,13 +142,38 @@ describe('the command reference against the manifest (#4409)', () => {
 
   it('finds a flag the page does not name', () => {
     const manifest = manifestWith('mail', 'read', 'tc mail read [--all]');
-    const taken = { manifest, ...sourceWith("'--reason': 1", "'--reason': 1, '--all': 3"), index: { ...INDEX, flagBlocks: { 'x.js': { ...INDEX.flagBlocks['x.js'], FLAGS: ['mail send', 'mail read'] } } } };
+    const taken = { manifest, ...sourceWith("'--reason': 1", "'--reason': 1, '--all': 3"), index: { ...INDEX, flagBlocks: { 'x.js': { ...INDEX.flagBlocks['x.js'], FLAGS: { '--reason': ['mail send'], '--no-wake': ['mail send'], '--all': ['mail read'] } } } } };
     assert.deepEqual(found(taken), ['missing-flag: tc mail read --all']);
     assert.deepEqual(found({ ...taken, page: pageWith('| Reads. |', '| Reads. `--all` shows older ones too. |') }), [], 'the text beside the command may name it');
   });
 
   it('finds a flag that is gone from the command', () => {
     assert.deepEqual(found({ page: pageWith('`tc mail read`', '`tc mail read --all`') }), ['stale-flag: tc mail read --all']);
+  });
+
+  it('finds a flag that is gone where only the text beside the command names it', () => {
+    const page = pageWith('| Sends quietly. |', '| Sends quietly. The alias `--quiet` does the same. |');
+    const both = { page, manifest: manifestWith('mail', 'send', 'tc mail send [--reason <code>] [--no-wake|--quiet] <to> <text...>'), ...sourceWith('"--no-wake": 2', '"--no-wake": 2, "--quiet": 2') };
+    assert.deepEqual(found(both), []);
+    assert.deepEqual(found({ page }), ['stale-flag: tc mail send --quiet']);
+  });
+
+  it('takes a flag in a row for another command\'s only when the text names that command', () => {
+    const besides = (text) => pageWith('| Reads. |', `| Reads. ${text} |`);
+    assert.deepEqual(found({ page: besides('Not `tc mail send --reason <code>`.') }), []);
+    assert.deepEqual(found({ page: besides('Not `--reason`.') }), ['stale-flag: tc mail read --reason']);
+    assert.deepEqual(found({ page: besides('Not `tc mail send --all`.') }), ['stale-flag: tc mail send --all']);
+    assert.deepEqual(found({ page: besides('Not `tc mail drop --all`.') }), ['stale-command: tc mail drop --all']);
+    assert.deepEqual(found({ page: besides('Not `tc mail send --reason <code>`.').replace('`tc mail send --reason <code> <to>', '`tc mail send <to>') }),
+      ['missing-flag: tc mail send --reason'], 'to be named beside another command does not describe it');
+  });
+
+  it('finds a flag that is gone in the text around the rows', () => {
+    const under = (text) => pageWith('## Talking\n', `## Talking\n\n${text}\n\n`);
+    assert.deepEqual(found({ page: under('Give a `--reason`, or see `tc sessions isolation --replaced <id>` and `tc mail --help`.') }), []);
+    assert.deepEqual(found({ page: under('Give a `--replaced`.') }), ['stale-flag: #talking --replaced'], 'one of another section');
+    assert.deepEqual(found({ page: under('See `tc sessions isolation --all`.') }), ['stale-flag: tc sessions isolation --all']);
+    assert.deepEqual(found({ page: pageWith('Applies to', 'Needs `--now`. Applies to') }), ['stale-flag: # --now']);
   });
 
   it('finds a renamed flag twice, and a flag that moved to another command', () => {
@@ -208,7 +248,10 @@ describe('the page against the index (#4409)', () => {
     for (const over of [
       { schema: 'other' }, { reference: { file: 'x' } }, { guide: null }, { verbs: {} }, { helpForms: [] }, { flagBlocks: {} }, { flagBlocks: { 'x.js': {} } },
       { flagBlocks: { 'x.js': { FLAGS: ['mail send'], nick: [] } } }, { flagBlocks: { 'y.js': { FLAGS: ['mail send'] } } }, { otherFlags: null },
-      { otherFlags: [{ ...INDEX.otherFlags[0], reason: ' ' }] }, { otherFlags: [INDEX.otherFlags[0], INDEX.otherFlags[0]] }
+      { otherFlags: [{ ...INDEX.otherFlags[0], reason: ' ' }] }, { otherFlags: [INDEX.otherFlags[0], INDEX.otherFlags[0]] },
+      { flagBlocks: { 'x.js': { FLAGS: {} } } }, { flagBlocks: { 'x.js': { FLAGS: { '--reason': [] } } } }, { flagBlocks: { 'x.js': { FLAGS: ['mail send', 'mail send'] } } },
+      { flagBlocks: { 'x.js': { FLAGS: { '--reason': ['mail send', 'mail send'] } } } }, { takesAny: null }, { takesAny: [{ file: 'x.js', block: 'nick' }] },
+      { takesAny: [{ file: 'x.js', block: 'nick', reason: 'takes any flag' }, { file: 'x.js', block: 'nick', reason: 'takes any other flag' }] }
     ]) assert.throws(() => found({ index: { ...INDEX, ...over } }), UnreadableInput, JSON.stringify(over));
   });
 });
@@ -220,6 +263,57 @@ describe('the flags in the code (#4409)', () => {
 
   it('finds a declared flag that no block of its command takes', () => {
     assert.deepEqual(found(sourceWith('"--no-wake": 2', '')), ['unused-flag: tc mail send --no-wake']);
+  });
+
+  it('knows which subcommand each entry of a table is for', () => {
+    const source = `
+const ARGS = Object.freeze({
+  show: { values: ['--project'], bare: ['--json'], needs: ['--project'] },
+  'list-all': { values: ['--project'] }
+});
+function runJob(sub, args) { const f = parse(args, ARGS[sub]); return f['--project'] || f['--json']; }
+`;
+    const syntaxes = { show: '--project <p> [--json]', 'list-all': '[--project <p>]' };
+    const places = { 'ARGS show': ['job show'], 'ARGS list-all': ['job list-all'], runJob: ['job show', 'job list-all'] };
+    const against = (from, to) => found(withJob(syntaxes, changed(source, from, to), places));
+    assert.deepEqual(against('show', 'show'), []);
+    assert.deepEqual(against("show: { values: ['--project']", 'show: { values: []'), ['unused-flag: tc job show --project'],
+      'the other entry, the needed ones and the code that reads it still name the flag');
+    assert.deepEqual(against("'list-all': { values: ['--project']", "'list-all': { values: ['--project'], bare: ['--json']"), ['undeclared-flag: x.js ARGS list-all --json'],
+      'the other subcommand has this flag');
+  });
+
+  it('knows which subcommand a branch is for, and what the code lets through there', () => {
+    const source = `
+async function runJob(sub, rest) {
+  if (sub === 'add') { const p = parseFlags(rest, ['--name']); return p['--name']; }
+  if (WRITES[sub]) {
+    if (!['--by', '--why'].includes(rest[0])) return { code: 1 };
+    if (rest[0] === '--by') return rest[1];
+  }
+  if (rest.length !== 1 && !(rest.length === 3 && rest[1] === '--id')) { return { code: 1, stderr: 'no' }; }
+}
+`;
+    const syntaxes = { add: '--name <n>', end: '--by <who>', stop: '--by <who> [--why <text>]', show: '[--id <id>]' };
+    const places = { 'runJob add': ['job add'], 'runJob WRITES': { '--by': ['job end', 'job stop'], '--why': ['job stop'] }, runJob: ['job show'] };
+    const against = (from, to, over = {}) => found(withJob(syntaxes, changed(source, from, to), { ...places, ...over }));
+    assert.deepEqual(against('add', 'add'), []);
+    assert.deepEqual(against("['--name']", "['--name', '--by']"), ['undeclared-flag: x.js runJob add --by']);
+    assert.deepEqual(against("parseFlags(rest, ['--name'])", "rest; if (rest[1] === '--name') return { code: 1, stderr: 'too late' }"), ['unused-flag: tc job add --name'], 'refused and read is not let through');
+    assert.deepEqual(against("['--by', '--why'].includes", "['--why'].includes"), ['stale-block: x.js runJob WRITES --by', 'unused-flag: tc job end --by', 'unused-flag: tc job stop --by'], 'what is compared after the list has passed it');
+    assert.deepEqual(against("rest[1] === '--id'", 'rest[1]'), ['stale-block: x.js runJob', 'unused-flag: tc job show --id']);
+    assert.deepEqual(against('add', 'add', { 'runJob WRITES': ['job end', 'job stop'] }), ['undeclared-flag: x.js runJob WRITES: tc job end --why'], 'every command of a place has to have its flags');
+    assert.deepEqual(against('add', 'add', { 'runJob WRITES': { '--by': ['job end', 'job stop'] } }), ['undeclared-flag: x.js runJob WRITES --why', 'unused-flag: tc job stop --why']);
+  });
+
+  it('takes a flag that is only read for one the command has where the index says that nothing is refused', () => {
+    const source = "\nfunction runJob(argv) { const f = {}; f[argv[0]] = argv[1]; return f['--any']; }\n";
+    const against = (takesAny) => found(withJob({ go: '[--any <x>]' }, source, { runJob: ['job go'] }, takesAny));
+    const marked = { file: 'x.js', block: 'runJob', reason: 'takes any flag' };
+    assert.deepEqual(against([marked]), []);
+    assert.deepEqual(against([]), ['unused-flag: tc job go --any']);
+    assert.deepEqual(against([marked, { ...marked, block: 'gone' }]), ['stale-exception: x.js gone']);
+    assert.deepEqual(against([marked, { ...marked, block: 'nick' }]), ['stale-exception: x.js nick'], 'a place that has let through all it reads needs none');
   });
 
   it('finds a block that belongs to no command, one that is gone and one without flags', () => {
