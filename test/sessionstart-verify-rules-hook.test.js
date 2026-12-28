@@ -49,6 +49,7 @@ const store = require('../lib/store');
 const tmux = require('../lib/tmux');
 const engines = require('../lib/engines');
 const refresh = require('../lib/session-rules-refresh');
+const { checkRuleFiles } = require('../lib/rules-check');
 
 require('./_tmux-guard').installTmuxGuard();
 // The product types without holding the thread; the stand-ins below are the blocking functions.
@@ -240,6 +241,18 @@ describe('anything else is unknown (#4424)', () => {
     }
   });
 
+  it('a time of day there is not, for a match and for a difference', async () => {
+    for (const line of [GOOD, MISMATCH]) {
+      for (const time of ['00:00:00', '19:59:59', '23:59:59']) {
+        const text = textOf(await answered(line.replace('04:36:10', time)), time);
+        assert.ok(text.startsWith(`Rule files check: at ${time}Z the rule files on disk `), `control: ${text}`);
+      }
+      for (const time of ['24:00:00', '24:36:10', '29:36:10', '30:36:10', '23:60:10', '23:36:60', '4:36:10']) {
+        unknown(await answered(line.replace('04:36:10', time)), `${time} in ${line}`);
+      }
+    }
+  });
+
   it('a good line with another status', async () => {
     for (const status of [201, 204, 302, 401, 403, 404, 500, 502, 503]) unknown(await answered(GOOD, status), String(status));
   });
@@ -378,7 +391,12 @@ describe('where the hook is registered (#4424)', () => {
     assert.equal(written[0], 'echo mine');
     assert.ok(written[3].endsWith(NAME) || written[3].includes(NAME));
     assert.equal(refresh.registeredSlots(project.path), 1);
-    assert.deepEqual(refresh.registeredSlotNumbers(project.path), [1]);
+    assert.equal(refresh.refreshProjectRules(project.id).status, 'refreshed');
+    assert.equal(checkRuleFiles(project).result, 'match', 'the check knows the hooks the sync really wrote, beside the operator\'s');
+    for (let i = 0; i < 5; i += 1) store.sessionRules.create({ content: `long rule ${i} ${'y'.repeat(3000)}`, projectId: project.id });
+    assert.equal(refresh.refreshProjectRules(project.id).hooksGrown, true);
+    assert.ok(refresh.registeredSlots(project.path) > 1, 'precondition: several rules hooks');
+    assert.equal(checkRuleFiles(project).result, 'match', 'and those for several files');
     unknown(await run(written[3], { PATH: process.env.PATH }), 'as written');
 
     store.projectConfig.save(project.path, { engine: 'claude', silentPrime: false });

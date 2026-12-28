@@ -99,7 +99,7 @@ esac
 
 ID='[1-9][0-9]{0,9}'
 COUNT='[1-9][0-9]{0,5}'
-TIME='[0-2][0-9]:[0-5][0-9]:[0-5][0-9]'
+TIME='([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]'
 LIST="(-|$COUNT:$ID(,$ID){0,7})"
 MATCH="^tc-rules-check 1 match $TIME (0 -|$COUNT $ID(,$ID){0,39}) [0-9a-f]{12} end$"
 MISMATCH="^tc-rules-check 1 mismatch $TIME $LIST $LIST $LIST $LIST $LIST (whole|mixed) end$"
@@ -133,7 +133,7 @@ fi
 case "$LINE" in
   'tc-rules-check 1 unknown profile end') unknown 'The installed engine profile could not be read or is not the one TangleClaw ships' ;;
   'tc-rules-check 1 unknown settings end') unknown 'The registered hooks could not be read' ;;
-  'tc-rules-check 1 unknown hooks end') unknown 'The registered rules hooks are not numbered without a gap' ;;
+  'tc-rules-check 1 unknown hooks end') unknown 'The registered rules hooks are not exactly the ones TangleClaw writes' ;;
   'tc-rules-check 1 unknown file end') unknown 'A rule file on disk could not be read' ;;
   'tc-rules-check 1 unknown layout end') unknown 'The rules are in the files, but the text around them is not the one this version writes' ;;
   'tc-rules-check 1 unknown size end') unknown 'A rule file is longer than one hook can hand over' ;;

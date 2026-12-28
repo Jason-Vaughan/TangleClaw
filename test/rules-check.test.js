@@ -106,20 +106,63 @@ function inForce() {
   return store.sessionRules.listActiveForProject(project.id);
 }
 
+/** The project's two settings files: the one the hook sync writes, and the one it shares with everybody. */
+const LOCAL = 'settings.local.json';
+const SHARED = 'settings.json';
+
 /**
- * Register rules hooks with the given numbers, between hooks that print no rules.
+ * @param {string} name - LOCAL or SHARED.
+ * @returns {string} Its path.
+ */
+function settingsFile(name) {
+  return path.join(project.path, '.claude', name);
+}
+
+/**
+ * @param {string} name - LOCAL or SHARED.
+ * @param {any} settings - What it says.
+ */
+function writeSettings(name, settings) {
+  fs.mkdirSync(path.join(project.path, '.claude'), { recursive: true });
+  fs.writeFileSync(settingsFile(name), JSON.stringify(settings));
+}
+
+/**
+ * The command of a hook, as the sync writes it for this file's install.
+ * @param {string} script - What follows the folder of the hooks.
+ * @returns {string}
+ */
+function command(script) {
+  return `'${path.join(tmpBase, 'install')}'/data/hooks/${script}`;
+}
+
+/**
+ * An entry with one hook, as the sync writes it.
+ * @param {string} text - The command.
+ * @param {object} [hook] - Other fields for the hook.
+ * @param {object} [entry] - Other fields for the entry.
+ * @returns {object}
+ */
+function entryOf(text, hook = {}, entry = {}) {
+  return { matcher: 'startup|clear|compact', hooks: [{ type: 'command', command: text, statusMessage: 'Working...', ...hook }], ...entry };
+}
+
+/**
+ * Register entries between the hooks that are always there and print no rules.
+ * @param {object[]} entries
+ */
+function registerEntries(entries) {
+  writeSettings(LOCAL, { hooks: { SessionStart: [
+    entryOf(command('sessionstart-prime-claude.sh')), entryOf('echo operator-hook 7'), ...entries, entryOf(command('sessionstart-verify-rules-claude.sh'))
+  ] } });
+}
+
+/**
+ * Register rules hooks with the given numbers.
  * @param {number[]} numbers
  */
 function registerHooks(numbers) {
-  const entry = (command) => ({ matcher: 'startup|clear|compact', hooks: [{ type: 'command', command }] });
-  const SessionStart = [
-    entry("'/opt/tc'/data/hooks/sessionstart-prime-claude.sh"),
-    entry('echo operator-hook 7'),
-    ...numbers.map((n) => entry(`'/opt/tc'/data/hooks/sessionstart-rules-claude.sh ${n}`)),
-    entry("'/opt/tc'/data/hooks/sessionstart-verify-rules-claude.sh")
-  ];
-  fs.mkdirSync(path.join(project.path, '.claude'), { recursive: true });
-  fs.writeFileSync(path.join(project.path, '.claude', 'settings.local.json'), JSON.stringify({ hooks: { SessionStart } }));
+  registerEntries(numbers.map((n) => entryOf(command(`sessionstart-rules-claude.sh ${n}`))));
 }
 
 /**
@@ -282,6 +325,32 @@ describe('rule files that hold the rules in force match (#4424)', () => {
     refreshFiles(LATER);
     assert.deepEqual(check(), { ...matchOfAll(), ruleIds: [] });
   });
+
+  it('with no rule in force and the hooks a launch registers then', () => {
+    registerHooks([]);
+    assert.deepEqual(check(), { ...matchOfAll(), ruleIds: [] });
+  });
+
+  it('beside hooks of others in both settings files, whatever they do', () => {
+    addRule('be kind');
+    launchFiles();
+    const others = {
+      SessionStart: [
+        { hooks: [{ type: 'command', command: 'cat notes.md', timeout: 5, async: true }, { type: 'command', command: 'node', args: ['x.js', '1'] }] },
+        { matcher: 'resume', hooks: [{ type: 'prompt', prompt: 'Say hello.' }, { type: 'http', url: 'http://127.0.0.1:1/' }] },
+        { matcher: '', hooks: [], description: 'none yet' }
+      ],
+      Stop: 'another shape in another event'
+    };
+    const local = JSON.parse(fs.readFileSync(settingsFile(LOCAL), 'utf8'));
+    local.hooks = { ...others, SessionStart: [...others.SessionStart, ...local.hooks.SessionStart, ...others.SessionStart] };
+    writeSettings(LOCAL, local);
+    assert.deepEqual(check(), matchOfAll(), 'in the local file');
+    writeSettings(SHARED, { permissions: {}, hooks: others });
+    assert.deepEqual(check(), matchOfAll(), 'in both');
+    writeSettings(SHARED, { permissions: {} });
+    assert.deepEqual(check(), matchOfAll(), 'a shared file without hooks');
+  });
 });
 
 describe('what differs is named (#4424)', () => {
@@ -416,6 +485,109 @@ describe('what cannot be judged is unknown, never a match (#4424)', () => {
     }
   });
 
+  /** Retire the only rule and leave its file: whoever still prints the file prints a rule that is not in force. */
+  const retire = () => {
+    inForce().forEach((rule) => store.sessionRules.delete(rule.id));
+    assert.ok(fs.existsSync(file(1)), 'precondition: the old file is there');
+  };
+
+  /** Every way a rules hook can differ from the ones TangleClaw writes. None of them may be judged. */
+  const judgeStrangeHooks = () => {
+    const script = 'sessionstart-rules-claude.sh';
+    const one = command(`${script} 1`);
+    const cases = {
+      'no number, which prints file 1': [entryOf(command(script))],
+      'a number from zero': [entryOf(command(`${script} 01`))],
+      'a quoted number': [entryOf(command(`${script} "1"`))],
+      'the same number twice': [entryOf(one), entryOf(one)],
+      'after a start only': [entryOf(one, {}, { matcher: 'startup' })],
+      'on another event too': [entryOf(one, {}, { matcher: 'startup|resume|clear|compact' })],
+      'without a matcher': [{ hooks: [{ type: 'command', command: one }] }],
+      'of another install': [entryOf(`'/opt/tc'/data/hooks/${script} 1`)],
+      'behind a condition': [entryOf(`test -n "$CI" || ${one}`)],
+      'with more behind it': [entryOf(`${one} | head -c 100`)],
+      'in the background': [entryOf(one, { async: true })],
+      'with a time limit': [entryOf(one, { timeout: 1 })],
+      'with its number in a list': [entryOf(command(script), { args: ['1'] })],
+      'two in one entry': [{ matcher: 'startup|clear|compact', hooks: [...entryOf(one).hooks, ...entryOf('echo hello').hooks] }],
+      'the retired script': [entryOf(command('sessionstart-rules.sh 1'))],
+      'the script of another engine': [entryOf(command('sessionstart-rules-codex.sh 1'))],
+      'in a hook of another type': [{ matcher: 'startup|clear|compact', hooks: [{ type: 'prompt', prompt: `Run ${one}` }] }],
+      'a second one beside the right one': [entryOf(one), entryOf(command(script))]
+    };
+    for (const [name, entries] of Object.entries(cases)) {
+      registerEntries(entries);
+      isUnknown('hooks', name);
+    }
+  };
+
+  it('a rules hook that is not exactly the one TangleClaw writes', () => {
+    assert.equal(check().result, 'match', 'precondition');
+    judgeStrangeHooks();
+  });
+
+  it('such a hook with no rule in force, where it may still print the file of an old rule', () => {
+    retire();
+    judgeStrangeHooks();
+    registerHooks([]);
+    assert.equal(check().result, 'match', 'control: the old file counts for nothing once no hook prints it');
+  });
+
+  it('a rules hook in the shared settings, whatever the local ones say', () => {
+    const one = entryOf(command('sessionstart-rules-claude.sh 1'));
+    writeSettings(SHARED, { hooks: { SessionStart: [one] } });
+    isUnknown('hooks', 'in both');
+    registerHooks([]);
+    isUnknown('hooks', 'in the shared file only');
+    retire();
+    isUnknown('hooks', 'with no rule in force');
+    fs.rmSync(settingsFile(LOCAL));
+    isUnknown('hooks', 'without a local file');
+  });
+
+  it('settings of a shape the engine does not document, in either file', () => {
+    const start = (entries) => ({ hooks: { SessionStart: entries } });
+    const shapes = {
+      null: null, 'a list': [], 'a text': 'hooks', 'hooks that are null': { hooks: null }, 'hooks in a list': { hooks: [] },
+      'entries that are null': start(null), 'entries that are no list': start({ 0: entryOf('echo hello') }),
+      'an entry that is null': start([null]), 'an entry that is a text': start(['echo hello']), 'an entry without hooks': start([{ matcher: 'startup' }]),
+      'hooks of an entry in no list': start([{ hooks: { type: 'command', command: 'echo hello' } }]), 'a matcher that is no text': start([{ matcher: ['startup'], hooks: [] }]),
+      'a hook that is a text': start([{ hooks: ['echo hello'] }]), 'a hook without a type': start([{ hooks: [{ command: 'echo hello' }] }]),
+      'a command that is no text': start([{ hooks: [{ type: 'command', command: ['echo', 'hello'] }] }])
+    };
+    retire();
+    for (const name of [LOCAL, SHARED]) {
+      registerHooks([]);
+      assert.equal(check().result, 'match', 'precondition');
+      for (const [shape, settings] of Object.entries(shapes)) {
+        writeSettings(name, settings);
+        isUnknown('settings', `${shape}, in ${name}`);
+      }
+    }
+  });
+
+  it('settings that are there and cannot be read, unlike settings that are not there', () => {
+    retire();
+    const folder = path.join(project.path, '.claude');
+    for (const name of [LOCAL, SHARED]) {
+      fs.rmSync(folder, { recursive: true, force: true });
+      assert.equal(check().result, 'match', 'control: no settings, no hook');
+      fs.mkdirSync(settingsFile(name), { recursive: true });
+      isUnknown('settings', `a folder for ${name}`);
+      fs.rmdirSync(settingsFile(name));
+      fs.symlinkSync(name, settingsFile(name));
+      isUnknown('settings', `a link to itself for ${name}`);
+      fs.unlinkSync(settingsFile(name));
+      fs.writeFileSync(settingsFile(name), `{}${' '.repeat(1024 * 1024)}`);
+      isUnknown('settings', `too large to read, ${name}`);
+      fs.writeFileSync(settingsFile(name), '{}');
+      assert.equal(check().result, 'match', 'control: settings without a hook');
+    }
+    fs.rmSync(folder, { recursive: true, force: true });
+    fs.writeFileSync(folder, 'no folder');
+    isUnknown('settings', 'a file where their folder should be');
+  });
+
   it('every rule there, but another text around them', () => {
     changeBlock(1, (text) => text.replace('They apply for the whole', 'They hold for the whole'));
     isUnknown('layout');
@@ -453,6 +625,40 @@ describe('what cannot be judged is unknown, never a match (#4424)', () => {
     addRule('z'.repeat(budget));
     launchFiles();
     isUnknown('size');
+  });
+
+  /** @returns {{text: string, payload: string}} The block in file 1, and the whole file, as the hook prints it. */
+  const first = () => {
+    const payload = fs.readFileSync(file(1), 'utf8');
+    return { text: JSON.parse(payload).hookSpecificOutput.additionalContext, payload };
+  };
+
+  it('a file whose text the engine would take, but which is longer as the hook prints it', () => {
+    retire();
+    for (const [name, char] of Object.entries({ quotes: '"', backslashes: '\\', 'line breaks': '\n' })) {
+      const id = addRule(`from${char.repeat(budget * 0.6)}to`);
+      assert.equal(launchFiles(), 1, name);
+      const { text, payload } = first();
+      assert.ok(text.length <= budget, `${name}: precondition, the text is short enough: ${text.length}`);
+      assert.ok(payload.length > budget, `${name}: precondition, the file is not: ${payload.length}`);
+      isUnknown('size', name);
+      assert.equal(answerLine(check()), 'tc-rules-check 1 unknown size end', name);
+      store.sessionRules.delete(id);
+    }
+  });
+
+  it('and a file exactly as long as the engine takes is still judged', () => {
+    retire();
+    const quotes = '"'.repeat(200);
+    const id = addRule(quotes);
+    launchFiles();
+    const room = budget - first().payload.length;
+    for (const [more, result] of [[room, 'match'], [room + 1, 'unknown']]) {
+      store.sessionRules.update(id, { content: quotes + 'z'.repeat(more), verifiedOperator: true });
+      launchFiles();
+      assert.equal(first().payload.length, budget + more - room, 'precondition');
+      assert.equal(check().result, result, `${more - room} over`);
+    }
   });
 });
 

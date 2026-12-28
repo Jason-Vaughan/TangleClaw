@@ -244,17 +244,21 @@ runs on `startup`, `clear` and `compact`. `data/hooks/sessionstart-verify-rules-
 |---|---|---|
 | match | every file a registered hook prints holds exactly the rules in force | the time, the rule numbers and the set digest |
 | mismatch | a rule is missing, has another text, is no longer in force or is named as not carried; a file is missing; the files are part new and part old | the rule numbers and files, and "Run `tc rules` before you act" |
-| unknown | the launch is not verified, the server does not answer in time or not in the fixed form, a file or the settings cannot be read, the installed engine profile is not the one TangleClaw ships, a file is longer than one hook can hand over, or only the text around the rules differs, as after an update | the reason, and "Run `tc rules` before you act" |
+| unknown | the launch is not verified, the server does not answer in time or not in the fixed form, a file or the project's settings cannot be read, a registered rules hook is not exactly one TangleClaw writes, the installed engine profile is not the one TangleClaw ships, a file is longer than one hook can hand over, or only the text around the rules differs, as after an update | the reason, and "Run `tc rules` before you act" |
 
 The server renders the rules again with the functions the launch and the refresh use
-(`lib/rules-check.js`) and compares whole files. It answers only the project's verified, current
-launch, and it writes nothing: no file, engine profile, ledger row, receipt or readiness. The hook waits at most two
-seconds for the answer, does not try again, and always ends with exit code 0.
+(`lib/rules-check.js`) and compares whole files. To learn which files have a reader it looks at the
+project's local and shared settings, and counts only the hooks TangleClaw itself writes. It answers
+only the project's verified, current launch, and it writes nothing: no file, engine profile, ledger
+row, receipt or readiness. The hook waits at most two seconds for the answer, does not try again, and
+always ends with exit code 0.
 
 What it does not do:
 
 - It compares files at one moment. The hooks of one start run side by side, so it does not know what
   another hook printed. It does not show that anyone read the rules, and it attests no launch.
+- It does not see a hook of someone else that prints a rule file in its own way, or hooks in the
+  user's own settings outside the project.
 - It covers this one hook. A Claude project with `silentPrime` off, and every Codex, Grok and
   Antigravity session, reads its rules by hand with `tc rules` (#4442).
 - It changes nothing about the receipt of the startup delivery, which can still get lost (#4443).
