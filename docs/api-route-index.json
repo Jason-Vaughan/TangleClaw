@@ -1,0 +1,1276 @@
+{
+  "schema": "tc.api-route-index/v1",
+  "guide": {
+    "page": "api-guide",
+    "file": "docs/api-guide.md",
+    "general": "how-requests-are-asked-and-answered"
+  },
+  "families": [
+    {
+      "anchor": "server-status-version-and-updates",
+      "members": [
+        "GET /api/health",
+        "GET /api/server-info",
+        "POST /api/server/restart",
+        "GET /api/system",
+        "GET /api/system/health",
+        "GET /api/system/medusa-drift",
+        "POST /api/system/medusa-drift/apply",
+        "GET /api/system/pty-activity",
+        "GET /api/update-status",
+        "POST /api/update/apply",
+        "POST /api/update/check",
+        "POST /api/update/pull",
+        "GET /api/version"
+      ]
+    },
+    {
+      "anchor": "activity-scorecard-and-awareness",
+      "members": [
+        "GET /api/activity",
+        "GET /api/awareness",
+        "POST /api/dashboard/boot",
+        "GET /api/scorecard"
+      ]
+    },
+    {
+      "anchor": "login-password-and-recovery",
+      "members": [
+        "POST /api/auth/add-login",
+        "GET /api/auth/credential",
+        "POST /api/auth/credential",
+        "POST /api/auth/login",
+        "POST /api/auth/logout",
+        "POST /api/auth/logout-everywhere",
+        "GET /api/auth/me",
+        "POST /api/auth/password",
+        "POST /api/auth/recover",
+        "GET /api/auth/recovery-codes",
+        "POST /api/auth/recovery-codes",
+        "POST /api/auth/recovery-codes/acknowledge",
+        "POST /api/auth/set-password"
+      ]
+    },
+    {
+      "anchor": "view-only-access",
+      "members": [
+        "GET /api/view-access",
+        "POST /api/view-access",
+        "POST /api/view-access/:id/approve",
+        "POST /api/view-access/:id/revoke",
+        "POST /api/view-access/close",
+        "POST /api/view-access/collect"
+      ]
+    },
+    {
+      "anchor": "first-setup-and-https",
+      "members": [
+        "POST /api/caddy-drift/resolve",
+        "GET /api/https/remote-ca-plan",
+        "POST /api/setup/complete",
+        "POST /api/setup/create-dir",
+        "POST /api/setup/generate-cert",
+        "GET /api/setup/https-check",
+        "GET /api/setup/ingress-state",
+        "GET /api/setup/provision-status",
+        "POST /api/setup/scan"
+      ]
+    },
+    {
+      "anchor": "global-settings-and-rules",
+      "members": [
+        "GET /api/config",
+        "PATCH /api/config",
+        "PATCH /api/config/medusa-cross-fleet-policy",
+        "GET /api/rules/global",
+        "PUT /api/rules/global",
+        "POST /api/rules/global/reset",
+        "GET /api/service-token",
+        "POST /api/service-token/rotate",
+        "GET /api/startup-prompt",
+        "PUT /api/startup-prompt",
+        "POST /api/tmux/mouse",
+        "GET /api/tmux/mouse/:session"
+      ]
+    },
+    {
+      "anchor": "session-rules-and-learnings",
+      "members": [
+        "GET /api/learnings",
+        "PUT /api/learnings/:id/tier",
+        "GET /api/session-rules",
+        "POST /api/session-rules",
+        "DELETE /api/session-rules/:id",
+        "PUT /api/session-rules/:id",
+        "POST /api/session-rules/:id/restore",
+        "PUT /api/session-rules/:id/status",
+        "GET /api/session-rules/:id/versions",
+        "POST /api/session-rules/bulk-decide",
+        "POST /api/session-rules/conflicts",
+        "GET /api/session-rules/deliveries",
+        "POST /api/session-rules/promote"
+      ]
+    },
+    {
+      "anchor": "engines-models-and-canaries",
+      "members": [
+        "GET /api/engines",
+        "GET /api/engines/:engineId/canary",
+        "GET /api/engines/:engineId/canary/:buildFingerprint",
+        "POST /api/engines/:engineId/canary/:buildFingerprint/override",
+        "GET /api/engines/:id",
+        "GET /api/engines/:id/effort",
+        "GET /api/engines/:id/inventory",
+        "GET /api/engines/:id/models",
+        "POST /api/engines/:id/models/refresh",
+        "GET /api/engines/catalog/sunset-alerts",
+        "GET /api/engines/inventory",
+        "GET /api/models/status"
+      ]
+    },
+    {
+      "anchor": "ports",
+      "members": [
+        "GET /api/ports",
+        "POST /api/ports/heartbeat",
+        "POST /api/ports/lease",
+        "POST /api/ports/owner-kind",
+        "POST /api/ports/release",
+        "POST /api/ports/sync"
+      ]
+    },
+    {
+      "anchor": "usage-and-quota",
+      "members": [
+        "POST /api/usage/calibrate",
+        "GET /api/usage/probe",
+        "POST /api/usage/probe/interval",
+        "POST /api/usage/refresh",
+        "GET /api/usage/sessions",
+        "GET /api/usage/sessions/:sessionId",
+        "GET /api/usage/windows"
+      ]
+    },
+    {
+      "anchor": "uploads-and-clipboard",
+      "members": [
+        "GET /api/sessions/:project/clipboard",
+        "GET /api/sessions/:project/secure-clipboard",
+        "POST /api/sessions/:project/secure-clipboard",
+        "DELETE /api/sessions/:project/secure-clipboard/:filename",
+        "GET /api/sessions/:project/secure-clipboard/:filename",
+        "POST /api/upload",
+        "GET /api/uploads"
+      ]
+    },
+    {
+      "anchor": "projects",
+      "members": [
+        "GET /api/checkouts",
+        "GET /api/projects",
+        "POST /api/projects",
+        "DELETE /api/projects/:name",
+        "GET /api/projects/:name",
+        "PATCH /api/projects/:name",
+        "POST /api/projects/:name/actions/:command",
+        "POST /api/projects/:name/archive",
+        "POST /api/projects/:name/migrate-to-plugin",
+        "GET /api/projects/:name/settings-parity",
+        "POST /api/projects/:name/unarchive",
+        "POST /api/projects/attach",
+        "POST /api/projects/import",
+        "GET /api/projects/orphan-hooks-scan",
+        "POST /api/projects/repair-orphan-hooks",
+        "GET /api/projects/stranded-configs-scan"
+      ]
+    },
+    {
+      "anchor": "plans-and-stranded-wraps",
+      "members": [
+        "GET /api/projects/:project/plans",
+        "GET /api/projects/:project/stranded-wraps",
+        "POST /api/projects/:project/stranded-wraps/ack",
+        "POST /api/projects/:project/stranded-wraps/check",
+        "POST /api/projects/:project/stranded-wraps/open-pr"
+      ]
+    },
+    {
+      "anchor": "project-documents-and-publishing",
+      "members": [
+        "POST /api/projects/:name/workspace/charter/publish",
+        "POST /api/projects/:name/workspace/kaizen/publish",
+        "POST /api/projects/:name/workspace/reports/publish",
+        "POST /api/projects/:name/workspace/roadmap/publish",
+        "POST /api/projects/:name/workspace/sprints/publish",
+        "GET /api/v6/projects/:id/ssot-docs",
+        "GET /api/v6/projects/:id/ssot-docs/:docId",
+        "GET /api/v6/projects/:id/ssot-docs/:docId/listing",
+        "POST /api/v6/projects/:id/ssot-docs/:docId/publish",
+        "GET /api/v6/unfurl",
+        "GET /ssot/:project/:docId"
+      ]
+    },
+    {
+      "anchor": "groups-and-shared-documents",
+      "members": [
+        "GET /api/groups",
+        "POST /api/groups",
+        "DELETE /api/groups/:id",
+        "GET /api/groups/:id",
+        "PUT /api/groups/:id",
+        "GET /api/groups/:id/members",
+        "POST /api/groups/:id/members",
+        "DELETE /api/groups/:id/members/:projectId",
+        "GET /api/groups/:id/notices",
+        "POST /api/groups/:id/notices",
+        "POST /api/groups/:id/sync",
+        "GET /api/shared-docs",
+        "POST /api/shared-docs",
+        "DELETE /api/shared-docs/:id",
+        "GET /api/shared-docs/:id",
+        "PUT /api/shared-docs/:id",
+        "POST /api/shared-docs/:id/attest",
+        "GET /api/shared-docs/:id/events",
+        "DELETE /api/shared-docs/:id/lock",
+        "GET /api/shared-docs/:id/lock",
+        "POST /api/shared-docs/:id/lock",
+        "GET /api/shared-docs/:id/notices",
+        "POST /api/shared-docs/:id/notices",
+        "POST /api/shared-docs/:id/notify"
+      ]
+    },
+    {
+      "anchor": "session-history-and-continuity",
+      "members": [
+        "GET /api/continuity/:project/search",
+        "GET /api/continuity/:project/sessions",
+        "GET /api/continuity/:project/sessions/:sid",
+        "GET /api/continuity/:project/sessions/:sid/transcript/search",
+        "GET /api/sessions/:project/history"
+      ]
+    },
+    {
+      "anchor": "switchboard-messages",
+      "members": [
+        "POST /api/master/medusa/broadcast",
+        "GET /api/master/medusa/deliveries",
+        "GET /api/master/medusa/exchanges",
+        "POST /api/master/medusa/exchanges/:exchangeId/close",
+        "POST /api/master/medusa/loop",
+        "POST /api/master/medusa/loops/:loopId/closeout",
+        "POST /api/master/medusa/loops/:loopId/continue",
+        "POST /api/master/medusa/loops/:loopId/force-done",
+        "GET /api/master/medusa/messages",
+        "POST /api/master/medusa/messages/:hubId/retract",
+        "GET /api/master/medusa/peers/:workspaceId",
+        "POST /api/master/medusa/read",
+        "GET /api/master/medusa/roster",
+        "POST /api/master/medusa/send",
+        "GET /api/master/medusa/status",
+        "POST /api/master/medusa/toggle",
+        "GET /api/medusa/deliveries",
+        "GET /api/medusa/escalations",
+        "POST /api/sessions/:project/medusa/broadcast",
+        "GET /api/sessions/:project/medusa/deliveries",
+        "GET /api/sessions/:project/medusa/exchanges",
+        "POST /api/sessions/:project/medusa/exchanges/:exchangeId/close",
+        "POST /api/sessions/:project/medusa/loop",
+        "POST /api/sessions/:project/medusa/loops/:loopId/closeout",
+        "POST /api/sessions/:project/medusa/loops/:loopId/continue",
+        "POST /api/sessions/:project/medusa/loops/:loopId/force-done",
+        "GET /api/sessions/:project/medusa/messages",
+        "POST /api/sessions/:project/medusa/messages/:hubId/retract",
+        "GET /api/sessions/:project/medusa/peers/:workspaceId",
+        "POST /api/sessions/:project/medusa/read",
+        "GET /api/sessions/:project/medusa/roster",
+        "POST /api/sessions/:project/medusa/send",
+        "GET /api/sessions/:project/medusa/status",
+        "POST /api/sessions/:project/medusa/toggle"
+      ]
+    },
+    {
+      "anchor": "chunk-boundaries",
+      "members": [
+        "GET /api/sessions/:project/chunk-boundary",
+        "POST /api/sessions/:project/chunk-boundary",
+        "GET /api/sessions/:project/chunk-boundary/:receiptId",
+        "POST /api/sessions/:project/chunk-boundary/:receiptId/clear-intent",
+        "POST /api/sessions/:project/chunk-boundary/:receiptId/clear-outcome",
+        "POST /api/sessions/:project/chunk-boundary/:receiptId/ready-after-clear",
+        "POST /api/sessions/:project/chunk-boundary/:receiptId/ready-to-clear",
+        "POST /api/sessions/:project/chunk-boundary/:receiptId/supersede",
+        "POST /api/sessions/:project/chunk-boundary/validate-next-dispatch",
+        "POST /api/tc/chunk-boundary/reconcile"
+      ]
+    },
+    {
+      "anchor": "governed-wrap-and-finalize",
+      "members": [
+        "POST /api/sessions/:project/finalize",
+        "GET /api/sessions/:project/governed-wrap",
+        "POST /api/sessions/:project/governed-wrap",
+        "POST /api/sessions/:project/governed-wrap/:requestId/cancel",
+        "POST /api/sessions/:project/governed-wrap/:requestId/decision",
+        "GET /api/sessions/:project/governed-wrap/:requestId/stream"
+      ]
+    },
+    {
+      "anchor": "wrapping-a-session",
+      "members": [
+        "POST /api/sessions/:project/wrap",
+        "POST /api/sessions/:project/wrap/cancel",
+        "POST /api/sessions/:project/wrap/complete",
+        "POST /api/sessions/:project/wrap/docs-parity/dismiss",
+        "POST /api/sessions/:project/wrap/handback",
+        "GET /api/sessions/:project/wrap/handback/stream/:handbackId",
+        "GET /api/sessions/:project/wrap/pr-status",
+        "POST /api/sessions/:project/wrap/set-aside",
+        "GET /api/sessions/:project/wrap/status",
+        "GET /api/sessions/:project/wrap/stream/:runId"
+      ]
+    },
+    {
+      "anchor": "merge-gate",
+      "members": [
+        "GET /api/sessions/:project/merge-gate/evaluate",
+        "GET /api/sessions/:project/merge-gate/holds",
+        "POST /api/sessions/:project/merge-gate/holds",
+        "GET /api/sessions/:project/merge-gate/holds/:holdId",
+        "POST /api/sessions/:project/merge-gate/holds/:holdId/ack",
+        "POST /api/sessions/:project/merge-gate/holds/:holdId/override",
+        "POST /api/sessions/:project/merge-gate/publish-status"
+      ]
+    },
+    {
+      "anchor": "lifecycle-handoff",
+      "members": [
+        "GET /api/sessions/:project/lifecycle-handoff",
+        "POST /api/sessions/:project/lifecycle-handoff",
+        "POST /api/sessions/:project/lifecycle-handoff/:handoffId/blocker",
+        "POST /api/sessions/:project/lifecycle-handoff/:handoffId/cancel",
+        "POST /api/sessions/:project/lifecycle-handoff/:handoffId/launch-replacement",
+        "POST /api/sessions/:project/lifecycle-handoff/:handoffId/reconcile-startup",
+        "POST /api/sessions/:project/lifecycle-handoff/:handoffId/stale-cleanup",
+        "GET /api/sessions/:project/lifecycle-handoff/:handoffId/stale-diagnosis",
+        "POST /api/sessions/:project/lifecycle-handoff/:handoffId/takeover",
+        "POST /api/sessions/:project/lifecycle-handoff/:handoffId/terminal-confirmed",
+        "POST /api/sessions/:project/lifecycle-handoff/:handoffId/wrap-initiated"
+      ]
+    },
+    {
+      "anchor": "launch-isolation-and-recovery",
+      "members": [
+        "GET /api/launch-sequences",
+        "GET /api/launch/isolation",
+        "GET /api/launch/isolation-overrides",
+        "DELETE /api/launch/isolation-overrides/install",
+        "PUT /api/launch/isolation-overrides/install",
+        "DELETE /api/launch/isolation-overrides/projects/:id",
+        "PUT /api/launch/isolation-overrides/projects/:id",
+        "POST /api/launch/recovery-clear-batch",
+        "GET /api/launch/recovery-clear-batch/:batchId",
+        "GET /api/launch/recovery-held",
+        "POST /api/launch/recovery-wake-batch",
+        "GET /api/sessions/:project/launch-check",
+        "GET /api/sessions/:project/launch/readiness",
+        "POST /api/sessions/:project/launch/reconciliation",
+        "POST /api/sessions/:project/launch/recovery-clear",
+        "POST /api/sessions/:project/launch/recovery-clear-peer",
+        "GET /api/sessions/:project/preflight",
+        "POST /api/sessions/:project/retry-kickoff",
+        "POST /api/sessions/:project/startup-prompt/fire"
+      ]
+    },
+    {
+      "anchor": "engine-health-failover-and-model-switch",
+      "members": [
+        "POST /api/sessions/:project/engine-failover",
+        "GET /api/sessions/:project/engine-health",
+        "POST /api/sessions/:project/engine-health/suppress",
+        "POST /api/sessions/:project/model-recheck",
+        "POST /api/sessions/:project/recover-retired-model",
+        "POST /api/sessions/:project/switch-model"
+      ]
+    },
+    {
+      "anchor": "decisions-and-permissions",
+      "members": [
+        "GET /api/decisions/:decisionId",
+        "POST /api/decisions/:decisionId/answer",
+        "GET /api/permissions/requests/:requestId",
+        "POST /api/permissions/requests/:requestId/decide",
+        "GET /api/sessions/:project/decisions",
+        "POST /api/sessions/:project/decisions",
+        "GET /api/sessions/:project/permissions",
+        "POST /api/sessions/:project/permissions"
+      ]
+    },
+    {
+      "anchor": "sessions",
+      "members": [
+        "DELETE /api/sessions/:project",
+        "POST /api/sessions/:project",
+        "POST /api/sessions/:project/command",
+        "GET /api/sessions/:project/peek",
+        "GET /api/sessions/:project/status",
+        "GET /api/sidecar/:project/processes",
+        "GET /api/sidecar/connection/:connId/processes"
+      ]
+    },
+    {
+      "anchor": "release-leases-and-receipts",
+      "members": [
+        "GET /api/release-leases",
+        "POST /api/release-leases",
+        "DELETE /api/release-leases/:leaseId",
+        "GET /api/release-leases/:leaseId",
+        "POST /api/release-leases/:leaseId/revoke",
+        "GET /api/release-leases/policy",
+        "PUT /api/release-leases/policy",
+        "GET /api/release-leases/reviewer-roles",
+        "POST /api/release-leases/reviewer-roles",
+        "DELETE /api/release-leases/reviewer-roles/:projectId",
+        "POST /api/release-leases/reviewer-roles/:projectId/revoke",
+        "GET /api/release-qualification-receipts",
+        "POST /api/release-qualification-receipts"
+      ]
+    },
+    {
+      "anchor": "coordinator-roles-and-rotation",
+      "members": [
+        "GET /api/coordinator-roles",
+        "POST /api/coordinator-roles",
+        "POST /api/coordinator-roles/revoke",
+        "GET /api/rotations",
+        "GET /api/tc/rotation",
+        "POST /api/tc/rotation/abandon",
+        "POST /api/tc/rotation/advance",
+        "POST /api/tc/rotation/prepare",
+        "POST /api/tc/rotation/relaunch",
+        "POST /api/tc/rotation/resume"
+      ]
+    },
+    {
+      "anchor": "launch-context-and-workload-of-a-session",
+      "members": [
+        "GET /api/tc/capture",
+        "POST /api/tc/rule-receipt",
+        "GET /api/tc/sessions",
+        "POST /api/tc/start/next",
+        "POST /api/tc/start/ready",
+        "GET /api/tc/start/review",
+        "GET /api/tc/start/status",
+        "GET /api/tc/whoami",
+        "GET /api/tc/workload",
+        "POST /api/tc/workload",
+        "POST /api/tc/workload/narrowing"
+      ]
+    },
+    {
+      "anchor": "fleet-coordinator-and-provisioning",
+      "members": [
+        "GET /api/tc/fleet/coordinator",
+        "POST /api/tc/fleet/coordinator",
+        "POST /api/tc/fleet/provision",
+        "GET /api/tc/lifecycle/audit",
+        "POST /api/tc/lifecycle/defer",
+        "GET /api/tc/lifecycle/status",
+        "GET /api/v6/fleet-templates",
+        "GET /api/v6/fleet-templates/:templateId",
+        "POST /api/v6/fleet-templates/:templateId/admit",
+        "POST /api/v6/fleet-templates/:templateId/plan",
+        "POST /api/v6/fleet-templates/apply-spec",
+        "GET /api/v6/fleet-templates/bundled-specs",
+        "POST /api/v6/fleet-templates/validate-spec",
+        "POST /api/v6/fleets",
+        "PUT /api/v6/fleets/:fleetId/failover-policy",
+        "POST /api/v6/fleets/:groupId/bulk-config",
+        "GET /api/v6/fleets/:groupId/settings",
+        "PATCH /api/v6/fleets/:groupId/settings",
+        "GET /api/v6/fleets/:id",
+        "PATCH /api/v6/fleets/:id/state",
+        "POST /api/v6/fleets/convert"
+      ]
+    },
+    {
+      "anchor": "durable-control-state",
+      "members": [
+        "GET /api/control/assignments",
+        "POST /api/control/assignments",
+        "GET /api/control/assignments/:id",
+        "POST /api/control/assignments/:id/ack",
+        "POST /api/control/assignments/:id/close",
+        "POST /api/control/assignments/:id/exchange-closed",
+        "POST /api/control/assignments/:id/hold",
+        "POST /api/control/assignments/:id/release",
+        "POST /api/control/assignments/:id/stop",
+        "GET /api/control/check",
+        "GET /api/control/mine",
+        "POST /api/control/pause"
+      ]
+    },
+    {
+      "anchor": "merge-queue-and-check-watches",
+      "members": [
+        "GET /api/merge-queue",
+        "POST /api/merge-queue",
+        "POST /api/merge-queue/:id/clear-halt",
+        "POST /api/merge-queue/advance",
+        "POST /api/merge-queue/entries",
+        "GET /api/merge-queue/entries/:id",
+        "POST /api/merge-queue/entries/:id/operator-gate",
+        "POST /api/merge-queue/entries/:id/settle-landing",
+        "POST /api/merge-queue/entries/:id/withdraw",
+        "GET /api/tc/check-watches",
+        "POST /api/tc/check-watches",
+        "GET /api/tc/check-watches/:id",
+        "POST /api/tc/check-watches/:id/cancel"
+      ]
+    },
+    {
+      "anchor": "admin-pm",
+      "members": [
+        "POST /api/master/api-token/rotate",
+        "GET /api/master/attachments",
+        "POST /api/master/attachments",
+        "DELETE /api/master/attachments/:filename",
+        "GET /api/master/attachments/:filename",
+        "GET /api/master/authority",
+        "POST /api/master/authority",
+        "POST /api/master/command",
+        "POST /api/master/ensure",
+        "GET /api/master/fleet-provisioning",
+        "POST /api/master/fleet-provisioning",
+        "POST /api/master/kill",
+        "GET /api/master/learnings",
+        "POST /api/master/rules/restore-defaults",
+        "GET /api/master/status",
+        "GET /api/master/utility-seats",
+        "POST /api/master/utility-seats/:key/ensure",
+        "POST /api/master/utility-seats/ensure",
+        "POST /api/master/utility-seats/monitor/start",
+        "POST /api/master/utility-seats/monitor/stop",
+        "POST /api/master/workspace-relocation/execute",
+        "POST /api/master/workspace-relocation/plan",
+        "POST /api/master/wrap"
+      ]
+    },
+    {
+      "anchor": "advisor",
+      "members": [
+        "POST /api/advisor/kill",
+        "POST /api/advisor/launch",
+        "GET /api/advisor/peek",
+        "POST /api/advisor/send",
+        "GET /api/advisor/settings",
+        "POST /api/advisor/settings",
+        "GET /api/advisor/status",
+        "POST /api/v6/advisor/advise",
+        "GET /api/v6/advisor/usage"
+      ]
+    },
+    {
+      "anchor": "openclaw-connections",
+      "members": [
+        "GET /api/openclaw/connections",
+        "POST /api/openclaw/connections",
+        "DELETE /api/openclaw/connections/:id",
+        "GET /api/openclaw/connections/:id",
+        "PUT /api/openclaw/connections/:id",
+        "POST /api/openclaw/connections/:id/approve-pending",
+        "POST /api/openclaw/connections/:id/migrate-to-magicdns",
+        "DELETE /api/openclaw/connections/:id/tunnel",
+        "GET /api/openclaw/connections/:id/tunnel",
+        "POST /api/openclaw/connections/:id/tunnel",
+        "GET /api/openclaw/connections/:id/update-available",
+        "POST /api/openclaw/connections/:id/update-tag",
+        "GET /api/openclaw/connections/:id/version",
+        "GET /api/openclaw/connections/ip-literal-audit",
+        "POST /api/openclaw/detect-instance-dir",
+        "POST /api/openclaw/test"
+      ]
+    },
+    {
+      "anchor": "eval-audit",
+      "members": [
+        "GET /api/audit/:project/anomalies",
+        "GET /api/audit/:project/baseline",
+        "POST /api/audit/:project/baseline/recompute",
+        "GET /api/audit/:project/incidents",
+        "GET /api/audit/:project/incidents/:id",
+        "PUT /api/audit/:project/incidents/:id",
+        "GET /api/audit/:project/scores",
+        "POST /api/audit/:project/scores/:id/human",
+        "GET /api/audit/:project/summary",
+        "GET /api/audit/:project/trends",
+        "GET /api/audit/:project/wrap-quality",
+        "POST /api/audit/heartbeat",
+        "POST /api/audit/ingest",
+        "POST /api/audit/retention/run",
+        "GET /api/audit/telemetry"
+      ]
+    },
+    {
+      "anchor": "operator-bridge-for-admin-pm",
+      "members": [
+        "GET /api/bridge/master/candidates",
+        "GET /api/bridge/master/candidates/:candidateId",
+        "POST /api/bridge/master/candidates/:candidateId/approve",
+        "POST /api/bridge/master/candidates/:candidateId/merge",
+        "POST /api/bridge/master/candidates/:candidateId/reject",
+        "POST /api/bridge/master/circuit/:episodeId/ack",
+        "POST /api/bridge/master/circuit/reset",
+        "GET /api/bridge/master/destinations",
+        "GET /api/bridge/master/nicknames",
+        "POST /api/bridge/master/nicknames",
+        "GET /api/bridge/master/nicknames/:name",
+        "POST /api/bridge/master/nicknames/:name/forget",
+        "POST /api/bridge/master/nicknames/:name/rename",
+        "POST /api/bridge/master/outbound/:outboundId/requeue",
+        "POST /api/bridge/master/outbound/:outboundId/withdraw",
+        "GET /api/bridge/master/outbound/blocked",
+        "GET /api/bridge/master/routes",
+        "GET /api/bridge/master/routes/:routeId",
+        "POST /api/bridge/master/routes/:routeId/answer",
+        "POST /api/bridge/master/routes/:routeId/ask",
+        "POST /api/bridge/master/routes/:routeId/ask-launch",
+        "POST /api/bridge/master/routes/:routeId/close",
+        "POST /api/bridge/master/routes/:routeId/decline",
+        "POST /api/bridge/master/routes/:routeId/launch",
+        "POST /api/bridge/master/routes/:routeId/pin",
+        "POST /api/bridge/master/routes/:routeId/release",
+        "POST /api/bridge/master/routes/:routeId/route",
+        "GET /api/bridge/master/status",
+        "GET /api/bridge/session/candidates",
+        "POST /api/bridge/session/candidates",
+        "GET /api/bridge/session/candidates/:candidateId"
+      ]
+    },
+    {
+      "anchor": "operator-bridge-settings",
+      "members": [
+        "POST /api/bridge/operator/advisory-allowlist",
+        "POST /api/bridge/operator/advisory-credits",
+        "POST /api/bridge/operator/advisory-loop-reset",
+        "POST /api/bridge/operator/advisory-metering",
+        "POST /api/bridge/operator/advisory-override",
+        "POST /api/bridge/operator/advisory-rates",
+        "GET /api/bridge/operator/advisory-usage",
+        "POST /api/bridge/operator/aliases",
+        "DELETE /api/bridge/operator/aliases/:alias",
+        "POST /api/bridge/operator/allowlist",
+        "POST /api/bridge/operator/candidate-primer",
+        "POST /api/bridge/operator/candidates/:candidateId/withdraw",
+        "GET /api/bridge/operator/channels",
+        "POST /api/bridge/operator/channels",
+        "PATCH /api/bridge/operator/channels/:channelId",
+        "GET /api/bridge/operator/channels/:channelId/watched-messages",
+        "POST /api/bridge/operator/circuit/reset",
+        "POST /api/bridge/operator/disable",
+        "POST /api/bridge/operator/dm-allowlist",
+        "POST /api/bridge/operator/enable",
+        "DELETE /api/bridge/operator/helper-token",
+        "POST /api/bridge/operator/helper-token",
+        "GET /api/bridge/operator/notification-policy/:eventKind",
+        "POST /api/bridge/operator/notification-policy/global",
+        "POST /api/bridge/operator/notification-policy/project/:projectId",
+        "POST /api/bridge/operator/optouts",
+        "DELETE /api/bridge/operator/optouts/:projectId",
+        "POST /api/bridge/operator/outbound/:outboundId/requeue",
+        "POST /api/bridge/operator/outbound/:outboundId/withdraw",
+        "POST /api/bridge/operator/pins",
+        "DELETE /api/bridge/operator/pins/:pinId",
+        "POST /api/bridge/operator/publication-grant",
+        "POST /api/bridge/operator/reach/batch",
+        "GET /api/bridge/operator/reach/narrowing-prompt",
+        "POST /api/bridge/operator/reach/narrowing-prompt/dismiss",
+        "GET /api/bridge/operator/status",
+        "POST /api/bridge/operator/step-up/:confirmationId/approve",
+        "POST /api/bridge/operator/step-up/:confirmationId/deny",
+        "GET /api/bridge/operator/step-up/opt-ins",
+        "POST /api/bridge/operator/step-up/opt-ins",
+        "GET /api/bridge/operator/step-up/pending"
+      ]
+    },
+    {
+      "anchor": "operator-bridge-helper",
+      "members": [
+        "POST /api/bridge/helper/action-confirmation/classify",
+        "POST /api/bridge/helper/action-confirmation/create",
+        "POST /api/bridge/helper/action-confirmation/verify",
+        "POST /api/bridge/helper/channels/watched-messages",
+        "POST /api/bridge/helper/inbound",
+        "POST /api/bridge/helper/outbound/:outboundId/ack",
+        "POST /api/bridge/helper/outbound/:outboundId/failure",
+        "POST /api/bridge/helper/outbound/:outboundId/parts",
+        "POST /api/bridge/helper/outbound/claim",
+        "POST /api/bridge/helper/preflight",
+        "POST /api/bridge/helper/publication-grant/check",
+        "POST /api/bridge/helper/publication-grant/consume"
+      ]
+    },
+    {
+      "anchor": "sprint-waves-and-reports",
+      "members": [
+        "GET /api/roadmap-feed",
+        "GET /api/sprint-reports/:version",
+        "GET /api/sprint-waves",
+        "GET /api/sprint-waves/github-activity",
+        "POST /api/sprint-waves/sync",
+        "POST /api/sprint-waves/validate-disjointness",
+        "POST /api/v6/projects/:id/wave-runs",
+        "GET /api/v6/projects/:id/wave-runs/:runId",
+        "POST /api/v6/reports/ask",
+        "POST /api/v6/reports/cite",
+        "GET /api/v6/reports/popovers",
+        "POST /api/v6/reports/present",
+        "POST /api/v6/reports/print-view",
+        "POST /api/v6/reports/search-index",
+        "POST /api/v6/sprint-reports/validate",
+        "POST /api/v6/wave-scheduler/topological-waves",
+        "POST /api/v6/whatif/compare",
+        "POST /api/v6/whatif/simulate"
+      ]
+    },
+    {
+      "anchor": "tanglelens",
+      "members": [
+        "POST /api/v6/tanglelens/qa/:code/submit",
+        "POST /api/v6/tanglelens/qa/:questionId/moderate",
+        "GET /api/v6/tanglelens/qa/queue",
+        "POST /api/v6/tanglelens/qa/session",
+        "POST /api/v6/tanglelens/query",
+        "GET /api/v6/tanglelens/reports",
+        "GET /api/v6/tanglelens/reports/:id/context",
+        "POST /api/v6/tanglelens/reports/load",
+        "GET /api/v6/tanglelens/stage-state",
+        "POST /api/v6/tanglelens/stage-state",
+        "GET /qa/:code"
+      ]
+    },
+    {
+      "anchor": "kaizen",
+      "members": [
+        "GET /api/v6/kaizen/gate0-feed",
+        "GET /api/v6/kaizen/items",
+        "POST /api/v6/kaizen/items",
+        "GET /api/v6/kaizen/items/:id",
+        "POST /api/v6/kaizen/items/:id/evaluate-effectiveness",
+        "POST /api/v6/kaizen/items/:id/gate0-disposition",
+        "POST /api/v6/kaizen/items/:id/mark-regressed",
+        "GET /api/v6/kaizen/items/:id/measurements",
+        "POST /api/v6/kaizen/items/:id/measurements",
+        "PATCH /api/v6/kaizen/items/:id/state",
+        "GET /api/v6/kaizen/pings",
+        "POST /api/v6/kaizen/pings",
+        "POST /api/v6/kaizen/pings/:id/dismiss",
+        "POST /api/v6/kaizen/pings/:id/promote"
+      ]
+    },
+    {
+      "anchor": "help-and-glossary",
+      "members": [
+        "GET /api/v6/glossary/:term",
+        "GET /api/v6/help/search",
+        "GET /api/v6/help/setting/:key",
+        "GET /api/v6/help/topic/:slug",
+        "GET /api/v6/help/topics",
+        "GET /api/v6/kb/contextual-help",
+        "GET /api/v6/kb/search",
+        "POST /api/v6/support/diagnostic-bundle",
+        "POST /api/v6/support/preview-issue",
+        "GET /api/v6/walkthroughs",
+        "GET /api/v6/walkthroughs/:walkthroughId",
+        "POST /api/v6/walkthroughs/:walkthroughId/publication-gate"
+      ]
+    },
+    {
+      "anchor": "settings-explained-and-branding",
+      "members": [
+        "GET /api/v6/branding/classify",
+        "GET /api/v6/branding/default-policy",
+        "POST /api/v6/branding/effective",
+        "POST /api/v6/branding/validate-change",
+        "GET /api/v6/settings/catalog",
+        "GET /api/v6/settings/explain/:key",
+        "POST /api/v6/settings/inspect-overrides",
+        "POST /api/v6/settings/validate-patch"
+      ]
+    },
+    {
+      "anchor": "documentation-planes-and-parity",
+      "members": [
+        "POST /api/v6/doc-parity/check",
+        "GET /api/v6/doc-parity/families",
+        "POST /api/v6/doc-planes/car-dependency-admission",
+        "GET /api/v6/doc-planes/classify",
+        "POST /api/v6/doc-planes/context-bundle",
+        "POST /api/v6/doc-planes/ssot-index/sync",
+        "GET /api/v6/doc-planes/ssot-index/validate",
+        "POST /api/v6/doc-planes/webhook-state-advance",
+        "POST /api/v6/doc-planes/write-boundary"
+      ]
+    },
+    {
+      "anchor": "project-charter",
+      "members": [
+        "GET /api/v6/projects/:id/charter",
+        "POST /api/v6/projects/:id/charter",
+        "GET /api/v6/projects/:id/charter/active",
+        "POST /api/v6/projects/:id/charter/drift-check",
+        "GET /api/v6/projects/:id/charter/export",
+        "GET /api/v6/projects/:id/charter/startup-summary",
+        "POST /api/v6/projects/:id/charter/supersede",
+        "POST /api/v6/projects/:id/charter/versions",
+        "POST /api/v6/projects/:id/charter/versions/:versionId/activate",
+        "POST /api/v6/projects/:id/charter/versions/:versionId/approvals",
+        "DELETE /api/v6/projects/:id/charter/versions/:versionId/approvals/:approverRole",
+        "GET /api/v6/projects/:id/charter/versions/:versionId/approvals/complete"
+      ]
+    },
+    {
+      "anchor": "github-connection-and-webhook",
+      "members": [
+        "POST /api/v6/projects/:id/g1-approvals",
+        "POST /api/v6/projects/:id/g1-approvals/:approvalId/revoke",
+        "POST /api/v6/projects/:id/g1-leases",
+        "POST /api/v6/projects/:id/g1-leases/:leaseId/revoke",
+        "GET /api/v6/projects/:id/github/binding",
+        "POST /api/v6/projects/:id/github/binding",
+        "GET /api/v6/projects/:id/github/connection",
+        "POST /api/v6/projects/:id/github/connection",
+        "GET /api/v6/projects/:id/github/milestones",
+        "POST /api/v6/projects/:id/github/outbox",
+        "GET /api/v6/projects/:id/github/outbox/:idempotencyKey",
+        "POST /api/v6/projects/:id/github/outbox/admit",
+        "GET /api/v6/providers/g2b",
+        "POST /api/v6/providers/g2b/normalize",
+        "GET /api/v6/providers/github/capabilities",
+        "POST /api/v6/webhooks/github"
+      ]
+    },
+    {
+      "anchor": "authority-grants-and-leases",
+      "members": [
+        "POST /api/v6/asset-grants",
+        "POST /api/v6/asset-grants/:id/revoke",
+        "POST /api/v6/authority-grants",
+        "POST /api/v6/authority-grants/:id/revoke",
+        "GET /api/v6/projects/:id/authority-drift",
+        "GET /api/v6/projects/:id/authority/:key",
+        "PUT /api/v6/projects/:id/authority/:key",
+        "POST /api/v6/projects/:id/authority/backfill",
+        "POST /api/v6/role-leases",
+        "POST /api/v6/role-leases/:id/close",
+        "POST /api/v6/shared-assets"
+      ]
+    },
+    {
+      "anchor": "recovery-and-incidents",
+      "members": [
+        "GET /api/v6/projects/:id/failover-policy",
+        "PUT /api/v6/projects/:id/failover-policy",
+        "GET /api/v6/projects/:id/failover-receipts",
+        "POST /api/v6/projects/:id/incidents",
+        "POST /api/v6/projects/:id/reconcile",
+        "GET /api/v6/projects/:id/recovery-console",
+        "GET /api/v6/projects/:id/recovery/circuit",
+        "POST /api/v6/projects/:id/recovery/operator-reset",
+        "GET /api/v6/projects/:id/telemetry",
+        "POST /api/v6/projects/:id/transitions",
+        "POST /api/v6/projects/:id/transitions/:transitionId/settle"
+      ]
+    },
+    {
+      "anchor": "conversations-and-attestations",
+      "members": [
+        "GET /api/v6/conversation/adapter-tier/:adapter",
+        "POST /api/v6/medusa-v2/compact",
+        "GET /api/v6/medusa-v2/status",
+        "POST /api/v6/projects/:id/conversation/interrupt",
+        "POST /api/v6/projects/:id/medusa-access-check",
+        "GET /api/v6/projects/:id/sessions/:sessionId/attestations",
+        "POST /api/v6/projects/:id/sessions/:sessionId/attestations",
+        "GET /api/v6/projects/:id/sessions/:sessionId/attestations/:generation",
+        "GET /api/v6/projects/:id/sessions/:sessionId/conversation/events",
+        "POST /api/v6/projects/:id/sessions/:sessionId/conversation/events",
+        "DELETE /api/v6/projects/:id/sessions/:sessionId/conversation/events/:eventId"
+      ]
+    },
+    {
+      "anchor": "hierarchy-of-projects-and-resources",
+      "members": [
+        "POST /api/v6/checkouts",
+        "PATCH /api/v6/checkouts/:id/state",
+        "GET /api/v6/legacy-projects/:legacyProjectId",
+        "POST /api/v6/logical-projects",
+        "GET /api/v6/logical-projects/:id",
+        "GET /api/v6/logical-projects/:id/hierarchy",
+        "PATCH /api/v6/logical-projects/:id/state",
+        "GET /api/v6/projects/:id/fleet-spec",
+        "POST /api/v6/resources",
+        "GET /api/v6/resources/:id",
+        "PATCH /api/v6/resources/:id/state"
+      ]
+    },
+    {
+      "anchor": "placement-sandboxing-and-open-models",
+      "members": [
+        "GET /api/v6/openweight/catalog",
+        "POST /api/v6/openweight/evaluate-probe",
+        "GET /api/v6/operating-profiles",
+        "POST /api/v6/operating-profiles/overhead",
+        "POST /api/v6/operating-profiles/resolve",
+        "POST /api/v6/placement/recommend",
+        "POST /api/v6/sandboxing/plan",
+        "GET /api/v6/sandboxing/status"
+      ]
+    }
+  ],
+  "internal": [],
+  "direct": [
+    {
+      "file": "server.js",
+      "block": "_setupRouteNeedingHostExemption",
+      "text": "/api/setup/",
+      "serves": "check",
+      "reason": "lets the setup wizard through before host names are known"
+    },
+    {
+      "file": "server.js",
+      "block": "_setupRouteNeedingHostExemption",
+      "text": "/api/config",
+      "serves": "check",
+      "reason": "lets the setup wizard read and save settings before host names are known"
+    },
+    {
+      "file": "server.js",
+      "block": "serveStatic",
+      "text": "pathname==='/'||pathname===''",
+      "serves": "page",
+      "reason": "the dashboard"
+    },
+    {
+      "file": "server.js",
+      "block": "_dispatchUpgrade",
+      "text": "urlObj.pathname.startsWith('/openclaw-direct/')",
+      "serves": "proxy",
+      "reason": "the live connection of an OpenClaw window opened by itself"
+    },
+    {
+      "file": "server.js",
+      "block": "_dispatchUpgrade",
+      "text": "urlObj.pathname.startsWith('/openclaw/')",
+      "serves": "proxy",
+      "reason": "the live connection of an OpenClaw window in the dashboard"
+    },
+    {
+      "file": "server.js",
+      "block": "_dispatchUpgrade",
+      "text": "!urlObj.pathname.startsWith('/terminal')",
+      "serves": "proxy",
+      "reason": "the live connection of a terminal; any other is refused"
+    },
+    {
+      "file": "server.js",
+      "block": "_answerViewRequest",
+      "text": "/api/",
+      "serves": "check",
+      "reason": "whether a view-only visitor is refused in JSON or in plain text"
+    },
+    {
+      "file": "server.js",
+      "block": "_answerViewRequest",
+      "text": "!serveStatic(res,pathname)",
+      "serves": "page",
+      "reason": "the pages and files a view-only visitor may load"
+    },
+    {
+      "file": "server.js",
+      "block": "_passSessionGate",
+      "text": "/api/v6/webhooks/github",
+      "serves": "check",
+      "reason": "lets GitHub through the login, since its signature is checked instead"
+    },
+    {
+      "file": "server.js",
+      "block": "_admitApiRequest",
+      "text": "serviceToken.requiresServiceToken(pathname)",
+      "serves": "check",
+      "reason": "whether the path needs the service token"
+    },
+    {
+      "file": "server.js",
+      "block": "_admitApiRequest",
+      "text": "!pathname.startsWith('/api/advisor/')&&advisor.isAdvisorRequest(req)",
+      "serves": "check",
+      "reason": "keeps the Advisor to its own operations"
+    },
+    {
+      "file": "server.js",
+      "block": "_addressKind",
+      "text": "pathname.startsWith('/api/')",
+      "serves": "check",
+      "reason": "the name of an API request in the record of server pauses"
+    },
+    {
+      "file": "server.js",
+      "block": "_addressKind",
+      "text": "pathname==='/terminal'||pathname.startsWith('/terminal/')",
+      "serves": "check",
+      "reason": "the name of a terminal request in the record of server pauses"
+    },
+    {
+      "file": "server.js",
+      "block": "_addressKind",
+      "text": "pathname.startsWith('/openclaw')",
+      "serves": "check",
+      "reason": "the name of an OpenClaw request in the record of server pauses"
+    },
+    {
+      "file": "server.js",
+      "block": "_addressKind",
+      "text": "pathname.startsWith('/plans/')",
+      "serves": "check",
+      "reason": "the name of a plan page in the record of server pauses"
+    },
+    {
+      "file": "server.js",
+      "block": "_dispatchRequest",
+      "text": "/api/",
+      "serves": "check",
+      "reason": "whether a browser has to declare the body of its request as JSON"
+    },
+    {
+      "file": "server.js",
+      "block": "_dispatchRequest",
+      "text": "!_setupRouteNeedingHostExemption(pathname,cfg)&&!_hostIsAllowed(req.headers.host,allowlist)",
+      "serves": "check",
+      "reason": "refuses a host name that is not allowed"
+    },
+    {
+      "file": "server.js",
+      "block": "_dispatchRequest",
+      "text": "!_passSessionGate(req,res,{method,dispatchMethod,pathname,looksLikeBrowser})",
+      "serves": "check",
+      "reason": "the login, for a page and for an API request"
+    },
+    {
+      "file": "server.js",
+      "block": "_dispatchRequest",
+      "text": "dispatchMethod==='GET'&&pathname==='/login'",
+      "serves": "page",
+      "reason": "the login page"
+    },
+    {
+      "file": "server.js",
+      "block": "_dispatchRequest",
+      "text": "dispatchMethod==='GET'&&pathname==='/recover'",
+      "serves": "page",
+      "reason": "the page for a recovery code"
+    },
+    {
+      "file": "server.js",
+      "block": "_dispatchRequest",
+      "text": "dispatchMethod==='GET'&&pathname.startsWith('/ssot/')",
+      "serves": "check",
+      "reason": "asks the route table for the address of a project document, which is outside /api"
+    },
+    {
+      "file": "server.js",
+      "block": "_dispatchRequest",
+      "text": "dispatchMethod==='POST'&&pathname==='/api/v6/webhooks/github'",
+      "serves": "operation",
+      "operation": "POST /api/v6/webhooks/github"
+    },
+    {
+      "file": "server.js",
+      "block": "_dispatchRequest",
+      "text": "pathname.startsWith('/api/')",
+      "serves": "check",
+      "reason": "the door to the route table"
+    },
+    {
+      "file": "server.js",
+      "block": "_dispatchRequest",
+      "text": "req.headers['x-tangleclaw-cli']&&req.headers['x-tangleclaw-verb']&&pathname!=='/api/tc/whoami'",
+      "serves": "check",
+      "reason": "leaves the record of a tc call to the operation that writes its own"
+    },
+    {
+      "file": "server.js",
+      "block": "_dispatchRequest",
+      "text": "!_passSessionGate(req,res,{method,dispatchMethod,pathname,looksLikeBrowser})",
+      "serves": "check",
+      "reason": "the login, for a page and for an API request"
+    },
+    {
+      "file": "server.js",
+      "block": "_dispatchRequest",
+      "text": "pathname.startsWith('/terminal/')||pathname==='/terminal'",
+      "serves": "proxy",
+      "reason": "the terminal of a session"
+    },
+    {
+      "file": "server.js",
+      "block": "_dispatchRequest",
+      "text": "pathname.startsWith('/openclaw-direct/')",
+      "serves": "proxy",
+      "reason": "an OpenClaw window opened by itself"
+    },
+    {
+      "file": "server.js",
+      "block": "_dispatchRequest",
+      "text": "pathname.startsWith('/openclaw/')",
+      "serves": "proxy",
+      "reason": "an OpenClaw window in the dashboard"
+    },
+    {
+      "file": "server.js",
+      "block": "_dispatchRequest",
+      "text": "dispatchMethod==='GET'&&pathname.startsWith('/plans/')",
+      "serves": "page",
+      "reason": "a plan of a project"
+    },
+    {
+      "file": "server.js",
+      "block": "_dispatchRequest",
+      "text": "dispatchMethod==='GET'&&tanglelensRoutes.isAudiencePagePath(pathname)",
+      "serves": "page",
+      "reason": "the page on which an audience asks a question"
+    },
+    {
+      "file": "server.js",
+      "block": "_dispatchRequest",
+      "text": "serveStatic(res,pathname)",
+      "serves": "page",
+      "reason": "the files of the dashboard"
+    },
+    {
+      "file": "server.js",
+      "block": "_dispatchRequest",
+      "text": "pathname==='/'||pathname===''",
+      "serves": "check",
+      "reason": "writes the opening of the dashboard to the log"
+    },
+    {
+      "file": "server.js",
+      "block": "_dispatchRequest",
+      "text": "authGate.isGateBypassPath(req.url)",
+      "serves": "check",
+      "reason": "refuses a path that passed the login but has no operation"
+    },
+    {
+      "file": "server.js",
+      "block": "_dispatchRequest",
+      "text": "dispatchMethod==='GET'&&pathname.startsWith('/session/')&&pathname.split('/').length===3",
+      "serves": "page",
+      "reason": "the page of a session"
+    },
+    {
+      "file": "server.js",
+      "block": "_dispatchRequest",
+      "text": "dispatchMethod==='GET'&&pathname.startsWith('/openclaw-view/')&&pathname.split('/').length===3",
+      "serves": "page",
+      "reason": "the page of an OpenClaw connection"
+    },
+    {
+      "file": "server.js",
+      "block": "_dispatchRequest",
+      "text": "dispatchMethod==='GET'&&!pathname.includes('.')",
+      "serves": "page",
+      "reason": "the dashboard for any other address without a dot"
+    },
+    {
+      "file": "server.js",
+      "block": "_v6CharterReadCaller",
+      "text": "/^\\/api\\/v6\\/projects\\/([^/]+)\\/charter(?:\\/|$)/",
+      "serves": "check",
+      "reason": "reads the project from the path to decide who may see its charter"
+    },
+    {
+      "file": "server.js",
+      "block": "_v6UnfurlSkipReason",
+      "text": "/^\\/(?:plans|api)(?:\\/|$)/i.test(parsed.pathname)",
+      "serves": "check",
+      "reason": "a link to this server gets no preview"
+    },
+    {
+      "file": "server.js",
+      "block": "_v6UnfurlSkipReason",
+      "text": "parsed.pathname.split('/').some((seg)=>seg.includes(':'))",
+      "serves": "check",
+      "reason": "a link with a colon in its path gets no preview"
+    },
+    {
+      "file": "lib/auth-gate.js",
+      "block": "evaluate",
+      "text": "/api/",
+      "serves": "check",
+      "reason": "whether a request without a login is refused in JSON or sent to the login page"
+    },
+    {
+      "file": "lib/service-token.js",
+      "block": "requiresServiceToken",
+      "text": "/api/ports",
+      "serves": "check",
+      "reason": "the port register needs the service token when that is on"
+    },
+    {
+      "file": "lib/service-token.js",
+      "block": "requiresServiceToken",
+      "text": "/api/ports/",
+      "serves": "check",
+      "reason": "the port register needs the service token when that is on"
+    },
+    {
+      "file": "lib/service-token.js",
+      "block": "requiresServiceToken",
+      "text": "/api/shared-docs",
+      "serves": "check",
+      "reason": "shared documents need the service token when that is on"
+    },
+    {
+      "file": "lib/service-token.js",
+      "block": "requiresServiceToken",
+      "text": "/api/shared-docs/",
+      "serves": "check",
+      "reason": "shared documents need the service token when that is on"
+    },
+    {
+      "file": "lib/service-token.js",
+      "block": "requiresServiceToken",
+      "text": "/^\\/api\\/groups\\/[^/]+\\/sync$/",
+      "serves": "check",
+      "reason": "reading a group's folder again needs the service token when that is on"
+    },
+    {
+      "file": "lib/surface-docs-parity.js",
+      "block": "_isComparedApiPath",
+      "text": "/^\\/api(?:\\/|$)/",
+      "serves": "check",
+      "reason": "this check itself: tells a text that is an address of the API from any other"
+    },
+    {
+      "file": "lib/surface-docs-parity.js",
+      "block": "_isComparedApiPath",
+      "text": "/\\\\\\/api\\b/",
+      "serves": "check",
+      "reason": "this check itself: tells a pattern for addresses of the API from any other"
+    },
+    {
+      "file": "lib/tanglelens-routes.js",
+      "block": "staticExportHits",
+      "text": "/api/v6/tanglelens",
+      "serves": "check",
+      "reason": "finds this feature's addresses in the public export, where they must not be"
+    },
+    {
+      "file": "lib/tc-verbs.js",
+      "block": "bridgeCredentialHeader",
+      "text": "/api/bridge/",
+      "serves": "check",
+      "reason": "tc sends the bridge's credential to the bridge only"
+    }
+  ]
+}

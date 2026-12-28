@@ -634,6 +634,7 @@ files = [
   "test/projects-async-io.test.js",
   "test/projects-dir-upgrade.test.js",
   "test/recovery-default.test.js",
+  "test/release-docs-parity-routes.test.js",
   "test/release-lease-mint-idempotency.test.js",
   "test/release-recommendation.test.js",
   "test/release-reviewer-roles.test.js",
@@ -693,6 +694,7 @@ files = [
   "test/store.test.js",
   "test/stranded-open-pr.test.js",
   "test/stranded-wraps.test.js",
+  "test/surface-docs-parity.test.js",
   "test/tailnet-cutover.test.js",
   "test/tanglelens-qa.test.js",
   "test/tcc-folders.test.js",
@@ -764,7 +766,7 @@ ports = ["test/port*"]
 update = ["test/api-update*", "test/update*"]
 checkouts = ["test/behind*", "test/checkout*"]
 tc = ["test/primer*"]
-tooling = ["test/soak*"]
+tooling = ["test/soak*", "test/surface*"]
 fleet-provisioning = ["test/fleet-provisioning*"]
 delegate-assignment = ["test/delegate-assignment*"]
 delegate-succession = ["test/delegate-succession*"]

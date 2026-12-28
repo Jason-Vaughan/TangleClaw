@@ -353,7 +353,8 @@
         "lib/test-results.js",
         "lib/roadmap-vercel-guard.js",
         "lib/docs-parity-gate.js",
-        "lib/cli-docs-parity.js"
+        "lib/cli-docs-parity.js",
+        "lib/surface-docs-parity.js"
       ]
     },
     "config": {
