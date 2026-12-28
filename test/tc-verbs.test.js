@@ -1428,6 +1428,28 @@ describe('tc verb roster (lib/tc-verbs)', () => {
       assert.match(on.stdout, /inbox is empty/);
     });
 
+  it('only a leading cross-fleet flag opts in, including on replies (#4272)', async () => {
+    for (const flag of [null, '--cross-fleet', '--allow-cross-fleet']) {
+      for (const reply of [false, true]) {
+        let posted;
+        const result = await message.run({
+          env: {},
+          argv: ['send', ...(reply ? ['--in-reply-to', 'm1'] : []), ...(flag ? [flag] : []),
+            'ws-1', 'literal', '--cross-fleet'],
+          getJson: async () => ({ project: { id: 1, name: 'p' } }),
+          postJson: async (_path, body) => { posted = body; return { status: 'received', to: body.to }; }
+        });
+        assert.equal(result.code, 0, result.stderr);
+        assert.equal(posted.message, 'literal --cross-fleet');
+        assert.equal(posted.inReplyTo, reply ? 'm1' : undefined);
+        if (flag) assert.equal(posted.allowCrossFleet, true);
+        else assert.equal(Object.hasOwn(posted, 'allowCrossFleet'), false);
+      }
+    }
+    const usage = await message.run({ ...noopCtx, argv: ['send', '--unknown'] });
+    assert.match(usage.stderr, /--cross-fleet\|--allow-cross-fleet/);
+  });
+
   // #3533 — native literal-safe long-text ingestion for `tc message send`:
   // kept INSIDE the message-family describe so `message`/`noopCtx` resolve.
   // the shell has already tokenized/expanded argv by the time this process

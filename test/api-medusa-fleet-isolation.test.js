@@ -397,6 +397,17 @@ describe('lib/medusa — fleet isolation (#3077, Ruling A738)', () => {
           assert.match(r.body.error, /allowCrossFleet: true/);
           assert.ok(!JSON.stringify(r.body).includes('p8'), 'the other fleet\'s project is never named');
           assert.equal(hub, 0, 'refused before the Hub');
+          store.config.set('medusaCrossFleetPolicy', 'blocked');
+          const blocked = await medusaSendMod.sendTracked({
+            sessionId: 1, senderProjectId: 9, caller: { kind: 'project', projectId: 9 },
+            body: { to: 'ws-remote', message: 'hi', allowCrossFleet: true }
+          });
+          assert.deepEqual(blocked.body.details, {
+            reason: 'REGISTRY_UNREADABLE_OUTSIDE_FLEET', policyReason: 'CROSS_FLEET_BLOCKED'
+          });
+          assert.doesNotMatch(JSON.stringify(blocked.body), /p8|allowCrossFleet/);
+          assert.equal(hub, 0);
+          store.config.set('medusaCrossFleetPolicy', 'opt-in');
           const forced = await medusaSendMod.sendTracked({ sessionId: 1, senderProjectId: 9, caller: { kind: 'project', projectId: 9 }, body: { to: 'ws-remote', message: 'hi', allowCrossFleet: true } });
           assert.notEqual(forced.status, 403);
           assert.equal(hub, 1, 'allowCrossFleet still sends');
@@ -592,10 +603,50 @@ describe('lib/medusa — fleet isolation (#3077, Ruling A738)', () => {
         assert.equal(hubCalls, 0);
         await send(7, { to: 'mate-live-0000aaaa' });
         assert.equal(hubCalls, 1, 'a live session of the sender\'s own fleet');
+        store.config.set('medusaCrossFleetPolicy', 'blocked');
+        const blocked = await send(7, { to: 'tilt-v2-ad17fc67', allowCrossFleet: true });
+        assert.equal(blocked.body.details.policyReason, 'CROSS_FLEET_BLOCKED');
+        await send(7, { to: 'mate-live-0000bbbb', allowCrossFleet: true });
+        assert.equal(hubCalls, 2);
       } finally {
         store.sessions.listLiveAll = realListLiveAll;
         medusa.getStatus = realGetStatus;
       }
+    });
+
+    it('honours legacy config and disables only the override on a bad read', async () => {
+      const file = path.join(tempDir, 'config.json');
+      fs.writeFileSync(file, '{}');
+      await send(7, { to: 'ws-9', allowCrossFleet: true });
+      assert.equal(hubCalls, 1);
+      for (const contents of [null, '{', '[]', 'null', ...[true, null, 'other', {}].map(
+        (medusaCrossFleetPolicy) => JSON.stringify({ medusaCrossFleetPolicy }))]) {
+        if (contents === null) fs.unlinkSync(file);
+        else fs.writeFileSync(file, contents);
+        const callsBefore = hubCalls;
+        const refused = await send(7, { to: 'ws-9', allowCrossFleet: true });
+        assert.equal(refused.status, 403);
+        assert.equal(refused.body.code, 'CROSS_FLEET_FORBIDDEN');
+        assert.equal(refused.body.details.policyReason, 'CROSS_FLEET_POLICY_UNAVAILABLE');
+        assert.doesNotMatch(refused.body.error, /allowCrossFleet|--cross-fleet/);
+        assert.equal(hubCalls, callsBefore);
+        await send(7, { to: 'ws-8', allowCrossFleet: true });
+        assert.equal(hubCalls, callsBefore + 1);
+      }
+    });
+
+    it('blocked preserves ordinary offline membership, ungrouped peers and system senders', async () => {
+      store.config.set('medusaCrossFleetPolicy', 'blocked');
+      for (const [from, to] of [[7, 'ws-8'], [11, 'ws-12'], [9, 'ws-10'], [9, 'ws-remote']]) {
+        await send(from, { to, allowCrossFleet: true });
+      }
+      await send(null, { to: 'ws-9' }, { kind: 'system' });
+      assert.equal(hubCalls, 5);
+      for (const to of ['ws-9', 'ws-remote']) {
+        const refused = await send(7, { to, allowCrossFleet: true });
+        assert.equal(refused.body.details.policyReason, 'CROSS_FLEET_BLOCKED');
+      }
+      assert.equal(hubCalls, 5);
     });
 
     it('lets allowCrossFleet: true through, and only the literal true', async () => {
@@ -614,6 +665,7 @@ describe('lib/medusa — fleet isolation (#3077, Ruling A738)', () => {
 
     for (const key of ['master', 'operator-bridge']) {
       it(`lets a grouped and a tagged project send to the live "${key}" listener (A743 f)`, async () => {
+        store.config.set('medusaCrossFleetPolicy', 'blocked');
         const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-fleet-system-send-'));
         const status = medusa.startSession({ projectPath: dir, sessionId: key, name: key, wsFactory: (u) => new FakeWS(u) });
         try {
@@ -688,6 +740,7 @@ describe('lib/medusa — fleet isolation (#3077, Ruling A738)', () => {
 
     for (const kind of ['operator', 'operator-ui', 'master']) {
       it(`exempts a "${kind}" caller`, async () => {
+        store.config.set('medusaCrossFleetPolicy', 'blocked');
         await send(7, { to: 'ws-remote' }, { kind });
         assert.equal(hubCalls, 1);
       });

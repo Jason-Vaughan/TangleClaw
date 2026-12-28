@@ -713,6 +713,22 @@
       "noDefault": true
     },
     {
+      "key": "medusaCrossFleetPolicy",
+      "scope": "global",
+      "title": "Cross-fleet project messages",
+      "summary": "With opt-in, projects can explicitly request a send outside their fleet. Blocked disables that exception. Only a signed-in Operator or an authorized Admin-PM can change this setting.",
+      "type": "string",
+      "exposure": "api",
+      "secret": false,
+      "riskLevel": "sensitive",
+      "routes": [
+        "GET /api/config",
+        "PATCH /api/config/medusa-cross-fleet-policy"
+      ],
+      "help": "help-advisor-and-discord#switchboard-messages",
+      "default": "opt-in"
+    },
+    {
       "key": "medusaWatchdog",
       "scope": "global",
       "title": "Switchboard delivery watchdog",

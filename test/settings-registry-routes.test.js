@@ -31,7 +31,7 @@ const portScanner = require('../lib/port-scanner');
 const helpIndex = require('../lib/help-index');
 const { setLevel } = require('../lib/logger');
 const { createServer } = require('../server');
-const { operatorHeaders, sendAs } = require('./_shared-docs-callers');
+const { operatorHeaders, sendAs, signInOperator } = require('./_shared-docs-callers');
 
 const registry = helpIndex.loadRegistry();
 
@@ -48,6 +48,7 @@ describe('what an entry says about a route, tried on the real routes (A690-LA-R1
    */
   const SAMPLES = {
     global: {
+      medusaCrossFleetPolicy: 'blocked',
       serverPort: 3999, ttydPort: 3998, defaultEngine: 'codex', defaultModel: CATALOG_MODEL, defaultEffort: 'high',
       master: { autoStart: true }, projectsDir: '/tmp/elsewhere', deletePassword: 'a-new-password',
       quickCommands: [{ label: 'Status', command: 'git status' }], theme: 'light', peekMode: 'modal', ignoredLeaseProjects: ['other'],
@@ -213,5 +214,21 @@ describe('what an entry says about a route, tried on the real routes (A690-LA-R1
     place('project');
     assert.ok(compared > 10, `${compared} settings compared`);
     assert.deepEqual(wrong, [], wrong.join('\n'));
+  });
+
+  it('the dedicated policy route saves the registered value without a restart', async () => {
+    const entry = helpIndex.entryFor(registry, 'global', 'medusaCrossFleetPolicy');
+    const route = entry.routes.find((name) => name.startsWith('PATCH '));
+    place('global', { authEnabled: true });
+    try {
+      const as = await signInOperator(server);
+      const value = SAMPLES.global[entry.key];
+      const result = await sendAs(server, 'PATCH', route.slice(6), { [entry.key]: value }, as);
+      assert.equal(result.status, 200);
+      assert.equal(Boolean(result.data.requiresRestart), Boolean(entry.restart));
+      assert.equal(stored('global')[entry.key], value);
+    } finally {
+      place('global');
+    }
   });
 });

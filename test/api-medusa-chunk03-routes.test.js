@@ -305,6 +305,32 @@ describe('API — Medusa Chunk 03 routes (send / roster)', () => {
       assert.equal(bridge.received.length, 1);
     });
 
+    it('blocked refuses an override before intent, Bridge or wake and still admits ordinary sends', async (t) => {
+      const intents = t.mock.method(require('../lib/medusa-exchanges'), 'createSendIntent');
+      const wakes = t.mock.method(require('../lib/medusa-wake'), 'markNoWake');
+      const previous = store.config.load().medusaCrossFleetPolicy;
+      const send = (body) => req('/api/sessions/sender/medusa/send', 'POST', { message: 'hi', ...body }, pane.headers);
+      try {
+        store.config.set('medusaCrossFleetPolicy', 'blocked');
+        for (const extra of [{}, { allowCrossFleet: true, noWake: true }, { allowCrossFleet: 'true' }]) {
+          const refused = await send({ to: 'stranger-ws', ...extra });
+          assert.equal(refused.status, 403);
+          assert.equal(refused.data.code, 'CROSS_FLEET_FORBIDDEN');
+          assert.equal(refused.data.details.policyReason, 'CROSS_FLEET_BLOCKED');
+          assert.doesNotMatch(refused.data.error, /allowCrossFleet|--cross-fleet/);
+        }
+        assert.equal(intents.mock.callCount(), 0);
+        assert.equal(wakes.mock.callCount(), 0);
+        assert.equal(bridge.received.length, 0);
+        assert.equal((await send({ to: 'live-ws', allowCrossFleet: true })).status, 200);
+        store.config.set('medusaCrossFleetPolicy', 'opt-in');
+        assert.equal((await send({ to: 'stranger-ws', allowCrossFleet: true })).status, 200);
+        assert.equal(bridge.received.length, 2);
+      } finally {
+        store.config.set('medusaCrossFleetPolicy', previous);
+      }
+    });
+
     it('the Operator sends across fleets with no override', async () => {
       const { status } = await req('/api/sessions/sender/medusa/send', 'POST', { to: 'stranger-ws', message: 'hi' }, dashboard());
       assert.equal(status, 200);

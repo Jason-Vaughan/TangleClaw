@@ -267,6 +267,11 @@ describe('what counts as a setting (A690-LA-R1-3)', () => {
     ])];
     // An empty or short list would pass below without having looked.
     assert.ok(globalFields.length >= 30 && globalFields.includes('theme') && globalFields.includes('medusaWatchdog'), globalFields.join(', '));
+    const policy = helpIndex.entryFor(registry, 'global', 'medusaCrossFleetPolicy');
+    assert.equal(policy.default, 'opt-in');
+    assert.equal(policy.riskLevel, 'sensitive');
+    assert.deepEqual(policy.routes, ['GET /api/config', 'PATCH /api/config/medusa-cross-fleet-policy']);
+    assert.ok(!globalFields.includes(policy.key), 'the generic PATCH cannot grant the override');
     assert.ok(projectFields.length >= 25 && projectFields.includes('engine') && projectFields.includes('medusaEnabled'), projectFields.join(', '));
     const missing = [...globalFields.filter((k) => !accounted('global', k)).map((k) => `global.${k}`),
       ...projectFields.filter((k) => !accounted('project', k)).map((k) => `project.${k}`)];

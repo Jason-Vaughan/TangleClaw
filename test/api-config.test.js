@@ -2648,3 +2648,215 @@ describe('tailscaleMode on /api/config (#1380)', () => {
     assert.ok('tailscaleStatus' in data.config, 'the PATCH response must carry it as well');
   });
 });
+
+describe('PATCH /api/config/medusa-cross-fleet-policy (#4420)', () => {
+  const configWrite = require('../lib/config-write');
+  const authority = require('../lib/master-authority');
+  const authSession = require('../lib/auth-session');
+  const generation = 'x-tangleclaw-authority-generation';
+  const endpoint = '/api/config/medusa-cross-fleet-policy';
+  const block = { medusaCrossFleetPolicy: 'blocked' };
+  const save = (headers, body = block) => request(server, 'PATCH', endpoint, body, headers);
+  const decisions = () => store.activity.query({ eventType: 'medusa.cross-fleet-policy-decision' });
+  const originalLaunch = master.liveMasterLaunchId;
+  let tmpDir;
+  let server;
+  let file;
+  let originalHome;
+  let admin;
+  let operator;
+  let baseline;
+
+  before(async () => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-fleet-policy-'));
+    originalHome = process.env.TANGLECLAW_HOME;
+    process.env.TANGLECLAW_HOME = tmpDir;
+    store._setBasePath(tmpDir);
+    store.init();
+    file = path.join(tmpDir, 'config.json');
+    const config = store.config.load();
+    config.setupComplete = true;
+    config.authEnabled = true;
+    config.master = { ...config.master };
+    const next = authority.applyOperatorAuthorityChange(config, { accessLevel: 'write', actor: 'operator' });
+    store.config.save(config);
+    admin = {
+      'x-tangleclaw-role': 'master', 'x-tangleclaw-launch-id': 'policy-admin',
+      authorization: 'Bearer ' + config.master.apiToken, [generation]: String(next.generation)
+    };
+    server = createServer();
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    operator = await signInOperator(server);
+    baseline = fs.readFileSync(file, 'utf8');
+  });
+
+  beforeEach(() => {
+    fs.writeFileSync(file, baseline);
+    master.liveMasterLaunchId = () => ({ launchId: 'policy-admin', answered: true, cause: null });
+  });
+
+  after(async () => {
+    master.liveMasterLaunchId = originalLaunch;
+    if (server) await new Promise((resolve) => server.close(resolve));
+    store.close();
+    if (originalHome === undefined) delete process.env.TANGLECLAW_HOME;
+    else process.env.TANGLECLAW_HOME = originalHome;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  // Hold the real lock, change state once the handler has queued, then let it
+  // resume. A refusal before the lock must fail the test without hanging it.
+  async function duringWait(headers, change) {
+    const acquire = configWrite.acquire;
+    const release = await acquire();
+    let queued = false;
+    configWrite.acquire = (...args) => {
+      const waiting = acquire(...args);
+      queued = true;
+      change();
+      release();
+      return waiting;
+    };
+    try {
+      const result = await save(headers);
+      assert.ok(queued, 'request reached the lock');
+      return result;
+    } finally {
+      configWrite.acquire = acquire;
+      release();
+    }
+  }
+
+  it('saves only this setting for both principals, reloads and audits each outcome once', async () => {
+    const before = store.config.load();
+    const count = decisions().length;
+    const result = await save(operator);
+    assert.equal(result.status, 200);
+    assert.deepEqual(result.data, { ok: true, ...block });
+    assert.deepEqual(store.config.load(), { ...before, ...block });
+    assert.equal((await request(server, 'GET', '/api/config', undefined, operator)).data.medusaCrossFleetPolicy, 'blocked');
+    const restored = await save(admin, { medusaCrossFleetPolicy: 'opt-in' });
+    assert.equal(restored.status, 200);
+    assert.deepEqual(store.config.load(), before);
+    const entries = decisions();
+    assert.equal(entries.length, count + 2);
+    const allowed = entries.map((entry) => entry.detail).filter((d) => d.decision === 'allow');
+    assert.ok(allowed.some((d) => d.principal === 'operator' && d.requested === 'blocked'));
+    assert.ok(allowed.some((d) => d.principal === 'master' && d.generation === Number(admin[generation])
+      && d.previous === 'blocked' && d.action === 'medusa-cross-fleet-policy-set'));
+    assert.ok(!JSON.stringify(entries).includes(before.master.apiToken));
+  });
+
+  it('leaves absent unrelated keys absent when adding the policy to a legacy file', async () => {
+    const legacy = JSON.parse(baseline);
+    delete legacy.medusaCrossFleetPolicy;
+    delete legacy.projectsDir;
+    delete legacy.theme;
+    fs.writeFileSync(file, JSON.stringify(legacy));
+    assert.equal((await save(admin)).status, 200);
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { ...legacy, ...block });
+  });
+
+  it('rejects invalid bodies and mixed generic PATCH requests without changing either key', async () => {
+    const extra = { ...block, chimeMuted: !store.config.load().chimeMuted };
+    for (const body of [{}, [], extra, { chimeMuted: true }, ...[null, true, {}, [], 'BLOCKED', 'unknown'].map(
+      (medusaCrossFleetPolicy) => ({ medusaCrossFleetPolicy }))]) {
+      assert.equal((await save(operator, body)).status, 400);
+    }
+    for (const body of [block, extra]) {
+      const result = await request(server, 'PATCH', '/api/config', body, operator);
+      assert.equal(result.status, 400);
+      assert.equal(result.data.code, 'DEDICATED_POLICY_ROUTE_REQUIRED');
+    }
+    assert.equal(fs.readFileSync(file, 'utf8'), baseline);
+  });
+
+  it('requires a signed-in Operator with CSRF and rejects mixed identities', async () => {
+    for (const headers of [{ ...operator, [authSession.CSRF_HEADER]: '' }, { ...operator, ...admin },
+      { ...operator, 'x-tangleclaw-project-id': '' }, { ...operator, [generation]: '1' },
+      { ...operator, authorization: admin.authorization }]) {
+      assert.equal((await save(headers)).status, 403);
+    }
+    store.config.set('authEnabled', false);
+    const open = await save({ ...operatorHeaders(server), 'x-tc-open-token': openInstallToken.mint() });
+    assert.ok(open.status >= 400 && open.status < 500);
+    assert.equal(store.config.load().medusaCrossFleetPolicy, 'opt-in');
+  });
+
+  it('refuses unbound, project, stale, partial and ambiguous Admin-PM proofs', async () => {
+    const project = store.projects.create({ name: 'policy-project', path: path.join(tmpDir, 'project') });
+    const pane = bindProject(project);
+    const { authorization, [generation]: version, ...launch } = admin;
+    for (const headers of [{ authorization }, { ...launch, [generation]: version },
+      { ...admin, authorization: 'Bearer wrong' }, { ...admin, 'x-tangleclaw-launch-id': 'ended' },
+      { ...admin, 'x-tangleclaw-project-id': '' }, { ...admin, ...pane.headers }, pane.headers]) {
+      const result = await save(headers);
+      assert.ok(result.status >= 400 && result.status < 500);
+    }
+    for (const headers of [{ ...launch, authorization }, ...['0', '1.0', '-1', '9007199254740992'].map(
+      (value) => ({ ...admin, [generation]: value }))]) {
+      assert.equal((await save(headers)).data.code, 'AUTHORITY_GENERATION_REQUIRED');
+    }
+    const stale = await save({ ...admin, [generation]: String(Number(version) + 1) });
+    assert.equal(stale.data.code, 'AUTHORITY_GENERATION_STALE');
+    assert.equal(store.config.load().medusaCrossFleetPolicy, 'opt-in');
+  });
+
+  for (const [name, change] of [
+    ['revocation', () => {
+      const config = store.config.load();
+      authority.applyOperatorAuthorityChange(config, { accessLevel: 'read-only', actor: 'operator' });
+      store.config.save(config);
+    }],
+    ['disabled token', () => store.config.set('master.apiTokenEnabled', false)],
+    ['rotated launch', () => { master.liveMasterLaunchId = () => ({ launchId: 'next', answered: true }); }]
+  ]) {
+    it('rechecks Admin-PM proof after waiting for ' + name, async () => {
+      const count = decisions().length;
+      const result = await duringWait(admin, change);
+      assert.ok([403, 409].includes(result.status));
+      assert.equal(store.config.load().medusaCrossFleetPolicy, 'opt-in');
+      assert.equal(decisions().length, count + 1);
+    });
+  }
+
+  it('rechecks the Operator session and armed gate after the wait', async () => {
+    const signedIn = await signInOperator(server);
+    const token = authSession.tokenFromRequest({ headers: { cookie: signedIn.Cookie } });
+    const loggedOut = await duringWait(signedIn, () => store.authSessions.destroy(token));
+    assert.equal(loggedOut.status, 403);
+    const opened = await duringWait(operator, () => store.config.set('authEnabled', false));
+    assert.equal(opened.status, 403);
+    assert.equal(store.config.load().medusaCrossFleetPolicy, 'opt-in');
+  });
+
+  it('preserves unrelated edits, repairs malformed policy and rejects conflicting writes', async () => {
+    store.config.set('medusaCrossFleetPolicy', { invalid: true });
+    const saved = await duringWait(operator, () => store.config.set('theme', 'light'));
+    assert.equal(saved.status, 200);
+    assert.equal(store.config.load().theme, 'light');
+    assert.equal(store.config.load().medusaCrossFleetPolicy, 'blocked');
+    const conflict = await duringWait(admin, () => store.config.set('medusaCrossFleetPolicy', 'opt-in'));
+    assert.equal(conflict.status, 409);
+    assert.equal(conflict.data.code, 'CONFIG_CHANGED');
+    assert.equal(store.config.load().medusaCrossFleetPolicy, 'opt-in');
+  });
+
+  it('never saves defaults after loss of config, records save failure and releases the lock', async (t) => {
+    const failedRead = await duringWait(admin, () => fs.unlinkSync(file));
+    assert.equal(failedRead.status, 500);
+    assert.equal(fs.existsSync(file), false);
+    fs.writeFileSync(file, baseline);
+    const count = decisions().length;
+    const stub = t.mock.method(store.config, 'save', () => { throw new Error('private error'); });
+    const failedSave = await save(admin);
+    stub.mock.restore();
+    assert.equal(failedSave.status, 500);
+    assert.equal(failedSave.data.code, 'CONFIG_SAVE_FAILED');
+    const entries = decisions();
+    assert.equal(entries.length, count + 1);
+    assert.ok(entries.some((e) => e.detail.decision === 'failed' && e.detail.reason === 'CONFIG_SAVE_FAILED'));
+    assert.doesNotMatch(JSON.stringify([failedSave.data, entries]), /private error/);
+    assert.equal((await save(admin)).status, 200);
+  });
+});

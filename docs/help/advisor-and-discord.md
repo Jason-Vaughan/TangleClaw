@@ -18,6 +18,10 @@ A session blocked on a decision raises it as a durable request. The dashboard sh
 
 Sessions coordinate through the Medusa switchboard. A project's `replyGuidance` is one line that replaces the standard text on how to reply. `suppressNonActionableWakes` keeps an idle session asleep while every unread message is only a shared-document notice; an ordinary message still wakes it, also one that needs no reply, unless a sender on the same TangleClaw server sent it with `--no-wake`. A message that needs a reply stays open until the initiator closes it.
 
+To send a project message outside its fleet, put `--cross-fleet` or `--allow-cross-fleet` before the workspace ID. For example, `tc message send --cross-fleet --in-reply-to <message-id> <workspace-id> "Done"` opts in for that reply alone. The API equivalent is `allowCrossFleet: true`.
+
+The global `medusaCrossFleetPolicy` defaults to `opt-in` on new and existing installations. With `blocked`, even an explicit request fails with 403 `CROSS_FLEET_FORBIDDEN`. Check `details.policyReason` for `CROSS_FLEET_BLOCKED` or `CROSS_FLEET_POLICY_UNAVAILABLE`. In either case a flag cannot help. Ordinary destinations, including same-fleet sessions and system listeners, remain reachable. This setting leaves Operator and Admin-PM sends, roster visibility and broadcasts unchanged.
+
 ## Notification policy
 
 Each bridge notice kind can be turned off globally or per project from the bridge settings; an opted-out project is never paged. The decision notice honours the same policy under the kind `decision-waiting`.

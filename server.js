@@ -1935,7 +1935,7 @@ route('POST', '/api/server/restart', async (req, res, _params, body) => {
 // The config routes are registered from their own module, at the position they
 // held; the setup credential decision and the ingress door reader the handlers
 // use still live here and are handed over.
-configRoutes.register({ _decideSetupCredential, _gateIngress });
+configRoutes.register({ _decideSetupCredential, _gateIngress, _gateFallback });
 
 // #3278 — the project settings-parity read route. Every dependency it needs
 // is a real, independently-requirable library, so it registers with its own
