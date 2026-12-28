@@ -629,4 +629,218 @@ describe('#4404 corrections (A-691-4449-1; PRR-B), run for real: named conventio
     assert.match(clast.commandText, /^curl -X PUT http:\/\/127\.0\.0\.1:\d+\/repos\/acme\/widgets\/pulls\/7\/merge -d \{"merge_method":"squash"\}$/);
     assert.equal(ghCalls().length, before + 1);
   });
+  it('\u00a72 only the checkout\'s top-level setting governs the wrapper: a subdirectory\'s own empty, broader or conflicting project file changes nothing; a separate nested checkout is independent (A-691-4449-2)', async () => {
+    const outer = checkout('top-level-only', { mergeMethods: ['squash'] });
+    const before = ghCalls().length;
+    let reached = 0;
+    for (const [name, own] of [['empty', '{}'], ['broader', JSON.stringify({ mergeMethods: ['merge', 'squash', 'rebase'] })], ['conflicting', JSON.stringify({ mergeMethods: ['rebase'] })]]) {
+      const sub = path.join(outer, 'src', name);
+      fs.mkdirSync(path.join(sub, '.tangleclaw'), { recursive: true });
+      fs.writeFileSync(path.join(sub, '.tangleclaw', 'project.json'), own);
+      for (const cwd of [outer, sub]) {
+        const where = `${name} from ${cwd === outer ? 'the root' : 'the subdirectory'}`;
+        const rebase = await run('gh', ['pr', 'merge', '7', '--rebase'], { lane: 'TV-INT', cwd });
+        assert.equal(rebase.status, 1, `${where}: ${rebase.stderr}`);
+        assert.match(rebase.stderr, /MERGE_METHOD_FORBIDDEN/, where);
+        assert.match(rebase.stderr, /--squash/, `${where}: the top-level list is the one named`);
+        const squash = await run('gh', ['pr', 'merge', '7', '--squash'], { lane: 'TV-INT', cwd, supported: ['squash'] });
+        assert.equal(squash.status, 0, `${where}: ${squash.stderr}`);
+        reached++;
+      }
+    }
+    assert.equal(ghCalls().length, before + reached, 'each permitted squash reached gh once, nothing else did');
+    const inner = path.join(outer, 'vendor', 'inner');
+    fs.mkdirSync(path.join(inner, '.tangleclaw'), { recursive: true });
+    fs.writeFileSync(path.join(inner, '.tangleclaw', 'project.json'), JSON.stringify({ mergeMethods: ['rebase'] }));
+    initRepo(inner, ['-q']);
+    execFileSync('git', ['-C', inner, 'remote', 'add', 'origin', 'https://github.com/other/inner.git']);
+    const innerRebase = await run('gh', ['pr', 'merge', '7', '--rebase'], { lane: 'TV-INT', cwd: inner });
+    assert.equal(innerRebase.status, 0, `a nested checkout's own top level is its own boundary: ${innerRebase.stderr}`);
+    const innerSquash = await run('gh', ['pr', 'merge', '7', '--squash'], { lane: 'TV-INT', cwd: inner });
+    assert.equal(innerSquash.status, 1, 'and its own list binds it');
+    assert.match(innerSquash.stderr, /MERGE_METHOD_FORBIDDEN/);
+  });
+
+  it('\u00a73 descriptive arguments are inert through both wrappers: a subject "api" keeps its method, a field or body quoting a command or a method selects nothing, a field given twice is ambiguous; the log keeps none of the text', async () => {
+    const squashOnly = checkout('inert-squash', { mergeMethods: ['squash'] });
+    const mergeOnly = checkout('inert-merge', { mergeMethods: ['merge'] });
+    const before = ghCalls().length;
+    const ok = await run('gh', ['pr', 'merge', '7', '--squash', '--subject', 'api'], { lane: 'TV-INT', cwd: squashOnly, supported: ['squash'] });
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.deepEqual(ghCalls()[before].args, ['pr', 'merge', '7', '--squash', '--subject', 'api'], 'forwarded exactly as given');
+    const no = await run('gh', ['pr', 'merge', '7', '--squash', '--subject', 'api'], { lane: 'TV-INT', cwd: mergeOnly });
+    assert.equal(no.status, 1);
+    assert.match(no.stderr, /MERGE_METHOD_FORBIDDEN/, 'the selection is kept: forbidden, never ambiguous');
+    assert.doesNotMatch(no.stderr, /MERGE_METHOD_AMBIGUOUS/);
+    let last = blocked().pop();
+    assert.equal(last.commandText, 'gh pr merge 7 --squash');
+    assert.equal(last.withheldArguments, 2);
+    const apiArgs = ['api', '-X', 'PUT', 'repos/acme/widgets/pulls/7/merge', '-f', 'merge_method=merge', '-f', 'commit_message=gh pr merge 7 --squash'];
+    const apiOk = await run('gh', apiArgs, { lane: 'TV-INT', cwd: mergeOnly });
+    assert.equal(apiOk.status, 0, apiOk.stderr);
+    assert.deepEqual(ghCalls()[before + 1].args, apiArgs, 'forwarded exactly as given');
+    const apiNo = await run('gh', apiArgs, { lane: 'TV-INT', cwd: squashOnly });
+    assert.equal(apiNo.status, 1);
+    assert.match(apiNo.stderr, /MERGE_METHOD_FORBIDDEN/);
+    last = blocked().pop();
+    assert.equal(last.commandText, 'gh api -X PUT repos/acme/widgets/pulls/7/merge -f merge_method=merge');
+    assert.doesNotMatch(JSON.stringify(last), /commit_message|gh pr merge 7/, 'the quoted command in the field appears nowhere; the refusal may name the allowed --squash');
+    assert.equal(ghCalls().length, before + 2, 'nothing else reached gh');
+    const origin = `http://127.0.0.1:${api.port}/acme/widgets.git`;
+    const url = `http://127.0.0.1:${api.port}/repos/acme/widgets/pulls/7/merge`;
+    const body = '{"merge_method":"merge","commit_message":"we discussed merge_method=squash before"}';
+    const curlMerge = checkout('inert-curl-merge', { origin, mergeMethods: ['merge'] });
+    const puts = api.puts.length;
+    const c = await run('curl', ['-X', 'PUT', url, '-d', body], { lane: 'TV-INT', cwd: curlMerge });
+    assert.equal(c.status, 0, c.stderr);
+    assert.equal(api.puts.length, puts + 1);
+    assert.equal(api.puts[puts].body, body, 'the body reaches the server byte for byte');
+    const curlSquash = checkout('inert-curl-squash', { origin, mergeMethods: ['squash'] });
+    const cno = await run('curl', ['-X', 'PUT', url, '-d', body], { lane: 'TV-INT', cwd: curlSquash });
+    assert.equal(cno.status, 1);
+    assert.match(cno.stderr, /MERGE_METHOD_FORBIDDEN/);
+    assert.match(cno.stderr, /--merge is forbidden/);
+    last = blocked().pop();
+    assert.doesNotMatch(JSON.stringify(last), /discussed|commit_message/);
+    assert.match(last.commandText, /-d \{"merge_method":"merge"\}$/);
+    const twice = await run('curl', ['-X', 'PUT', url, '-d', '{"merge_method":"merge","merge_method":"merge"}'], { lane: 'TV-INT', cwd: curlMerge });
+    assert.equal(twice.status, 1);
+    assert.match(twice.stderr, /MERGE_METHOD_AMBIGUOUS/);
+    assert.match(twice.stderr, /given more than once/);
+    assert.equal(api.puts.length, puts + 1, 'neither refusal reached the server');
+  });
+
+  it('\u00a72 an explicit target the guard cannot read never defaults to the checkout through the wrapper: refused with no value in the log; agreeing flags are one target, differing ones conflict; a single-label host matches its origin (PRR-A)', async () => {
+    const cwd = checkout('explicit-targets', { mergeMethods: ['merge'] });
+    const before = ghCalls().length;
+    for (const [args, kept] of [
+      [['pr', 'merge', '7', '--merge', '--repo', 'bad value'], 'gh pr merge 7 --merge --repo (unreadable)'],
+      [['pr', 'merge', '7', '--merge', '--repo=acme'], 'gh pr merge 7 --merge --repo=(unreadable)'],
+      [['pr', 'merge', '7', '--merge', '-R'], 'gh pr merge 7 --merge -R (unreadable)']
+    ]) {
+      const r = await run('gh', args, { lane: 'TV-INT', cwd });
+      assert.equal(r.status, 1, args.join(' '));
+      assert.match(r.stderr, /MERGE_POLICY_UNDETERMINED/, args.join(' '));
+      assert.match(r.stderr, /cannot be read as host\/owner\/name/, args.join(' '));
+      const last = blocked().pop();
+      assert.equal(last.commandText, kept, args.join(' '));
+      assert.deepEqual(last.mergeTargetEvidence, ['flag'], args.join(' '));
+      assert.equal(last.mergeTarget, null, `${args.join(' ')}: no target the checkout could stand in for`);
+      assert.doesNotMatch(JSON.stringify(last), /bad value/, args.join(' '));
+    }
+    assert.equal(ghCalls().length, before, 'nothing reached gh');
+    const agree = await run('gh', ['pr', 'merge', '7', '--merge', '--repo', 'acme/widgets', '-R', 'ACME/Widgets'], { lane: 'TV-INT', cwd });
+    assert.equal(agree.status, 0, agree.stderr);
+    const differ = await run('gh', ['pr', 'merge', '7', '--merge', '--repo', 'acme/widgets', '-R', 'acme/gadgets'], { lane: 'TV-INT', cwd });
+    assert.equal(differ.status, 1);
+    assert.match(differ.stderr, /target evidence conflicts/);
+    assert.deepEqual(blocked().pop().mergeTargetEvidence, ['flag', 'flag']);
+    const single = checkout('single-label-host', { origin: 'https://ghe/acme/widgets.git', mergeMethods: ['squash'] });
+    const matched = await run('gh', ['pr', 'merge', '7', '--rebase', '--repo', 'ghe/acme/widgets'], { lane: 'TV-INT', cwd: single });
+    assert.equal(matched.status, 1);
+    assert.match(matched.stderr, /MERGE_METHOD_FORBIDDEN/, 'the single-label host matched the origin, so the checkout\'s own list applied');
+    assert.match(matched.stderr, /--squash/);
+    const elsewhere = await run('gh', ['pr', 'merge', '7', '--rebase', '--repo', 'ghe/acme/gadgets'], { lane: 'TV-INT', cwd: single });
+    assert.equal(elsewhere.status, 1);
+    assert.match(elsewhere.stderr, /names repository ghe\/acme\/gadgets/);
+    assert.equal(ghCalls().length, before + 1, 'only the agreeing merge reached gh');
+  });
+  it('\u00a72 the inherited repository option before merge, and gh api on the inherited repository, go through the same guard: role first, then target agreement and the checkout\'s restriction (PRR-B)', async () => {
+    const squashOnly = checkout('inherited-squash', { mergeMethods: ['squash'] });
+    const mergeOnly = checkout('inherited-merge', { mergeMethods: ['merge'] });
+    const before = ghCalls().length;
+    for (const head of [['pr', '-R', 'acme/widgets', 'merge'], ['pr', '--repo', 'acme/widgets', 'merge'], ['pr', '--repo=acme/widgets', 'merge'], ['pr', '-Racme/widgets', 'merge']]) {
+      const args = [...head, '7', '--squash'];
+      const builder = await run('gh', args, { lane: 'TC-Lane-A', cwd: squashOnly });
+      assert.equal(builder.status, 1, `${args.join(' ')}: a Builder never reaches gh`);
+      assert.match(builder.stderr, /MERGE_ROLE_FORBIDDEN/, args.join(' '));
+      const ok = await run('gh', args, { lane: 'TV-INT', cwd: squashOnly, supported: ['squash'] });
+      assert.equal(ok.status, 0, `${args.join(' ')}: ${ok.stderr}`);
+      const no = await run('gh', args, { lane: 'TV-INT', cwd: mergeOnly });
+      assert.equal(no.status, 1, args.join(' '));
+      assert.match(no.stderr, /MERGE_METHOD_FORBIDDEN/, args.join(' '));
+    }
+    const calls = ghCalls();
+    assert.equal(calls.length, before + 4, 'exactly the four permitted squashes reached gh');
+    assert.deepEqual(calls[before].args, ['pr', '-R', 'acme/widgets', 'merge', '7', '--squash'], 'forwarded exactly as given');
+    const other = await run('gh', ['pr', '-R', 'other/repo', 'merge', '7', '--squash'], { lane: 'TV-INT', cwd: squashOnly });
+    assert.equal(other.status, 1);
+    assert.match(other.stderr, /MERGE_POLICY_UNDETERMINED/);
+    assert.match(other.stderr, /names repository github\.com\/other\/repo/);
+    const bad = await run('gh', ['pr', '-R', 'bad value', 'merge', '7', '--squash'], { lane: 'TV-INT', cwd: squashOnly });
+    assert.equal(bad.status, 1);
+    assert.match(bad.stderr, /cannot be read as host\/owner\/name/);
+    let last = blocked().pop();
+    assert.equal(last.commandText, 'gh pr -R (unreadable) merge 7 --squash');
+    assert.doesNotMatch(JSON.stringify(last), /bad value/);
+    const differ = await run('gh', ['pr', '-R', 'acme/widgets', 'merge', '7', '--squash', '--repo', 'acme/gadgets'], { lane: 'TV-INT', cwd: squashOnly });
+    assert.equal(differ.status, 1);
+    assert.match(differ.stderr, /target evidence conflicts/);
+    const placeholders = ['api', '-X', 'PUT', 'repos/{owner}/{repo}/pulls/7/merge', '-f', 'merge_method=merge'];
+    const builderApi = await run('gh', placeholders, { lane: 'TC-Lane-A', cwd: mergeOnly });
+    assert.equal(builderApi.status, 1);
+    assert.match(builderApi.stderr, /MERGE_ROLE_FORBIDDEN/);
+    const apiOk = await run('gh', placeholders, { lane: 'TV-INT', cwd: mergeOnly });
+    assert.equal(apiOk.status, 0, `the checkout is the inherited repository: ${apiOk.stderr}`);
+    assert.deepEqual(ghCalls()[before + 4].args, placeholders, 'forwarded exactly as given, placeholders included');
+    const apiNo = await run('gh', placeholders, { lane: 'TV-INT', cwd: squashOnly });
+    assert.equal(apiNo.status, 1);
+    assert.match(apiNo.stderr, /MERGE_METHOD_FORBIDDEN/);
+    const apiEnv = await run('gh', placeholders, { lane: 'TV-INT', cwd: mergeOnly, env: { GH_REPO: 'other/repo' } });
+    assert.equal(apiEnv.status, 1);
+    assert.match(apiEnv.stderr, /via GH_REPO/);
+    last = blocked().pop();
+    assert.deepEqual(last.mergeTargetEvidence, ['env']);
+    assert.equal(ghCalls().length, before + 5, 'nothing else reached gh');
+  });
+  it('\u00a72 the repository option before the subcommand goes through the same guard on both forms: role first, then target agreement and the checkout\'s restriction (PRR-B)', async () => {
+    const squashOnly = checkout('leading-squash', { mergeMethods: ['squash'] });
+    const mergeOnly = checkout('leading-merge', { mergeMethods: ['merge'] });
+    const before = ghCalls().length;
+    const placeholders = ['api', '-X', 'PUT', 'repos/{owner}/{repo}/pulls/7/merge', '-f', 'merge_method=merge'];
+    for (const lead of [['-R', 'acme/widgets'], ['--repo', 'acme/widgets'], ['--repo=acme/widgets'], ['-Racme/widgets']]) {
+      const pr = [...lead, 'pr', 'merge', '7', '--squash'];
+      const builder = await run('gh', pr, { lane: 'TC-Lane-A', cwd: squashOnly });
+      assert.equal(builder.status, 1, `${pr.join(' ')}: a Builder never reaches gh`);
+      assert.match(builder.stderr, /MERGE_ROLE_FORBIDDEN/, pr.join(' '));
+      const ok = await run('gh', pr, { lane: 'TV-INT', cwd: squashOnly, supported: ['squash'] });
+      assert.equal(ok.status, 0, `${pr.join(' ')}: ${ok.stderr}`);
+      const no = await run('gh', pr, { lane: 'TV-INT', cwd: mergeOnly });
+      assert.equal(no.status, 1, pr.join(' '));
+      assert.match(no.stderr, /MERGE_METHOD_FORBIDDEN/, pr.join(' '));
+      const api = [...lead, ...placeholders];
+      const builderApi = await run('gh', api, { lane: 'TC-Lane-A', cwd: mergeOnly });
+      assert.equal(builderApi.status, 1, api.join(' '));
+      assert.match(builderApi.stderr, /MERGE_ROLE_FORBIDDEN/, api.join(' '));
+      const apiOk = await run('gh', api, { lane: 'TV-INT', cwd: mergeOnly });
+      assert.equal(apiOk.status, 0, `${api.join(' ')}: ${apiOk.stderr}`);
+      const apiNo = await run('gh', api, { lane: 'TV-INT', cwd: squashOnly });
+      assert.equal(apiNo.status, 1, api.join(' '));
+      assert.match(apiNo.stderr, /MERGE_METHOD_FORBIDDEN/, api.join(' '));
+    }
+    const calls = ghCalls();
+    assert.equal(calls.length, before + 8, 'exactly the eight permitted requests reached gh');
+    assert.deepEqual(calls[before].args, ['-R', 'acme/widgets', 'pr', 'merge', '7', '--squash'], 'forwarded exactly as given');
+    assert.deepEqual(calls[before + 1].args, ['-R', 'acme/widgets', ...placeholders], 'forwarded exactly as given, placeholders included');
+    const other = await run('gh', ['-R', 'other/repo', ...placeholders], { lane: 'TV-INT', cwd: mergeOnly });
+    assert.equal(other.status, 1);
+    assert.match(other.stderr, /MERGE_POLICY_UNDETERMINED/);
+    assert.match(other.stderr, /names repository github\.com\/other\/repo/);
+    const bad = await run('gh', ['-R', 'bad value', 'pr', 'merge', '7', '--squash'], { lane: 'TV-INT', cwd: squashOnly });
+    assert.equal(bad.status, 1);
+    assert.match(bad.stderr, /cannot be read as host\/owner\/name/);
+    let last = blocked().pop();
+    assert.equal(last.commandText, 'gh -R (unreadable) pr merge 7 --squash');
+    assert.deepEqual([last.mergeTargetEvidence, last.mergeTarget], [['flag'], null]);
+    assert.doesNotMatch(JSON.stringify(last), /bad value/);
+    const differ = await run('gh', ['-R', 'acme/gadgets', 'api', '-X', 'PUT', 'repos/acme/widgets/pulls/7/merge', '-f', 'merge_method=merge'], { lane: 'TV-INT', cwd: mergeOnly });
+    assert.equal(differ.status, 1);
+    assert.match(differ.stderr, /target evidence conflicts/);
+    last = blocked().pop();
+    assert.deepEqual(last.mergeTargetEvidence, ['flag', 'path']);
+    const view = await run('gh', ['-R', 'acme/widgets', 'pr', 'view', '7'], { lane: 'TC-Lane-A', cwd: mergeOnly });
+    assert.equal(view.status, 0, `a non-merge with a leading option is forwarded for any role: ${view.stderr}`);
+    assert.deepEqual(ghCalls().pop().args, ['-R', 'acme/widgets', 'pr', 'view', '7']);
+    assert.equal(ghCalls().length, before + 9, 'nothing else reached gh');
+  });
 });
