@@ -900,7 +900,7 @@ describe('lib/model-switch — switchSessionModel', () => {
     assert.ok(sentKeys.some((k) => k.cmd === '/model claude-sonnet-5'), 'must send /model claude-sonnet-5');
   });
 
-  it('same-provider: a non-stubbed reconcile polls past an ASYNCHRONOUS post-command write (the real shape — sendKeys returns before the CLI flushes, and NO assistant turn ever runs) and still reaches verified (PRR-A Round 5 BLOCKING 1, #2598)', async () => {
+  it('same-provider: the real reconcile verifies a delayed /model write on the third poll without an assistant turn (#2598, #4305)', async () => {
     const claudeHome = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-model-switch-claudehome-'));
     const session = store.sessions.start({ projectId: project.id, engineId: 'claude', tmuxSession: 'the-real-tmux', primePrompt: null });
     const startedAtMs = profileReconciler.parseLaunchTimestampMs(session.startedAt);
@@ -914,50 +914,47 @@ describe('lib/model-switch — switchSessionModel', () => {
     }) + '\n');
 
     const sentKeys = [];
+    let nowMs = startedAtMs + 5000;
+    let waits = 0;
     const result = await modelSwitch.switchSessionModel(project.name, { engine: 'claude', model: 'claude-sonnet-5' }, {
       ...target(),
       checkBoundary: () => ({ atBoundary: true, blockers: [], details: {} }),
       claudeHome,
-      // A smaller, faster poll budget than the real default — this test
-      // still exercises the REAL setTimeout-based `sleep`, just tuned so
-      // the whole test finishes in well under a second.
-      postControlPollAttempts: 10, postControlPollMs: 10,
+      now: () => nowMs,
+      postControlPollAttempts: 3,
       tmux: {
         sendKeysAsync: async (sessionArg, cmd) => {
           sentKeys.push({ session: sessionArg, cmd });
-          // The real asynchronous delivery shape: `tmux.sendKeysAsync` settles
-          // IMMEDIATELY, before Claude Code has written anything — the
-          // system/local_command record lands moments later, scheduled
-          // here via a real setTimeout rather than synchronously before
-          // this function returns. No assistant turn ever runs at all —
-          // a clean chunk boundary prompts no new conversation.
-          if (cmd === '/model claude-sonnet-5') {
-            setTimeout(() => {
-              // The REAL succeeded two-row exchange (PRR-A Round 7,
-              // verified against a live Claude Code v2.1.283 probe on
-              // this host) — both rows `type: "user"`, neither carrying a
-              // `commandRun` field at all.
-              const now = new Date().toISOString();
-              fs.appendFileSync(transcriptFile, [
-                JSON.stringify({
-                  type: 'user', uuid: 'inv-1', cwd: projectPath, timestamp: now,
-                  message: { role: 'user', content: '<command-name>/model</command-name>\n            <command-message>model</command-message>\n            <command-args>claude-sonnet-5</command-args>' }
-                }),
-                JSON.stringify({
-                  type: 'user', uuid: 'conf-1', parentUuid: 'inv-1', cwd: projectPath, timestamp: now,
-                  message: { role: 'user', content: '<local-command-stdout>Set model to `Sonnet 5` and saved as your default for new sessions</local-command-stdout>' }
-                })
-              ].join('\n') + '\n');
-            }, 15);
-          }
         }
+      },
+      // The CLI flushes after sendKeysAsync returns. Let two observations
+      // miss before the final poll, regardless of how long the host stalls.
+      sleep: async (ms) => {
+        assert.ok(sentKeys.some((k) => k.cmd === '/model claude-sonnet-5'));
+        nowMs += ms;
+        waits += 1;
+        if (waits !== 2) return;
+
+        // Claude Code v2.1.283 records success as two user rows, neither
+        // carrying commandRun (PRR-A Round 7, #2598).
+        const now = new Date(nowMs).toISOString();
+        fs.appendFileSync(transcriptFile, [
+          JSON.stringify({
+            type: 'user', uuid: 'inv-1', cwd: projectPath, timestamp: now,
+            message: { role: 'user', content: '<command-name>/model</command-name>\n            <command-message>model</command-message>\n            <command-args>claude-sonnet-5</command-args>' }
+          }),
+          JSON.stringify({
+            type: 'user', uuid: 'conf-1', parentUuid: 'inv-1', cwd: projectPath, timestamp: now,
+            message: { role: 'user', content: '<local-command-stdout>Set model to `Sonnet 5` and saved as your default for new sessions</local-command-stdout>' }
+          })
+        ].join('\n') + '\n');
       }
     });
 
     assert.equal(result.ok, true, result.error);
     assert.equal(result.sameProvider, true);
+    assert.equal(waits, 2, 'verification must wait for the delayed command record');
     assert.ok(sentKeys.some((k) => k.cmd === '/clear'));
-    assert.ok(sentKeys.some((k) => k.cmd === '/model claude-sonnet-5'));
   });
 
   it('same-provider: a non-stubbed reconcile still sends /clear + /model and re-verifies against a post-clear record, even when the PRE-switch transcript already names the target model (PRR-A Round 4 BLOCKING 1)', async () => {

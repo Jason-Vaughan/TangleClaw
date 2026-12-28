@@ -33,8 +33,10 @@ reads, and "Before and after" compares it with `main` at `4b0d8b2e`, where every
 What the numbers cannot say: the real cost of the store and of a native engine observer, and
 anything about the live server. The instrumentation that would answer those
 (`medusaWake.tickMetrics()`, `medusaWatchdog.tickMetrics()`) is in the code and is not yet exposed
-on any route. The model does not charge for starting the reads' processes, which is the 0.34 s
-gap above at thirty sessions.
+on any route. Since #4419 the server log does say, once per 60 wake rounds, how long those rounds
+held the server (`medusa-wake: rounds`), though not for each session, nor for the watchdog. The
+model does not charge for starting the reads' processes, which is the 0.34 s gap above at thirty
+sessions.
 
 ## The matrix
 

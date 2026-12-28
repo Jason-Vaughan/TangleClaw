@@ -608,7 +608,7 @@ describe('Web UI session lifecycle', () => {
   // ── peek rejects webui ──
 
   describe('peek rejects webui sessions', () => {
-    it('returns error for webui sessions', () => {
+    it('returns error for webui sessions', async () => {
       store.sessions.start({
         projectId,
         engineId: `openclaw:${connId}`,
@@ -616,7 +616,7 @@ describe('Web UI session lifecycle', () => {
         sessionMode: 'webui'
       });
 
-      const result = sessions.peek('webui-proj');
+      const result = await sessions.peek('webui-proj');
       assert.equal(result.lines, null);
       assert.ok(result.error.includes('Web UI'));
     });

@@ -639,6 +639,7 @@ function liftLoadProjects(apiImpl) {
   const ctx = vm.createContext({
     state,
     api: apiImpl,
+    window: { tcCreateApi: () => apiImpl },
     collectTags: () => { calls.collectTags += 1; },
     collectEngines: () => { calls.collectEngines += 1; },
     renderProjects: () => { calls.renderProjects += 1; },
@@ -809,7 +810,7 @@ function liftLoadProjectsForPoll(apiImpl, coalescer) {
   const state = { orphanHooksRepairInFlight: false };
   const noop = () => {};
   const ctx = vm.createContext({
-    state, api: apiImpl, pollCoalescer: coalescer, ARCHIVED_REFRESH_EVERY_POLLS,
+    state, api: apiImpl, window: { tcCreateApi: () => apiImpl }, pollCoalescer: coalescer, ARCHIVED_REFRESH_EVERY_POLLS,
     collectTags: noop, collectEngines: noop, renderProjects: noop, renderSessionCount: noop,
     updateUnregisteredToggle: noop, sendBootBeacon: noop, showToast: noop, hideToast: noop,
     loadOrphanHooksInventory: () => Promise.resolve(), document: { getElementById: () => null }
