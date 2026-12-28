@@ -233,7 +233,8 @@ describe('#2888: /api/sessions/:project/chunk-boundary/* routes (lib/routes/sess
       const l = await announced();
       const r = await tcAs(l.coordinator.headers, l.coordinator.project)('clear', l.bound.receiptId, '--project', l.name);
       assert.deepEqual([r.code, r.stderr], [0, undefined]);
-      assert.deepEqual([l.pane.submitted, l.pane.composer, model.typed], [['/clear'], '', [`${l.name} paste`, `${l.name} Enter`]]);
+      assert.deepEqual([l.pane.submitted, l.pane.composer, model.typed], [['/clear'], '', [`${l.name} C-u`, `${l.name} paste`, `${l.name} Enter`]],
+        'the input line is emptied first, as before every paste');
       const own = await tcAs(l.headers, l.project)('clear', l.bound.receiptId);
       assert.deepEqual([own.code, /did not paste \/clear\. Refused \[SLASH_COMMAND_OPERATOR_ONLY\]/.test(own.stderr)], [2, true], 'a lane may not clear itself');
       assert.equal(l.pane.submitted.length, 1);
