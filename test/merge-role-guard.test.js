@@ -391,6 +391,57 @@ describe('merge-role-guard: merge-method policy for the actual target, TangleCla
     }
   });
 
+  it('locateProjectConfig tells absence from a lookup failure: a symlink loop is a failure, never "no configuration"', () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'mrg-4404-lookup-'));
+    try {
+      const absent = guard.locateProjectConfig(path.join(base, 'plain'));
+      assert.deepEqual(absent, { configFile: null, error: null }, 'nothing above the directory: absent, no error');
+      const fileInTheWay = path.join(base, 'file-in-the-way');
+      fs.mkdirSync(fileInTheWay);
+      fs.writeFileSync(path.join(fileInTheWay, '.tangleclaw'), 'not a directory');
+      assert.deepEqual(guard.locateProjectConfig(fileInTheWay), { configFile: null, error: null }, 'a file where the directory would be is absence (ENOTDIR), and the walk goes on');
+      const loop = path.join(base, 'loop');
+      fs.mkdirSync(path.join(loop, '.tangleclaw'), { recursive: true });
+      fs.symlinkSync('project.json', path.join(loop, '.tangleclaw', 'project.json'));
+      const failed = guard.locateProjectConfig(path.join(loop, 'sub'));
+      assert.equal(failed.configFile, null);
+      assert.match(failed.error, /project\.json: ELOOP$/, 'the failure names the path and the code');
+      assert.equal(guard.findProjectConfigFile(path.join(loop)), null, 'the path-only reader answers null for both, which is why the policy never uses it alone');
+      const policy = guard.resolveMergePolicy({ cwd: loop, commandText: 'gh pr merge 7 --squash', lane: 'TV-INT', originUrl: ACME });
+      assert.equal(policy.kind, 'undeterminable', 'an unexamined project file is not an absent one');
+      assert.equal(policy.basis, 'undeterminable');
+      assert.match(policy.reason, /lookup failed at .*ELOOP; an unexamined/);
+      const notFile = path.join(base, 'dir-named-json');
+      fs.mkdirSync(path.join(notFile, '.tangleclaw', 'project.json'), { recursive: true });
+      assert.match(guard.locateProjectConfig(notFile).error, /not a regular file$/);
+      assert.equal(guard.resolveMergePolicy({ cwd: notFile, commandText: 'gh pr merge 7 --squash', lane: 'TV-INT', originUrl: ACME }).kind, 'undeterminable');
+    } finally {
+      fs.rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  it('an unresolved target is undeterminable: no repository named and no readable origin, whatever the lane or the checkout lists', () => {
+    const none = root();
+    const listed = root(JSON.stringify({ mergeMethods: ['squash'] }));
+    try {
+      for (const lane of ['TV-INT', 'TC-Lane-INT']) {
+        for (const cwd of [none, listed]) {
+          const r = guard.resolveMergePolicy({ cwd, commandText: 'gh pr merge 7 --squash', lane, originUrl: null });
+          assert.equal(r.kind, 'undeterminable', `${lane} in ${cwd === none ? 'an unconfigured' : 'a squash-listed'} checkout`);
+          assert.equal(r.target, null);
+          assert.equal(r.basis, 'undeterminable');
+          assert.match(r.reason, /names no repository and this checkout has no readable origin remote/);
+        }
+      }
+      const named = guard.resolveMergePolicy({ cwd: none, commandText: 'gh pr merge 7 --repo acme/widgets --squash', lane: 'TV-INT', originUrl: null });
+      assert.equal(named.kind, 'undeterminable', 'a named repository with no origin to match it against stays undeterminable too');
+      assert.equal(named.target, 'acme/widgets');
+      assert.match(named.reason, /no readable origin to match it against/);
+    } finally {
+      fs.rmSync(none, { recursive: true, force: true }); fs.rmSync(listed, { recursive: true, force: true });
+    }
+  });
+
   describe('resolveMergePolicy (§1 unrestricted, §2 explicit restrictions, §3 TangleClaw floors)', () => {
     it('an ordinary repository with no project file, no list, or an explicit null is unrestricted: the repository decides', () => {
       const none = root();
