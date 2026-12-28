@@ -37,6 +37,7 @@ const SESSION_SRC = pub('session.js');
 const SESSION_HTML = pub('session.html');
 const SESSION_CSS = pub('session.css');
 const RECONNECT_SRC = pub('reconnect-policy.js');
+const API_HELPER_SRC = pub('api-helper.js');
 
 /**
  * Slice a top-level call statement out of source text by paren-matching, so
@@ -218,6 +219,71 @@ describe('a dead API escalates on the session page too (#941)', () => {
     await probePastCeiling(ctx);
     assert.equal(banner(ctx).innerHTML, first,
       're-rendering must not duplicate or churn the banner content');
+  });
+});
+
+describe('a short stall shows nothing on the session page (#4418)', () => {
+  /** The page's connection code with its own `api()`, on a server the case drives. */
+  function loadWithApi() {
+    const ctx = loadSessionConnectionState();
+    const server = { up: false, asked: [] };
+    ctx.fetch = async (url) => {
+      server.asked.push(url);
+      if (!server.up) throw new TypeError('Failed to fetch');
+      return { ok: true, status: 200, headers: { get: (name) => (/^content-type$/i.test(name) ? 'application/json' : null) }, json: async () => ({}) };
+    };
+    vm.runInContext(API_HELPER_SRC, ctx);
+    vm.runInContext([
+      liftDeclaration(SESSION_SRC, 'function reportConnection(answered)'),
+      liftCall(SESSION_SRC, 'const api = window.tcCreateApi('),
+      'globalThis.api = api; globalThis.reportConnection = reportConnection;'
+    ].join('\n'), ctx);
+    return { ctx, server };
+  }
+
+  it('one unanswered poll leaves the pill, the toast and Send as they were', async () => {
+    const { ctx, server } = loadWithApi();
+    ctx.ids.commandSend.disabled = false;
+    await Promise.all([ctx.api('/api/sessions/p/status'), ctx.api('/api/medusa/status')]);
+    ctx.advance(3500);
+    server.up = true;
+    await ctx.api('/api/sessions/p/status');
+    assert.equal(ctx.sessionState.connected, true);
+    assert.equal(toast(ctx).classList.contains('visible'), false);
+    assert.equal(ctx.ids.statusDot.classList.contains('disconnected'), false);
+    assert.equal(ctx.ids.commandSend.disabled, false);
+    assert.equal(ctx.reconnectPolicy.isSuspected(), false);
+  });
+
+  it('polls that stay unanswered past the grace show the outage, and the first answer ends it', async () => {
+    const { ctx, server } = loadWithApi();
+    await ctx.api('/api/sessions/p/status');
+    ctx.advance(ctx.TC_RECONNECT_DEFAULTS.graceMs);
+    await ctx.api('/api/sessions/p/status');
+    assert.equal(ctx.sessionState.connected, false);
+    assert.match(toast(ctx).textContent, /Connection lost/);
+    assert.equal(ctx.ids.statusDot.classList.contains('disconnected'), true);
+    assert.equal(ctx.ids.commandSend.disabled, true);
+    server.up = true;
+    await ctx.api('/api/sessions/p/status');
+    assert.equal(ctx.sessionState.connected, true);
+    assert.equal(ctx.ids.commandSend.disabled, false);
+  });
+
+  it('its own check asks for the version, not for the session', async () => {
+    const { ctx, server } = loadWithApi();
+    await ctx.api('/api/sessions/p/status');
+    await ctx.state.pending.shift().fn();
+    assert.deepEqual(server.asked, ['/api/sessions/p/status', '/api/version']);
+    assert.equal(ctx.state.probes, 0);
+  });
+
+  it('every request path of the page reports to the policy, never straight to the toast', () => {
+    assert.doesNotMatch(SESSION_SRC, /tcCreateApi\(\{ setConnected \}/);
+    assert.deepEqual(SESSION_SRC.match(/window\.tcCreateApi\(\{.*?\}\)/g).sort(),
+      ['window.tcCreateApi({ setConnected: report })', 'window.tcCreateApi({ setConnected: reportConnection })']);
+    const calls = SESSION_SRC.match(/^.*\bsetConnected\((true|false)\).*$/gm).map((l) => l.trim());
+    assert.deepEqual(calls, ['onDown: () => setConnected(false),', 'onUp: () => setConnected(true),']);
   });
 });
 

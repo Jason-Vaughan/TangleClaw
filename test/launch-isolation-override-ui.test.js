@@ -509,6 +509,7 @@ describe('A refused launch leads to the override (#2229)', () => {
       tcFetch: async () => ({ ok: false, status: 409, json: async () => refusal }),
       setTimeout: (fn) => { timers.push(fn); },
       openSettings: () => {},
+      reportConnection: () => {},
       strandedLaunch: null
     });
     for (const decl of ['function launchRefusalIsOverridable', 'function appendLaunchIsolationPointer', 'async function doLaunchProject']) {
