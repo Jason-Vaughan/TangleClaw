@@ -170,6 +170,7 @@ files = [
   "test/merge-queue-release-guard.test.js",
   "test/merge-queue-slot.test.js",
   "test/merge-queue-state.test.js",
+  "test/merge-role-guard-host-evidence.test.js",
   "test/merge-role-guard.test.js",
   "test/message-size-ui.test.js",
   "test/mobile-toolbar-layout.test.js",
@@ -553,6 +554,7 @@ files = [
   "test/control-hooks-wiring.test.js",
   "test/control-state.test.js",
   "test/coordinator-rotation-decider.test.js",
+  "test/coordinator-rotation-stale-refresh-4403.test.js",
   "test/coordinator-rotation.test.js",
   "test/dashboard-boot-beacon.test.js",
   "test/decision-routing.test.js",
@@ -989,6 +991,7 @@ files = [
   "test/medusa-wake-exchange-proof.test.js",
   "test/medusa-watchdog-e2e.test.js",
   "test/merge-queue-api.test.js",
+  "test/merge-role-guard-wrapper-4404.test.js",
   "test/migration.test.js",
   "test/model-catalog-integrity.test.js",
   "test/model-switch-outage-handoff.test.js",
@@ -1224,7 +1227,7 @@ wrap = ["test/api-governed*", "test/api-wrap*", "test/changelog*", "test/governe
 openclaw = ["test/api-openclaw*", "test/openclaw*", "test/tunnel*", "test/ui-openclaw*"]
 bridge = ["test/api-bridge*", "test/bridge*"]
 medusa = ["test/api-medusa*", "test/medusa*"]
-control = ["test/api-control*", "test/check-watch*", "test/control*", "test/deploy*", "test/merge*"]
+control = ["test/api-control*", "test/check-watch*", "test/control*", "test/deploy*", "test/merge-queue*"]
 launch = ["test/api-chunk*", "test/api-coordinator*", "test/api-launch*", "test/api-recovery*", "test/codex-compat*", "test/handoff*", "test/launch*", "test/legacy*", "test/prime-hook*", "test/provenance*", "test/recorded*", "test/recovery*", "test/startup*"]
 session-rules = ["test/api-session-rules*", "test/rule-receipt*", "test/session-rule*", "test/session-rules*"]
 sessions = ["test/activity*", "test/advisor-discord*", "test/advisor.test.js", "test/api-continuity*", "test/api-lifecycle*", "test/api-session-finalize*", "test/api-sessions*", "test/api-uploads*", "test/condition*", "test/exec*", "test/http-settle*", "test/master*", "test/model-switch*", "test/profile*", "test/secure*", "test/session-clipboard*", "test/session-hierarchy*", "test/session-leftovers*", "test/session-lifecycle*", "test/session-model*", "test/session-ownership*", "test/session-status*", "test/sessions-launch*", "test/sessions-prime*", "test/sessions-retry*", "test/sessions-silent*", "test/sessions-standalone*", "test/sessions-switch*", "test/sessions-webui*", "test/sessions-wrap*", "test/tmux*", "test/ttyd*", "test/usage*", "test/workload*", "test/workspace-rename*"]
@@ -1241,5 +1244,6 @@ tc = ["test/tc*"]
 tooling = ["test/docs-parity*", "test/release-certification*", "test/roadmap*", "test/soak*"]
 config = ["test/api-config*", "test/config*"]
 fleet-provisioner = ["test/fleet-provisioner*"]
+merge-governance = ["test/merge-role*"]
 sprint-tracking = ["test/native*"]
 v6 = ["test/v6*"]

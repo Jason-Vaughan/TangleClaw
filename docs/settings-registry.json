@@ -1473,6 +1473,20 @@
       "noDefault": true
     },
     {
+      "key": "mergeMethods",
+      "scope": "project",
+      "title": "Merge methods allowed by hand",
+      "summary": "Which merge methods the Integrator may use by hand on this checkout's repository, read by the gh and curl merge-role-guard wrappers. If this setting is absent or null, the repository decides which methods it supports, within any standalone constraint that applies to the caller. A non-empty subset of merge, squash and rebase bounds all three; any other value refuses every method. TangleClaw's own fleet and repository stay true-merge-only whatever this says. Grants no authority: role, hold, review and exact-head gates are unchanged.",
+      "type": "array|null",
+      "exposure": "file",
+      "configFile": ".tangleclaw/project.json",
+      "secret": false,
+      "riskLevel": "sensitive",
+      "routes": [],
+      "help": "help-settings#project-settings",
+      "noDefault": true
+    },
+    {
       "key": "startupAnnounceEnabled",
       "scope": "project",
       "title": "Announce new sessions",
