@@ -6,8 +6,8 @@
  * commands, and every other request stood behind them.
  *
  * What the wait used to give for free is held here too: one reader of a pane at
- * a time, and no answer about a session that has ended, was replaced, or met a
- * startup dialog while tmux was thinking.
+ * a time, no answer about a session that ended or was replaced while tmux was
+ * thinking, and no startup dialog judged by a look from before it was recorded.
  *
  * Every blocking child process of this file goes through the recorder below,
  * which refuses tmux and git: nothing here can reach this machine's sessions.
@@ -74,7 +74,7 @@ let server;
 
 /**
  * Set how the stand-in for tmux behaves.
- * @param {string} m - `live`, `gated` (answers once the file `gate` is there) or `survey`
+ * @param {string} m - `live`, `gated` (answers once the file `gate` is there), `survey`, `no-capture` (every capture fails) or `blank`
  * @returns {void}
  */
 const mode = (m) => fs.writeFileSync(path.join(dir, 'mode'), m);
@@ -194,6 +194,54 @@ function surveyTmux() {
 }
 
 /**
+ * A tmux that takes `ms` for every command, on a clock that only the test moves.
+ * @param {object} t - The test, for its mock timers
+ * @param {number} ms - How long each command takes
+ * @param {function(string[]): (string|Error)} answer - What tmux prints for a command, or how it fails
+ * @param {function(string[]): boolean} [late] - Commands that are answered, but the server gets to it only when the time is over
+ * @returns {{limits: number[], run: function(function(): Promise<any>): Promise<{result: any, error: any, took: number}>}}
+ *   `limits` is the time each started command was given
+ */
+function slowTmux(t, ms, answer, late = () => false) {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
+  const limits = [];
+  tmux._async.execFile = (_file, args, { timeout }, done) => {
+    limits.push(timeout);
+    if (ms >= timeout && !late(args)) {
+      setTimeout(done, timeout, Object.assign(new Error('killed'), { killed: true, signal: 'SIGKILL', code: null }), '', '');
+      return;
+    }
+    const said = answer(args);
+    setTimeout(() => (said instanceof Error ? done(said, '', said.message) : done(null, said, '')), late(args) ? timeout : ms);
+  };
+  /** Start `read` and move the clock until it has ended. */
+  const run = async (read) => {
+    const began = Date.now();
+    let end = null;
+    read().then((result) => ({ result }), (error) => ({ error })).then((got) => { end = { ...got, took: Date.now() - began }; });
+    for (let i = 0; i < 2000 && !end; i += 1) {
+      await new Promise((resolve) => { setImmediate(resolve); });
+      if (!end) t.mock.timers.tick(50);
+    }
+    assert.ok(end, 'the read ended');
+    return end;
+  };
+  return { limits, run };
+}
+
+/** What tmux prints for a pane 200 columns wide, pinned there; `current` is its screen and program, `1,tmux` for the attach proxy. */
+const says = (current) => (args) => {
+  const line = args.join(' ');
+  if (args[0] === '-L' && args.includes('has-session')) return Object.assign(new Error('no server running on /none'), { code: 1 });
+  if (line.includes('#{window_width}')) return '200 manual';
+  if (args[0] === 'list-clients') return '200';
+  if (line.includes('cursor_x')) return '0,2,1,1,4';
+  if (line.includes('#{alternate_on},')) return current;
+  if (line.startsWith('capture-pane -e')) return '❯ ';
+  return line.includes('capture-pane') ? 'text' : '0';
+};
+
+/**
  * An active session of the project, in the pane every session of it gets.
  * @param {string} [name] - The project
  * @param {string} [engineId] - Its engine
@@ -213,6 +261,10 @@ echo "$*" >> "${dir}/log"
 [ "$1" = "-L" ] && { echo "no server running on ${dir}/none" >&2; exit 1; }
 mode=$(cat "${dir}/mode")
 [ "$mode" = "gated" ] && while [ ! -e "${dir}/gate" ]; do sleep 0.05; done
+case "$mode $*" in
+  "no-capture capture-pane"*) echo "no current target" >&2; exit 1 ;;
+  "blank capture-pane"*) printf '\\n\\n\\n\\n'; exit 0 ;;
+esac
 case "$*" in
   send-keys*) : > "${dir}/skipped" ;;
   display-message*window_width*) echo "200 latest" ;;
@@ -604,6 +656,245 @@ describe('what changes while tmux is thinking (#4417)', () => {
     assert.equal((await answer).launchBlocker.code, 'trust_required');
     assert.equal(store.sessions.get(session.id).launchBlocker.code, 'trust_required');
     assert.equal(reads, 2);
+  });
+
+  it('a startup dialog recorded during a peek changes nothing: the pane is shown, and the dialog stays recorded', async () => {
+    const session = start();
+    const held = byHand();
+    let reads = 0;
+    tmux.probeSessionAsync = async () => LIVE;
+    tmux.capturePaneAsync = () => { reads += 1; return held.promise; };
+    const answer = get('/api/sessions/pane-a/peek?lines=5');
+    await until(() => reads === 1, 'the pane to be read');
+    store.sessions.setLaunchBlocker(session.id, TRUST_BLOCKER);
+    held.resolve({ lines: AT_REST, alternateScreen: false });
+    const { status, body } = await answer;
+    assert.deepEqual([status, body.lines, reads], [200, AT_REST, 1]);
+    assert.equal(store.sessions.get(session.id).launchBlocker.code, 'trust_required');
+  });
+});
+
+describe('a tmux that falls silent in the middle of a peek (#4417)', () => {
+  // How a command can go without an answer, or with tmux's own "no". Made anew each time: the reader marks what it gets.
+  const notStarted = () => Object.assign(new Error('spawn tmux EAGAIN'), { code: 'EAGAIN', syscall: 'spawn tmux' });
+  const killed = () => Object.assign(new Error('killed'), { killed: true, signal: 'SIGKILL', code: null });
+  const saysNo = () => Object.assign(new Error("can't find session"), { code: 1 });
+  const UNKNOWN = [503, 'LIVENESS_UNKNOWN'];
+  const ABSENT = [404, 'NOT_FOUND'];
+
+  // The time limit is seconds away in all of these: what tmux said decides, not the clock.
+  for (const [what, command, nth, error, answer] of [
+    ['the capture\'s own question whether the session is there cannot be asked', 'has-session', 2, notStarted, UNKNOWN],
+    ['that question is not answered in time', 'has-session', 2, killed, UNKNOWN],
+    ['the session ended just before that question', 'has-session', 2, saysNo, ABSENT],
+    ['the capture itself cannot be started', 'capture-pane', 1, notStarted, UNKNOWN],
+    ['tmux refuses the capture', 'capture-pane', 1, saysNo, UNKNOWN]
+  ]) {
+    it(`${what}: ${answer.join(' ')}`, async () => {
+      start();
+      let seen = 0;
+      tmux._async.execFile = (_file, args, _options, done) => {
+        if (args[0] === command) seen += 1;
+        const fails = args[0] === command && seen === nth;
+        setImmediate(done, fails ? error() : null, args[0] === 'display-message' ? '0,node' : '', '');
+      };
+      const { status, body } = await get('/api/sessions/pane-a/peek');
+      assert.deepEqual([status, body.code], answer);
+      assert.equal(seen, nth, 'the command that failed was reached');
+      assert.deepEqual(blocking, []);
+    });
+  }
+
+  it('a program that really runs and fails to capture: unknown for a peek and a status, no lines for who did not ask strictly', async () => {
+    start();
+    mode('no-capture');
+    for (const query of ['lines=5', 'full=true', 'lines=5&composer=1']) {
+      const { status, body } = await get(`/api/sessions/pane-a/peek?${query}`);
+      assert.deepEqual([status, body.code], UNKNOWN, query);
+    }
+    const { body } = await get('/api/sessions/pane-a/status');
+    assert.deepEqual([body.active, body.idle, body.lastOutputAge, body.incomplete, body.cause],
+      [true, null, null, ['idle', 'lastOutputAge'], 'read-failed']);
+    assert.deepEqual((await tmux.capturePaneAsync('tc-pane-a', { lines: 5 })).lines, []);
+    assert.deepEqual((await tmux.readPaneAsync('tc-pane-a', { lines: 5 })).cap.lines, []);
+    assert.deepEqual(blocking, []);
+  });
+
+  it('an empty screen is a reading like any other', async () => {
+    start();
+    mode('blank');
+    const peek = await get('/api/sessions/pane-a/peek?lines=5');
+    assert.deepEqual([peek.status, peek.body.lines], [200, ['']]);
+    const { body } = await get('/api/sessions/pane-a/status');
+    assert.deepEqual([body.active, body.idle, body.incomplete, body.cause], [true, false, [], null]);
+  });
+
+  it('a capture too long to hold, and then the shorter one fails: that is no empty screen either', async () => {
+    start();
+    let captures = 0;
+    tmux._async.execFile = (_file, args, _options, done) => {
+      if (args[0] === 'capture-pane') captures += 1;
+      const error = captures === 1 ? Object.assign(new Error('too long'), { code: 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' }) : notStarted();
+      setImmediate(done, args[0] === 'capture-pane' ? error : null, args[0] === 'display-message' ? '0,node' : '', '');
+    };
+    const { status, body } = await get('/api/sessions/pane-a/peek?full=true');
+    assert.deepEqual([status, body.code, captures], [...UNKNOWN, 2]);
+  });
+});
+
+describe('how long a read of a pane may take (#4417)', () => {
+  const LIMIT = 5000;
+
+  it('a capture: every command gets what the ones before it left over', async (t) => {
+    const { limits, run } = slowTmux(t, 900, says('1,tmux'));
+    const { error, took } = await run(() => tmux.capturePaneAsync('tc-pane-a', { lines: 5, timeout: LIMIT }));
+    // Session, width, viewers, unpin, which server; the sixth asks the other server and is cut short.
+    assert.deepEqual(limits, [5000, 4100, 3200, 2300, 1400, 500]);
+    assert.deepEqual([error.tcTimedOut, took], [true, LIMIT]);
+  });
+
+  it('a capture that widens a narrow window first is no exception', async (t) => {
+    const pane = says('0,node');
+    const { limits, run } = slowTmux(t, 1500, (args) => (args.join(' ').includes('#{window_width}') ? '40 latest' : pane(args)));
+    const { error, took } = await run(() => tmux.capturePaneAsync('tc-pane-a', { lines: 5, timeout: LIMIT }));
+    assert.deepEqual(limits, [5000, 3500, 2000, 500]);
+    assert.deepEqual([error.tcTimedOut, took], [true, LIMIT]);
+  });
+
+  it('which server has the pane, asked by itself: its three questions share the limit', async (t) => {
+    const { limits, run } = slowTmux(t, 2000, says('1,tmux'));
+    const { result, took } = await run(() => tmux._resolveCapturePaneTargetAsync('tc-pane-a', LIMIT));
+    assert.deepEqual([limits, took], [[5000, 3000, 1000], LIMIT]);
+    assert.deepEqual(result.socketArgs, ['-L', tmux.TCC_SOCKET], 'cut short, it still names the server');
+  });
+
+  it('the reading a status is judged by: both questions which server has the pane share the limit', async (t) => {
+    const { limits, run } = slowTmux(t, 1500, says('0,node'));
+    const { error, took } = await run(() => tmux.readPaneAsync('tc-pane-a', { lines: 5, timeout: LIMIT }));
+    assert.deepEqual(limits, [5000, 3500, 2000, 500]);
+    assert.deepEqual([error.tcTimedOut, took], [true, LIMIT]);
+  });
+
+  it('a peek with its composer, and a status, end within the limit as a whole', async (t) => {
+    start();
+    const { run } = slowTmux(t, 700, says('0,node'));
+    const peek = await run(() => sessions.peek('pane-a', { lines: 5, composer: true }));
+    // Seven commands for the lines, so little is left for the composer: it is not there, the lines are.
+    assert.deepEqual([peek.result.lines, peek.result.composer.state, peek.took], [['text'], 'not-located', LIMIT]);
+    const status = await run(() => sessions.getSessionStatusAsync('pane-a'));
+    assert.ok(status.took <= LIMIT, `${status.took} ms`);
+  });
+
+  it('once the time is over nothing more is asked, though the last answer was a good one', async (t) => {
+    start();
+    let shown = 'text';
+    let last = 'capture-pane';
+    const pane = says('0,node');
+    const { limits, run } = slowTmux(t, 100, (args) => (args[0] === 'capture-pane' ? shown : pane(args)), (args) => args[0] === last);
+    const peek = await run(() => sessions.peek('pane-a', { lines: 5, composer: true }));
+    assert.deepEqual([peek.result.lines, peek.result.composer.state, limits.length], [['text'], 'not-located', 7], 'the composer is not looked for');
+
+    // The survey is on the screen, and there is no time to put it away and look again.
+    shown = SURVEY;
+    for (const [read, commands] of [[tmux.capturePaneAsync, 6], [tmux.readPaneAsync, 4]]) {
+      limits.length = 0;
+      tmux._surveyKeys.clear();
+      const { error } = await run(() => read('tc-pane-a', { lines: 5, timeout: LIMIT }));
+      assert.deepEqual([error.tcTimedOut, limits.length], [true, commands]);
+    }
+
+    last = 'has-session';
+    for (const [read, says503] of [[() => sessions.peek('pane-a', { lines: 5 }), true], [() => sessions.getSessionStatusAsync('pane-a'), false]]) {
+      limits.length = 0;
+      const { result, took } = await run(read);
+      assert.deepEqual([limits.length, took], [1, LIMIT]);
+      if (says503) assert.equal(result.unanswered, true);
+      else assert.deepEqual([result.idle, result.incomplete, result.cause], [null, ['idle', 'lastOutputAge'], 'read-timed-out']);
+    }
+  });
+
+  it('waiting for the pane\'s other read is not part of the limit: that one ends, then this one has its own', async (t) => {
+    start();
+    const { limits, run } = slowTmux(t, 60000, says('0,node'));
+    const ended = [];
+    const began = Date.now();
+    await run(() => Promise.all([5, 6].map((lines) => sessions.peek('pane-a', { lines }).then((got) => { ended.push([got.unanswered, Date.now() - began]); }))));
+    assert.deepEqual(ended, [[true, LIMIT], [true, 2 * LIMIT]]);
+    assert.deepEqual(limits, [LIMIT, LIMIT]);
+  });
+
+  it('nor is the read that a replaced session cost: the new one\'s pane gets the whole limit', async (t) => {
+    const old = start();
+    const pane = says('0,node');
+    let captures = 0;
+    const { limits, run } = slowTmux(t, 600, (args) => {
+      if (args[0] !== 'capture-pane') return pane(args);
+      captures += 1;
+      if (captures > 1) return 'the new session';
+      store.sessions.kill(old.id, 'replaced');
+      start();
+      return 'the old session';
+    });
+    const { result, took } = await run(() => sessions.peek('pane-a', { lines: 5 }));
+    assert.deepEqual(result.lines, ['the new session']);
+    assert.ok(took > LIMIT && took <= 2 * LIMIT, `${took} ms`);
+    assert.equal(limits.filter((ms) => ms === LIMIT).length, 2, 'each read began with the whole limit');
+  });
+});
+
+describe('a reading of a pane that is no look at it, or is one for several (#4417)', () => {
+  /** A pane at its prompt below one line of transcript. */
+  const screen = (line) => [line, ...AT_REST].join('\n');
+
+  it('a pane that cannot be captured: idle is unknown each time, and what is remembered of it stays', async (t) => {
+    const session = start();
+    let shown = screen('the answer');
+    const pane = says('0,node');
+    const { run } = slowTmux(t, 50, (args) => {
+      if (args[0] !== 'capture-pane' || (args[1] === '-e' && shown !== null)) return pane(args);
+      return shown === null ? Object.assign(new Error('no space for the capture'), { code: 1 }) : shown;
+    });
+    /** A status, and then eleven seconds without one: longer than a pane has to hold still. */
+    const look = async () => {
+      const { result } = await run(() => sessions.getSessionStatusAsync('pane-a'));
+      t.mock.timers.tick(11000);
+      return result;
+    };
+    assert.equal((await look()).idle, false, 'seen once');
+    store.sessions.setLaunchBlocker(session.id, TRUST_BLOCKER);
+    shown = null;
+    for (const which of ['first', 'second', 'third']) {
+      const { active, idle, lastOutputAge, incomplete, cause, launchBlocker } = await look();
+      assert.deepEqual([active, idle, lastOutputAge, incomplete, cause], [true, null, null, ['idle', 'lastOutputAge'], 'read-failed'], `the ${which} failed reading`);
+      assert.equal(launchBlocker.code, 'trust_required');
+    }
+    assert.equal(store.sessions.get(session.id).launchBlocker.code, 'trust_required');
+    shown = screen('the answer');
+    const again = await look();
+    assert.deepEqual([again.idle, again.incomplete, again.launchBlocker], [true, [], null], 'seen twice, unchanged, and at its prompt');
+  });
+
+  it('two that share one reading are told the same, and it counts as one look', async (t) => {
+    start();
+    let shown = screen('an earlier line');
+    let readings = 0;
+    const pane = says('0,node');
+    const { run } = slowTmux(t, 50, (args) => {
+      if (args[0] === '-L') readings += 1;
+      return args[0] === 'capture-pane' && args[1] !== '-e' ? shown : pane(args);
+    });
+    const status = () => sessions.getSessionStatusAsync('pane-a');
+    await run(status);
+    shown = screen('a later line');
+    assert.equal((await run(status)).result.idleReason, 'pane-writing');
+    t.mock.timers.tick(11000);
+    readings = 0;
+    // The peek has its turn first, so both statuses wait, and share the reading that follows.
+    const { result: [, one, other] } = await run(() => Promise.all([sessions.peek('pane-a', { lines: 5 }), status(), status()]));
+    assert.equal(readings, 1);
+    assert.deepEqual([one.idle, other.idle], [false, false], 'held still once');
+    assert.equal(one.lastOutputAge, other.lastOutputAge);
+    assert.equal((await run(status)).result.idle, true, 'held still twice');
   });
 });
 
