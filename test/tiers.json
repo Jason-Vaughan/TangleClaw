@@ -160,6 +160,7 @@
     "test/merge-queue-release-guard.test.js",
     "test/merge-queue-slot.test.js",
     "test/merge-queue-state.test.js",
+    "test/merge-role-guard-host-evidence.test.js",
     "test/merge-role-guard.test.js",
     "test/message-size-ui.test.js",
     "test/mobile-toolbar-layout.test.js",

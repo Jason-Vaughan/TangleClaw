@@ -844,3 +844,99 @@ describe('#4404 corrections (A-691-4449-1; PRR-B), run for real: named conventio
     assert.equal(ghCalls().length, before + 9, 'nothing else reached gh');
   });
 });
+
+describe('#4404 corrections (A-691-4449-3), run for real: an explicit API host on an inherited identity, and every destination', () => {
+  it('\u00a71 --hostname and GH_HOST on the placeholders: the checkout on that host keeps its list, another host and an unreadable one are refused, GH_REPO must agree', async () => {
+    const ghe = checkout('host-ghe', { mergeMethods: ['merge'], origin: 'https://ghe/acme/widgets.git' });
+    const gheSquash = checkout('host-ghe-squash', { mergeMethods: ['squash'], origin: 'https://ghe/acme/widgets.git' });
+    const hub = checkout('host-hub', { mergeMethods: ['merge'] });
+    const before = ghCalls().length;
+    const put = ['-X', 'PUT', 'repos/{owner}/{repo}/pulls/7/merge', '-f', 'merge_method=merge'];
+    for (const args of [['--hostname', 'ghe', 'api', ...put], ['api', '--hostname=ghe', ...put], ['api', ...put, '--hostname', 'ghe']]) {
+      const builder = await run('gh', args, { lane: 'TC-Lane-A', cwd: ghe });
+      assert.equal(builder.status, 1, args.join(' '));
+      assert.match(builder.stderr, /MERGE_ROLE_FORBIDDEN/, `${args.join(' ')}: the role check comes first`);
+      const ok = await run('gh', args, { lane: 'TV-INT', cwd: ghe });
+      assert.equal(ok.status, 0, `${args.join(' ')}: ${ok.stderr}`);
+      assert.deepEqual(ghCalls().pop().args, args, 'forwarded exactly as given, host option included');
+      const narrowed = await run('gh', args, { lane: 'TV-INT', cwd: gheSquash });
+      assert.equal(narrowed.status, 1, args.join(' '));
+      assert.match(narrowed.stderr, /MERGE_METHOD_FORBIDDEN/, `${args.join(' ')}: the checkout on that host keeps its list`);
+      const elsewhere = await run('gh', args, { lane: 'TV-INT', cwd: hub });
+      assert.equal(elsewhere.status, 1, args.join(' '));
+      assert.match(elsewhere.stderr, /MERGE_POLICY_UNDETERMINED/, args.join(' '));
+      assert.match(elsewhere.stderr, /names API host ghe/, `${args.join(' ')}: the inherited repository is not on that host`);
+      assert.match(elsewhere.stderr, /is on github\.com/, args.join(' '));
+    }
+    assert.equal(ghCalls().length, before + 3, 'the three permitted requests');
+    const bad = await run('gh', ['api', '--hostname', 'not a host', ...put], { lane: 'TV-INT', cwd: ghe });
+    assert.equal(bad.status, 1);
+    assert.match(bad.stderr, /cannot be read as host\/owner\/name/);
+    let last = blocked().pop();
+    assert.equal(last.commandText, 'gh api --hostname (unreadable) -X PUT repos/{owner}/{repo}/pulls/7/merge -f merge_method=merge');
+    assert.deepEqual([last.mergeTargetEvidence, last.mergeTarget], [['host'], null]);
+    assert.doesNotMatch(JSON.stringify(last), /not a host/);
+    const envHost = await run('gh', ['api', ...put], { lane: 'TV-INT', cwd: ghe, env: { GH_HOST: 'ghe' } });
+    assert.equal(envHost.status, 0, `GH_HOST naming the origin's host: ${envHost.stderr}`);
+    assert.deepEqual(ghCalls().pop().args, ['api', ...put]);
+    const envOther = await run('gh', ['api', ...put], { lane: 'TV-INT', cwd: hub, env: { GH_HOST: 'ghe' } });
+    assert.equal(envOther.status, 1);
+    assert.match(envOther.stderr, /names API host ghe/);
+    assert.deepEqual(blocked().pop().mergeTargetEvidence, ['host']);
+    const disagree = await run('gh', ['--hostname', 'ghe', 'api', ...put], { lane: 'TV-INT', cwd: ghe, env: { GH_REPO: 'acme/widgets' } });
+    assert.equal(disagree.status, 1);
+    assert.match(disagree.stderr, /target evidence conflicts \(env names github\.com\/acme\/widgets, host names ghe\)/, 'GH_REPO keeps its own host and must agree with the explicit one');
+    assert.deepEqual(blocked().pop().mergeTargetEvidence, ['host', 'env']);
+    const agree = await run('gh', ['--hostname', 'ghe', 'api', ...put], { lane: 'TV-INT', cwd: ghe, env: { GH_REPO: 'ghe/acme/widgets' } });
+    assert.equal(agree.status, 0, agree.stderr);
+    const twoHosts = await run('gh', ['--hostname', 'ghe', 'api', ...put], { lane: 'TV-INT', cwd: ghe, env: { GH_HOST: 'other' } });
+    assert.equal(twoHosts.status, 1);
+    assert.match(twoHosts.stderr, /target evidence conflicts \(host names ghe, host \(GH_HOST\) names other\)/, 'an explicit GH_HOST is host evidence beside --hostname, and the two disagree');
+    assert.deepEqual(blocked().pop().mergeTargetEvidence, ['host', 'host']);
+    const invalidWithRepo = await run('gh', ['api', '--hostname', 'not a host', ...put], { lane: 'TV-INT', cwd: ghe, env: { GH_REPO: 'acme/widgets' } });
+    assert.equal(invalidWithRepo.status, 1);
+    assert.match(invalidWithRepo.stderr, /MERGE_POLICY_UNDETERMINED/, 'an invalid explicit host beside GH_REPO');
+    last = blocked().pop();
+    assert.deepEqual([last.mergeTargetEvidence, last.mergeTarget], [['host', 'env'], null]);
+    assert.match(last.commandText, /^gh api --hostname \(unreadable\) -X PUT /);
+    assert.doesNotMatch(JSON.stringify(last), /not a host/);
+    for (const lead of [['-R', 'acme/gadgets'], ['--repo=acme/gadgets']]) {
+      const after = await run('gh', ['api', ...lead, '-X', 'PUT', 'repos/acme/widgets/pulls/7/merge', '-f', 'merge_method=merge'], { lane: 'TV-INT', cwd: hub });
+      assert.equal(after.status, 1, lead.join(' '));
+      assert.match(after.stderr, /target evidence conflicts \(flag names github\.com\/acme\/gadgets, path names github\.com\/acme\/widgets\)/, `${lead.join(' ')}: a repository option after api is flag evidence against the literal path`);
+      assert.deepEqual(blocked().pop().mergeTargetEvidence, ['flag', 'path'], lead.join(' '));
+    }
+    const two = await run('gh', ['api', ...put, 'repos/acme/widgets/pulls/7/merge'], { lane: 'TV-INT', cwd: hub });
+    assert.equal(two.status, 1);
+    assert.match(two.stderr, /names 2 destinations/);
+    last = blocked().pop();
+    assert.deepEqual(last.mergeTargetEvidence, ['path'], 'the placeholders add no piece; the literal destination is retained');
+    assert.equal(ghCalls().length, before + 5, 'nothing else reached gh');
+  });
+
+  it('\u00a72 over REST every destination counts: one URL is one request, two URLs (the same, another repository, an unreadable one) send nothing', async () => {
+    const cwd = checkout('curl-destinations', { origin: `http://127.0.0.1:${api.port}/acme/widgets.git` });
+    const url = `http://127.0.0.1:${api.port}/repos/acme/widgets/pulls/7/merge`;
+    const before = api.puts.length;
+    const one = await run('curl', ['-X', 'PUT', url, '-d', '{"merge_method":"squash"}'], { lane: 'TV-INT', cwd });
+    assert.equal(one.status, 0, one.stderr);
+    assert.equal(api.puts.length, before + 1);
+    for (const second of [url, `http://127.0.0.1:${api.port}/repos/acme/gadgets/pulls/7/merge`, `http://127.0.0.1:${api.port}/repos/acme/pulls/7/merge`]) {
+      const r = await run('curl', ['-X', 'PUT', url, second, '-d', '{"merge_method":"squash"}'], { lane: 'TV-INT', cwd });
+      assert.equal(r.status, 1, second);
+      assert.match(r.stderr, /curl: refused \[MERGE_POLICY_UNDETERMINED\]/, second);
+      assert.match(r.stderr, /names 2 destinations/, second);
+      const viaUrl = await run('curl', ['-X', 'PUT', '--url', url, second, '-d', '{"merge_method":"squash"}'], { lane: 'TV-INT', cwd });
+      assert.equal(viaUrl.status, 1, second);
+      assert.match(viaUrl.stderr, /names 2 destinations/, second);
+    }
+    const last = blocked().pop();
+    assert.deepEqual(last.mergeTargetEvidence, ['path', 'path'], 'both destinations retained, the unreadable one as its label');
+    assert.match(last.commandText, /\(unreadable URL\)/);
+    assert.doesNotMatch(JSON.stringify(last), /acme\/pulls/);
+    const builder = await run('curl', ['-X', 'PUT', url, url, '-d', '{"merge_method":"squash"}'], { lane: 'TV-Lane-B', cwd });
+    assert.equal(builder.status, 1);
+    assert.match(builder.stderr, /MERGE_ROLE_FORBIDDEN/, 'the role check comes first');
+    assert.equal(api.puts.length, before + 1, 'only the single-destination request reached the server');
+  });
+});
