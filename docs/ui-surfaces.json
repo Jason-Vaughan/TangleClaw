@@ -1413,9 +1413,11 @@
     {
       "title": "Report Friction",
       "help": "help-troubleshooting#finding-the-setting-behind-a-behaviour",
-      "checked": "cfb04e7952d1: kind and one line are the two fields, and the text says who takes the report up",
+      "checked": "ab0093b72a47: kind and one line are the two fields, the text says who takes the report up, and a refusal that comes while typing elsewhere is a notice with Bring it back and Dismiss",
       "controls": {
         "public/v6-shell.js": [
+          "button Bring it back",
+          "button Dismiss | aria-label: Dismiss this notice",
           "button [submit] btn btn-primary / Send / v6FrictionSend",
           "button btn btn-secondary / Close / v6FrictionClose",
           "field(What got in the way?)",
