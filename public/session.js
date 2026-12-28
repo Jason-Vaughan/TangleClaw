@@ -96,10 +96,10 @@ function saveSetting(key, value) {
 
 // ── API Helpers ──
 // Bound from the shared factory in /api-helper.js (loaded before this file).
-// `setConnected` is a function declaration below and is hoisted, so the
+// `reportConnection` is a function declaration below and is hoisted, so the
 // factory captures the live reference. See PR for #82 for rationale.
 
-const api = window.tcCreateApi({ setConnected });
+const api = window.tcCreateApi({ setConnected: reportConnection });
 const apiMutate = window.tcCreateApiMutate(api);
 
 // The shared Master settings modal, constructed in `bindEvents` once its
@@ -222,6 +222,12 @@ function buildEngineOptions(engineList, selectedId) {
 // to say something true.
 const reconnectPolicy = tcCreateReconnectPolicy({
   probe: () => pollStatus(),
+  // A request of its own, so it never writes the page's `api.lastError`. It
+  // reports to the policy's callback for this one check, not to
+  // `reportConnection`, which could not tell when the check ends too late.
+  confirm: (report) => window.tcCreateApi({ setConnected: report })('/api/version'),
+  onDown: () => setConnected(false),
+  onUp: () => setConnected(true),
   onEscalate: () => renderSessionUnreachable(),
   onRecover: () => hideSessionUnreachable()
 });
@@ -556,7 +562,19 @@ async function retrySessionConnectionNow() {
 }
 
 /**
- * Update connection state and show/hide toast.
+ * Take one request's outcome, answered or not (#4418). Every `api()` of this
+ * page reports here, except the policy's own checks, and never to
+ * `setConnected`: the policy decides when missing answers are an outage, and
+ * `setConnected` only shows it.
+ * @param {boolean} answered
+ */
+function reportConnection(answered) {
+  reconnectPolicy.report(answered);
+}
+
+/**
+ * Update connection state and show/hide toast. Called by the policy, see
+ * `reportConnection`.
  * @param {boolean} connected
  */
 function setConnected(connected) {
