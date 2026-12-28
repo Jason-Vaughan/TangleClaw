@@ -1120,7 +1120,8 @@ describe('projects — enrichment, sync, lifecycle & launch gating', () => {
       const settings = JSON.parse(fs.readFileSync(settingsFile, 'utf8'));
       assert.ok(settings.hooks, 'hooks block should exist');
       assert.ok(settings.hooks.SessionStart, 'SessionStart entry should exist');
-      assert.equal(settings.hooks.SessionStart.length, 1);
+      assert.equal(settings.hooks.SessionStart.length, 2, 'the prime, and the check of the rule files (#4424)');
+      assert.match(settings.hooks.SessionStart[1].hooks[0].command, /\/data\/hooks\/sessionstart-verify-rules-claude\.sh$/);
       assert.equal(settings.hooks.SessionStart[0].matcher, 'startup|clear|compact');
       const cmd = settings.hooks.SessionStart[0].hooks[0].command;
       // Quoting is no longer asserted by shape here: a `/^"/` match is true of

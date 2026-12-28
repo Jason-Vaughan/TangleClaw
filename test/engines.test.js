@@ -3288,7 +3288,9 @@ describe('engines', () => {
       const settings = readLocalSettings();
       assert.ok(settings.hooks, 'hooks key should exist');
       assert.ok(settings.hooks.SessionStart, 'SessionStart hooks should exist');
-      assert.equal(settings.hooks.SessionStart.length, 1);
+      assert.equal(settings.hooks.SessionStart.length, 2, 'the prime, and the check of the rule files (#4424)');
+      assert.match(settings.hooks.SessionStart[0].hooks[0].command, /\/data\/hooks\/sessionstart-prime-claude\.sh$/);
+      assert.match(settings.hooks.SessionStart[1].hooks[0].command, /\/data\/hooks\/sessionstart-verify-rules-claude\.sh$/);
     });
 
     it('resolves the {{TANGLECLAW_DIR}} placeholder in the hooks it writes', () => {
@@ -3492,12 +3494,13 @@ describe('engines', () => {
     }
 
 
-    it('writes only the baseline entry', () => {
+    it('writes only the baseline entries', () => {
       writeProjConfig({ engine: 'claude', silentPrime: true });
       engines.syncEngineHooks(projectDir);
 
       const settings = readSettings();
-      assert.equal(settings.hooks.SessionStart.length, 1);
+      assert.equal(settings.hooks.SessionStart.length, 2, 'the prime, and the check of the rule files (#4424)');
+      assert.match(settings.hooks.SessionStart[1].hooks[0].command, /\/data\/hooks\/sessionstart-verify-rules-claude\.sh$/);
       assert.equal(settings.hooks.SessionStart[0].matcher, 'startup|clear|compact');
       // Quoting is no longer asserted by shape here: a `/^"/` match is true of
       // `"$HOME/x"`, which still expands. `test/engines-hook-shell-safety.test.js`
@@ -3511,7 +3514,7 @@ describe('engines', () => {
       // The integration the unit tests cannot reach: only this path derives the
       // shard count from the store and puts the rules hook where the engine will
       // actually read it. Without a REGISTERED project the derivation silently
-      // yields zero, which is why the sibling tests above still see one entry.
+      // yields zero, which is why the sibling tests above see no rules hook.
       const project = store.projects.create({ name: `hookint-${Date.now()}`, path: projectDir });
       store.projectConfig.save(projectDir, { engine: 'claude', silentPrime: true });
       store.sessionRules.create({ content: 'a rule that must reach the session', projectId: project.id });
@@ -3519,7 +3522,9 @@ describe('engines', () => {
         engines.syncEngineHooks(projectDir);
 
         const entries = readSettings().hooks.SessionStart;
-        assert.equal(entries.length, 2, 'prime hook plus one rules hook');
+        assert.equal(entries.length, 3, 'prime hook, one rules hook, and the check of the rule files (#4424)');
+        assert.match(entries[0].hooks[0].command, /\/data\/hooks\/sessionstart-prime-claude\.sh$/);
+        assert.match(entries[2].hooks[0].command, /\/data\/hooks\/sessionstart-verify-rules-claude\.sh$/);
         const rulesCmd = entries[1].hooks[0].command;
         assert.match(rulesCmd, /sessionstart-rules-claude\.sh 1$/);
         assert.equal(rulesCmd.includes('{{TANGLECLAW_DIR}}'), false,
@@ -3559,7 +3564,13 @@ describe('engines', () => {
       }
       try {
         engines.syncEngineHooks(projectDir);
-        const hookEntries = readSettings().hooks.SessionStart.length - 1; // minus the prime hook
+        const entries = readSettings().hooks.SessionStart.map((entry) => entry.hooks[0].command);
+        // The prime comes first and the check of the rule files last (#4424); everything between prints a shard.
+        assert.match(entries[0], /\/data\/hooks\/sessionstart-prime-claude\.sh$/);
+        assert.match(entries[entries.length - 1], /\/data\/hooks\/sessionstart-verify-rules-claude\.sh$/);
+        const between = entries.slice(1, -1);
+        assert.ok(between.every((command) => /\/data\/hooks\/sessionstart-rules-claude\.sh \d+$/.test(command)), 'nothing else is registered');
+        const hookEntries = between.length;
         const shards = rulesChannel.buildShards(
           store.sessionRules.listActiveForProject(project.id),
           rulesChannel.resolveChannelBudget(store.engines.get('claude'))
@@ -3580,7 +3591,8 @@ describe('engines', () => {
       try {
         engines.syncEngineHooks(projectDir);
         const entries = readSettings().hooks.SessionStart;
-        assert.equal(entries.length, 1, 'a rules-query failure must not cost the session its prime');
+        assert.equal(entries.length, 2, 'a rules-query failure must not cost the session its prime, nor the check that will report it');
+        assert.match(entries[1].hooks[0].command, /\/data\/hooks\/sessionstart-verify-rules-claude\.sh$/);
         assert.match(entries[0].hooks[0].command, /\/data\/hooks\/sessionstart-prime-claude\.sh$/);
       } finally {
         store.sessionRules.listActiveForProject = real;
@@ -3593,8 +3605,11 @@ describe('engines', () => {
       store.projectConfig.save(projectDir, { engine: 'claude', silentPrime: true });
       try {
         engines.syncEngineHooks(projectDir);
-        assert.equal(readSettings().hooks.SessionStart.length, 1,
+        const commands = readSettings().hooks.SessionStart.map((entry) => entry.hooks[0].command);
+        assert.equal(commands.length, 2,
           'no rules means no rules hook — an entry reading a file that was never written');
+        assert.match(commands[0], /\/data\/hooks\/sessionstart-prime-claude\.sh$/);
+        assert.match(commands[1], /\/data\/hooks\/sessionstart-verify-rules-claude\.sh$/);
       } finally {
         store.projects.delete(project.id);
       }

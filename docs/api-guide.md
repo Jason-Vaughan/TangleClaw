@@ -296,9 +296,9 @@ What a session asks about itself: who it is, its launch steps, the other session
 
 **Who uses it:** Sessions, through `tc whoami`, `tc start`, `tc sessions`, `tc workload` and `tc capture`.
 
-**How to use it:** The server checks the launch headers. The steps are read and acknowledged one page at a time; `review` reads them again and changes nothing. Capturing another session's terminal needs a coordinator's authority, is limited in length and hides secrets. Only the operator narrows a work report.
+**How to use it:** The server checks the launch headers. The steps are read and acknowledged one page at a time; `review` reads them again and changes nothing. `/api/tc/rules-check` is for Claude's session-start hook: one line saying whether the caller's rule files on disk match the rules in force, differ, or could not be checked. It compares files only and changes nothing. Capturing another session's terminal needs a coordinator's authority, is limited in length and hides secrets. Only the operator narrows a work report.
 
-**Paths:** `/api/tc/whoami`, `/api/tc/start/next`, `/api/tc/sessions`, `/api/tc/workload`, `/api/tc/capture`
+**Paths:** `/api/tc/whoami`, `/api/tc/start/next`, `/api/tc/rules-check`, `/api/tc/sessions`, `/api/tc/workload`, `/api/tc/capture`
 
 ## Fleet coordinator and provisioning
 

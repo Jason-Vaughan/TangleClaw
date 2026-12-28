@@ -8,6 +8,8 @@ The **Launch session** dialog asks whether to continue where you left off or to 
 
 A launch delivers a prime: the session's identity, the project's rules, the current state and the task. `silentPrime` delivers it silently rather than as typed input. The project's `launchSequence` settings decide where a paste-only engine's rules come from, how long a launch may stay unready, and who clears a held launch. The previous session's forward notes come from `.prawduct/.handoff-notes.md`, which only a clear consumes.
 
+In a Claude session with `silentPrime` on, a short line after every start, clear and compaction says whether the rule files on disk match the rules in force, not whether anyone read them; after a mismatch or a failed check, and in every other session, run `tc rules`.
+
 ## Wrapping a session
 
 **Wrap session** asks for the password, the release and whether the session keeps running. The **Wrap pipeline** then shows each step, and the pipeline asks where a decision is yours. **Stranded wraps** are branches of a finished wrap that never got a pull request; open one, or acknowledge it to launch all the same.

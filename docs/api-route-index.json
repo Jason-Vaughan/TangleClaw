@@ -455,6 +455,7 @@
       "members": [
         "GET /api/tc/capture",
         "POST /api/tc/rule-receipt",
+        "GET /api/tc/rules-check",
         "GET /api/tc/sessions",
         "POST /api/tc/start/next",
         "POST /api/tc/start/ready",
