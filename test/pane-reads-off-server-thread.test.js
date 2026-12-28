@@ -979,6 +979,96 @@ describe('tmux ends with 1 for "it is not there" and for "I cannot say" (#4417)'
     }
   });
 
+  describe('which of the two servers has the pane', () => {
+    const TCC_QUESTION = ['-L', tmux.TCC_SOCKET, 'has-session', '-t', '=tc-pane-a:'];
+    const DEFAULT_QUESTION = ['has-session', '-t', '=tc-pane-a:'];
+    // The question to the TCC server is a strict one, whatever the caller says of its own.
+    const MODES = [['a strict caller', { strict: true }], ['one that is not strict', { strict: false }], ['one that does not say', undefined]];
+
+    /**
+     * A tmux with two servers. A failure's message and what tmux wrote to stderr are given apart: Node puts the command into the message.
+     * @param {object|null} tcc - How the TCC server's question fails, or null when the pane is there
+     * @param {object|null} [other] - The same for the default server
+     * @returns {string[][]} The commands that came, in order
+     */
+    const twoServers = (tcc, other = null) => {
+      const commands = [];
+      tmux._async.execFile = (_file, args, _options, done) => {
+        commands.push(args);
+        const failure = args[0] === '-L' ? tcc : other;
+        if (!failure) { setImmediate(done, null, '', ''); return; }
+        const { message = `Command failed: tmux ${args.join(' ')}`, stderr, ...rest } = failure;
+        setImmediate(done, Object.assign(new Error(message), { code: 1, ...rest }), '', stderr);
+      };
+      return commands;
+    };
+
+    for (const [who, options] of MODES) {
+      it(`${who}: when the TCC server fails and does not say that the pane is not there, nobody knows, and the default one is not asked or read`, async () => {
+        const failures = [
+          // The words stand in the message only; tmux wrote nothing, or there is no stderr at all.
+          ...ABSENT.flatMap((words) => ['', undefined].map((stderr) => ({ message: `Command failed: ${words}`, stderr }))),
+          ...UNCLEAR.map((stderr) => ({ stderr })),
+          // It did not end by itself, so what it wrote is no answer.
+          { code: 'ENOENT', stderr: ABSENT[0] }
+        ];
+        for (const failure of failures) {
+          const which = `message "${failure.message}", stderr "${failure.stderr}"`;
+          const commands = twoServers(failure);
+          assert.deepEqual(await tmux.probeSessionSocketAsync('tc-pane-a', PATIENT, options),
+            { live: false, answered: false, cause: 'tcc-probe-failed', socketArgs: [] }, which);
+          assert.deepEqual(commands, [TCC_QUESTION], which);
+          const read = twoServers(failure);
+          await assert.rejects(tmux.readPaneAsync('tc-pane-a', { lines: 5, ...options }),
+            (err) => err.tcTimedOut === true && err.tcProbeCause === 'tcc-probe-failed', which);
+          assert.deepEqual(read, [TCC_QUESTION], which);
+        }
+      });
+
+      it(`${who}: when it says so, with the same exit code, the default one is asked in the caller's own way`, async () => {
+        const strict = Boolean(options && options.strict);
+        for (const stderr of ABSENT) {
+          const commands = twoServers({ stderr });
+          assert.deepEqual(await tmux.probeSessionSocketAsync('tc-pane-a', PATIENT, options), { ...LIVE, socketArgs: [] }, stderr);
+          assert.deepEqual(commands, [TCC_QUESTION, DEFAULT_QUESTION], stderr);
+          twoServers({ stderr }, { stderr: 'lost server' });
+          assert.deepEqual(await tmux.probeSessionSocketAsync('tc-pane-a', PATIENT, options),
+            strict ? { live: false, answered: false, cause: 'tmux-failed', noTmux: false, socketArgs: [] } : { ...GONE, socketArgs: [] }, stderr);
+        }
+      });
+    }
+
+    it('the pane is on the TCC server, or that one is silent: the default one is not asked', async () => {
+      for (const [, options] of MODES) {
+        for (const [failure, answer] of [
+          [null, { ...LIVE, socketArgs: ['-L', tmux.TCC_SOCKET] }],
+          [{ killed: true, signal: 'SIGKILL', code: null, stderr: ABSENT[0] }, { live: false, answered: false, cause: 'tcc-read-timed-out', socketArgs: [] }]
+        ]) {
+          const commands = twoServers(failure);
+          assert.deepEqual(await tmux.probeSessionSocketAsync('tc-pane-a', PATIENT, options), answer);
+          assert.deepEqual(commands, [TCC_QUESTION]);
+        }
+      }
+    });
+
+    it('the default one gets the time that is left, and the options as they came', async (t) => {
+      t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+      const options = { strict: false };
+      const limits = [];
+      const passedOn = [];
+      tmux._async.execFile = (_file, _args, { timeout }, done) => {
+        limits.push(timeout);
+        t.mock.timers.tick(1200);
+        setImmediate(done, Object.assign(new Error('Command failed'), { code: 1 }), '', ABSENT[0]);
+      };
+      tmux.probeSessionAsync = async (...args) => { passedOn.push(args); return LIVE; };
+      assert.deepEqual(await tmux.probeSessionSocketAsync('tc-pane-a', 5000, options), { ...LIVE, socketArgs: [] });
+      assert.deepEqual(limits, [5000]);
+      assert.deepEqual(passedOn, [['tc-pane-a', 3800, options]]);
+      assert.equal(passedOn[0][2], options, 'the same object');
+    });
+  });
+
   it('who does not ask strictly hears what it always heard', async () => {
     failing(1, 'lost server');
     assert.deepEqual(await tmux.probeSessionAsync('tc-pane-a', PATIENT), GONE);
