@@ -245,8 +245,11 @@ describe('#2888: /api/sessions/:project/chunk-boundary/* routes (lib/routes/sess
       for (const [what, [change, why]] of Object.entries({ ...CHANGES, 'its session was replaced': replaced, 'its session ended': ended })) {
         const l = await announced();
         change(l);
+        let asked = 0;
+        model.onCommand = () => { asked += 1; };
         const r = await l.clear();
-        assert.deepEqual([r.status, r.data.code], [409, 'CLEAR_BINDING_CHANGED'], `${what}: ${JSON.stringify(r.data)}`);
+        model.onCommand = null;
+        assert.deepEqual([r.status, r.data.code, asked], [409, 'CLEAR_BINDING_CHANGED', 0], `${what}, before tmux is asked anything: ${JSON.stringify(r.data)}`);
         assert.match(r.data.error, why, what);
         nothingPasted(l, what);
       }
