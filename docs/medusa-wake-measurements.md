@@ -303,3 +303,44 @@ without pause may not offer for a long time.
 - A single pane that hangs while the tmux server answers for the others. Every tmux timeout this
   repository has recorded was a wedged server, where every read hangs. The matrix models the
   single-pane case because #2086 asks for it.
+
+## Grok suggestion replay on the test server (#4422)
+
+Run this separate check from the repository root in an isolated test environment with
+disposable home and temporary directories. It needs no Grok installation, login or
+change to `~/.grok/`.
+
+```sh
+node --test --test-concurrency=1 --test-name-pattern=4422 test/api-medusa-exchanges.test.js
+```
+
+Look for **five passing #4422 cases** on each run. Each diagnostic should include
+`❯ go`, `Tab/→:accept suggestion`, `SGR 3 + 38;2;88;88;88` and one simulated write
+whose nonce matched the stored attempt. A run that selects zero cases proves nothing.
+
+The test replays the seven suggestion rows in
+`test/fixtures/grok-panes/grok-1.0.116.json`, captured on 2026-12-26. The styled
+cursor row preserves the italic grey text. The cursor position was reconstructed
+from other idle panes. The four controls change just the input row or cursor. They
+cover a draft at both cursor ends, typed text beside the suggestion and italic
+text one blue value away from the captured grey.
+
+The loopback server sends one message per case through a fake Hub and socket to a
+real listener. The test starts the wake monitor with that message waiting and
+advances its asynchronous scan in five-second logical steps. The launch binding
+supplies the HTTP identity. The simulated roster supplies Grok for the same session.
+Pane reads replay the capture and a recorder replaces the terminal write. No key
+press clears the suggestion. Each control must hold the original message without
+typing or reading it for the same number of observations that wakes the positive
+case. Switching only the pane back to the suggestion must release that message.
+
+Before the simulated recipient fetches and acknowledges the message over HTTP,
+the test requires one write to its project and session with the nonce recorded
+in the scratch store's `wake_attempted` fact. The terminal receipt stays unknown.
+The test checks for duplicates while the message waits and after it closes.
+
+For Gate 4, record the commit, command, five case results and diagnostic under
+**test-server replay**. Record **live Grok observation** separately as unobserved
+unless independently witnessed. Replay cannot establish whether a running Grok
+showed or accepted a suggestion, whether launch settings suppressed it, or
+whether a live session received a wake.

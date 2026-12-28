@@ -20,6 +20,8 @@ const medusa = require('../lib/medusa');
 const medusaExchanges = require('../lib/medusa-exchanges');
 const sessionHierarchy = require('../lib/session-hierarchy');
 const master = require('../lib/master');
+const advisor = require('../lib/advisor');
+const tmux = require('../lib/tmux');
 const gateFallback = require('../lib/gate-fallback');
 const { createServer } = require('../server');
 const { operatorHeaders, bindProject } = require('./_shared-docs-callers');
@@ -183,7 +185,16 @@ describe('API — Medusa exchanges (#1839)', () => {
     op = operatorHeaders(server);
   });
 
-  beforeEach(() => {
+  beforeEach((t) => {
+    // The server checks every launch header against the Advisor, including
+    // project sends. This loopback fixture has no Advisor pane. Keep the
+    // request check real and answer only its session environment lookup.
+    advisor._resetAdvisorLaunchIdCacheForTesting();
+    t.mock.method(tmux, 'readSessionEnv', (name, key) => {
+      assert.ok(name === advisor.ADVISOR_TMUX_SESSION && key === 'TANGLECLAW_LAUNCH_ID',
+        'unexpected tmux environment lookup');
+      return { value: null, answered: true, cause: null };
+    });
     pm = mkProject(`pm-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`);
     builder = mkProject(`builder-${Date.now()}-${Math.random().toString(16).slice(2, 6)}`);
     bPM = bindProject(pm);
@@ -195,6 +206,7 @@ describe('API — Medusa exchanges (#1839)', () => {
   });
 
   afterEach(() => {
+    advisor._resetAdvisorLaunchIdCacheForTesting();
     medusa.stopSession(bPM.sessionId);
     medusa.stopSession(bBuilder.sessionId);
   });
@@ -205,6 +217,209 @@ describe('API — Medusa exchanges (#1839)', () => {
     await new Promise((resolve) => hub.server.close(resolve));
     store.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  describe('Grok suggestion wake on the test server (#4422)', () => {
+    const wake = require('../lib/medusa-wake');
+    const sessions = require('../lib/sessions');
+    const recovery = require('../lib/launch-recovery-clear');
+    const { panes } = require('./fixtures/grok-panes/grok-1.0.116.json');
+    const { suggestion, draft } = panes;
+    const greyGo = '\x1b[3m\x1b[38;2;88;88;88mgo\x1b[0m';
+    const typed = '\x1b[38;2;225;225;225mdraft ';
+
+    // Keep the transcript and footer fixed. Only the input row and cursor change.
+    const withInput = (line, x) => {
+      const rows = suggestion.rows.slice();
+      rows[suggestion.cursor.y] = wake._strip(line);
+      return { rows, cursor: { ...suggestion.cursor, x, line } };
+    };
+    const mixed = suggestion.cursor.line.replace(greyGo, typed + greyGo).replace(/ {6}/, '');
+    const almost = suggestion.cursor.line.replace('38;2;88;88;88m', '38;2;88;88;89m');
+    const first = suggestion.cursor.x;
+
+    for (const [description, hold] of [
+      ['wakes with the captured grey suggestion still visible', null],
+      ['holds a draft with the cursor at its start', withInput(draft.cursor.line, first)],
+      ['holds a draft with the cursor at its end', withInput(draft.cursor.line, draft.cursor.x)],
+      ['holds typed text beside the suggestion', withInput(mixed, first + 'draft '.length)],
+      ['holds italic text one colour value away from suggestion grey', withInput(almost, first)]
+    ]) {
+      it(description + ' (#4422)', async (t) => {
+        const s = wake._internal;
+        const sessionId = bBuilder.sessionId;
+        const tmuxSession = 'tc-test-grok';
+        const origin = 'http://127.0.0.1:' + server.address().port;
+        const reads = [];
+        const writes = [];
+        const unexpected = [];
+        let pane = hold || suggestion;
+        let now = Date.now();
+
+        // bindProject supplies the HTTP identity. Only the monitor's roster
+        // supplies the simulated Grok terminal, on that same bound session.
+        t.mock.method(s, 'listLiveAll', () => [{
+          id: sessionId, projectId: builder.id, engineId: 'grok', sessionMode: 'tmux', tmuxSession
+        }]);
+        // Let the monitor ask about Admin-PM normally. Answer at the tmux
+        // boundary, including any synchronous liveness check outside the tick.
+        const absent = (target) => {
+          if (target !== master.MASTER_TMUX_SESSION) unexpected.push('probe ' + target);
+          return { live: false, answered: true, cause: null };
+        };
+        const syncProbe = t.mock.method(tmux, 'probeSession', absent);
+        const asyncProbe = t.mock.method(tmux, 'probeSessionAsync', async (target) => absent(target));
+        t.mock.method(s, 'apiOrigin', () => origin);
+        t.mock.method(s, 'now', () => now);
+        t.mock.method(s, 'clock', () => now);
+        t.mock.method(s, 'settleSends', () => {});
+        for (const method of ['capturePane', 'cursorInfo', 'sendRawKey', 'injectMaster']) {
+          t.mock.method(s, method, () => { unexpected.push(method); });
+        }
+        t.mock.method(s, 'readPaneAsync', async (target) => {
+          const answer = { cap: { lines: pane.rows.slice(), alternateScreen: false }, cursor: { ...pane.cursor } };
+          reads.push({ target, answer });
+          return answer;
+        });
+        t.mock.method(s, 'injectCommand', async (name, command, options) => {
+          writes.push({ name, command, options, read: reads.at(-1) });
+          return { ok: true };
+        });
+        // A recorded command says nothing about acceptance by a real engine.
+        const verify = t.mock.method(s, 'verifySubmission', async () => ({ outcome: 'unknown' }));
+
+        assert.equal(wake.isRunning(), false);
+        assert.ok(wake.ENGINE_WAKE_PROFILES.grok.placeholderSgr.includes('3;38;2;88;88;88'));
+        // bindProject supplies no preflight. Its step-free launch therefore
+        // owes recovery. Clear only this scratch binding through the normal
+        // recovery service and check the stored launch before giving it mail.
+        const sequence = store.launchSequences.getBySession(sessionId);
+        assert.equal(sequence.launchId, bBuilder.launchId);
+        assert.equal(sequence.projectId, builder.id);
+        assert.equal(recovery.isNotApplicableDamagedHandoff(sequence), true);
+        assert.equal(sessions.activeStartupReadiness(builder).state, 'needs-attention');
+        const result = recovery.clearOneLaunch({
+          project: builder, sessionId, sequenceId: sequence.id,
+          recoveryRevision: sequence.recoveryRevision,
+          clearance: 'open-install-unverified', clearedBy: null
+        });
+        assert.equal(result.outcome, recovery.OUTCOMES.CLEARED);
+        const admitted = store.launchSequences.getBySession(sessionId);
+        assert.equal(admitted.launchId, bBuilder.launchId);
+        assert.ok(admitted.recoveryClearedAt);
+        const readiness = sessions.activeStartupReadiness(builder);
+        assert.equal(readiness.sequenceId, sequence.id);
+        assert.equal(readiness.state, 'ready');
+        assert.equal(readiness.blocker, null);
+        store.projectConfig.save(builder.path, { ...store.projectConfig.load(builder.path), medusaWake: true });
+        const sent = await call(server, 'POST', pmBase() + '/send', { to: builderWs, message: 'ping' }, bPM.headers);
+        assert.equal(sent.status, 200, JSON.stringify(sent.data));
+        assert.ok(tmux.readSessionEnv.mock.callCount() > 0, 'the bound send checked the simulated Advisor pane');
+        const id = sent.data.id;
+        deliverToBuilder(id);
+        const exchange = () => store.medusaExchanges.getByHubId(id, 'send');
+        const exchangeId = exchange().exchange_id;
+        const facts = (kind) => store.medusaExchanges.facts(exchangeId).filter((f) => f.fact === kind);
+        const pending = () => {
+          assert.equal(medusa.getStatus(sessionId).unread, 1);
+          assert.deepEqual(medusa.getMessages(sessionId, { roleLabels: false }).map((m) => m.id), [id]);
+          assert.equal(facts('read').length, 0);
+          assert.equal(facts('acknowledged').length, 0);
+        };
+        assert.equal(exchange().recipient_workspace_id, builderWs);
+        assert.equal(exchange().state, 'delivered');
+        pending();
+
+        // Queue mail before start so the arrival shortcut cannot race the
+        // timer path. Advance one observation at a time, without real sleeps.
+        const tick = async () => {
+          now += 5000;
+          s.tick({ async: true });
+          await new Promise((resolve) => setImmediate(resolve));
+          assert.deepEqual(unexpected, []);
+          return wake.verdictFor(sessionId)?.reason;
+        };
+        const observe = async (reason) => {
+          const count = reads.length;
+          assert.equal(await tick(), reason);
+          assert.equal(reads.length, count + 1);
+          const { target, answer } = reads.at(-1);
+          assert.equal(target, tmuxSession);
+          assert.deepEqual(answer.cap.lines, pane.rows);
+          assert.deepEqual(answer.cursor, pane.cursor);
+          if (reason !== 'nudged') {
+            assert.equal(writes.length, 0);
+            assert.equal(facts('wake_attempted').length, 0);
+          }
+          pending();
+        };
+
+        wake.start({ intervalMs: 2 ** 30 });
+        try {
+          const budget = wake.IDLE_TICKS_REQUIRED;
+          if (hold) {
+            assert.ok(draft.cursor.line.includes(typed + 'text'));
+            assert.ok(mixed.includes(typed + greyGo));
+            assert.ok(almost.includes('\x1b[3m\x1b[38;2;88;88;89mgo\x1b[0m'));
+            for (let i = 0; i < budget; i++) await observe('pane-composer-has-input');
+            assert.equal(exchange().state, 'wake_blocked');
+            assert.equal(exchange().wake_code, 'pane-composer-has-input');
+            pane = suggestion;
+          }
+          for (let i = 1; i < budget; i++) await observe('pane-at-prompt');
+          await observe('nudged');
+
+          assert.equal(writes.length, 1);
+          const { name, command, options, read } = writes[0];
+          assert.equal(read, reads.at(-1));
+          const { cap, cursor } = read.answer;
+          const row = cap.lines[cursor.y];
+          assert.equal(row, wake._strip(cursor.line));
+          assert.match(row, /❯ go\s*│$/);
+          assert.ok(cursor.line.includes('❯ ' + greyGo));
+          const hint = cap.lines.at(-1).trim().split('│')[0].trim();
+          assert.equal(hint, 'Tab/→:accept suggestion');
+          assert.equal(name, builder.name);
+          assert.equal(options.sessionId, sessionId);
+          assert.equal(options.async, true);
+          assert.ok(command.includes('1 unread Medusa message'));
+          assert.ok(command.includes(origin + builderBase() + ':'));
+          const attempts = facts('wake_attempted');
+          assert.equal(attempts.length, 1);
+          const { nonce } = JSON.parse(attempts[0].detail_json);
+          assert.match(nonce, /^[0-9a-f]{12}$/);
+          assert.ok(command.endsWith('(wake ref ' + nonce + ')'));
+          assert.deepEqual(verify.mock.calls.map((c) => c.arguments), [[tmuxSession, 'grok', nonce]]);
+          assert.equal(facts('wake_accepted').length, 0);
+          assert.equal(await tick(), 'nudged');
+          pending();
+          assert.equal(writes.length, 1, 'no duplicate while awaiting the recipient');
+
+          // Simulate the recipient only after the addressed write and its
+          // durable attempt agree. The read and acknowledgement use real HTTP.
+          const inbox = await call(server, 'GET', builderBase() + '/messages', null, bBuilder.headers);
+          assert.equal(inbox.status, 200);
+          assert.deepEqual(inbox.data.messages.map((m) => m.id), [id]);
+          assert.equal(exchange().state, 'read');
+          assert.equal(facts('read')[0].actor, 'recipient');
+          const ack = await call(server, 'POST', builderBase() + '/read', { ids: [id] }, bBuilder.headers);
+          assert.equal(ack.status, 200);
+          assert.equal(exchange().state, 'closed');
+          assert.equal(exchange().terminal_code, 'acknowledged');
+          assert.equal(medusa.getStatus(sessionId).unread, 0);
+          assert.equal(await tick(), 'no-mail');
+          assert.equal(writes.length, 1);
+          assert.equal(facts('wake_attempted').length, 1);
+          assert.ok(asyncProbe.mock.callCount() > 0);
+          assert.equal(wake.masterIsLive(), false);
+          t.diagnostic('Simulated Admin-PM probes (sync/async) ' + syncProbe.mock.callCount() + '/' + asyncProbe.mock.callCount());
+          t.diagnostic([row.trim().replace(/\s+/g, ' '), hint, 'SGR 3 + 38;2;88;88;88',
+            'one simulated write, nonce matched, recipient read and acknowledged'].join(' | '));
+        } finally {
+          wake.stop();
+        }
+      });
+    }
   });
 
   it('refuses a normal send from a caller with no launch binding, before anything reaches the Hub or the record (#2233)', async () => {
