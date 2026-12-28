@@ -660,6 +660,16 @@ describe('one missing answer is a suspicion, not an outage (#4418)', () => {
     assert.deepEqual(h.shown, [['down', h.defaults.graceMs]]);
   });
 
+  it('who waits for the next answer hears of it once, after the page, and not of a missing one', () => {
+    const heard = [];
+    const h = makeSuspicionHarness(() => false, { onUp: () => heard.push('page') });
+    h.policy.onceAnswered(() => { heard.push('first'); h.policy.onceAnswered(() => heard.push('second')); });
+    h.policy.report(false);
+    assert.deepEqual(heard, []);
+    for (let i = 0; i < 3; i++) h.policy.report(true);
+    assert.deepEqual(heard, ['page', 'first', 'page', 'second', 'page']);
+  });
+
   for (const [when, at, sent] of [['before its check is due', 1000, []], ['while its check is out', 3000, [2000]]]) {
     it(`an answer ${when} takes the suspicion's timer with it: no further request`, async () => {
       const h = makeSuspicionHarness(() => 'hangs');
@@ -1148,6 +1158,42 @@ describe('landing.js: the project list\'s own message does not flash in a stall 
     for (const at of [0, 1000, 3000, 4999]) await h.fail(at);
     await h.answer(h.load(), 'ok');
     assert.deepEqual([h.said, h.visible(), h.policy.isSuspected()], [[], null, false]);
+  });
+
+  it('two short stalls are not added up: the list is asked for again between them', async () => {
+    const h = listPage();
+    await h.fail(0);
+    await h.fail(1000);
+    const lists = () => h.out.filter((r) => r.url === LIST);
+    assert.equal(lists().length, 2);
+    await h.pass(1000);
+    await h.answer(h.sent('/api/version'), 'ok');
+    assert.deepEqual(lists().slice(2).map((r) => r.at), [2000], 'with the first answer, and once');
+    await h.answer(h.sent(LIST), 'ok');
+    await h.fail(7000);
+    await h.fail(9000);
+    assert.deepEqual(h.said, []);
+  });
+
+  it('a list that alone stays away is asked for again once, not with every answer', async () => {
+    const h = listPage();
+    await h.fail(0);
+    for (const at of [1000, 2000, 3000]) {
+      await h.pass(at - h.clock);
+      await h.answer((h.api('/api/ports'), h.sent('/api/ports')), 'ok');
+      await h.cut(h.sent(LIST));
+    }
+    assert.deepEqual(h.out.filter((r) => r.url === LIST).map((r) => r.at), [0, 1000]);
+    await h.fail(5000);
+    assert.deepEqual(h.said, [[FAILED, 5000]]);
+  });
+
+  it('nor beside a list request that is still out', async () => {
+    const h = listPage();
+    await h.fail(0);
+    h.load();
+    await h.answer((h.api('/api/ports'), h.sent('/api/ports')), 'ok');
+    assert.equal(h.out.filter((r) => r.url === LIST).length, 2);
   });
 
   it('an outage has one message, and "Reconnected" then stays its three seconds', async () => {

@@ -2232,7 +2232,8 @@ function renderHeldWakeBadge(project) {
  * that nobody answered while the server is in doubt or gone: that is the
  * connection's message (`reportConnection`, #4418). Only a list that stays
  * unanswered as long as an outage would, while the server answers others, is
- * told here. A refusal is told at once.
+ * told here, and for that it is asked for again as soon as the server answers.
+ * A refusal is told at once.
  * @returns {Promise<void>}
  */
 async function loadProjects() {
@@ -2325,7 +2326,17 @@ async function loadProjects() {
         return;
       }
       if (typeof state._projectsUnansweredSince !== 'number') state._projectsUnansweredSince = Date.now();
-      if (Date.now() - state._projectsUnansweredSince < window.TC_RECONNECT_DEFAULTS.graceMs) return;
+      const since = state._projectsUnansweredSince;
+      // Only a new request tells a list that alone stays away from one that a
+      // stall cut, and the next poll may fall into the next stall. So ask again
+      // with the server's next answer, once for each streak, unless someone
+      // has asked since.
+      reconnectPolicy.onceAnswered(() => {
+        if (state._projectsTicket !== ticket || state._projectsAskedAgainFor === since) return;
+        state._projectsAskedAgainFor = since;
+        loadProjects();
+      });
+      if (Date.now() - since < window.TC_RECONNECT_DEFAULTS.graceMs) return;
     }
     // A failed fetch used to return here with zero visible sign of it — the
     // project list simply stayed whatever it last was, indistinguishable from

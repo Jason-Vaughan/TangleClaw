@@ -150,6 +150,8 @@
     // The suspicion the open outage grew from, or null. The answer to one of its
     // own checks ends that outage, and no other.
     let outageFrom = null;
+    // Who asked to hear of the next answer, see `onceAnswered`.
+    let waiting = [];
 
     /**
      * Next delay, spread across ±`jitterRatio` of the base.
@@ -172,6 +174,9 @@
     function answered() {
       clearSuspicion();
       onUp();
+      const due = waiting;
+      waiting = [];
+      for (const fn of due) fn();
     }
 
     /**
@@ -385,6 +390,13 @@
         if (outageStartedAt === null) return;
         await attempt();
       },
+
+      /**
+       * Run something once, with the next answer from the server, for a caller
+       * that lost its request and wants to ask again when that makes sense.
+       * @param {() => void} fn
+       */
+      onceAnswered(fn) { waiting.push(fn); },
 
       // The reads below exist so this state machine can be ASSERTED on
       // rather than inferred from what a page happened to render — the outage
