@@ -304,6 +304,18 @@ describe('tc chunk-boundary (#4406)', () => {
       }
     });
 
+    it('says that a live pane without a session record has no recorded session ID', async () => {
+      const untracked = {
+        active: true, project: 'Lane B', engine: null, tmuxSession: 'Lane-B', startedAt: null, durationSeconds: null,
+        incomplete: ['idle', 'lastOutputAge'], cause: null, idle: null, lastOutputAge: null, untracked: true
+      };
+      const r = await run(['clear', 'cbr_1'], at(sent(), untracked, { ok: true }));
+      assert.deepEqual([r.code, r.stdout], [2, '']);
+      assert.match(r.stderr, /was not typed\. The intent names session 41, but the live pane of "Lane B" has no recorded session ID\./);
+      assert.doesNotMatch(r.stderr, /undefined|no session/);
+      assert.deepEqual(r.calls.filter((c) => c[0] === 'POST'), []);
+    });
+
     it('tells a refusal, where nothing was typed, from an answer that leaves it open', async () => {
       const no = await run(['clear', 'cbr_1'], at(sent(), live, refused(409, 'TARGET_NOT_SAFE_TO_CLEAR', 'not safe to clear')));
       assert.equal(no.code, 2);
