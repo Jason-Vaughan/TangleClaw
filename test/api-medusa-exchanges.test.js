@@ -25,6 +25,7 @@ const tmux = require('../lib/tmux');
 const gateFallback = require('../lib/gate-fallback');
 const { createServer } = require('../server');
 const { operatorHeaders, bindProject } = require('./_shared-docs-callers');
+require('./_tmux-guard').installTmuxGuard();
 
 const OPEN = 1;
 
