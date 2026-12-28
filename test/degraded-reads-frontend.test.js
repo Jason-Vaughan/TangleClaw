@@ -566,7 +566,8 @@ describe('the dashboard actually consults the helpers (#885)', () => {
     const render = liftRenderer(landing, 'async function loadProjects()', 'loadProjects', {
       document: { getElementById: () => null },
       state,
-      api: async (url) => (url === '/api/projects?archived=true' ? { projects: [], scan } : { projects: [] }),
+      api: async () => ({ projects: [] }),
+      window: { tcCreateApi: () => async (url) => (url === '/api/projects?archived=true' ? { projects: [], scan } : { projects: [] }) },
       showToast: () => {}, hideToast: () => {},
       collectTags: () => {}, collectEngines: () => {},
       renderProjects: () => {}, renderSessionCount: () => {}, updateUnregisteredToggle: () => {},

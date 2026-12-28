@@ -39,9 +39,9 @@ const LONG_PATH = `/private/tmp/${'a'.repeat(60)}/${'b'.repeat(40)}/codex`.slice
  * `showToast`, `hideToast`, `setConnected`, `doLaunchProject` and the refusal's
  * pointer, with timers that run only when the test says so and honour
  * `clearTimeout` as a browser does.
- * @param {object} launch - What the launch request does: `{refusal}` answers
- *   409 with that body, `{throws}` rejects with that error
- * @returns {object} The page: `toast`, `timers`, `opened`, `escape()`, the lifted functions
+ * @param {object} launch - What the launch request does: `{refusal, status}`
+ *   answers with that body, 409 by default; `{throws}` rejects with that error
+ * @returns {object} The page: `toast`, `timers`, `opened`, `reported`, `escape()`, the lifted functions
  */
 function page(launch) {
   const { doc } = makeDocument(['toast']);
@@ -67,6 +67,7 @@ function page(launch) {
     }
   };
   const opened = [];
+  const reported = [];
   const ctx = {
     document: {
       getElementById: (id) => doc.getElementById(id),
@@ -83,8 +84,9 @@ function page(launch) {
     openIsolationOverrideSettings: (name) => opened.push(name),
     tcFetch: async () => {
       if (launch && launch.throws) throw launch.throws;
-      return { ok: false, status: 409, json: async () => (launch && launch.refusal) || { error: 'refused' } };
+      return { ok: false, status: (launch && launch.status) || 409, json: async () => (launch && launch.refusal) || { error: 'refused' } };
     },
+    reportConnection: (answered) => { reported.push(answered); ctx.setConnected(answered); },
     navigateToSession: () => {},
     closeStrandedLaunchModal: () => {}
   };
@@ -101,6 +103,7 @@ function page(launch) {
     toast,
     timers,
     opened,
+    reported,
     ctx,
     /** Press Escape with focus in the message. */
     escape() { keydown.forEach((fn) => fn({ key: 'Escape' })); },
@@ -160,6 +163,36 @@ describe('a refused launch stays until it is dismissed (#2339)', () => {
     assert.deepEqual(p.opened, ['alpha']);
     assert.equal(p.toast.classList.contains('visible'), false);
     assert.equal(p.toast.childNodes.length, 0);
+  });
+});
+
+describe('a launch says whether the server answered it (#4418)', () => {
+  const STRANDED = { error: 'Two wraps are stranded.', code: 'STRANDED_WRAPS', items: [{ id: 1 }] };
+  for (const [what, launch, reported] of [
+    ['a refusal', { refusal: VERSION_REFUSAL }, [true]],
+    ['the server\'s own 503', { status: 503, refusal: { error: 'tmux did not answer', code: 'TMUX_UNAVAILABLE' } }, [true]],
+    ['a refusal that opens the stranded-wraps dialog', { refusal: STRANDED }, [true]],
+    ['the service worker\'s 503', { status: 503, refusal: { error: 'network-unreachable' } }, [false]],
+    ['a dropped connection', { throws: new TypeError('Failed to fetch') }, [false]],
+    ['an answer it cannot read', { throws: new SyntaxError('not JSON') }, []]
+  ]) {
+    it(`${what}: ${JSON.stringify(reported)}`, async () => {
+      const p = page(launch);
+      const dialogs = [];
+      p.ctx.openStrandedLaunchModal = (d) => dialogs.push(d.name);
+      await p.ctx.doLaunchProject('alpha', 'default');
+      assert.deepEqual(p.reported, reported);
+      assert.deepEqual(dialogs, launch.refusal === STRANDED ? ['alpha'] : []);
+    });
+  }
+
+  it('a refusal shown inside the open stranded-wraps dialog counts as well', async () => {
+    const p = page({ refusal: { error: 'Still held.' } });
+    const said = [];
+    p.ctx.showStrandedLaunchError = (text) => said.push(text);
+    p.ctx.strandedLaunch = { name: 'alpha' };
+    await p.ctx.doLaunchProject('alpha', 'default', null, [1]);
+    assert.deepEqual([p.reported, said], [[true], ['Still held.']]);
   });
 });
 

@@ -7,7 +7,12 @@
 // test.js); this file's only job is the HTTP wiring: project-scoping (a
 // receipt id must not be reachable across projects, same discipline as the
 // merge-gate and governed-wrap routes), access control, and that the real
-// server answers what the handlers themselves already return.
+// server answers what the handlers themselves already return. A clear bound to a
+// recorded intent (#4406) runs here all the way to the pane: tmux and the panes
+// are `helpers/pane-model.js`, and no real tmux is reached.
+
+const { PaneModel, takeOverBlockingTmux } = require('./helpers/pane-model');
+takeOverBlockingTmux();
 
 const { describe, it, before, after, beforeEach } = require('node:test');
 const assert = require('node:assert/strict');
@@ -20,7 +25,13 @@ setLevel('error');
 
 const store = require('../lib/store');
 const cb = require('../lib/chunk-boundary');
-const { createServer } = require('../server');
+const control = require('../lib/control-state');
+const launchSequence = require('../lib/launch-sequence');
+const master = require('../lib/master');
+const tmux = require('../lib/tmux');
+const { VERB_ROSTER } = require('../lib/tc-verbs');
+const serverModule = require('../server');
+const { createServer } = serverModule;
 const { bindProject, sendAs, operatorOf, operatorHeaders } = require('./_shared-docs-callers');
 
 describe('#2888: /api/sessions/:project/chunk-boundary/* routes (lib/routes/sessions.js)', () => {
@@ -63,6 +74,322 @@ describe('#2888: /api/sessions/:project/chunk-boundary/* routes (lib/routes/sess
       ...overrides
     };
   }
+
+  /**
+   * Run `tc chunk-boundary` in-process against this file's real routes.
+   * @param {object} headers - The caller's launch headers
+   * @param {object} caller - The caller's project row
+   * @returns {function(...string): Promise<{code: number, stdout?: string, stderr?: string}>}
+   */
+  function tcAs(headers, caller) {
+    const request = (method) => async (p, sent) => {
+      if (p.startsWith('/api/tc/whoami')) return { project: { id: caller.id, name: caller.name }, sessionId: null };
+      const r = await sendAs(server, method, p, sent, headers);
+      if (r.status < 400) return r.data;
+      throw Object.assign(new Error(`answered ${r.status}`), { status: r.status, code: r.data.code, body: r.data });
+    };
+    const verb = VERB_ROSTER.find((v) => v.id === 'chunk-boundary');
+    return (...argv) => verb.run({ argv, env: {}, getJson: request('GET'), postJson: request('POST') });
+  }
+
+  it('tc chunk-boundary takes a chunk through the whole protocol, and is held to the same refusals (#4406)', async () => {
+    const own = tcAs(binding.headers, project);
+    const evidence = path.join(tmpDir, 'evidence.json');
+    fs.writeFileSync(evidence, '{"passed":1}');
+    const create = (commit) => own('create', '--assignment', 'asg-tc', '--train', 'v6.9.1', '--chunk', '1', '--commit', commit, '--plan', 'p.md',
+      '--verification-file', evidence, '--checkpoint-file', evidence, '--reflection-complete', '--children-accounted', '--acknowledge');
+    const next = () => own('validate-next-dispatch', '--assignment', 'asg-tc', '--train', 'v6.9.1', '--next-chunk', '2');
+
+    const created = await create('c'.repeat(40));
+    assert.equal(created.code, 0, created.stderr);
+    const id = /receipt (cbr_[0-9a-f]+)/.exec(created.stdout)[1];
+    assert.match((await create('c'.repeat(40))).stdout, /^Already recorded/);
+    assert.match((await create('d'.repeat(40))).stderr, /differs in commitSha/);
+    assert.match((await next()).stderr, /HOLD \[boundary-incomplete\]/);
+
+    const strangerDir = fs.mkdtempSync(path.join(tmpDir, 'tc-stranger-'));
+    const stranger = store.projects.create({ name: 'chunk-boundary-tc-stranger', path: strangerDir, engine: 'claude' });
+    const refusedStranger = await tcAs(bindProject(stranger).headers, stranger)('clear-intent', id, '--session', '1', '--project', project.name);
+    assert.deepEqual([refusedStranger.code, /\[FORBIDDEN\]/.test(refusedStranger.stderr)], [2, true], refusedStranger.stderr);
+
+    assert.match((await own('clear-intent', id, '--session', String(binding.sessionId))).stderr, /CHUNK_BOUNDARY_TRANSITION_INVALID/, 'not before ready-to-clear');
+    assert.equal((await own('ready-to-clear', id)).code, 0);
+    assert.equal((await own('clear-intent', id, '--session', String(binding.sessionId))).code, 0);
+    const unseen = await own('clear', id);
+    assert.deepEqual([unseen.code, /nothing was sent\. The pane of .* could not be seen/.test(unseen.stderr)], [2, true], 'this session has no pane');
+    assert.match((await own('ready-after-clear', id)).stderr, /CHUNK_BOUNDARY_OUTCOME_NOT_SUCCESSFUL/);
+    assert.equal((await own('clear-outcome', id, '--outcome', 'success')).code, 0);
+    assert.match((await own('clear-outcome', id, '--outcome', 'failed')).stderr, /CHUNK_BOUNDARY_OUTCOME_ALREADY_RECORDED/);
+    assert.equal((await own('ready-after-clear', id)).code, 0);
+    const admitted = await next();
+    assert.deepEqual([admitted.code, /may be dispatched/.test(admitted.stdout)], [0, true], admitted.stderr);
+    assert.match((await own('list', '--assignment', 'asg-tc')).stdout, /^Chunk 1 .*ready_after_clear[^\n]*\nChunk 2 of asg-tc has no receipt/);
+  });
+
+  it('tc calls a repeated create with other or missing details different, and the same one recorded (#4406)', async () => {
+    const own = tcAs(binding.headers, project);
+    const evidence = path.join(tmpDir, 'details.json');
+    fs.writeFileSync(evidence, '{"passed":1}');
+    const create = (asg, ...details) => own('create', '--assignment', asg, '--train', 'v6.9.1', '--chunk', '1', '--commit', 'c'.repeat(40), '--plan', 'p.md',
+      '--verification-file', evidence, '--checkpoint-file', evidence, '--reflection-complete', '--children-accounted', '--acknowledge', ...details);
+    const both = ['--reflection-detail', 'no defect', '--children-detail', 'none ran'];
+    assert.match((await create('asg-plain')).stdout, /^Recorded/);
+    assert.match((await create('asg-plain')).stdout, /^Already recorded/, 'the store holds a detail nobody gave as null');
+    assert.match((await create('asg-plain', ...both)).stderr, /differs in reflectionDetail, childAccountingDetail\./);
+    assert.match((await create('asg-told', ...both)).stdout, /^Recorded/);
+    assert.match((await create('asg-told', ...both)).stdout, /^Already recorded/);
+    assert.match((await create('asg-told')).stderr, /differs in reflectionDetail, childAccountingDetail\./);
+  });
+
+  describe('a clear bound to its recorded intent (#4406)', () => {
+    const realExec = tmux._async.execFile;
+    const realActivity = serverModule._activityObserver.get;
+    let activity;
+    let model;
+    let count = 0;
+
+    beforeEach(() => {
+      model = new PaneModel();
+      model.install(tmux);
+      activity = 'at-rest';
+      serverModule._activityObserver.get = () => ({ activity, reason: 'test', observedAt: null, ageSeconds: 0 });
+    });
+    after(async () => {
+      await tmux.settleSends();
+      tmux._async.execFile = realExec;
+      serverModule._activityObserver.get = realActivity;
+    });
+
+    /**
+     * A project of its own with a bound session.
+     * @param {string} what - Part of its name
+     * @returns {{project: object, headers: object, sessionId: number}}
+     */
+    function caller(what) {
+      count += 1;
+      const row = store.projects.create({ name: `cbc-${what}-${count}`, path: fs.mkdtempSync(path.join(tmpDir, `${what}-`)), engine: 'claude' });
+      return { project: row, ...bindProject(row) };
+    }
+
+    /**
+     * A lane with a pane, ready and safe to clear, whose receipt announces a
+     * clear, and the coordinator its assignment lets clear it.
+     * @param {object} [options]
+     * @param {boolean} [options.started=true] - Whether its launch is ready for work
+     * @param {string} [options.draft] - What already stands in its input line
+     * @returns {Promise<object>}
+     */
+    async function announced({ started = true, draft = '' } = {}) {
+      count += 1;
+      const name = `cbc-lane-${count}`;
+      const row = store.projects.create({ name, path: fs.mkdtempSync(path.join(tmpDir, 'lane-')), engine: 'claude' });
+      const start = () => store.sessions.start({
+        projectId: row.id, engineId: 'claude', tmuxSession: name,
+        launchSequence: launchSequence.buildSnapshot({
+          launchId: launchSequence.mintLaunchId(), project: row, engineProfile: store.engines.get('claude'), rules: [], rendered: null,
+          applicability: { applicable: false, reason: 'test' },
+          ...(started && { preflight: { verdict: 'ok', reason: 'nothing was left behind', requiresRecovery: false, requiresReconciliation: false,
+            worktreeDirty: false, evaluationFailed: false, evaluationMissing: false } })
+        })
+      });
+      const session = start();
+      const headers = { 'x-tangleclaw-project-id': String(row.id), 'x-tangleclaw-launch-id': store.launchSequences.getBySession(session.id).launchId };
+      const coordinator = caller('coordinator');
+      const { assignment } = control.create({
+        projectId: row.id, requestId: `cbc-${row.id}`, authority: { lifecycle: [`project:${coordinator.project.id}`], hold: [`project:${coordinator.project.id}`] }
+      }, { principal: 'operator', operatorProof: 'verified-session' });
+      const said = await sendAs(server, 'POST', '/api/tc/workload', { schema: 'tc.workload/1', state: 'complete', clearance: 'safe-to-clear', summary: 'chunk shipped' },
+        { ...headers, 'x-tangleclaw-cli': 'tc', 'x-tangleclaw-verb': 'workload.set' });
+      assert.equal(said.status, 201, JSON.stringify(said.data));
+      const { receipt } = cb.createChunkBoundaryReceipt({ ...body({ assignmentId: `asg-${name}`, lane: name, builder: name }), projectId: row.id });
+      cb.markReadyToClear(receipt.receiptId);
+      cb.recordClearIntent(receipt.receiptId, { targetSessionId: session.id });
+      const bound = { receiptId: receipt.receiptId, attempt: 1, sessionId: session.id };
+      const url = `/api/sessions/${name}/command`;
+      return {
+        project: row, name, session, headers, coordinator, assignment, bound, url, start, pane: model.add(name, { composer: draft }),
+        clear: (sent = { chunkBoundaryClear: bound }, as = coordinator.headers) => sendAs(server, 'POST', url, sent, as)
+      };
+    }
+
+    /** Assert that nothing was pasted into a lane. @param {object} l - From `announced` @param {string} what @returns {void} */
+    function nothingPasted(l, what) {
+      assert.deepEqual([l.pane.submitted, model.typed.filter((t) => t.endsWith('paste'))], [[], []], what);
+    }
+
+    /** What can happen to an announced clear before it goes in, and what the refusal then says. */
+    const CHANGES = {
+      'an outcome was recorded': [(l) => cb.recordClearOutcome(l.bound.receiptId, { outcome: 'uncertain' }), /attempt 1 already ended as "uncertain"/],
+      'it was superseded': [(l) => cb.supersedeChunkBoundaryReceipt(l.bound.receiptId, { reason: 're-planned' }), /was superseded/],
+      'the next attempt was announced': [(l) => cb.recordClearIntent(l.bound.receiptId, { targetSessionId: l.session.id }), /is at clear attempt 2, not 1/],
+      'the intent names another session': [
+        (l) => store.getDb().prepare('UPDATE chunk_boundary_receipts SET clear_target_session_id = 999999 WHERE receipt_id = ?').run(l.bound.receiptId),
+        /names session 999999, not/],
+      'no clear is announced any more': [
+        (l) => store.getDb().prepare("UPDATE chunk_boundary_receipts SET state = 'ready_to_clear' WHERE receipt_id = ?").run(l.bound.receiptId), /is at ready_to_clear/]
+    };
+
+    it('tc clear types exactly /clear, once and unsigned, into the session the intent names', async () => {
+      const l = await announced();
+      const r = await tcAs(l.coordinator.headers, l.coordinator.project)('clear', l.bound.receiptId, '--project', l.name);
+      assert.deepEqual([r.code, r.stderr], [0, undefined]);
+      assert.deepEqual([l.pane.submitted, l.pane.composer, model.typed], [['/clear'], '', [`${l.name} C-u`, `${l.name} paste`, `${l.name} Enter`]],
+        'the input line is emptied first, as before every paste');
+      const own = await tcAs(l.headers, l.project)('clear', l.bound.receiptId);
+      assert.deepEqual([own.code, /did not paste \/clear\. Refused \[SLASH_COMMAND_OPERATOR_ONLY\]/.test(own.stderr)], [2, true], 'a lane may not clear itself');
+      assert.equal(l.pane.submitted.length, 1);
+    });
+
+    it('is refused on admission when anything it was bound to has changed', async () => {
+      const replaced = [(l) => { store.sessions.kill(l.session.id, 'replaced'); l.start(); }, /no longer the project's active session/];
+      const ended = [(l) => store.sessions.kill(l.session.id, 'ended'), /no longer the project's active session/];
+      for (const [what, [change, why]] of Object.entries({ ...CHANGES, 'its session was replaced': replaced, 'its session ended': ended })) {
+        const l = await announced();
+        change(l);
+        let asked = 0;
+        model.onCommand = () => { asked += 1; };
+        const r = await l.clear();
+        model.onCommand = null;
+        assert.deepEqual([r.status, r.data.code, asked], [409, 'CLEAR_BINDING_CHANGED', 0], `${what}, before tmux is asked anything: ${JSON.stringify(r.data)}`);
+        assert.match(r.data.error, why, what);
+        nothingPasted(l, what);
+      }
+    });
+
+    it('reads a receipt of another project as one that does not exist', async () => {
+      const l = await announced();
+      const other = await announced();
+      const foreign = await l.clear({ chunkBoundaryClear: { ...l.bound, receiptId: other.bound.receiptId } });
+      const unknown = await l.clear({ chunkBoundaryClear: { ...l.bound, receiptId: 'cbr_none' } });
+      assert.deepEqual([foreign.status, foreign.data.code], [409, 'CLEAR_BINDING_CHANGED']);
+      assert.deepEqual(foreign.data, unknown.data);
+      nothingPasted(l, 'foreign receipt');
+      nothingPasted(other, 'foreign lane');
+    });
+
+    it('is asked again before the first key and again right before the paste', async () => {
+      for (const [what, [change, why]] of Object.entries(CHANGES)) {
+        for (const moment of ['load-buffer', 'C-u']) {
+          const l = await announced({ draft: moment === 'C-u' ? 'a draft' : '' });
+          let changed = 0;
+          model.onCommand = (command, args) => {
+            if (changed || (command !== moment && !args.includes(moment))) return;
+            changed += 1;
+            change(l);
+          };
+          const r = await l.clear();
+          model.onCommand = null;
+          assert.deepEqual([changed, r.status, r.data.code], [1, 409, 'CLEAR_BINDING_CHANGED'], `${what} at ${moment}: ${JSON.stringify(r.data)}`);
+          assert.match(r.data.error, why, what);
+          nothingPasted(l, `${what} at ${moment}`);
+        }
+      }
+    });
+
+    it('does not reach the session that replaces the bound one while it is on its way', async () => {
+      for (const moment of ['load-buffer', 'C-u']) {
+        const l = await announced({ draft: moment === 'C-u' ? 'a draft' : '' });
+        model.onCommand = (command, args) => {
+          if (command !== moment && !args.includes(moment)) return;
+          model.onCommand = null;
+          store.sessions.kill(l.session.id, 'replaced');
+          l.start();
+        };
+        const r = await tcAs(l.coordinator.headers, l.coordinator.project)('clear', l.bound.receiptId, '--project', l.name);
+        assert.equal(r.code, 2, moment);
+        assert.match(r.stderr, /may or may not have been typed.*Do not send it again/, 'the ended session keeps the 404 it always had, which is not taken as proof');
+        nothingPasted(l, moment);
+      }
+    });
+
+    it('answers a caller who may not clear the lane the same for every receipt, and reads none', async () => {
+      const l = await announced();
+      const stranger = caller('stranger');
+      const realLaunch = master.liveMasterLaunchId;
+      const realRead = cb.getChunkBoundaryReceipt;
+      let reads = 0;
+      master.liveMasterLaunchId = () => ({ launchId: 'cbc-master-launch', answered: true, cause: null });
+      cb.getChunkBoundaryReceipt = (id) => { reads += 1; return realRead(id); };
+      try {
+        for (const [who, as, code] of [
+          ['the lane itself', l.headers, 'SLASH_COMMAND_OPERATOR_ONLY'], ['a stranger', stranger.headers, 'SLASH_COMMAND_OPERATOR_ONLY'],
+          ['no launch', {}, 'LAUNCH_BINDING_REQUIRED'],
+          ['the Admin-PM without its authority generation', { 'x-tangleclaw-role': 'master', 'x-tangleclaw-launch-id': 'cbc-master-launch' }, 'SLASH_COMMAND_OPERATOR_ONLY']
+        ]) {
+          const answers = [];
+          for (const over of [{}, { sessionId: l.session.id + 1 }, { attempt: 2 }, { receiptId: 'cbr_none' }]) {
+            const r = await l.clear({ chunkBoundaryClear: { ...l.bound, ...over } }, as);
+            assert.deepEqual([r.status, r.data.code], [403, code], `${who}: ${JSON.stringify(r.data)}`);
+            answers.push(r.data);
+          }
+          for (const a of answers) assert.deepEqual(a, answers[0], who);
+        }
+        assert.equal(reads, 0);
+      } finally {
+        master.liveMasterLaunchId = realLaunch;
+        cb.getChunkBoundaryReceipt = realRead;
+      }
+      nothingPasted(l, 'unauthorised');
+    });
+
+    it('meets every gate an ordinary clear meets, with the code it always had', async () => {
+      const held = await announced();
+      control.hold({ assignmentId: held.assignment.assignmentId, requestId: 'cbc-hold', reasonCode: 'boundary' }, { principal: `project:${held.coordinator.project.id}` });
+      const refusals = [[held, 423, 'CONTROL_HELD']];
+      const fenced = await announced();
+      store.coordinatorRotations.insert({
+        rotationId: 'rot_cbc_fence', attemptKey: 'cbc-fence-0001', projectId: fenced.project.id, sessionId: fenced.session.id,
+        launchId: fenced.headers['x-tangleclaw-launch-id'], engineId: 'claude', channelId: 1, sequenceId: 1, generation: 1, priorThreadId: 'old-thread',
+        checkpointSchema: 1, checkpointDigest: 'f'.repeat(64), checkpoint: {}, inboxIds: [], roleId: 'role-cbc', authorityVersion: 1, checkout: {}, github: [],
+        now: new Date().toISOString()
+      });
+      refusals.push([fenced, 409, 'COORDINATOR_FENCED'], [await announced({ started: false }), 409, 'STARTUP_NOT_READY']);
+      for (const [l, status, code] of refusals) {
+        const r = await l.clear();
+        assert.deepEqual([r.status, r.data.code], [status, code], JSON.stringify(r.data));
+        nothingPasted(l, code);
+      }
+      const busy = await announced();
+      activity = 'busy';
+      const r = await busy.clear();
+      assert.deepEqual([r.status, r.data.code, r.data.engineState], [409, 'TARGET_NOT_SAFE_TO_CLEAR', 'busy']);
+      nothingPasted(busy, 'busy');
+    });
+
+    it('takes no other field beside or inside it, and no value of another kind', async () => {
+      const l = await announced();
+      const inside = (over) => ({ chunkBoundaryClear: { ...l.bound, ...over } });
+      const without = (key) => { const rest = { ...l.bound }; delete rest[key]; return { chunkBoundaryClear: rest }; };
+      const forms = [
+        ...[['command', '/clear'], ['rawKey', 'Enter'], ['enter', true], ['enter', false], ['priority', true], ['startupIntervention', true], ['other', null]]
+          .map(([key, value]) => ({ ...inside(), [key]: value })),
+        ...[null, true, 'cbr_1', [], {}].map((value) => ({ chunkBoundaryClear: value })),
+        ...['receiptId', 'attempt', 'sessionId'].map(without),
+        ...[{ extra: 1 }, { receiptId: '' }, { receiptId: ' ' }, { receiptId: 7 }, { attempt: 0 }, { attempt: '1' }, { attempt: 1.5 },
+          { sessionId: String(l.bound.sessionId) }, { sessionId: -1 }, { sessionId: null }].map(inside)
+      ];
+      for (const form of forms) {
+        const r = await l.clear(form);
+        assert.deepEqual([r.status, r.data.code], [400, 'BAD_REQUEST'], JSON.stringify(form));
+      }
+      nothingPasted(l, 'mixed forms');
+    });
+
+    it('names an attempt and does not use it up: two requests before an outcome both go in, a known limit', async () => {
+      const l = await announced();
+      const got = await Promise.all([l.clear(), l.clear()]);
+      assert.deepEqual([got.map((r) => r.status), l.pane.submitted], [[200, 200], ['/clear', '/clear']], 'why one sender and one try is the documented rule');
+      cb.recordClearOutcome(l.bound.receiptId, { outcome: 'success' });
+      assert.equal((await l.clear()).data.code, 'CLEAR_BINDING_CHANGED');
+      assert.equal(l.pane.submitted.length, 2);
+    });
+
+    it('is announced where a receipt is read by its ID', async () => {
+      const l = await announced();
+      const r = await sendAs(server, 'GET', `/api/sessions/${l.name}/chunk-boundary/${l.bound.receiptId}`, undefined, l.coordinator.headers);
+      assert.deepEqual([r.status, r.data.boundClear, r.data.receipt.receiptId], [200, true, l.bound.receiptId]);
+    });
+  });
 
   it('404s for an unknown project', async () => {
     const r = await sendAs(server, 'GET', '/api/sessions/does-not-exist/chunk-boundary/does-not-exist', undefined, writeHeaders);

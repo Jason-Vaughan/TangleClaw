@@ -55,10 +55,10 @@ const state = {
 
 // ── API Helpers ──
 // Bound from the shared factory in /api-helper.js (loaded before this file).
-// `setConnected` is a function declaration below and is hoisted, so the
+// `reportConnection` is a function declaration below and is hoisted, so the
 // factory captures the live reference. See PR for #82 for rationale.
 
-const api = window.tcCreateApi({ setConnected });
+const api = window.tcCreateApi({ setConnected: reportConnection });
 const apiMutate = window.tcCreateApiMutate(api);
 
 // #3515: one tab polls /api/projects and /api/ports for every dashboard tab on
@@ -164,6 +164,12 @@ const updateBeacon = window.tcCreateUpdateBeacon({
 // page supplies only how to probe and what to render.
 const reconnectPolicy = tcCreateReconnectPolicy({
   probe: () => loadProjects(),
+  // A request of its own, so it never writes the page's `api.lastError`. It
+  // reports to the policy's callback for this one check, not to
+  // `reportConnection`, which could not tell when the check ends too late.
+  confirm: (report) => window.tcCreateApi({ setConnected: report })('/api/version'),
+  onDown: () => setConnected(false),
+  onUp: () => setConnected(true),
   onEscalate: () => renderUnreachableState(),
   onRecover: () => hideUnreachableState()
 });
@@ -235,6 +241,22 @@ async function retryConnectionNow() {
   }
 }
 
+/**
+ * Take one request's outcome, answered or not (#4418). Every `api()` of this
+ * page reports here, except the policy's own checks, and never to
+ * `setConnected`: the policy decides when missing answers are an outage, and
+ * `setConnected` only shows it.
+ * @param {boolean} answered
+ */
+function reportConnection(answered) {
+  reconnectPolicy.report(answered);
+}
+
+/**
+ * Show whether the server answers: the toast, and the retry loop behind it.
+ * Called by the policy, see `reportConnection`.
+ * @param {boolean} connected
+ */
 function setConnected(connected) {
   if (state.connected === connected) return;
   state.connected = connected;
@@ -1174,7 +1196,7 @@ let isolationOverrideBannerRead = 0;
  */
 async function refreshIsolationOverrideBanner() {
   const read = ++isolationOverrideBannerRead;
-  const once = window.tcCreateApi({ setConnected });
+  const once = window.tcCreateApi({ setConnected: reportConnection });
   const settings = await once('/api/launch/isolation-overrides');
   const failure = { error: once.lastError, code: once.lastErrorCode };
   if (read !== isolationOverrideBannerRead) return false;
@@ -2195,16 +2217,25 @@ function renderHeldWakeBadge(project) {
 /**
  * Load the project list and render it.
  *
- * Takes one optional argument, `{poll: true}`, which the background poll
- * passes (#3515). With no argument (every other caller: first paint, actions,
+ * Takes one optional argument. The background poll passes `{poll: true}`
+ * (#3515). With no argument (every other caller: first paint, actions,
  * the reconnect probe) it is this tab's own fetch of the full list, archived
  * included, exactly as before. The poll instead goes through the cross-tab
  * coalescer and asks for registered projects only, folding in the last
  * archived list it has. The archived list is refreshed every
  * ARCHIVED_REFRESH_EVERY_POLLS polls, every poll while the Archived section is
- * open, and whenever there is none yet. The argument is read from
+ * open, and whenever there is none yet. The one repeated request after a
+ * missing answer passes `{again: true}` (#4418): nobody waits for it, so any
+ * list that came later wins over it. The argument is read from
  * `arguments`, so the declaration stays `loadProjects()`, the exact text
  * several tests lift it by.
+ *
+ * A list that does not come has a message of its own, but not for a request
+ * that nobody answered while the server is in doubt or gone: that is the
+ * connection's message (`reportConnection`, #4418). Only a list that stays
+ * unanswered as long as an outage would, while the server answers others, is
+ * told here, and for that it is asked for again as soon as the server answers.
+ * A refusal is told at once.
  * @returns {Promise<void>}
  */
 async function loadProjects() {
@@ -2241,9 +2272,18 @@ async function loadProjects() {
   // one anyone wants that can go stale out from under it.
   const myAwarenessGeneration = (state._awarenessGeneration || 0) + 1;
   state._awarenessGeneration = myAwarenessGeneration;
+  // The list is asked for by an `api()` of its own, so its outcome is known for
+  // this very request, whatever others end at the same moment (#4418). Null:
+  // it was not asked for here, or ended without saying.
+  let answered = null;
+  const askList = window.tcCreateApi({
+    setConnected: (up) => { answered = up; reportConnection(up); }
+  });
+  const ticket = (state._projectsTicket || 0) + 1;
+  state._projectsTicket = ticket;
   const projectsPromise = (poll && pollCoalescer)
-    ? pollCoalescer.run(projectsUrl, () => api(projectsUrl))
-    : api(projectsUrl);
+    ? pollCoalescer.run(projectsUrl, () => askList(projectsUrl))
+    : askList(projectsUrl);
   // #3655: same cross-tab sharing as the project list just above while
   // polling. NOT also wrapped in `coalesceInFlight` — unlike server-info
   // and orphan-hooks-scan below, this fetch already has its own two
@@ -2276,20 +2316,56 @@ async function loadProjects() {
   // body back as it was instead of a ReferenceError.
   const fetched0 = await projectsPromise;
   const data = typeof tcHydrateProjectEngines === 'function' ? tcHydrateProjectEngines(fetched0) : fetched0;
+  const failedText = 'Could not load the project list — retrying…';
+  // A list that was asked for later may be on the page already. Then this one
+  // is old news, and nothing of it is shown. A list taken over from another tab
+  // can be older than its place in the order says, so it outdates a failure and
+  // the repeated request below, but not a list this tab asked for itself.
+  const newest = data && !opts.again ? state._projectsOwnTicket : state._projectsLoadedTicket;
+  if (ticket < (newest || 0)) {
+    // The later list may have come without the archived projects: get them with
+    // the next poll.
+    if (data && includeArchived) state._projectsPollCount = -1;
+    return;
+  }
   if (!data) {
+    if (answered === false) {
+      // An outage speaks for the list too, and what fails after it counts anew.
+      if (reconnectPolicy.isOutage()) {
+        state._projectsUnansweredSince = null;
+        state._projectsLoadFailing = false;
+        return;
+      }
+      if (typeof state._projectsUnansweredSince !== 'number') state._projectsUnansweredSince = Date.now();
+      const since = state._projectsUnansweredSince;
+      // Only a new request tells a list that alone stays away from one that a
+      // stall cut, and the next poll may fall into the next stall. So ask again
+      // with the server's next answer, once for each streak, unless someone
+      // has asked since.
+      reconnectPolicy.onceAnswered(() => {
+        if (state._projectsTicket !== ticket || state._projectsAskedAgainFor === since) return;
+        state._projectsAskedAgainFor = since;
+        loadProjects({ again: true });
+      });
+      if (Date.now() - since < window.TC_RECONNECT_DEFAULTS.graceMs) return;
+    }
     // A failed fetch used to return here with zero visible sign of it — the
     // project list simply stayed whatever it last was, indistinguishable from
     // "nothing changed." One toast per failing STREAK, not one per poll: a
     // sustained outage would otherwise retoast every ten seconds.
     if (!state._projectsLoadFailing) {
       state._projectsLoadFailing = true;
-      showToast('Could not load the project list — retrying…', 'warn');
+      showToast(failedText, 'warn');
     }
     return;
   }
+  state._projectsLoadedTicket = Math.max(state._projectsLoadedTicket || 0, ticket);
+  if (answered !== null) state._projectsOwnTicket = ticket;
+  state._projectsUnansweredSince = null;
   if (state._projectsLoadFailing) {
     state._projectsLoadFailing = false;
-    hideToast();
+    // Another message may have taken the place since, such as "Reconnected".
+    hideToast(failedText);
   }
   // #3515: a registered-only answer is folded together with the last archived
   // list this tab has, so the Archived section keeps its count between the
@@ -2811,6 +2887,8 @@ async function doLaunchProject(name, launchMode, continuityMode, acknowledgeStra
 
     if (!res.ok) {
       if (btn) { btn.textContent = originalText; btn.classList.remove('is-launching'); }
+      // A refusal is an answer too. The service worker's own 503 is not one.
+      reportConnection(!(res.status === 503 && data.error === 'network-unreachable'));
       // #1539: stranded wraps hold the launch. Show them and let the operator
       // acknowledge and launch in one step, with the same launch choices.
       if (data.code === 'STRANDED_WRAPS' && Array.isArray(data.items) && data.items.length > 0) {
@@ -2833,7 +2911,7 @@ async function doLaunchProject(name, launchMode, continuityMode, acknowledgeStra
       return;
     }
 
-    setConnected(true);
+    reportConnection(true);
     closeStrandedLaunchModal();
     // #2401: carry the warning across navigation instead of showing it here
     // — navigateToSession's hard `window.location` assignment tears this
@@ -2849,7 +2927,7 @@ async function doLaunchProject(name, launchMode, continuityMode, acknowledgeStra
   } catch (err) {
     if (btn) { btn.textContent = originalText; btn.classList.remove('is-launching'); }
     if (err.name === 'TypeError' || err.message === 'Failed to fetch') {
-      setConnected(false);
+      reportConnection(false);
     }
     if (acknowledgeStranded && strandedLaunch && strandedLaunch.name === name) {
       showStrandedLaunchError(`Launch failed: ${err.message}`);

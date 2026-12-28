@@ -127,8 +127,10 @@ describe('#1180 detectAtPrompt — wired to a real session row', () => {
     // A first attempt passed `active.engine`; store rows map engine_id ->
     // engineId, so the profile lookup was always undefined and every call fell
     // through to the legacy path. Dead code the suite could not see.
-    assert.match(sessionsSrc, /detectAtPrompt\(active\.tmuxSession, active\.engineId\)/);
-    assert.doesNotMatch(sessionsSrc, /detectAtPrompt\([^)]*\.engine\)/,
+    // The key may be followed by more arguments (#4417 hands over the pane it
+    // has read), so each pattern ends at the end of the key, not of the call.
+    assert.match(sessionsSrc, /detectAtPrompt\(active\.tmuxSession, active\.engineId\b/);
+    assert.doesNotMatch(sessionsSrc, /detectAtPrompt\([^)]*\.engine\b/,
       'a session row has no `engine` key — that spelling makes the call inert');
   });
 
