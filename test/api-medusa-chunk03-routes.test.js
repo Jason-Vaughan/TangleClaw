@@ -79,13 +79,13 @@ describe('API — Medusa Chunk 03 routes (send / roster)', () => {
   /**
    * @param {string} urlPath - Path to request.
    * @param {string} method - HTTP method.
-   * @param {object|null} [body] - JSON body.
+   * @param {object|Buffer|null} [body] - JSON object, exact payload bytes, or null for no body.
    * @param {Record<string, string>} [callerHeaders] - Who is asking.
    * @returns {Promise<{status: number, data: object}>}
    */
   function req(urlPath, method, body, callerHeaders = {}) {
     return new Promise((resolve, reject) => {
-      const payload = body ? JSON.stringify(body) : null;
+      const payload = Buffer.isBuffer(body) ? body : body && JSON.stringify(body);
       const headers = {
         ...(payload ? { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(payload) } : {}),
         ...callerHeaders
@@ -106,6 +106,7 @@ describe('API — Medusa Chunk 03 routes (send / roster)', () => {
     });
   }
 
+  let mate;
   let fleets = 0;
   /**
    * Put the sender in a project group with a project that owns the fake
@@ -114,13 +115,17 @@ describe('API — Medusa Chunk 03 routes (send / roster)', () => {
    * @returns {function(): void} Undo: both projects leave the group.
    */
   function joinFleet() {
-    const mate = store.projects.create({
-      name: `fleetmate-c03-${++fleets}`, path: fs.mkdtempSync(path.join(os.tmpdir(), 'tc-medusa-c03-mate-')), engine: 'claude'
-    });
-    ['live-ws', 'offline-ws'].forEach((id, i) => {
-      require('../lib/medusa-registry').ensureWorkspaceId(mate.path, `mate-${i}`, 'Mate', id);
-    });
-    const group = store.projectGroups.create({ name: `c03-fleet-${fleets}` });
+    // Leaving a group keeps its projects' registries. Give each workspace
+    // one owner so project sort order cannot change which fleet it belongs to.
+    if (!mate) {
+      mate = store.projects.create({
+        name: 'fleetmate-c03', path: fs.mkdtempSync(path.join(os.tmpdir(), 'tc-medusa-c03-mate-')), engine: 'claude'
+      });
+      ['live-ws', 'offline-ws'].forEach((id, i) => {
+        require('../lib/medusa-registry').ensureWorkspaceId(mate.path, `mate-${i}`, 'Mate', id);
+      });
+    }
+    const group = store.projectGroups.create({ name: `c03-fleet-${++fleets}` });
     store.projectGroups.addMember(group.id, project.id);
     store.projectGroups.addMember(group.id, mate.id);
     return () => {
@@ -304,6 +309,34 @@ describe('API — Medusa Chunk 03 routes (send / roster)', () => {
       assert.equal(allowed.status, 200);
       assert.equal(bridge.received.length, 1);
     });
+
+    for (const policy of [undefined, 'opt-in']) {
+      for (const [label, payload] of [['zero bytes', Buffer.alloc(0)], ['JSON null', Buffer.from('null')]]) {
+        it(`refuses a project send with ${label} and ${policy ?? 'absent'} policy (#4420)`, async (t) => {
+          const intents = t.mock.method(require('../lib/medusa-exchanges'), 'createSendIntent');
+          const sends = t.mock.method(medusa, 'sendMessage');
+          const wake = require('../lib/medusa-wake');
+          const scans = t.mock.method(wake, 'requestScan');
+          const marks = t.mock.method(wake, 'markNoWake');
+          const previous = store.config.load({ persistedOnly: true });
+          try {
+            // JSON serialization omits the undefined key, as in a legacy config.
+            store.config.save({ ...previous, medusaCrossFleetPolicy: policy });
+            const { status, data } = await req('/api/sessions/sender/medusa/send', 'POST', payload, pane.headers);
+            assert.equal(status, 403);
+            assert.equal(data.code, 'CROSS_FLEET_FORBIDDEN');
+            assert.match(data.error, /--cross-fleet/);
+            assert.equal(intents.mock.callCount(), 0);
+            assert.equal(sends.mock.callCount(), 0);
+            assert.equal(bridge.received.length, 0);
+            assert.equal(scans.mock.callCount(), 0);
+            assert.equal(marks.mock.callCount(), 0);
+          } finally {
+            store.config.save(previous);
+          }
+        });
+      }
+    }
 
     it('blocked refuses an override before intent, Bridge or wake and still admits ordinary sends', async (t) => {
       const intents = t.mock.method(require('../lib/medusa-exchanges'), 'createSendIntent');
