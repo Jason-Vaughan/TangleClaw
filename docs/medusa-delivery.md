@@ -729,5 +729,7 @@ Shared-document revisions and notices: `lib/shared-docs.js`, `lib/store.js` (`sh
 
 What each wake tick and watchdog pass cost is recorded in memory by `lib/tick-meter.js`
 (`medusaWake.tickMetrics()`, `medusaWatchdog.tickMetrics()`); it observes and decides nothing.
+Neither is on a route, but the server log sums up the wake monitor's rounds after every 60 of them,
+about every 5 minutes (`medusa-wake: rounds`); the watchdog's passes stay in memory only (#4419).
 [medusa-wake-measurements.md](medusa-wake-measurements.md) holds the scale and lifecycle
 measurements taken with it (#2086).

@@ -16,7 +16,7 @@
 
 const { describe, it, beforeEach, afterEach, after } = require('node:test');
 const assert = require('node:assert/strict');
-const { setLevel } = require('../lib/logger');
+const { setLevel, setConsoleStream } = require('../lib/logger');
 const { useThrowawayStore } = require('./_engine-store');
 
 setLevel('error');
@@ -4690,5 +4690,132 @@ describe('medusa-wake — a Codex pane left Ready by /clear is woken again (#383
     assert.equal(asked, 0);
     assert.equal(codex.rebindThread(w.channelRow, ids, yes).written, true);
     assert.equal(codex.rebindThread(codexWorld().channelRow, ids).written, true, 'omitted, nothing is added');
+  });
+});
+
+describe('medusa-wake — what a round reads, and what the log says of it (#4419)', () => {
+  // As the module made them: the tests above replace them, and not all put them back.
+  const made = { ...wake._internal };
+  const readInbox = medusa.getMessages;
+  let saved;
+  let now;
+  let lines;
+
+  beforeEach(() => {
+    wake.stop();
+    saved = { ...wake._internal };
+    now = 1000;
+    lines = [];
+    setLevel('info');
+    setConsoleStream({ write: (line) => lines.push(line) });
+  });
+
+  afterEach(() => {
+    setConsoleStream(null);
+    setLevel('error');
+    medusa.getMessages = readInbox;
+    Object.assign(wake._internal, saved);
+    wake.stop();
+  });
+
+  const reports = () => lines.filter((line) => line.includes('medusa-wake: rounds'));
+
+  /**
+   * Run rounds as the timer does, each holding the server for as long as told.
+   * @param {object} world - From `installWorld`
+   * @param {number[]} costs - Milliseconds, one per round
+   * @param {object} [opts] - The tick's options
+   * @returns {void}
+   */
+  function rounds(world, costs, opts = { scheduled: true }) {
+    wake._internal.clock = () => now;
+    for (const cost of costs) {
+      wake._internal.listLiveAll = () => { now += cost; return world.sessions; };
+      wake._internal.tick(opts);
+    }
+  }
+
+  /** `count` numbers from `first` on, each a quarter more, so that the log has something to round. */
+  const from = (first, count) => Array.from({ length: count }, (_, i) => first + i + 0.26);
+
+  it('no read of an inbox asks for the role names of the senders', () => {
+    const world = installWorld({ sessions: [claudeSession(1), claudeSession(2)] });
+    wake._internal.getMessages = made.getMessages;
+    const asked = [];
+    medusa.getMessages = (...args) => { asked.push(args); return world.inbox; };
+    tickThroughDebounce();
+    assert.ok(world.injected.length > 0, 'the rounds went as far as a nudge');
+    assert.deepEqual([...new Set(asked.map(([id]) => id))], [1, 2]);
+    assert.deepEqual(asked.filter(([, options]) => !options || options.roleLabels !== false), []);
+  });
+
+  it('sixty of the timer\'s rounds make one line: how long they took, and those with mail by themselves', () => {
+    const world = installWorld({ sessions: [claudeSession(1), claudeSession(2)] });
+    const { status, inbox } = world;
+    Object.assign(world, { status: { ...status, unread: 0 }, inbox: [] });
+    rounds(world, from(1, 40));
+    Object.assign(world, { status, inbox });
+    rounds(world, from(41, 19));
+    assert.deepEqual(reports(), []);
+    rounds(world, from(60, 1));
+    assert.equal(reports().length, 1);
+    assert.ok(reports()[0].includes('rounds=60 intervalMs=null ms={"p50":30.3,"p95":57.3,"max":60.3} '
+      + 'withMail=20 withMailMs={"p50":50.3,"p95":59.3,"max":60.3} mostInboxes=2 latestMs=0'), reports()[0]);
+
+    lines.length = 0;
+    world.sessions = [claudeSession(1)];
+    rounds(world, from(1, 60));
+    assert.equal(reports().length, 1);
+    assert.ok(reports()[0].includes('withMail=60 withMailMs={"p50":30.3,"p95":57.3,"max":60.3} mostInboxes=1'), 'nothing of the first sixty is left');
+  });
+
+  it('counts an inbox with mail once a round, also with the wake switched off or the unread badge cleared', () => {
+    const world = installWorld({ sessions: [claudeSession(1), claudeSession(2)] });
+    for (const change of [{ config: { medusaWake: false } }, { config: { medusaWake: true }, status: { ...world.status, unread: 0 } }]) {
+      Object.assign(world, change);
+      lines.length = 0;
+      rounds(world, from(1, 60));
+      assert.equal(reports().length, 1);
+      assert.match(reports()[0], / withMail=60 .* mostInboxes=2 /);
+    }
+  });
+
+  it('counts a round that found the sessions unreadable, and none that the timer did not start', () => {
+    const world = installWorld({ sessions: [] });
+    rounds(world, from(1, 59));
+    rounds(world, from(100, 5), {});
+    assert.deepEqual(reports(), []);
+    wake._internal.listLiveAll = () => { now += 200; throw new Error('store is closed'); };
+    wake._internal.tick({ scheduled: true });
+    assert.equal(reports().length, 1);
+    assert.ok(reports()[0].includes('rounds=60 intervalMs=null ms={"p50":30.3,"p95":57.3,"max":200} '
+      + 'withMail=0 withMailMs={"p50":null,"p95":null,"max":null} mostInboxes=0'), reports()[0]);
+  });
+
+  it('leaves out a round whose time could not be read, and goes on', () => {
+    const world = installWorld({ sessions: [] });
+    rounds(world, from(1, 59));
+    wake._internal.clock = () => { throw new Error('no clock'); };
+    wake._internal.tick({ scheduled: true });
+    assert.deepEqual(reports(), []);
+    rounds(world, [1]);
+    assert.equal(reports().length, 1);
+  });
+
+  it('on the timer it names the interval and the round that began latest, and a stop drops what was not yet said', (t) => {
+    t.mock.timers.enable({ apis: ['setInterval'] });
+    installWorld({ sessions: [] });
+    wake._internal.clock = () => now;
+    /** One firing of the timer, late by so many milliseconds. */
+    const fire = (late = 0) => { now += 5000 + late; t.mock.timers.tick(5000); };
+    wake.start();
+    for (let i = 0; i < 59; i++) fire();
+    wake.stop();
+    wake.start();
+    for (let i = 0; i < 59; i++) fire(i === 30 ? 250.04 : 0);
+    assert.deepEqual(reports(), [], 'the rounds from before the stop are not counted');
+    fire();
+    assert.equal(reports().length, 1);
+    assert.match(reports()[0], /rounds=60 intervalMs=5000 .* latestMs=250\b/);
   });
 });
