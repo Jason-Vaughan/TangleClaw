@@ -10,6 +10,40 @@ const assert = require('node:assert/strict');
 
 const guard = require('../lib/merge-role-guard');
 
+// Fixtures the #4404 groups share (file-local; no group defines its own).
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+/** The origin of the ordinary checkout the #4404 groups stand on: acme/widgets on github.com. */
+const ACME = 'git@github.com:acme/widgets.git';
+
+/**
+ * Write `.tangleclaw/project.json` holding `raw` under `dir`, creating the
+ * directory, so a checkout root, a subdirectory or a nested checkout can be
+ * given a project file alike.
+ * @param {string} dir
+ * @param {string} raw
+ */
+function writeProject(dir, raw) {
+  fs.mkdirSync(path.join(dir, '.tangleclaw'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.tangleclaw', 'project.json'), raw);
+}
+
+/**
+ * A fresh temp directory standing in for a checkout root: with a project
+ * file holding `raw` when `raw` is given, with no project file at all when
+ * it is not (absence, not an empty file). Every call makes its own
+ * directory; the test that made it removes it.
+ * @param {string} [raw]
+ * @returns {string}
+ */
+function root(raw) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mrg-4404-'));
+  if (raw !== undefined) writeProject(dir, raw);
+  return dir;
+}
+
 describe('merge-role-guard: exported vocabulary', () => {
   it('exposes its own role/method vocabulary', () => {
     assert.deepEqual(guard.ROLE_CATEGORIES, ['builder', 'reviewer', 'architect', 'pm', 'integrator']);
@@ -293,21 +327,7 @@ describe('merge-role-guard: multi-fleet Integrators & standalone merge methods (
 });
 
 describe('merge-role-guard: merge-method policy for the actual target, TangleClaw true-merge-only (#4404, A-691-4404-1)', () => {
-  const fs = require('node:fs');
-  const os = require('node:os');
-  const path = require('node:path');
   const TC = 'https://github.com/Jason-Vaughan/TangleClaw.git';
-  const ACME = 'git@github.com:acme/widgets.git';
-
-  /** A temp checkout root holding `.tangleclaw/project.json` with `raw`, or none. @returns {string} */
-  function root(raw) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mrg-4404-'));
-    if (raw !== undefined) {
-      fs.mkdirSync(path.join(dir, '.tangleclaw'));
-      fs.writeFileSync(path.join(dir, '.tangleclaw', 'project.json'), raw);
-    }
-    return dir;
-  }
 
   it('exports the floors and the policy kinds', () => {
     assert.equal(guard.TRUE_MERGE_ONLY_LANE_RE.test('TC-Lane-INT'), true);
@@ -663,25 +683,7 @@ describe('merge-role-guard: merge-method policy for the actual target, TangleCla
 });
 
 describe('merge-role-guard: #4404 corrections (A-691-4449-1; PRR-B on PR #4449) -- named conventions, bound identity, evaluator parity', () => {
-  const fs = require('node:fs');
-  const os = require('node:os');
-  const path = require('node:path');
-  const ACME = 'git@github.com:acme/widgets.git';
   const UNRESTRICTED = { kind: 'unrestricted', methods: null, target: 'github.com/acme/widgets', source: null, reason: 'none' };
-
-  /**
-   * A temp directory standing in for a checkout root, with a project file when `raw` is given.
-   * @param {string} [raw]
-   * @returns {string}
-   */
-  function root(raw) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mrg-4449-'));
-    if (raw !== undefined) {
-      fs.mkdirSync(path.join(dir, '.tangleclaw'));
-      fs.writeFileSync(path.join(dir, '.tangleclaw', 'project.json'), raw);
-    }
-    return dir;
-  }
 
   /**
    * Resolve a policy for a command run from `cwd`, the checkout's origin being acme/widgets unless overridden.
@@ -999,34 +1001,9 @@ describe('merge-role-guard: #4404 corrections (A-691-4449-1; PRR-B on PR #4449) 
 });
 
 describe('merge-role-guard: #4404 corrections, round 2 (A-691-4449-2; PRR-A on PR #4449) -- one checkout setting, one command boundary, the method field, every explicit target', () => {
-  const fs = require('node:fs');
-  const os = require('node:os');
-  const path = require('node:path');
-  const ACME = 'git@github.com:acme/widgets.git';
   const URL = 'https://api.github.com/repos/acme/widgets/pulls/7/merge';
   const MERGE_ONLY = { kind: 'restricted', methods: ['merge'], target: 'github.com/acme/widgets', source: 'project-config', reason: 'merge only' };
   const UNRESTRICTED = { kind: 'unrestricted', methods: null, target: 'github.com/acme/widgets', source: null, reason: 'none' };
-
-  /**
-   * A temp directory standing in for a checkout root, with a project file when `raw` is given.
-   * @param {string} [raw]
-   * @returns {string}
-   */
-  function root(raw) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mrg-4449b-'));
-    if (raw !== undefined) writeProject(dir, raw);
-    return dir;
-  }
-
-  /**
-   * Write `.tangleclaw/project.json` under `dir`.
-   * @param {string} dir
-   * @param {string} raw
-   */
-  function writeProject(dir, raw) {
-    fs.mkdirSync(path.join(dir, '.tangleclaw'), { recursive: true });
-    fs.writeFileSync(path.join(dir, '.tangleclaw', 'project.json'), raw);
-  }
 
   describe('\u00a72 only the project file at the checkout\'s top level governs', () => {
     it('the decision is the same from the root and from a subdirectory whose own project file is empty, broader or conflicting', () => {
@@ -1331,10 +1308,6 @@ describe('merge-role-guard: #4404 corrections, round 2 (A-691-4449-2; PRR-A on P
 });
 
 describe('merge-role-guard: #4404 corrections, round 2 continued (PRR-B on PR #4449) -- the inherited repository option in every position, placeholders, unquoted separators only', () => {
-  const fs = require('node:fs');
-  const os = require('node:os');
-  const path = require('node:path');
-  const ACME = 'git@github.com:acme/widgets.git';
   const MERGE_ONLY = { kind: 'restricted', methods: ['merge'], target: 'github.com/acme/widgets', source: 'project-config', reason: 'merge only' };
 
   it('-R/--repo before merge, in every spelling, is the same command with the same target evidence: role, agreement and restriction apply regardless of position', () => {
@@ -1424,27 +1397,9 @@ describe('merge-role-guard: #4404 corrections, round 2 continued (PRR-B on PR #4
     assert.equal(guard.detectMergeInvocation('gh pr view 7 || gh pr merge 7 --rebase').mergeMethod, 'rebase');
     assert.equal(guard.detectMergeInvocation('gh pr merge 7 --merge &').mergeMethod, 'merge');
   });
-
-  /**
-   * A temp directory standing in for a checkout root, with a project file when `raw` is given.
-   * @param {string} [raw]
-   * @returns {string}
-   */
-  function root(raw) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mrg-4449c-'));
-    if (raw !== undefined) {
-      fs.mkdirSync(path.join(dir, '.tangleclaw'));
-      fs.writeFileSync(path.join(dir, '.tangleclaw', 'project.json'), raw);
-    }
-    return dir;
-  }
 });
 
 describe('merge-role-guard: #4404 corrections, round 2 continued (PRR-B on PR #4449) -- the repository option before the subcommand, PR and API forms', () => {
-  const fs = require('node:fs');
-  const os = require('node:os');
-  const path = require('node:path');
-  const ACME = 'git@github.com:acme/widgets.git';
   const MERGE_ONLY = { kind: 'restricted', methods: ['merge'], target: 'github.com/acme/widgets', source: 'project-config', reason: 'merge only' };
   const SQUASH_ONLY = { ...MERGE_ONLY, methods: ['squash'], reason: 'squash only' };
   const PLACEHOLDERS = '-X PUT repos/{owner}/{repo}/pulls/7/merge -f merge_method=merge';
@@ -1535,18 +1490,4 @@ describe('merge-role-guard: #4404 corrections, round 2 continued (PRR-B on PR #4
     assert.equal(guard.detectMergeInvocation('gh -R acme/widgets issue create --title merge').isMergeInvocation, false);
     assert.equal(guard.detectMergeInvocation('gh --repo acme/widgets release create v1 --notes "pr merge"').isMergeInvocation, false);
   });
-
-  /**
-   * A temp directory standing in for a checkout root, with a project file when `raw` is given.
-   * @param {string} [raw]
-   * @returns {string}
-   */
-  function root(raw) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mrg-4449d-'));
-    if (raw !== undefined) {
-      fs.mkdirSync(path.join(dir, '.tangleclaw'));
-      fs.writeFileSync(path.join(dir, '.tangleclaw', 'project.json'), raw);
-    }
-    return dir;
-  }
 });
