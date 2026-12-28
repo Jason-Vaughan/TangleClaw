@@ -227,6 +227,7 @@ files = [
   "test/release-certification-isolation.test.js",
   "test/release-certification-scorecard.test.js",
   "test/release-certification-state-machine.test.js",
+  "test/release-docs-parity.test.js",
   "test/release-leases-mint-inflight.test.js",
   "test/release-leases-panel.test.js",
   "test/release-leases-theme.test.js",

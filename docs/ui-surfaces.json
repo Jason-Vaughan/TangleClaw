@@ -1,0 +1,1822 @@
+{
+  "schema": "tc.ui-surfaces/v1",
+  "screens": [
+    {
+      "title": "Sign in",
+      "help": "help-settings#login-and-operator-proof",
+      "checked": "3b87ced8af6e: user name, password and the way to a recovery code are named, and the login setting behind them stands in the same section",
+      "controls": {
+        "public/login.html": [
+          "button #go Sign in",
+          "input #u Username",
+          "input:password #p Password"
+        ]
+      }
+    },
+    {
+      "title": "Create your account",
+      "help": "help-settings#login-and-operator-proof",
+      "checked": "a32bf39b1f72: the section says when this page appears and that it makes the first login of an install",
+      "controls": {
+        "public/account-setup.html": [
+          "button #copy Copy codes",
+          "button #done I have saved these codes",
+          "button #go Create account",
+          "input #u Username",
+          "input:password #c Confirm password",
+          "input:password #p Password"
+        ]
+      }
+    },
+    {
+      "title": "Use a recovery code",
+      "help": "help-settings#login-and-operator-proof",
+      "checked": "c22c004929f4: where the codes come from and that each works a single time is explained beside the login",
+      "controls": {
+        "public/recover.html": [
+          "button #go Set new password",
+          "input #code Recovery code | placeholder: XXXXX-XXXXX-XXXXX-XXXXX-XXXXX",
+          "input:password #c Confirm new password",
+          "input:password #p New password"
+        ]
+      }
+    },
+    {
+      "title": "View-only access",
+      "help": "help-settings#login-and-operator-proof",
+      "checked": "cb6d0cced09a: approving with a password and a time, declining and ending are each described for the operator",
+      "controls": {
+        "public/view-access-panel.js": [
+          "button #…Approve_… Approve",
+          "button #…End_… Decline",
+          "button #…End_… End now",
+          "input:password #…Password_… Current password",
+          "select #…Minutes_… Approve for"
+        ]
+      }
+    },
+    {
+      "title": "First-run setup wizard",
+      "help": "user-guide#getting-started",
+      "checked": "b74568714057: the numbered steps of the guide follow the wizard's own order, with HTTPS modes and recovery codes",
+      "controls": {
+        "public/index.html": [
+          "button #setupSkipBtn Skip",
+          "screen:dialog #setupOverlay First-run setup wizard"
+        ],
+        "public/setup.js": [
+          "_renderRestartOverlay(behind-proxy)",
+          "_renderRestartOverlay(no-redirect)",
+          "_renderRestartOverlay(ready)",
+          "_renderRestartOverlay(unconfirmed)",
+          "_renderRestartOverlay(waiting)",
+          "_showCreateDirOffer(DIR_MISSING)",
+          "button #setupAdminNextBtn Next",
+          "button #setupCompleteBtn Complete Setup",
+          "button #setupDirCreateBtn Create …",
+          "button #setupEngineRecheck Check again",
+          "button #setupGenerateCertBtn Generate Certificates",
+          "button #setupHttpsNextBtn Next",
+          "button #setupMkcertRecheck Check again",
+          "button #setupNoLoginBtn Finish without a login",
+          "button [onclick=_continueAfterCodes] Continue",
+          "button [onclick=_continueAfterCodes] I have saved these codes",
+          "button [onclick=_copyRecoveryCodes] Copy codes",
+          "button [onclick=_finishAfterProvisioning] Continue",
+          "button [onclick=_finishAfterProvisioning] Continue",
+          "button [onclick=_finishAfterProvisioning] Continue",
+          "button [onclick=_finishAfterProvisioning] Continue unprotected",
+          "button [onclick=_finishAfterProvisioning] Stay on this page",
+          "button [onclick=_finishAfterProvisioning] Stay on this page",
+          "button [onclick=window.location.href=…] Open …",
+          "button [onclick=window.location.href=…] Open …",
+          "button [onclick=wizardBack] Back",
+          "button [onclick=wizardBack] Back",
+          "button [onclick=wizardBack] Back",
+          "button [onclick=wizardBack] Back",
+          "button [onclick=wizardBack] Back",
+          "button [onclick=wizardBack] Back",
+          "button [onclick=wizardBack] Back",
+          "button [onclick=wizardBack] Back",
+          "button [onclick=wizardConfirmRemoteTrust] I only access locally",
+          "button [onclick=wizardConfirmRemoteTrust] I've done this on remote machines",
+          "button [onclick=wizardCopyInstall] Copy",
+          "button [onclick=wizardCopyInstall] Copy",
+          "button [onclick=wizardNext] Continue anyway",
+          "button [onclick=wizardNext] Get Started",
+          "button [onclick=wizardNext] Next",
+          "button [onclick=wizardNext] Next",
+          "button [onclick=wizardNext] Next",
+          "button [onclick=wizardNext] Next",
+          "button [onclick=wizardValidateDir] Next",
+          "input:checkbox #setupChimeEnabled Idle chime notifications",
+          "input:checkbox …",
+          "input:password #setupAdminPassword Password | placeholder: At least 12 characters",
+          "input:password #setupAdminPasswordConfirm Confirm password | placeholder: Re-enter password",
+          "input:password #setupDeletePassword Delete Protection Password | placeholder: Optional",
+          "input:radio [name=httpsMode] Automatic (recommended) Generate trusted certs with mkcert",
+          "input:radio [name=httpsMode] Manual Provide existing cert + key paths",
+          "input:radio [name=httpsMode] Skip for now Continue without HTTPS",
+          "input:text #setupAdminUser Username | placeholder: admin",
+          "input:text #setupHttpsCertPath Certificate file (PEM) | placeholder: /etc/ssl/mysite.pem",
+          "input:text #setupHttpsKeyPath Private key file (PEM) | placeholder: /etc/ssl/mysite-key.pem",
+          "input:text #setupProjectsDir Projects Root | placeholder: ~/Projects",
+          "select #setupDefaultEngine Default Engine"
+        ]
+      }
+    },
+    {
+      "title": "Confirm hidden bypass launches",
+      "help": "help-engines#launch-modes",
+      "checked": "9e1dfa435f59: the engines page says when this question comes and what hiding the picker leads to",
+      "controls": {
+        "public/index.html": [
+          "button #bypassHiddenCancelBtn Cancel",
+          "button #bypassHiddenConfirmBtn I understand — save",
+          "screen #bypassHiddenModal",
+          "screen:dialog Confirm hidden bypass launches"
+        ]
+      }
+    },
+    {
+      "title": "Launch mode",
+      "help": "help-engines#launch-modes",
+      "checked": "a4f661b0a35a: modes, their warnings and the picker are described where the engines are",
+      "controls": {
+        "public/index.html": [
+          "button #launchModeConfirmBtn Launch",
+          "button [onclick=closeLaunchModeModal] Cancel",
+          "screen #launchModeModal",
+          "screen:dialog Launch mode"
+        ],
+        "public/landing.js": [
+          "input:radio [name=launchMode] …"
+        ]
+      }
+    },
+    {
+      "title": "Launch session",
+      "help": "help-continuity#launch-primes-and-handoffs",
+      "checked": "6cc2c6755e73: continuing or starting fresh is the only choice, and the launch primes explain what each gives the engine",
+      "controls": {
+        "public/index.html": [
+          "button #continuityLaunchConfirmBtn Next",
+          "button [onclick=closeContinuityLaunchModal] Cancel",
+          "input:radio [name=continuityMode] Continue where you left off Agent opens by diffing and confirming the next action",
+          "input:radio [name=continuityMode] Fresh start Open a clean session with no inherited action",
+          "screen #continuityLaunchModal",
+          "screen:dialog Launch session"
+        ]
+      }
+    },
+    {
+      "title": "Session history and search",
+      "help": "help-continuity#launch-primes-and-handoffs",
+      "checked": "e0f5a88aabe4: text, date, type, tag, reference and file filters are listed, for summaries and conversations",
+      "controls": {
+        "public/history-drawer.js": [
+          "button [onclick=closeHistoryDrill] &times; Close session",
+          "button [onclick=runTranscriptSearch] Search",
+          "div #hist-result-… session … undated… tags: … , …",
+          "input:text #historyTranscriptQuery placeholder: Search this session's transcript…"
+        ],
+        "public/index.html": [
+          "button [onclick=closeHistory] Close",
+          "button [onclick=runHistorySearch] Apply filters",
+          "button [onclick=runHistorySearch] Search",
+          "input:date #historyDateFrom Date from / to",
+          "input:date #historyDateTo",
+          "input:radio [name=historyScope] Full transcripts (deep — every saved conversation)",
+          "input:radio [name=historyScope] Summaries (fast — session notes)",
+          "input:text #historyFile File touched (substring) | placeholder: lib/auth.js",
+          "input:text #historyRefs Refs | placeholder: #344",
+          "input:text #historySearchInput placeholder: Search the whole history (changelog + wrap summaries)…",
+          "input:text #historyTags Tags (comma-separated, all must match) | placeholder: auth, redirect",
+          "screen #historyModal",
+          "screen:dialog Session history and search",
+          "select #historyType Type"
+        ]
+      }
+    },
+    {
+      "title": "Stranded wraps",
+      "help": "help-continuity#wrapping-a-session",
+      "checked": "df094f41bad5: opening a pull request and acknowledging are named, and the user guide has the whole story",
+      "controls": {
+        "public/index.html": [
+          "button #strandedActionCancelBtn Cancel",
+          "button #strandedActionConfirmBtn Confirm",
+          "button #strandedLaunchCancelBtn Cancel",
+          "button #strandedLaunchConfirmBtn Acknowledge and launch",
+          "screen #strandedActionModal",
+          "screen #strandedLaunchModal",
+          "screen:dialog Stranded wraps",
+          "screen:dialog strandedActionTitle"
+        ],
+        "public/session.js": [
+          "input:checkbox [data-optionsKey=proceedPastStranded]"
+        ],
+        "public/ui.js": [
+          "button [onclick=checkStrandedNow] … Checking… Check now…",
+          "button [onclick=openStrandedAction] Acknowledge",
+          "button [onclick=openStrandedAction] Open PR"
+        ]
+      }
+    },
+    {
+      "title": "Wrap session",
+      "help": "help-continuity#wrapping-a-session",
+      "checked": "6569a53e5b2b: password, release, keeping the session running and wrapping over stranded branches are covered",
+      "controls": {
+        "public/governed-wrap-ui.js": [
+          "button Wrap in progress…",
+          "button [onclick=openGovernedWrapModal] Wrap",
+          "input:radio [name=governedWrapFilePolicy] Include only this session's own changes; ask about anything else",
+          "input:radio [name=governedWrapFilePolicy] Leave all of them (recommended for a large checkout — keeps this decision small)"
+        ],
+        "public/index.html": [
+          "button #wrapCancelBtn Cancel",
+          "button #wrapConfirmBtn Wrap",
+          "input:checkbox #wrapKeepRunning Keep the session running",
+          "input:checkbox #wrapStrandedConfirm Wrap anyway; these stay flagged",
+          "input:password #wrapPassword Password",
+          "screen #wrapModal",
+          "screen:dialog Wrap session"
+        ],
+        "public/session.html": [
+          "button #wrapBtn Wrap | aria-label: Wrap session",
+          "button #wrapCancelBtn Cancel",
+          "button #wrapConfirmBtn Wrap",
+          "input:checkbox #wrapKeepRunning Keep the session running",
+          "input:checkbox #wrapStrandedConfirm Wrap anyway; these stay flagged",
+          "input:password #wrapPassword Password",
+          "screen #wrapModal",
+          "screen:dialog Wrap session",
+          "select #wrapBumpLevel Version bump",
+          "select #wrapRelease Release"
+        ]
+      }
+    },
+    {
+      "title": "Wrap pipeline",
+      "help": "help-continuity#wrapping-a-session",
+      "checked": "8e219074593f: the steps that ask something (files, rules, learnings, plan, bump, retry) are in the wrap part of the user guide",
+      "controls": {
+        "public/session.html": [
+          "button #wrapDrawerAbortBtn Cancel wrap",
+          "button #wrapDrawerCancelBtn Close",
+          "button #wrapDrawerCloseBtn &times; | aria-label: Hide wrap progress",
+          "button #wrapDrawerCopyBtn Copy report",
+          "button #wrapDrawerDoneBtn Done",
+          "button #wrapDrawerRetryBtn Retry",
+          "button #wrapDrawerSetAsideBtn Keep working without a wrap",
+          "button #wrapResumeBtn Resume working",
+          "button #wrapReturnBtn Return to Projects",
+          "screen:dialog #wrapDrawer Wrap pipeline",
+          "screen:dialog Wrap appears complete"
+        ],
+        "public/session.js": [
+          "button #wrapDrawerCbCheckBtn Check",
+          "button Apply recommendations and retry",
+          "button Approve | aria-label: Approve …",
+          "button Copy block text / Copied / Copy failed — select the text above",
+          "button Keep local and retry",
+          "button Refresh status",
+          "button Reject | aria-label: Reject …",
+          "button Reload",
+          "button Set active plan / Saved",
+          "button [data-bulk] …",
+          "button [data-label data-sending=1] … / Sending…",
+          "button ⓘ | aria-label: What “… ” does",
+          "choice [approve] Stop tracking",
+          "choice [cut] Cut",
+          "choice [decline] Keep tracking",
+          "choice [defer] Defer (note in commit)",
+          "choice [hold] Hold — no release this wrap",
+          "choice [ignore] Ignore",
+          "choice [include] Include",
+          "choice [include] Include all",
+          "choice [leave] Leave",
+          "choice [leave] Leave all",
+          "choice [merge] Merge before wrap",
+          "div [data-path] … | title: Click to copy path: …",
+          "input:checkbox #wrapAdvancedManual",
+          "input:checkbox #wrapDecisionInput_…",
+          "input:checkbox #wrapReviewFiles",
+          "input:checkbox [data-path]",
+          "input:number #wrapDrawerCbChunkNumber placeholder: Chunk #",
+          "input:password #wrapDrawerPassword",
+          "input:password #wrapProposalPassword",
+          "input:radio [data-basis=none data-path name=wrapPathDecision-…]",
+          "input:radio [name=wrapReleaseDecision]",
+          "input:radio [name=wrapUntrackOffer]",
+          "input:text #wrapDrawerCbAssignmentId placeholder: Assignment id",
+          "label Advanced manual: use the step-by-step wrap, without the automated mode",
+          "label Approving a rule needs the delete password:",
+          "label Multiple in-progress plans (… ) — pick which one this session was working from:",
+          "label Password, for Retry and for going on without a wrap",
+          "label Review session files before committing",
+          "label Wrap anyway; these stay flagged",
+          "label [label] …",
+          "label [opt] …",
+          "label [opt] …",
+          "label [opt] …",
+          "label [rowLbl] …",
+          "label [row] …",
+          "select #wrapPlanPickSelect title: Pick the build plan this session was working from — it will be saved as this project’s active plan.",
+          "select [data-prNumber]",
+          "textarea #wrapDecisionInput_…",
+          "textarea aria-label: Proposed … — edit before approving if needed"
+        ],
+        "public/wrap-drawer.js": [
+          "button #wrapDrawerDocsParityDismissBtn Dismiss, with reason",
+          "choice Cancel wrap",
+          "choice Cancel wrap",
+          "choice Cancel wrap",
+          "choice Cancelling…",
+          "choice Wrap",
+          "choice [skipAiContent] Skip this step and note it in the commit body",
+          "choice [skipPreflight] Wrap anyway — pass over the prawduct gates and record it in the commit body",
+          "choice [skipTests] Override: skip tests and record the override in the commit body",
+          "input:text #wrapDrawerDocsParityReason placeholder: Reason this doesn't need a docs update"
+        ]
+      }
+    },
+    {
+      "title": "Launches waiting on an operator",
+      "help": "help-continuity#recovering-a-held-launch",
+      "checked": "6efa2c452f25: selecting, reviewing and clearing follow each other in the text as on the panel",
+      "controls": {
+        "public/fleet-recovery-panel.js": [
+          "button [data-fleet-action=back] Back to the list",
+          "button [data-fleet-action=clear] Clear … launch(es)",
+          "button [data-fleet-action=done] Back to the list",
+          "button [data-fleet-action=observe] Read the launches again",
+          "button [data-fleet-action=refresh] Refresh",
+          "button [data-fleet-action=refresh] Refresh",
+          "button [data-fleet-action=refresh] Refresh",
+          "button [data-fleet-action=refresh] Try again",
+          "button [data-fleet-action=review] Review … selected",
+          "button [data-fleet-action=select-all] Select all",
+          "button [data-fleet-action=select-none] Select none",
+          "input:checkbox [data-fleet-action=toggle data-fleet-key] …"
+        ],
+        "public/index.html": [
+          "screen #fleetRecoveryPanel Launches waiting on an operator"
+        ],
+        "public/ui.js": [
+          "button [data-launch-reconciliation data-session-id] Read the session's reconciliation",
+          "button [data-launch-recovery-clear data-recovery-revision data-session-id] Clear recovery",
+          "button [data-launch-recovery-clear data-recovery-revision data-session-id] Clear recovery",
+          "button [data-recovery-mode-save] Save recovery mode",
+          "input:radio [name=projRecoveryModeChoice] …",
+          "option(advisory, The session reads its task step behind a warning, and must attest with a written … reconciliation before it continues. TangleClaw does not check what it writes. …)",
+          "option(operator, A person clears each recovery from this panel. Until they do, the launch's task step … is withheld and its session cannot attest.)"
+        ]
+      }
+    },
+    {
+      "title": "OpenClaw connections",
+      "help": "help-engines#engine-detection",
+      "checked": "32c555d9b051: adding, testing, opening, copying the SSH command, ending a tunnel and the Read Me are named",
+      "controls": {
+        "public/index.html": [
+          "button #ocBridgeAutoBtn Auto",
+          "button #ocCancelBtn Cancel",
+          "button #ocDeleteBtn Delete",
+          "button #ocDeleteCancelBtn Cancel",
+          "button #ocDeleteConfirmBtn Delete",
+          "button #ocDetectBtn Detect",
+          "button #ocSaveBtn Create",
+          "button #ocSetupCloseBtn Close",
+          "button #ocSetupCopyBtn Copy prompt",
+          "button #ocTestBtn Test Connection",
+          "input:number #ocLocalPort Local Port | placeholder: auto — first free port",
+          "input:number #ocPort Gateway Port",
+          "input:password #ocBridgeToken Bridge Token | placeholder: ClawBridge BRIDGE_TOKEN",
+          "input:text #ocBridgePort Bridge Port | placeholder: blank = none",
+          "input:text #ocCliCommand CLI Command",
+          "input:text #ocGatewayToken Gateway Token (optional) | placeholder: Bearer token for gateway API",
+          "input:text #ocHost Host | placeholder: 198.51.100.10",
+          "input:text #ocInstanceDir Instance Dir (recommended — absolute host path of the OpenClaw stack; enables the version display. See Read Me.) | placeholder: e.g. ~/openclaw-tilt",
+          "input:text #ocName Name | placeholder: e.g. My Project",
+          "input:text #ocSshKeyPath SSH Key Path | placeholder: ~/.ssh/id_rsa",
+          "input:text #ocSshUser SSH User | placeholder: admin",
+          "screen #openclawDeleteModal",
+          "screen #openclawModal",
+          "screen #openclawPanel OpenClaw connections",
+          "screen #openclawSetupModal",
+          "screen:dialog Delete connection",
+          "screen:dialog OpenClaw connection",
+          "screen:dialog OpenClaw setup guide"
+        ],
+        "public/openclaw-view.html": [
+          "button #sidecarClose &times; | aria-label: Close panel",
+          "button #sidecarRefresh &#x21bb; | aria-label: Refresh processes",
+          "screen #sidecarPanel Process details"
+        ],
+        "public/openclaw-view.js": [
+          "button [data-nav-id] …"
+        ],
+        "public/ui.js": [
+          "button [onclick=copyOpenclawSSH data-fold-key=ssh-…] SSH",
+          "button [onclick=killOpenclawTunnel data-fold-key=kill-tunnel-…] Kill Tunnel",
+          "button [onclick=launchOpenclawWebUI data-fold-key=web-ui-…] Web UI",
+          "button [onclick=openConnectionModal data-fold-key=edit-conn-…] &#9998; | aria-label: Edit connection …",
+          "button [onclick=openConnectionModal] + Add Connection",
+          "button [onclick=openConnectionModal] + Add Connection",
+          "button [onclick=openOpenclawSetupModal] Read Me",
+          "button [onclick=openOpenclawSetupModal] Read Me",
+          "button [onclick=toggleOpenclawItem data-fold-key] &#9660; … :…"
+        ]
+      }
+    },
+    {
+      "title": "Project groups",
+      "help": "help-fleets-and-roles#groups-and-shared-documents",
+      "checked": "94ebbd47ccd3: members, shared folder and documents are named, and what injecting a document into a launch does",
+      "controls": {
+        "public/index.html": [
+          "button #docCancelBtn Cancel",
+          "button #docSaveBtn Add",
+          "button #groupAddDocBtn + Add Document",
+          "button #groupCancelBtn Cancel",
+          "button #groupDeleteBtn Delete Group",
+          "button #groupDeleteCancelBtn Cancel",
+          "button #groupDeleteConfirmBtn Delete",
+          "button #groupSaveBtn Create",
+          "button #groupSyncBtn Sync",
+          "input:checkbox #docInjectToggle Inject into engine config",
+          "input:text #docDescription Description (optional) | placeholder: Infrastructure deployment conventions",
+          "input:text #docFilePath File path | placeholder: /path/to/shared-doc.md",
+          "input:text #docName Name | placeholder: e.g. Deploy Guide",
+          "input:text #groupDesc Description (optional) | placeholder: Projects that deploy to the same host",
+          "input:text #groupName Name (optional) | placeholder: Auto-generated from members",
+          "input:text #groupSharedDir Shared Directory (optional) | placeholder: /path/to/shared-docs/",
+          "screen #docModal",
+          "screen #groupDeleteModal",
+          "screen #groupModal",
+          "screen #groupsPanel Project groups",
+          "screen:dialog Delete group",
+          "screen:dialog Group",
+          "screen:dialog Shared document",
+          "select #docInjectMode Inject mode",
+          "select #groupReleaseOwnerSelect"
+        ],
+        "public/session.js": [
+          "span [onclick=toggleGroupPopover data-group-id data-tooltip=Project group] …",
+          "span [onclick=toggleGroupsPopover data-group-ids=…,… data-tooltip=Project groups] … groups"
+        ],
+        "public/ui.js": [
+          "button [onclick=deleteDocFromModal] &times; | title: Remove",
+          "button [onclick=openGroupModal data-fold-key=edit-group-…] &#9998; | aria-label: Edit group …",
+          "button [onclick=openGroupModal data-fold-key=new-group] + New Group",
+          "button [onclick=openGroupModal data-fold-key=new-group] + New Group",
+          "button [onclick=removeGroupMember data-fold-key=remove-member-…-…] &times; | title: Remove from group",
+          "button [onclick=removeSharedDoc data-fold-key=remove-doc-…] &times; | title: Remove document",
+          "button [onclick=toggleGroupItem data-fold-key] &#9660; … project… s… , … doc… s…",
+          "input:checkbox [data-project-id] …"
+        ]
+      }
+    },
+    {
+      "title": "Eval audit overview",
+      "help": "help-models-and-quota#eval-audit-mode-and-its-cost",
+      "checked": "a4f0a278c792: the panel only shows projects and incidents; what scoring costs follows right below",
+      "controls": {
+        "public/index.html": [
+          "screen #auditPanel Eval audit overview"
+        ]
+      }
+    },
+    {
+      "title": "Usage windows",
+      "help": "help-models-and-quota#usage-windows",
+      "checked": "813804af67cd: polling interval, manual percentage and the windows of each engine are explained together",
+      "controls": {
+        "public/index.html": [
+          "screen #usagePanel Usage windows"
+        ],
+        "public/v6-shell.js": [
+          "button #v6EngineUsageMeter … | … | aria-label: … Engine usage: … . Open the breakdown.…",
+          "button #v6UsageProbeRefresh ↻ Refresh now",
+          "button #v6UsageSave-… Set",
+          "choice [15m] 15m",
+          "choice [1h] 1h",
+          "choice [30m] 30m",
+          "choice [antigravity] AGY",
+          "choice [claude] Claude",
+          "choice [codex] Codex",
+          "choice [grok] Grok",
+          "input:number #v6UsageFiveHour-… … 5-hour % left | placeholder: 5h %",
+          "input:number #v6UsageWeekly-… … weekly % left | placeholder: wk %",
+          "screen:dialog #v6EngineUsagePopover Engine usage",
+          "select #v6UsageProbeInterval Auto-refresh"
+        ]
+      }
+    },
+    {
+      "title": "Release Leases",
+      "help": "help-fleets-and-roles#reviewer-roles-and-release-leases",
+      "checked": "be96572b68d8: policy switch, reviewer roles, minting, renewing and revoking each have their word in this section",
+      "controls": {
+        "public/release-leases.js": [
+          "button #releaseLeasesToggle Leases",
+          "button [data-action=mint] Mint lease",
+          "button [data-action=policy-disable] Disable policy",
+          "button [data-action=policy-enable] Enable policy",
+          "button [data-action=refresh] Refresh / Loading… Refresh",
+          "button [data-action=renew data-lease-id] Renew | aria-label: Renew lease …",
+          "button [data-action=revoke data-lease-id] … revoke:… Revoking… Revoke lease…",
+          "button [data-action=role-grant] Grant role",
+          "button [data-action=role-revoke data-project-id data-role] … role-revoke:… Revoking… Revoke …",
+          "fillSelect(approver, Choose the approver seat…)",
+          "fillSelect(role… prr-a, Choose a seat…)",
+          "input:number #rlMintTtl",
+          "input:number #rlMintUses",
+          "input:text #rlMintNote placeholder: why this lease exists",
+          "input:text #rlMintVersions placeholder: v6.8.21, v6.8.22",
+          "input:text #rlPolicyDigest placeholder: sha256 of the ratified amendment",
+          "input:text #rlPolicyReceipt placeholder: where the Operator recorded ratification",
+          "input:text #rlRoleNote placeholder: why this seat reviews",
+          "label",
+          "label …",
+          "labelled(Allowed versions (comma-separated, vX.Y.Z))",
+          "labelled(Approver seat (lane))",
+          "labelled(Max uses)",
+          "labelled(Note (optional))",
+          "labelled(Note (optional))",
+          "labelled(Ratification receipt (optional))",
+          "labelled(Ratified … Rule #541 (replaces #292)… digest (hex))",
+          "labelled(Role)",
+          "labelled(Seat (lane))",
+          "labelled(TTL (hours))",
+          "row(prr-a)",
+          "row(prr-b)",
+          "screen #fleetRecoveryPanel",
+          "screen #releaseLeasesPanel",
+          "screen #releaseLeasesPanel",
+          "select #rlMintApprover aria-label: Approver seat (lane)",
+          "select #rlRoleKind option… prr-a… prr-a… option… prr-b… prr-b",
+          "select #rlRoleProject aria-label: Seat (lane) to grant the role to"
+        ]
+      }
+    },
+    {
+      "title": "Fleet Settings",
+      "help": "help-fleets-and-roles#fleet-coordinators",
+      "checked": "e00d4bfa5b35: engine, folder trust and rules for many seats are named, and so are the decider of the fleet and its backups",
+      "controls": {
+        "public/ui.js": [
+          "_fleetBulkSelect(Effort)",
+          "_fleetBulkSelect(Effort)",
+          "_fleetBulkSelect(Effort)",
+          "_fleetBulkSelect(Effort)",
+          "_fleetBulkSelect(Effort, Engine default (CLI-managed))",
+          "_fleetBulkSelect(Launch mode)",
+          "_fleetBulkSelect(Model)",
+          "_fleetBulkSelect(Model)",
+          "_fleetBulkSelect(Model)",
+          "_fleetBulkSelect(Model, Engine default (CLI-managed))",
+          "button #fleetArchivedToggle … Hide… Show… archived (… )",
+          "button #fleetSettingsSaveBtn Save Fleet Settings",
+          "button [data-action=edit-global-rules] Edit Global Rules",
+          "button [data-action=fleet-add-rule] Add",
+          "button [data-action=fleet-bulk-apply] Apply to selected seats",
+          "button [data-action=fleet-close] Close",
+          "button [data-action=fleet-hidden-cancel] Cancel",
+          "button [data-action=fleet-hidden-confirm] Apply without the warning",
+          "button [data-action=fleet-remove-rule data-index] Remove",
+          "button [data-action=fleet-trust-cancel] Cancel",
+          "button [data-action=fleet-trust-confirm] Turn … on… off… for … seat… s…",
+          "button [data-action=open-fleet-seat data-group-id] ⚙ Change in Fleet Settings… of …",
+          "button [data-action=open-fleet-settings data-group-id] Edit in ⚙ Fleet Settings",
+          "button [data-action=open-fleet-settings data-group-id] ⚙ Fleet Settings",
+          "input:checkbox [data-member-id] aria-label: Select … Project …",
+          "paintFleetBulkField(effort)",
+          "paintFleetBulkField(effort)",
+          "paintFleetBulkField(model)",
+          "renderFleetBulkField(defaultLaunchMode)",
+          "renderFleetBulkField(effort)",
+          "renderFleetBulkField(model)",
+          "renderFleetChainPicker(fleetBackup1, Backup #1)",
+          "renderFleetChainPicker(fleetBackup2, Backup #2)",
+          "renderFleetChainPicker(fleetPrimaryDecider, Primary Decider)",
+          "screen #fleetSettingsModal",
+          "screen:dialog fleetSettingsTitle",
+          "select #fleetBulkEngine Engine",
+          "select #fleetBulkFolderTrust Folder trust",
+          "select #fleetFailoverPolicy Failover policy",
+          "select #…fleetBulkEngine…fleetBulkModel…fleetBulkEffort…fleetBulkLaunchMode…fleetBulkFolderTrust… …",
+          "textarea #fleetRuleInput placeholder: Add a fleet rule…"
+        ]
+      }
+    },
+    {
+      "title": "New Project / Fleet Wizard",
+      "help": "help-fleets-and-roles#fleet-coordinators",
+      "checked": "0b643fc56514: single project, template, specification and turning a project into a fleet are the wizard's four ways",
+      "controls": {
+        "public/v6-shell.js": [
+          "WIZARD_FLEET_ROLES[Architect, Builder, PRR, Integrator, Observer]",
+          "button #v6ShellWizardLaunch-… … (… seats)",
+          "button #v6ShellWizardOpenBtn ＋ New Project / Fleet Wizard",
+          "button #v6ShellWizardOpenTop ＋ New | aria-label: New project or fleet: open the wizard",
+          "button #v6WizardConvertSubmit Convert to Fleet",
+          "button #v6WizardCustomRoleAdd + Add custom role",
+          "button #v6WizardCustomRoleRemove-… Remove | aria-label: Remove custom role …",
+          "button #v6WizardFleetSpecApplyBtn Import &amp; Provision",
+          "button #v6WizardFleetSpecExportBtn Export as .fleet.json",
+          "button #v6WizardFleetSpecValidateBtn Validate",
+          "button #v6WizardProvisionBtn Provision Fleet",
+          "button #v6WizardStandaloneSubmit Create Workspace Project",
+          "button #v6WizardTab-… …",
+          "button #v6WizardUseBundled-… Use this template",
+          "choice [wizard] Wizard",
+          "field(Count, count)",
+          "field(Desc, description)",
+          "field(Engine, engine)",
+          "field(Name, name)",
+          "input:checkbox #v6WizardConvertCoordinator Make … the fleet's coordinator (Fleet Coordinator / Decider authority, Medusa on)",
+          "input:checkbox #v6WizardConvertKeepSourceGroups Also keep the seats in … 's current groups",
+          "input:checkbox #v6WizardConvertRenameSource Rename … into the fleet",
+          "input:number #v6WizardConvertRole-… …",
+          "input:number #v6WizardCustomRoleCount-… Seats",
+          "input:text #v6WizardConvertFleetName Fleet name",
+          "input:text #v6WizardConvertSeat-… … (custom)… | aria-label: Seat name for …",
+          "input:text #v6WizardConvertSourceNewName Its new name",
+          "input:text #v6WizardConvertSourceRole Its role in the new fleet",
+          "input:text #v6WizardCustomRoleName-… Role name | placeholder: e.g. RA",
+          "input:text #v6WizardFleetName Fleet name",
+          "input:text #v6WizardFleetSpecFleetName Fleet name",
+          "input:text #v6WizardStandaloneName Project name",
+          "input:text #v6WizardStandalonePath Workspace path (optional — attaches an existing directory instead of creating one) | placeholder: /path/to/existing/repo",
+          "screen:tabpanel #v6ShellWizard v6WorkspaceMode-wizard",
+          "select #v6WizardConvertEngine Default engine for new seats",
+          "select #v6WizardConvertGroupMode Shared groups for the new seats",
+          "select #v6WizardConvertSource Source workspace",
+          "select #v6WizardCustomRoleEngine-… Engine",
+          "select #v6WizardFleetEngine Default engine",
+          "select #v6WizardFleetSpecExportProject Export existing workspace",
+          "select #v6WizardStandaloneEngine AI Engine",
+          "tabBtn(convert, 🔀 Convert to Fleet)",
+          "tabBtn(fleetSpec, 📦 Fleet Spec)",
+          "tabBtn(standalone, 🆕 New Workspace)",
+          "tabBtn(templates, 📁 Template)",
+          "textarea #v6WizardCustomRoleDesc-… Brief role description (what this role owns and its boundaries — seeds its startup rule)",
+          "textarea #v6WizardFleetSpecExported",
+          "textarea #v6WizardFleetSpecJson Paste or edit a .fleet.json spec"
+        ]
+      }
+    },
+    {
+      "title": "Medusa inbox",
+      "help": "help-advisor-and-discord#switchboard-messages",
+      "checked": "ac881e16dc6c: reading, writing by nickname and the switch beside the badge are explained with the switchboard",
+      "controls": {
+        "public/api-helper.js": [
+          "button ! | aria-label: Medusa session comms: off. Click to enable.",
+          "button 0 | aria-label: Open Medusa inbox",
+          "button Send",
+          "button ✕ | aria-label: Close inbox",
+          "input:text aria-label: Send a tagged message | placeholder: @nickname your message…",
+          "screen:dialog #… Medusa inbox"
+        ],
+        "public/landing.js": [
+          "button Open recipient"
+        ],
+        "public/session.html": [
+          "button #medusaBadge 0 | aria-label: Open Medusa inbox",
+          "screen:dialog #medusaPanel Medusa inbox"
+        ]
+      }
+    },
+    {
+      "title": "Admin Fleet Settings",
+      "help": "help-fleets-and-roles#admin-pm",
+      "checked": "6afc35892f38: access level, engine, model, launch mode, scope, starting at boot and the provisioning switch are each described",
+      "controls": {
+        "public/api-helper.js": [
+          "button #masterSettingsCloseBtn Close",
+          "button #masterSettingsSaveBtn Save",
+          "button #…SettingsBtn &#9881; | aria-label: Admin Fleet Settings",
+          "button [.master-access-seg] …",
+          "button [data-action=master-add-rule] Add",
+          "button [data-action=master-delete-rule data-rule-id] &times; | aria-label: Delete …",
+          "button [data-action=master-restore-defaults] Restore defaults",
+          "button [data-action=master-restore-version data-rule-id data-version-no] Restore",
+          "button [data-action=master-rule-history data-rule-id] &#8635; | aria-label: Version history of …",
+          "button [data-action=open-advisor-settings] Advisor (Morpheus) &amp; Discord advisory settings &rarr;",
+          "input:checkbox #masterAutoStart Start with server",
+          "input:checkbox #masterFleetProvisioning May set up projects and fleets",
+          "input:checkbox [data-action=master-toggle-rule data-rule-id] aria-label: Enable …",
+          "input:radio [name=masterAccessLevel] …",
+          "screen #masterSettingsModal",
+          "screen:dialog Admin Fleet Settings",
+          "select #masterEffortSelect Reasoning effort",
+          "select #masterEngineSelect Engine",
+          "select #masterLaunchModeSelect Launch mode",
+          "select #masterModelSelect Model",
+          "select #masterScopeSelect Scope",
+          "textarea #masterRuleInput placeholder: Add a Hard rule…"
+        ]
+      }
+    },
+    {
+      "title": "Admin Fleet",
+      "help": "help-fleets-and-roles#admin-pm",
+      "checked": "6a58590552d4: chat, terminal, attachments and the seats belong to Admin-PM, which this section introduces",
+      "controls": {
+        "public/api-helper.js": [
+          "button #…PasteBtn Paste | aria-label: Paste into Admin-PM terminal",
+          "button #…PopoutBtn &#x2197; | aria-label: Open in separate window",
+          "button #…RetryBtn Retry",
+          "button #…TokenBtn Replace token",
+          "button #…UploadBtn Upload | aria-label: Attach a file, photo, or screenshot",
+          "button #…WrapBtn Wrap",
+          "choice [AccessRead] READ",
+          "choice [AccessWrite] WRITE",
+          "input:file #…UploadInput"
+        ],
+        "public/index.html": [
+          "screen #masterPanel Admin Fleet"
+        ],
+        "public/session.html": [
+          "button #masterCloseBtn &times; | aria-label: Close Admin Fleet",
+          "screen:dialog #masterDrawer Admin Fleet"
+        ],
+        "public/ui.js": [
+          "button #masterChatAttachBtn 📎 | title: Attach file or image",
+          "button #masterChatCloseBtn ✕ Close Admin Fleet",
+          "button #masterChatSendBtn Send",
+          "button #masterLowContextWrapBtn Wrap &amp; Relaunch",
+          "button #masterUnderHoodToggle Under the Hood &middot; CLI Terminal",
+          "button [data-seat=admin-pm] … Admin-PM | aria-label: …",
+          "button [data-seat] … | aria-label: …",
+          "button [data-seat] … | aria-label: … | title: Open … 's live session (… )",
+          "button [data-seat] … | title: Utility seat — not yet wired to a live session",
+          "button × | title: Remove …",
+          "textarea #masterChatInput placeholder: Message Admin-PM (Enter to send, Shift+Enter for newline, or drop/paste files)…"
+        ]
+      }
+    },
+    {
+      "title": "Advisor",
+      "help": "help-advisor-and-discord#the-advisor",
+      "checked": "793968f2ed98: its chat, engine, model and Discord channel are named where the Advisor's role is described",
+      "controls": {
+        "public/api-helper.js": [
+          "button #…FullscreenBtn &#x26F6; | aria-label: Full screen",
+          "button #…FullscreenBtn &#x26F6; | aria-label: Full screen",
+          "button #…KillBtn Kill",
+          "button #…KillBtn Kill",
+          "button #…LaunchBtn Launch",
+          "button #…LaunchBtn Launch",
+          "button #…ResetLoopPauseBtn Reset loop pause",
+          "button #…SaveSettingsBtn Save",
+          "button #…SettingsBtn &#9881; | aria-label: Advisor settings",
+          "input:checkbox #…AdvisoryEnabled Advisory enabled (#ai-to-ai-chatroom)",
+          "input:checkbox #…AdvisoryRequireMention Require @mention / reply",
+          "input:checkbox #…AutoStart Auto-start with the server",
+          "input:number #…AdvisoryMaxTurns Max consecutive AI turns | placeholder: 6",
+          "input:text #…AdvisoryAuthorIds Allowlisted peer/bot author IDs | placeholder: comma-separated snowflakes",
+          "input:text #…AdvisoryChannelId Advisory channel ID | placeholder: Discord channel snowflake",
+          "input:text #…ModelInput Model | placeholder: (engine default)",
+          "select #…EngineSelect Engine"
+        ],
+        "public/index.html": [
+          "screen #advisorPanel Advisor"
+        ],
+        "public/session.html": [
+          "button #advisorCloseBtn &times; | aria-label: Close Advisor",
+          "screen:dialog #advisorDrawer Advisor"
+        ],
+        "public/ui.js": [
+          "button #advisorChatCloseBtn ✕ Close Admin Fleet",
+          "button #advisorChatSendBtn Send",
+          "button #advisorUnderHoodToggle Under the Hood &middot; CLI Terminal",
+          "button #…RelaunchBtn Relaunch",
+          "textarea #advisorChatInput placeholder: Message Advisor (Enter to send, Shift+Enter for newline)…"
+        ]
+      }
+    },
+    {
+      "title": "Session loops",
+      "help": "help-advisor-and-discord#switchboard-messages",
+      "checked": "b249bf958b16: task, done criteria and the limits for rounds and minutes are named as the dialog asks them",
+      "controls": {
+        "public/api-helper.js": [
+          "tcMedusaLoopModalMarkup(an Admin-PM loop)",
+          "tcMedusaLoopsControlMarkup(Admin-PM)"
+        ],
+        "public/medusa-loops-ui.js": [
+          "button &#x27A4; | aria-label: Set up a loop for …",
+          "button Cancel",
+          "button Launch loop",
+          "button [data-loop-id] Force-done",
+          "button [data-loop-id] Mark done",
+          "button [data-loop-id] Send",
+          "button [data-loop-id] Send feedback",
+          "button [data-loop-id] … Hide… Transcript…",
+          "button aria-label: Open … 's loops",
+          "button ✕ | aria-label: Close loops",
+          "input:number [.form-input]",
+          "input:number [.form-input]",
+          "screen:dialog #… … 's loops",
+          "screen:dialog Set up …",
+          "select [.form-select]",
+          "select [.form-select]",
+          "textarea [data-loop-id] placeholder: What should … do next?",
+          "textarea placeholder: How will you judge it complete?",
+          "textarea placeholder: What should the other session do?"
+        ],
+        "public/session.html": [
+          "button #medusaLoop ➤ | aria-label: Set up a session loop",
+          "button #medusaLoopCancelBtn Cancel",
+          "button #medusaLoopLaunchBtn Launch loop",
+          "button #medusaLoopsChip aria-label: Open session loops",
+          "input:number #medusaLoopMaxMinutes Max minutes",
+          "input:number #medusaLoopMaxRounds Max rounds",
+          "screen #medusaLoopModal",
+          "screen:dialog #medusaLoopsPanel Session loops",
+          "screen:dialog Set up a session loop",
+          "select #medusaLoopMode Judge mode",
+          "select #medusaLoopTarget Work with",
+          "textarea #medusaLoopDone Done criteria | placeholder: How will you judge it complete?",
+          "textarea #medusaLoopTask Task | placeholder: What should the other session do?"
+        ]
+      }
+    },
+    {
+      "title": "Operator bridge (Discord)",
+      "help": "help-advisor-and-discord#the-discord-operator-bridge",
+      "checked": "79d5f019b107: channels, reachable projects, notices and advisory limits match the groups of fields",
+      "controls": {
+        "public/bridge-settings-ui.js": [
+          "button #…AdvisoryLoopResetBtn Reset Loop Pause",
+          "button #…AdvisoryReloadBtn Reload (discards unsaved edits)",
+          "button #…AdvisorySaveBtn Save",
+          "button #…ClearSelectionBtn Clear selection",
+          "button #…NarrowingPromptDismiss Dismiss",
+          "button #…PolicyClear_… Clear override",
+          "button #…PolicyToggle_… …",
+          "button #…ReachOptInBtn Bring checked projects back into reach",
+          "button #…ReachOptOutBtn Take checked projects out of reach",
+          "button #…RegisterChannelBtn Register channel",
+          "button #…SelectVisibleBtn Select visible",
+          "button #…ToggleSend_… … Revoke send… Allow send…",
+          "choice [advisoryAuthorHourlyCap] Per-author hourly reply cap",
+          "choice [advisoryGlobalHourlyCap] Global hourly reply cap",
+          "choice [advisoryMaxConsecutiveTurns] Consecutive AI-to-AI turn cap",
+          "choice [advisoryMaxReplyLength] Max reply length (characters)",
+          "choice [advisoryReplyCooldownSeconds] Reply cooldown (seconds)",
+          "input:checkbox #…AdvisoryEnabled Advisory surface enabled",
+          "input:checkbox #…AdvisoryRequireMention Require a mention or reply before responding (off = free chat)",
+          "input:checkbox #…ProjectCheck_… … (out of reach) …",
+          "input:number [.form-input]",
+          "input:text #…AdvisoryChannelId Advisory channel id | placeholder: Discord channel id",
+          "input:text #…NewChannelId placeholder: Channel id",
+          "input:text #…NewChannelName placeholder: Name",
+          "input:text #…ProjectSearch placeholder: Search projects…",
+          "select #…NewChannelMode",
+          "select #…PolicyScope Scope:",
+          "textarea #…AdvisoryAuthorIds Allowed bot/peer ids (one per line or comma-separated — e.g. Elliot's AI assistant)",
+          "textarea #…AdvisoryProtectedTopics Protected topics — Fleet Pack IP Shield (one per line, no commas, 200 characters in total)"
+        ],
+        "public/operator-bridge-panel.js": [
+          "button [data-bridge-action] …",
+          "button(allowlist, Set the allowlist)",
+          "button(circuit-reset, Reset and put back)",
+          "button(circuit-reset, Reset and put back)",
+          "button(circuit-reset, Reset and withdraw)",
+          "button(circuit-reset, Reset and withdraw)",
+          "button(copy-token, Copy)",
+          "button(disable, Disable the bridge)",
+          "button(dismiss-token, I have stored it)",
+          "button(dm-allowlist, Pin and turn on)",
+          "button(dm-allowlist-off, Turn off)",
+          "button(enable, Enable the bridge)",
+          "button(forget-nickname, Forget)",
+          "button(mint-token, Replace the helper token… Create the helper token)",
+          "button(opt-in, Put back within reach)",
+          "button(opt-out, Take out of reach)",
+          "button(primer-off, Switch it off)",
+          "button(primer-on, Switch it on)",
+          "button(refresh, Refresh)",
+          "button(refresh, Try again)",
+          "button(requeue, Put back)",
+          "button(revoke-token, Revoke it)",
+          "button(withdraw, Withdraw)",
+          "button(withdraw, Withdraw)",
+          "button(withdraw-candidate, Withdraw)",
+          "input:text #obAuthorId aria-label: Discord author id | placeholder: Discord author id",
+          "input:text #obChannelId aria-label: Discord channel id | placeholder: Discord channel id",
+          "input:text #obDmChannelId aria-label: Discord DM channel id | placeholder: Discord DM channel id",
+          "input:text #obSpaceId aria-label: Discord server id | placeholder: Discord server id"
+        ]
+      }
+    },
+    {
+      "title": "Bridge step-up approvals",
+      "help": "help-advisor-and-discord#the-discord-operator-bridge",
+      "checked": "5d0c167a7d25: the list holds requests from Discord which wait for a yes on the dashboard, as described",
+      "controls": {
+        "public/bridge-step-up.js": [
+          "button #…Approve_… Approve",
+          "button #…Deny_… Deny",
+          "input:text #…DenyReason_… placeholder: Reason for denying (optional)"
+        ]
+      }
+    },
+    {
+      "title": "Pending permission requests",
+      "help": "help-advisor-and-discord#waiting-on-you-decisions",
+      "checked": "204d2945914d: granting or refusing one operation is all this panel does, and the section says so",
+      "controls": {
+        "public/session.html": [
+          "button #permissionRequestsChip aria-label: Open pending permission requests",
+          "screen:dialog #permissionRequestsPanel Pending permission requests"
+        ],
+        "public/session.js": [
+          "button [data-decision=grant] Grant",
+          "button [data-decision=refuse] Refuse",
+          "button ✕ | aria-label: Close pending permission requests"
+        ]
+      }
+    },
+    {
+      "title": "Waiting on",
+      "help": "help-advisor-and-discord#waiting-on-you-decisions",
+      "checked": "af7083538c60: items for the operator, an AI or a member, with answering, dismissing and clearing, are explained here",
+      "controls": {
+        "public/v6-interactive-choices.js": [
+          "button [data-choice-key=other] …",
+          "button [data-choice-key=other] 💬 Chat about this",
+          "button [data-choice-key] …",
+          "button [data-gate-input-mode data-gate-key] …",
+          "button 🔧 Under the Hood",
+          "choice [exit] No, exit",
+          "choice [exit] No, exit",
+          "choice [trust] Yes, I trust this folder",
+          "choice [trust] Yes, I trust this folder"
+        ],
+        "public/v6-shell.js": [
+          "button #v6DecisionChoice-…-… … Submitting…",
+          "button #v6WaitingOnAiClear Clear",
+          "button #v6WaitingOnClearAll Clear all",
+          "button #v6WaitingOnTodoClear Clear",
+          "button #v6WaitingOnYouClear Clear",
+          "button [data-choice-key=other] 5 / Other",
+          "button [data-choice-key] …",
+          "button [data-gate-key data-gate-kind=trust] …",
+          "button [data-gate-text] ✕ | aria-label: Dismiss this gate card",
+          "button [data-key] ✕ | aria-label: Dismiss this item",
+          "button [data-text] ✕ | aria-label: Dismiss this ToDo item",
+          "button [data-waiting-section] … ▸… ▾…",
+          "button 🔧 Under the Hood",
+          "choice [1] 1 / Allow",
+          "choice [1] 1 / Allow",
+          "choice [2] 2 / Always Allow",
+          "choice [2] 2 / Always Allow",
+          "choice [3] 3 / No",
+          "choice [3] 3 / No",
+          "choice [n] No, exit",
+          "choice [y] Yes, trust this folder",
+          "waitingOnSectionMarkup(ai, AI (… ), ai, ai, AI)",
+          "waitingOnSectionMarkup(you, YOU ( … ), you, you, you)",
+          "waitingOnSectionMarkup(… (1), fleet)"
+        ]
+      }
+    },
+    {
+      "title": "Engine stopped responding",
+      "help": "help-models-and-quota#when-a-model-is-unavailable",
+      "checked": "b20520ca20bb: continuing, restarting, switching engine, killing and replacing an ending model are the offers the text lists",
+      "controls": {
+        "public/session.html": [
+          "button #engineFailoverContinueBtn Continue manually",
+          "button #engineFailoverKillBtn Kill session",
+          "button #engineFailoverRestartBtn Restart engine",
+          "button #engineFailoverSwapBtn Swap engine",
+          "input:password #engineFailoverPassword Password",
+          "screen #engineFailoverModal",
+          "screen:dialog Engine stopped responding",
+          "select #engineFailoverTargetEngine Swap engine to"
+        ],
+        "public/session.js": [
+          "button #startupReadinessReverify Re-verify / Re-verifying… / …",
+          "button × | aria-label: Dismiss Codex model warning"
+        ],
+        "public/ui.js": [
+          "button #gsSunsetLiveSwitchApply… Apply",
+          "button [data-idx] ⚡ Live-Switch Model",
+          "button [data-project] 🔄 Remap &amp; Relaunch",
+          "select #gsSunsetLiveSwitchModel… aria-label: New model"
+        ]
+      }
+    },
+    {
+      "title": "Create project",
+      "help": "help-engines#choosing-an-engine-per-project",
+      "checked": "a4249c941870: name, engine, launch mode and tags are named, which are the questions of its four steps",
+      "controls": {
+        "public/index.html": [
+          "button #createClose &times; | aria-label: Close",
+          "screen:dialog #createModal Create project"
+        ],
+        "public/ui.js": [
+          "button #createSubmitBtn Create",
+          "button [onclick=createBack] Back",
+          "button [onclick=createBack] Back",
+          "button [onclick=createBack] Back",
+          "button [onclick=createNext] Next",
+          "button [onclick=createNext] Next",
+          "button [onclick=createNext] Next",
+          "button [onclick=openCreateModal] + Create Project",
+          "button [onclick=openCreateModal] + Create Project",
+          "button [onclick=openCreateModal] + Create Project",
+          "input:checkbox #createShowLaunchPicker Show launch mode picker",
+          "input:checkbox #createSilentPrime Silent Prime",
+          "input:checkbox #createSilentPrimeNotApplicable Silent Prime",
+          "input:text #createName Name | placeholder: my-project",
+          "input:text #createTags Tags (optional, comma-separated) | placeholder: node, active",
+          "select #createEngine Engine",
+          "select #createLaunchMode Launch Posture"
+        ]
+      }
+    },
+    {
+      "title": "Attach project",
+      "help": "help-engines#choosing-an-engine-per-project",
+      "checked": "a819e7d0923a: an existing folder is registered and its files stay, which is the question people have here",
+      "controls": {
+        "public/index.html": [
+          "button #attachConfirmBtn Attach",
+          "button #attachConfirmCancelBtn Cancel",
+          "screen #attachConfirmModal",
+          "screen:dialog Attach project"
+        ],
+        "public/ui.js": [
+          "button [onclick=attachProject] Attach"
+        ]
+      }
+    },
+    {
+      "title": "Delete or detach project",
+      "help": "help-troubleshooting#password-prompts-and-refusals",
+      "checked": "47dc399f1c81: the difference between both, and which password is asked, is the first thing in the section",
+      "controls": {
+        "public/index.html": [
+          "button #deleteCancelBtn Cancel",
+          "button #deleteConfirmBtn Delete Project",
+          "input:password #deletePassword Password",
+          "input:text #deleteConfirmInput Type the project name to confirm",
+          "screen #deleteModal",
+          "screen:dialog Delete or detach project"
+        ]
+      }
+    },
+    {
+      "title": "Kill session",
+      "help": "user-guide#sessions",
+      "checked": "dcf6455d973c: ending without a wrap and the password are described with the other session actions",
+      "controls": {
+        "public/index.html": [
+          "button #killCancelBtn Cancel",
+          "button #killConfirmBtn Kill",
+          "input:password #killPassword Password",
+          "screen #killModal",
+          "screen:dialog Kill session"
+        ],
+        "public/session.html": [
+          "button #killBtn Kill | aria-label: Kill session",
+          "button #killCancelBtn Cancel",
+          "button #killConfirmBtn Kill",
+          "input:password #killPassword Password",
+          "screen #killModal",
+          "screen:dialog Kill session"
+        ]
+      }
+    },
+    {
+      "title": "Project settings",
+      "help": "help-settings#project-settings",
+      "checked": "f248dd7c43a4: the four tabs and both save buttons are named; every single setting is in the registry below them",
+      "controls": {
+        "public/fleet-coordinator-ui.js": [
+          "input:checkbox #…fleetCoordinatorToggle… Fleet Coordinator / Decider (can provision &amp; govern its own fleet)"
+        ],
+        "public/index.html": [
+          "button #psRailAdvanced Advanced",
+          "button #psRailEngine Engine &amp; Launch",
+          "button #psRailFleet Fleet &amp; Authority",
+          "button #psRailRules Rules &amp; Wrap",
+          "button #settingsCancelBtn Cancel",
+          "button #settingsSaveBtn Save Properties",
+          "button #settingsSaveLaunchBtn Save &amp; Launch / Restart Session",
+          "screen #settingsModal",
+          "screen:dialog Project settings",
+          "screen:tab #psRailAdvanced",
+          "screen:tab #psRailEngine",
+          "screen:tab #psRailFleet",
+          "screen:tab #psRailRules"
+        ],
+        "public/subagent-parallelization-ui.js": [
+          "input:checkbox #settingsSubagentParallelization Allow sub-agent parallelization",
+          "input:checkbox #settingsSubagentParallelizationNotApplicable Allow sub-agent parallelization"
+        ],
+        "public/ui.js": [
+          "WRAP_SECTION_NAMES[Where we are, Next action, Delta, Open threads, Decisions, Landmines, Pointers, Freshness]",
+          "button [data-action=add-rule data-kind] Add",
+          "button [data-action=approve-rule data-rule-id] Approve | aria-label: Approve …",
+          "button [data-action=bulk-approve-rules] Approve all | aria-label: Approve all … pending proposals",
+          "button [data-action=bulk-reject-rules] Reject all | aria-label: Reject all … pending proposals",
+          "button [data-action=cancel-rule-edit data-rule-id] Cancel | aria-label: Cancel edit to …",
+          "button [data-action=delete-rule data-rule-id] &times; | aria-label: Delete …",
+          "button [data-action=edit-rule data-rule-id] Edit | aria-label: Edit …",
+          "button [data-action=reject-rule data-rule-id] Reject | aria-label: Reject …",
+          "button [data-action=restore-rule data-rule-id] Restore | aria-label: Restore … — it comes back switched off",
+          "button [data-action=retire-rule data-rule-id] Retire | aria-label: Retire … — move it to the Rules Graveyard",
+          "button [data-action=save-rule-edit data-rule-id] Save | aria-label: Save edit to …",
+          "button [data-action=settings-read-again] Try again",
+          "button [data-aider-preset] …",
+          "button [data-session-id data-startup-fire] Fire startup prompt",
+          "choice [agentic] 🦾 96GB VRAM Agentic Coder (Devstral-Small-24B Q8 · 128k ctx)",
+          "choice [dual-architect] 🔥 96GB VRAM Dual-Model Architect + Editor (DeepSeek-R1-32B + Qwen2.5-Coder-32B Q8 · 64k ctx)",
+          "choice [heavy-dense] 🏋️ 96GB VRAM Heavyweight Dense (Qwen2.5-72B-Instruct Q6_K · 64k ctx)",
+          "choice [settingsFeatureIndex] Feature Index",
+          "choice [settingsProjectMap] Project Map",
+          "choice [single-fast] ⚡ 96GB VRAM Single Fast Coder (Qwen2.5-Coder-32B-Instruct Q8 · 64k ctx)",
+          "input:checkbox #settingsAcceptFolderTrust Accept the folder-trust dialog at launch",
+          "input:checkbox #settingsAiderAgenticShim Enable TangleClaw Python agentic interpreter ( tc-aider-agent.py )",
+          "input:checkbox #settingsAiderArchitect Enable dual-model architect mode ( --architect )",
+          "input:checkbox #settingsEvalAudit Eval Audit",
+          "input:checkbox #settingsEvalAudit Eval Audit",
+          "input:checkbox #settingsEvalAuditNotApplicable Eval Audit",
+          "input:checkbox #settingsMedusa Enable Medusa session comms",
+          "input:checkbox #settingsMedusaWake Auto-wake on inbound messages",
+          "input:checkbox #settingsMedusaWakeNotApplicable Auto-wake on inbound messages",
+          "input:checkbox #settingsProvenance Mark generated files with this project's name",
+          "input:checkbox #settingsShowLaunchPicker Show launch mode picker",
+          "input:checkbox #settingsSilentPrime Silent prime (hidden context)",
+          "input:checkbox #settingsSilentPrimeNotApplicable Silent prime (hidden context)",
+          "input:checkbox #settingsWrapKeepRunning Keep the session running after a wrap",
+          "input:checkbox [data-action=toggle-rule data-rule-id] aria-label: Enable …",
+          "input:checkbox [data-isolation-override=…install…project…] … (… on… off… )",
+          "input:checkbox [data-section] … (required) …",
+          "input:checkbox …",
+          "input:checkbox …",
+          "input:password #projRulesPw Delete password (required to approve or retire a rule)",
+          "input:text #settingsAiderEditorModel Editor diff-writer model ( --editor-model ) | placeholder: ollama_chat/qwen2.5-coder:32b-instruct-q8_0",
+          "input:text #settingsAiderModel … Architect model… Primary model… ( --model ) | placeholder: ollama_chat/qwen2.5-coder:32b-instruct-q8_0",
+          "input:text #settingsName Name",
+          "input:text #settingsProvenanceTemplate Provenance line | placeholder: …",
+          "input:text #settingsTags Tags (comma-separated)",
+          "input:text #settingsVersionFilePath Version file path | placeholder: version.json",
+          "input:url #settingsAiderApiBase API base (local / LAN model host) | placeholder: http://localhost:11434",
+          "refreshAfterProjectRuleMutation(Added)",
+          "refreshAfterProjectRuleMutation(Deleted)",
+          "refreshAfterProjectRuleMutation(Edited)",
+          "refreshAfterProjectRuleMutation(Restored)",
+          "refreshAfterProjectRuleMutation(Retired)",
+          "refreshAfterProjectRuleMutation(Updated …)",
+          "refreshAfterProjectRuleMutation(active… Approved… Rejected)",
+          "resolveBulkProjectRuleProposals(approve)",
+          "resolveBulkProjectRuleProposals(reject)",
+          "resolveProjectRuleProposal(active)",
+          "resolveProjectRuleProposal(rejected)",
+          "screen:tabpanel #psPanel-… … psRailEngine… psRailFleet… psRailRules… psRailAdvanced…",
+          "select #settingsAiderEditorEditFormat Editor edit format ( --editor-edit-format )",
+          "select #settingsAiderNumCtx Context window (Ollama num_ctx )",
+          "select #settingsDefaultLaunchMode Default launch mode",
+          "select #settingsEngine Engine",
+          "select #settingsReleaseMode Release mode",
+          "select [.form-select]",
+          "select [.form-select]",
+          "select [.form-select]",
+          "select [.form-select]",
+          "select [.form-select]",
+          "textarea #projRuleEditInput-…",
+          "textarea #projRuleInput-… placeholder: Add a … rule…"
+        ]
+      }
+    },
+    {
+      "title": "Global rules editor",
+      "help": "help-settings#global-settings",
+      "checked": "fa57991be61c: rules for every project and the startup prompt are the two texts this editor holds",
+      "controls": {
+        "public/index.html": [
+          "button #rulesSaveBtn Save",
+          "button #startupPromptSaveBtn Save startup prompt",
+          "screen #rulesPanel Global rules editor",
+          "textarea #rulesEditor placeholder: Loading global rules...",
+          "textarea #startupPromptEditor aria-label: Startup prompt text"
+        ]
+      }
+    },
+    {
+      "title": "Global settings",
+      "help": "help-settings#global-settings",
+      "checked": "d1cd4d8e5852: search and tabs are named; each switch and field has an entry of its own in the settings registry",
+      "controls": {
+        "public/api-helper.js": [
+          "button btn btn-small / Refresh | aria-label: Refresh the model list of …"
+        ],
+        "public/index.html": [
+          "button #globalSettingsCancelBtn Cancel",
+          "button #globalSettingsCloseBtn ✕ | aria-label: Close Global Settings",
+          "button #globalSettingsSaveBtn Save",
+          "button #gsRailBackups Backups &amp; Maintenance",
+          "button #gsRailBridge Bridge &amp; Notifications",
+          "button #gsRailEngines Engines &amp; Quotas",
+          "button #gsRailGeneral General &amp; Server",
+          "button #gsRailSecurity Security &amp; Auth",
+          "button #gsRailStorage Storage &amp; System Health",
+          "input:search #gsSearchFilter aria-label: Search Global Settings | placeholder: Search settings…",
+          "screen #globalSettingsModal",
+          "screen:dialog Global settings"
+        ],
+        "public/ui.js": [
+          "button #gsAddLoginBtn Add a login",
+          "button #gsAdvisorModelPresetSaveBtn Save",
+          "button #gsBindKeepOpen Keep network access, and stop warning me",
+          "button #gsCredSaveBtn Change Caddy password",
+          "button #gsMedusaHubRefreshBtn Refresh",
+          "button #gsOpenMasterSettingsBtn Open Admin Fleet Settings &rarr;",
+          "button #gsPasswordChangeBtn Change password",
+          "button #gsRecoveryGenerateBtn Generate new codes",
+          "button #gsRefreshModelsBtn Refresh Models",
+          "button #gsRestartBtn Restart TangleClaw",
+          "button #gsRevealTokenBtn Reveal token",
+          "button #gsRotateTokenBtn Rotate",
+          "button #gsSignOutEverywhereBtn Sign out everywhere",
+          "input:checkbox #gsBindAllInterfaces Accept connections from the network",
+          "input:checkbox #gsChimeMuted Global chime mute",
+          "input:checkbox #gsPortScannerEnabled Port scanner enabled",
+          "input:checkbox #gsServiceTokenEnabled Require token on PortHub + shared-docs API",
+          "input:checkbox #gsStripAiCoauthors Strip AI co-author trailers from commits",
+          "input:checkbox #gsTailscaleMode Advertise a Tailscale hostname",
+          "input:number #gsPortScannerInterval Scan interval (seconds)",
+          "input:number #gsStorageWarningThresholdPct Storage warning threshold (%)",
+          "input:password #gsCredConfirm Confirm new password",
+          "input:password #gsCredPassword New password",
+          "input:password #gsPasswordCurrent Current password",
+          "input:password #gsPasswordNew New password",
+          "input:password #gsRecoveryPassword Current password",
+          "input:text #gsCredUser Username",
+          "input:text #gsProjectsDir Projects directory",
+          "screen #gsEngineModelEffortPanel",
+          "select #gsDefaultEngine Default engine",
+          "select #gsEngineEffortSelect Reasoning effort",
+          "select #gsEngineInventorySelect Engine",
+          "select #gsEngineModelSelect Model",
+          "select #gsPeekMode Peek mode",
+          "select #gsTheme Theme",
+          "select #…Effort Reasoning effort",
+          "select #…Model Model"
+        ]
+      }
+    },
+    {
+      "title": "System health",
+      "help": "user-guide#the-landing-page",
+      "checked": "cca979b5e885: the panel names a machine condition and its command, and its single button copies that command",
+      "controls": {
+        "public/health-panel.js": [
+          "button [data-fix] Copy"
+        ],
+        "public/index.html": [
+          "screen #systemHealthPanel System health"
+        ]
+      }
+    },
+    {
+      "title": "Ports panel",
+      "help": "help-troubleshooting#port-conflicts",
+      "checked": "3a17b9e3308e: leases by project, importing and ignoring unknown owners are covered beside port conflicts",
+      "controls": {
+        "public/ui.js": [
+          "button [onclick=ignoreLeaseProject] Ignore",
+          "button [onclick=importLeaseProjects] Import",
+          "button [onclick=importLeaseProjects] Import All",
+          "button [onclick=markLeaseOwnerExternal] Not a project",
+          "button [onclick=markLeaseOwnerProject] Is a project",
+          "button [onclick=togglePortGroup data-fold-key] &#9660; … (… )"
+        ]
+      }
+    },
+    {
+      "title": "Chat history and recents",
+      "help": "user-guide#sessions",
+      "checked": "e4012c81ab37: finding an earlier conversation is its whole purpose, named where the chat is introduced",
+      "controls": {
+        "public/v6-shell.js": [
+          "button #v6HistoryItem-… … session #… undated…",
+          "button #v6HistoryReference Reference in chat | aria-label: Reference … session … in chat",
+          "button #v6HistorySearchBtn Search",
+          "button #v6HistorySnapshotClose Close",
+          "icon(v6SidebarFutureSlot, Hide chat history and recents… Chat history and recents, 🕓)",
+          "input:search #v6HistorySearch aria-label: Search chat history | placeholder: Search history…",
+          "screen #v6HistoryPanel Chat history and recents",
+          "screen #v6HistoryPanel Chat history and recents",
+          "select #v6HistoryKind Search",
+          "select #v6HistoryScope Search in"
+        ]
+      }
+    },
+    {
+      "title": "TangleLens",
+      "help": "user-guide#tanglelens-questions-about-sprint-reports",
+      "checked": "9cb4cf4d4379: exploring and presenting with AI and the starter questions are described under this name",
+      "controls": {
+        "public/v6-shell.js": [
+          "TANGLELENS_STARTERS[Summarize key architectural wins, Compare engine velocity (Codex vs Grok vs Claude), What did R-Gate / A-Gate catch?]",
+          "button [data-tanglelens-citation] #… · … | title: Jump to …",
+          "button [data-tanglelens-close] Close | aria-label: Close TangleLens",
+          "button [data-tanglelens-open=explore] ✨ Explore with AI",
+          "button [data-tanglelens-open=present] 🎬 Present with AI",
+          "button [data-tanglelens-prompt] …",
+          "button [data-tanglelens-submit submit] Ask TangleLens",
+          "select [data-tanglelens-report] Sprint report | aria-label: Choose sprint report",
+          "textarea #v6TangleLensQuestion Ask about this report"
+        ]
+      }
+    },
+    {
+      "title": "Presenter window",
+      "help": "user-guide#tanglelens-questions-about-sprint-reports",
+      "checked": "ae76dfa7ba8e: the TangleLens part of the guide describes audience questions, loading reports, the QR code and each button that changes the stage",
+      "controls": {
+        "public/tanglelens-presenter-qa.js": [
+          "QR_MODES[hidden, corner, bumper]",
+          "button [data-qa-approve=1] ✓ Approve & Project to Stage",
+          "button [data-qa-dismiss=1] ✕ Dismiss",
+          "button [data-qa-load-reports=1] Load reports",
+          "button [data-qa-pending-clear data-qa-retry-clear=1] Retry clearing the stage",
+          "button [data-qa-qr-mode] Hidden… Corner Badge… Full-Screen Ask-a-Question Bumper",
+          "button [data-qa-recover=1 data-qa-recovering=1] Close existing audience session / Retry closing the stage session",
+          "button [data-qa-save=1] Save draft",
+          "button [data-qa-session-toggle=1] Open audience questions / Close audience questions… Open audience questions",
+          "input [data-qa-report=1] aria-label: Sprint report id",
+          "textarea [data-qa-editor=1] aria-label: Edit drafted answer",
+          "textarea [data-qa-note=1] aria-label: Operator note — stays on this deck"
+        ],
+        "public/tanglelens-stage.js": [
+          "actionButton(tanglelens-launch, Launch Audience Stage Window)",
+          "actionButton(tanglelens-next, Next Scene)",
+          "actionButton(tanglelens-preset, Palo Alto meetup)",
+          "actionButton(tanglelens-prev, Prev Scene)",
+          "actionButton(tanglelens-push, Push Answer to Stage)",
+          "actionButton(tanglelens-qr-bumper, QR Bumper)",
+          "actionButton(tanglelens-qr-corner, QR Corner)",
+          "actionButton(tanglelens-qr-hidden, QR Hidden)",
+          "actionButton(tanglelens-reset, Reset Stage Canvas)",
+          "actionButton(tanglelens-spotlight, Spotlight Chart Metric)",
+          "button [data-index] tanglelens-thumb / Scene",
+          "button [data-key] architecture… tanglelens-node… tanglelens-bar / tanglelens-bar-track / tanglelens-bar-fill",
+          "button [node] …",
+          "choice [ack] Acknowledge",
+          "choice [aider] Aider + Monad",
+          "choice [antigravity] Antigravity",
+          "choice [builder] Builder lanes",
+          "choice [canvas] Canvas",
+          "choice [canvas] Canvas",
+          "choice [claude] Claude",
+          "choice [codex] Codex",
+          "choice [contract] Public contract",
+          "choice [engines] Engines on the desk",
+          "choice [files] File ownership",
+          "choice [gate3] Gate 3",
+          "choice [grok] Grok",
+          "choice [inbox] Inbox",
+          "choice [merge] Integrator",
+          "choice [open] Wave 1 cars",
+          "choice [prr-a] PRR-A",
+          "choice [prr-b] PRR-B",
+          "choice [query] Grounded query",
+          "choice [reply] Reply",
+          "choice [reports] Sprint reports",
+          "choice [review] Presenter review",
+          "choice [review] Review lanes",
+          "choice [room] Research lab",
+          "choice [scan] Scan /qa",
+          "choice [settled] Settled report",
+          "choice [stage] Audience stage",
+          "choice [stage] Projected card",
+          "choice [tests] Tests",
+          "renderCanvas(presenter)",
+          "textarea tanglelens-answer-input"
+        ]
+      }
+    },
+    {
+      "title": "Report Friction",
+      "help": "help-troubleshooting#finding-the-setting-behind-a-behaviour",
+      "checked": "f5c702074902: kind and one line are the two fields, and the text says who takes the report up",
+      "controls": {
+        "public/v6-shell.js": [
+          "button [submit] btn btn-primary / Send / v6FrictionSend",
+          "button btn btn-secondary / Close / v6FrictionClose",
+          "field(What got in the way?)",
+          "field(What kind of friction?)",
+          "icon(v6ReportFriction, Report Friction, ⚑)",
+          "input:text form-input / v6FrictionSummary",
+          "label form-label / …",
+          "screen:dialog (made in code)",
+          "select form-select / v6FrictionKind"
+        ]
+      }
+    },
+    {
+      "title": "Fleet View sidebar",
+      "help": "user-guide#the-landing-page",
+      "checked": "ba39fea9bcca: filters, starting, renaming and the gear of each seat are explained with the Fleet Shell",
+      "controls": {
+        "public/v6-shell.js": [
+          "btn(v6MemberActionKill-…, Kill)",
+          "btn(v6MemberActionKillRelaunch-…, Kill & Relaunch)",
+          "btn(v6MemberActionStart-…, Start)",
+          "btn(v6MemberActionStopRelaunch-…, Don't relaunch)",
+          "btn(v6MemberActionWrap-…, Wrap (Automated))",
+          "btn(v6MemberActionWrapRelaunch-…, Wrap & Relaunch)",
+          "button #v6ChatShowFleet » Show Fleet | aria-label: Show Fleet sidebar",
+          "button #v6ShellDrawerClose ✕ | aria-label: Close menu",
+          "button #v6ShellDrawerToggle ☰ | aria-label: Open fleet navigation menu",
+          "button #v6SidebarExpand » Show Fleet",
+          "button #v6TreeEditProps-… ⚙ | aria-label: Edit Session Properties for …",
+          "button #v6TreeFleetSettings-… ⚙ | aria-label: …",
+          "button #v6TreeMemberStart-… ▶ | aria-label: Start …",
+          "button #v6TreeRename-… ✎ | aria-label: Rename …",
+          "button #v6TreeRenameCancel-… Cancel",
+          "button #v6TreeRenameConfirm-… Rename anyway",
+          "button #v6TreeRenameSave-… Save",
+          "button #v6TreeStartFleet-… …",
+          "button [.btn .btn-secondary .btn-small .v6-member-actions-btn… .btn-danger…] …",
+          "button [.btn .btn-secondary .btn-small .v6-sidebar-icon…] … | aria-label: …",
+          "button [data-action=toggle-tree-node data-node-id] … ▸… ▾… | aria-label: … Expand… Collapse…",
+          "engineSelectMarkup(v6MemberActionsEngine-…, Switch engine for …)",
+          "icon(v6SidebarCollapse, Hide Fleet sidebar, «)",
+          "icon(v6SidebarModeFleet, Fleet view, ❖)",
+          "icon(v6SidebarSearchToggle, Hide search and engine filter… Search projects and filter by engine, 🔍)",
+          "input #v6TreeRenameInput-… New name for …",
+          "input:search #v6FilterSearch aria-label: Filter projects by name | placeholder: Filter…",
+          "select #v6FilterEngine aria-label: Filter by engine",
+          "select #v6FilterFleet Fleet | aria-label: Show fleet",
+          "treeToggleMarkup(v6TreeToggle-f… -…)",
+          "treeToggleMarkup(v6TreeToggle-p…)"
+        ]
+      }
+    },
+    {
+      "title": "Chat",
+      "help": "user-guide#sessions",
+      "checked": "dff70378c392: talking to a session and the terminal under the hood are introduced here, and the buttons carry their own words",
+      "controls": {
+        "public/api-helper.js": [
+          "button Copy",
+          "textarea [ta]"
+        ],
+        "public/v6-shell.js": [
+          "box(v6ChatShowBlockers, blockers, Blockers)",
+          "box(v6ChatShowChatter, chatter, Fleet chatter)",
+          "box(v6ChatShowMilestones, milestones, Milestones)",
+          "box(v6ChatVerbosityThoughts, thoughts, Thoughts)",
+          "button #v6ChatAttachBtn 📎 | aria-label: Attach files (or drop or paste them into the message)",
+          "button #v6ChatAttachRemove-… × | aria-label: Remove …",
+          "button #v6ChatAutoPreview 👁… ●… | aria-label: Toggle Show preview by default for chat links",
+          "button #v6ChatEditPropertiesHero ⚙ Edit Session Properties",
+          "button #v6ChatEditPropertiesHero ⚙ Edit Session Properties",
+          "button #v6ChatEditPropertiesHero ⚙ Edit Session Properties",
+          "button #v6ChatForceSend ⚡ Force | aria-label: Force send: send now, even while a reply or another send is in flight",
+          "button #v6ChatHoodExit ✕ Exit Interactive CLI | aria-label: Exit Interactive CLI and return to Under the Hood",
+          "button #v6ChatHoodFullScreen … ⤡ Exit Full Screen… ⤢ Full Screen… | aria-label: … Exit Full Screen… Full Screen…",
+          "button #v6ChatHoodInteractive ⌨ Interactive | aria-label: Interactive CLI: type directly into this drawer's own live pane",
+          "button #v6ChatJumpLatest ↓ Newest | aria-label: Jump to newest messages",
+          "button #v6ChatMedusa … | aria-label: …",
+          "button #v6ChatOfflineHistoryEdit… ⚙ Edit Session Properties",
+          "button #v6ChatOfflineHistoryReturn… ↩ Return to Start Card",
+          "button #v6ChatOfflineHistoryStart… ▶ Start Session",
+          "button #v6ChatQuestionDismiss… ✕ | aria-label: Dismiss question …",
+          "button #v6ChatReleaseHold ⏵ Release Hold | aria-label: Release Hold",
+          "button #v6ChatReleaseHoldCancel Cancel",
+          "button #v6ChatReleaseHoldConfirm … Releasing… Release…",
+          "button #v6ChatRename ✎ | aria-label: …",
+          "button #v6ChatRenameCancel Cancel",
+          "button #v6ChatRenameConfirm Rename anyway",
+          "button #v6ChatRenameSave Save",
+          "button #v6ChatRetryLaunchHero ↻ Retry Launch",
+          "button #v6ChatSend Send",
+          "button #v6ChatSendImmediately ⚡ Send Immediately (Alt+M) | aria-label: Send Immediately (Alt+M)",
+          "button #v6ChatSettings ⚙ Edit Session | aria-label: Project Settings",
+          "button #v6ChatStart ▶ Start …",
+          "button #v6ChatStartFleet …",
+          "button #v6ChatStartHero ▶ Start Session",
+          "button #v6ChatToggleUnderHood 🔧 Under the Hood … Working… | aria-label: … Hide Under the Hood… Show Under the Hood…",
+          "button #v6ChatViewHistoryHero 🕓 View Previous Conversation",
+          "button [data-copy-path] 📋 Copy path | aria-label: Copy path",
+          "button [data-id] ⚡ | aria-label: Force send now",
+          "button [data-id] ✕ | aria-label: Remove from queue",
+          "button [data-member-actions-trigger] … | aria-label: … Quick actions for …",
+          "button [data-unfurl-url] 👁 Preview",
+          "engineSelectMarkup(v6ChatEngineSelect, Switch engine for …)",
+          "iconButton(v6ChatHistory, History and recents for …, 🕓)",
+          "iconButton(v6ChatRefresh, Refresh conversation, ↻)",
+          "input #v6ChatRenameInput New name for …",
+          "input:checkbox #v6ChatHideHoodTraffic Hide Medusa &amp; fleet chatter",
+          "input:checkbox #v6FolderTrust-… …",
+          "input:checkbox [data-verbosity] …",
+          "input:file #v6ChatFileInput",
+          "screen:tabpanel #v6ShellDetail v6WorkspaceMode-chat",
+          "select #v6ChatDelegate Delegate | aria-label: Choose who this project's chat talks to",
+          "select [data-action=change-chat-engine data-project] aria-label: …",
+          "textarea #v6ChatInput aria-label: Message to … | placeholder: …"
+        ]
+      }
+    },
+    {
+      "title": "Dashboard notices",
+      "help": "help-troubleshooting#the-dashboard-says-the-checkout-is-not-main",
+      "checked": "1f52f556b4dd: update, stale server, checkout behind, missing login, hooks and Caddyfile are listed one by one",
+      "controls": {
+        "public/api-helper.js": [
+          "button #settingsWarningsDismissBtn Dismiss",
+          "button Retry"
+        ],
+        "public/index.html": [
+          "button #behindOriginPullBtn Pull",
+          "button #medusaDriftNotice",
+          "button #noLoginBannerBtn Add a login",
+          "button #orphanHooksDetailsBtn Details | aria-label: Show affected projects",
+          "button #orphanHooksRepairBtn Repair All",
+          "button #recoveryNoticeAckBtn That was me",
+          "button #reloadPageBtn Reload",
+          "button #staleServerRestartBtn Restart TangleClaw"
+        ],
+        "public/landing.js": [
+          "button #unreachableRetryBtn Retry now",
+          "button Open launch isolation settings",
+          "button [btn] … | aria-label: …",
+          "button [data-caddy-drift-ack] Acknowledge Intentional Drift",
+          "button [data-caddy-drift-resolve] Resolve…",
+          "button [data-caddy-drift-restore] Restore Security Baseline"
+        ],
+        "public/ui.js": [
+          "button Dismiss",
+          "button [onclick=dismissImportBanner] Dismiss"
+        ],
+        "public/update-beacon.js": [
+          "button Updating… Update now",
+          "button [link] …",
+          "button aria-label: Update available: v… or newer. Show details.",
+          "button × | aria-label: Dismiss"
+        ],
+        "public/v6-shell.js": [
+          "button #v6ConnectionSaturationDismiss ✕ | aria-label: Dismiss this warning"
+        ]
+      }
+    },
+    {
+      "title": "Fleet View tabs",
+      "help": "user-guide#the-landing-page",
+      "checked": "f6a103fc1555: sprint, charter, roadmap, reports, Kaizen, documents and lane buttons are named with the overview",
+      "controls": {
+        "public/sprint-wave-ui.js": [
+          "choice [aGate] A",
+          "choice [ci] CI",
+          "choice [g0] G0",
+          "choice [iGate] I",
+          "choice [oGate] O",
+          "choice [prr] PRR"
+        ],
+        "public/v6-kaizen-reports-view.js": [
+          "select #v6KaizenReportPicker Sprint report / train retrospective | aria-label: Choose a sprint report or train retrospective to view"
+        ],
+        "public/v6-shell.js": [
+          "button #v6CharterActivate-… Activate | aria-label: Activate …",
+          "button #v6LifecycleAuditRefresh Refresh audit",
+          "button #v6OverviewKill-… Kill | aria-label: Kill …",
+          "button #v6OverviewSettings-… ⚙ Edit Session",
+          "button #v6OverviewStart-… … ▶ Relaunch… ▶ Start…",
+          "button #v6OverviewStartFleet-… … ▶ Start Fleet (… )… ▶ Start Offline (… )…",
+          "button #v6OverviewWrap-… Wrap | aria-label: Wrap …",
+          "button #v6SettingsMedusaHubRefresh Refresh | aria-label: Refresh the Medusa Hub status",
+          "button #v6WorkspaceMode-… …",
+          "button [.btn .btn-secondary .btn-small .v6-chat-icon-btn] … | aria-label: …",
+          "button [.btn .btn-secondary .btn-small] …",
+          "button [data-action=open-fleet-seat] … ⚙ | aria-label: …",
+          "button(v6TrainComputeWaves, Compute waves)",
+          "button(v6TrainStartRun, Start wave run)",
+          "button(v6TrainValidate, Check disjointness)",
+          "choice [charter] Charter",
+          "choice [chat] Chat",
+          "choice [docs] Docs",
+          "choice [help] Help",
+          "choice [kaizen] Kaizen",
+          "choice [manual] Manual",
+          "choice [reports] Reports",
+          "choice [roadmap] Roadmap",
+          "choice [sprint] Sprint & Cars",
+          "engineSelectMarkup(v6OverviewEngine-…, Switch engine for …)",
+          "input:text #v6TrainFleet Fleet id",
+          "screen:tab #v6WorkspaceMode-…",
+          "screen:tabpanel #v6WorkspacePanel v6WorkspaceMode-… sprint…",
+          "textarea #v6TrainCars Cars (JSON: id, dependsOn, files)"
+        ],
+        "public/v6-ssot-charter-view.js": [
+          "button [data-ssot-doc] …",
+          "button [data-ssot-publish] Edit"
+        ]
+      }
+    },
+    {
+      "title": "Session tools",
+      "help": "user-guide#sessions",
+      "checked": "2e2c2cbb6d75: command bar, peek, copying, pasting, uploading and the clipboard are the tools the guide lists",
+      "controls": {
+        "public/secure-clipboard-ui.js": [
+          "button Delete"
+        ],
+        "public/session.html": [
+          "button #cmdBtn Command bar | aria-label: Toggle command bar",
+          "button #commandSend Send",
+          "button #copyBtn Copy | aria-label: Copy the last terminal selection to this device's clipboard",
+          "button #keybarCtrl Ctrl",
+          "button #keybarDown &darr; | aria-label: Down arrow",
+          "button #keybarEsc Esc",
+          "button #keybarLeft &larr; | aria-label: Left arrow",
+          "button #keybarRight &rarr; | aria-label: Right arrow",
+          "button #keybarTab Tab",
+          "button #keybarUp &uarr; | aria-label: Up arrow",
+          "button #pasteBtn Paste | aria-label: Paste clipboard text into the terminal",
+          "button #pasteCatcherCancel Cancel",
+          "button #pasteCatcherInsert Insert",
+          "button #peekBtn Peek | aria-label: Peek at terminal output",
+          "button #peekClose &times; | aria-label: Close peek",
+          "button #peekCopy Copy | aria-label: Copy the peek text to this device's clipboard",
+          "button #peekJumpBottom &darr; | aria-label: Jump to bottom",
+          "button #peekJumpTop &uarr; | aria-label: Jump to top",
+          "button #peekRefresh &#8635; | aria-label: Refresh peek",
+          "button #peekSearchBtn &#128269; | aria-label: Search peek",
+          "button #peekSearchClose &times; | aria-label: Close search",
+          "button #peekSearchNext &darr; | aria-label: Next match",
+          "button #peekSearchPrev &uarr; | aria-label: Previous match",
+          "button #secureClipboardBtn Secure clipboard | aria-label: Secure clipboard: send a secret into this session",
+          "button #secureClipboardCancelBtn Cancel",
+          "button #secureClipboardPasteBtn Notify in terminal",
+          "button #secureClipboardSaveBtn Save as secret file",
+          "button #terminalTextBtn Aa | aria-label: Smaller terminal text",
+          "button #uploadBtn Upload | aria-label: Upload file to project",
+          "button #uploadCancelBtn Cancel",
+          "button #uploadSubmitBtn Upload",
+          "input:file #secureClipboardFile … or choose a file",
+          "input:file #uploadFile Choose files",
+          "input:text #commandInput placeholder: Type a command...",
+          "input:text #peekSearchInput aria-label: Search peek content | placeholder: Search...",
+          "input:text #secureClipboardFilename Filename | placeholder: e.g. api-key.txt",
+          "screen #secureClipboardModal",
+          "screen #uploadModal",
+          "screen:dialog #peekDrawer Terminal peek",
+          "screen:dialog Paste into terminal",
+          "screen:dialog Secure clipboard",
+          "screen:dialog Upload file",
+          "textarea #pasteCatcherText aria-label: Text to insert into the terminal",
+          "textarea #secureClipboardText Secret text | placeholder: Paste an API key, token, password or credential…"
+        ],
+        "public/session.js": [
+          "button [data-command] … | aria-label: … (project action)",
+          "button × | aria-label: Close fallback panel",
+          "button × | aria-label: Close findings panel",
+          "createPill(Recent:, history)",
+          "screen #actionFindingsPanel",
+          "screen #actionFindingsPanel"
+        ]
+      }
+    },
+    {
+      "title": "Session page",
+      "help": "user-guide#sessions",
+      "checked": "11595dad529f: terminal, status, chime, account and sign out are described for the Classic View in this part of the guide",
+      "controls": {
+        "public/session.html": [
+          "button #advisorBtn aria-label: Open Advisor",
+          "button #bannerMenuBtn &#9776; | aria-label: Session menu",
+          "button #bannerSignOutBtn Sign out",
+          "button #bannerUser &#128100;",
+          "button #chimeBtn &#128276; | aria-label: Chime when this session goes idle: off. Activate to turn it on.",
+          "button #masterBtn &#129504; | aria-label: Open Admin Fleet",
+          "button #medusaHeads ! | aria-label: Medusa session comms: off. Click to enable.",
+          "button #moreBtn &#8943; | aria-label: More session tools",
+          "button #relaunchBtn Restart Session",
+          "button #settingsBtn &#9881;&#65039; | aria-label: Session settings",
+          "button #settingsCloseBtn Close",
+          "button #signOutBtn Sign out",
+          "button #stayBtn Stay",
+          "input:checkbox #mouseToggle",
+          "screen #settingsModal",
+          "screen:dialog Session settings",
+          "select #pollInterval Poll interval",
+          "select #settingsEngine Engine",
+          "span #bannerCheckout",
+          "span #bannerEngine",
+          "span #statusPill aria-label: Session status: Connected"
+        ],
+        "public/session.js": [
+          "button #sessionUnreachableRetryBtn Retry now",
+          "button [btn] …",
+          "choice Ask the agent"
+        ]
+      }
+    },
+    {
+      "title": "Help drawer",
+      "help": "help-settings#finding-a-setting",
+      "checked": "a18e6a98d70e: search, topics, privacy switch and Show me are the drawer's own parts, each with its purpose",
+      "controls": {
+        "public/help-ui.js": [
+          "button #…Privacy Hide private details for screen sharing",
+          "button ? | aria-label: Help for …",
+          "button Done",
+          "button [data-help-anchor data-help-topic] …",
+          "button [data-help-back] Back",
+          "button [data-help-back] Back",
+          "button [data-help-back] Back",
+          "button [data-help-back] Back",
+          "button [data-help-cite] Full guide",
+          "button [data-help-close] ✕ | aria-label: Close",
+          "button [data-help-close] ✕ | aria-label: Close help",
+          "button [data-help-picked data-help-show] Show me there",
+          "button [data-help-show] Show me",
+          "button [data-help-topic] …",
+          "createView(help)",
+          "createView(helpTab)",
+          "input:search #…Search aria-label: Search the help | placeholder: Search the help…",
+          "screen #helpDrawer",
+          "screen:dialog (made in code)",
+          "screen:dialog helpTitle",
+          "select aria-label: Project"
+        ]
+      }
+    },
+    {
+      "title": "Project list",
+      "help": "user-guide#the-landing-page",
+      "checked": "03b958a61edf: cards, filters and folders that are not registered yet are described with the landing page",
+      "controls": {
+        "public/index.html": [
+          "button #filterClear &times; | aria-label: Clear filter",
+          "button #newBtn + New | aria-label: Create new project",
+          "input:text #filterInput placeholder: Filter...",
+          "select #engineFilter aria-label: Filter by engine"
+        ],
+        "public/landing.js": [
+          "input:checkbox …"
+        ],
+        "public/ui.js": [
+          "[All, …]",
+          "button #unregisteredToggle … unattached",
+          "button [onclick=archiveProjectUI] &#128451; | title: Archive project",
+          "button [onclick=openDelete] &times; | title: Delete project",
+          "button [onclick=openDelete] &times; | title: Delete project",
+          "button [onclick=openDelete] Delete",
+          "button [onclick=openDetach] &#8856; | title: Detach from TangleClaw",
+          "button [onclick=openHistory] &#128269; | title: Session history &amp; search",
+          "button [onclick=openKill] &#9632; | title: Kill session",
+          "button [onclick=openKill] Kill Session",
+          "button [onclick=openPeekFromCard] &#128065; | title: Peek",
+          "button [onclick=openSettings] Settings",
+          "button [onclick=openSettings] i | title: Info",
+          "button [onclick=toggleNextAction] Next … (click to reveal) … &#9662;",
+          "button [onclick=toggleTag] …",
+          "button [onclick=unarchiveProject] Unarchive"
+        ]
+      }
+    },
+    {
+      "title": "Dashboard header",
+      "help": "user-guide#the-landing-page",
+      "checked": "b4e15b503158: one button per global tool, and each tool has its own section elsewhere in the manual",
+      "controls": {
+        "public/index.html": [
+          "button #advisorToggle Advisor",
+          "button #auditToggle Audit 0",
+          "button #fleetRecoveryToggle Recovery",
+          "button #gearBtn &#9881;&#65039; | aria-label: Settings",
+          "button #groupsToggle Groups 0",
+          "button #helpBtn ? | aria-label: Help",
+          "button #masterToggle &#129504; Admin Fleet",
+          "button #openclawToggle OpenClaw 0",
+          "button #portsToggle Ports 0",
+          "button #rulesToggle Global Rules",
+          "button #signOutBtn Sign out",
+          "button #usageToggle Usage",
+          "button #v6ViewToggleBtn Fleet Shell (v6) | aria-label: Switch between Fleet Shell (v6) and Classic View",
+          "button #version title: Tap to check for updates"
+        ],
+        "public/v6-phone-shell.js": [
+          "button #v6PhoneAppMenu ⋮ | aria-label: App menu: global tools and sign out"
+        ]
+      }
+    }
+  ]
+}

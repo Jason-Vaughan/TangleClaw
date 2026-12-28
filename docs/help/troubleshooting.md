@@ -4,9 +4,13 @@ The refusals and stalls an operator meets most, and what each one means.
 
 ## Password prompts and refusals
 
+**Delete or detach project** asks before it acts. Detach a project to take it out of TangleClaw and keep its files; delete a project to remove its files too.
+
 A destructive action asks for the delete password, when one is set. A `403 LOGIN_GATE_REQUIRED` means the install is open and the action grants authority, so it needs a signed-in operator: turn the login on, sign in, and send the request again. A `409 GATE_FALLBACK` means TangleClaw's login has stood down behind Caddy's password. Fix the login, then run `node scripts/gate-fallback.js --undo` at a terminal on the machine. In both cases nothing was changed.
 
 ## Port conflicts
+
+**Ports** in the header opens the **Ports panel**: every lease by project, and leases whose owner is no project yet, to import or to ignore.
 
 Every port goes through PortHub. A `409 PORT_CONFLICT` names the project that holds the port; a `409 PORT_IN_USE` names a process listening without a lease. Pick another port in the same range, or add `adoptListener` when the listener is your own. TangleClaw asks the machine about the port at each request, so this works with the port scanner off; the scanner (`portScannerEnabled`) keeps the list of unleased listeners that `GET /api/ports` returns.
 
@@ -20,11 +24,15 @@ A session reads Ready but does not pick up a message when its pane is not at a p
 
 ## The dashboard says the checkout is not main
 
+**Dashboard notices** appear when something needs you, each with its own button: a newer version, a server that runs old code, a checkout that is behind, a missing login, old hooks, a changed Caddyfile.
+
 The live install serves whatever branch its checkout is on. The banner names the branch, the commits not pushed and whether origin was fetched; switch the checkout back to main and restart to clear it.
 
 ## Finding the setting behind a behaviour
 
 Search the knowledge base for the behaviour; the settings registry is indexed beside the guides, so the answer names the setting, its default, its routes and the page that explains it.
+
+If something gets in your way and no setting explains it, **Report Friction** in the Fleet View (the flag) records what kind of trouble it was and one line about it, for the operator to take up or dismiss.
 
 ## Finding a `tc` command
 

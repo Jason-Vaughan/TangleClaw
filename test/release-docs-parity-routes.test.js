@@ -2,7 +2,8 @@
 
 /*
  * #4409: this repository's API guide covers what its server answers, and a
- * person or an agent finds the section of an operation through Help.
+ * person or an agent finds the section of an operation, and of a screen of the
+ * dashboard, through Help.
  *
  * The name starts with `release-` on purpose: a pull request that changes only
  * documentation runs `test/release-*.test.js` and no other test of the
@@ -42,6 +43,7 @@ function filesUnder(dir, endings) {
 
 const index = JSON.parse(read(INDEX));
 const guide = read(index.guide.file);
+const { screens } = JSON.parse(read('docs/ui-surfaces.json'));
 const manual = JSON.parse(read('docs/manual-manifest.json')).pages;
 
 /** The programs that call the API, and the pages of the manual but the guide itself. */
@@ -65,9 +67,17 @@ describe('the API guide and the server agree (#4409)', () => {
   });
 });
 
-describe('Help returns the section of a family (#4409)', () => {
+describe('Help returns the section of a family and of a screen (#4409)', () => {
   const { version } = JSON.parse(read('version.json'));
   const headings = new Map(extractHeadings(guide).map(({ anchor, text }) => [anchor, text]));
+  // What to ask for, the section that has to come back, and what its text has to name.
+  // The page alone is not enough, nor a part of the section that says nothing of the thing.
+  const wanted = [
+    ...index.families.map(({ anchor, members }) => ({
+      query: `API ${headings.get(anchor)}`, citation: `${index.guide.page}#${anchor}`, names: members.map((operation) => `\`${operation.split(' ')[1]}\``)
+    })),
+    ...screens.map(({ title, help }) => ({ query: title, citation: help, names: [`**${title}**`] }))
+  ];
   let dir;
   let server;
 
@@ -101,20 +111,22 @@ describe('Help returns the section of a family (#4409)', () => {
   for (const audience of ['human', 'nhe']) {
     it(`finds each by a search with the usual budget, for ${audience}`, async () => {
       const lost = [];
-      for (const { anchor, members } of index.families) {
-        const { results } = await ask(`/api/v6/help/search?audience=${audience}&q=${encodeURIComponent(`API ${headings.get(anchor)}`)}`);
-        const own = results.find((result) => result.citation === `${index.guide.page}#${anchor}`);
-        // The page alone is not enough: the text that comes back has to name an operation.
-        if (!own || !members.some((operation) => own.text.includes(`\`${operation.split(' ')[1]}\``))) lost.push(anchor);
+      for (const { query, citation, names } of wanted) {
+        const { results } = await ask(`/api/v6/help/search?audience=${audience}&q=${encodeURIComponent(query)}`);
+        const own = results.find((result) => result.citation === citation);
+        if (!own || !names.some((name) => own.text.includes(name))) lost.push(`${query}: ${citation}`);
       }
       assert.deepEqual(lost, []);
     });
 
-    it(`shows each in the topic, for ${audience}`, async () => {
-      const { sections } = await ask(`/api/v6/help/topic/${index.guide.page}?audience=${audience}`);
-      const shown = new Map(sections.map((section) => [section.anchor, section.text]));
-      const lost = index.families.filter(({ anchor, members }) => !members.some((operation) => (shown.get(anchor) || '').includes(`\`${operation.split(' ')[1]}\``)));
-      assert.deepEqual(lost.map(({ anchor }) => anchor), []);
+    it(`shows each in its topic, for ${audience}`, async () => {
+      const shown = new Map();
+      for (const page of new Set(wanted.map(({ citation }) => citation.split('#')[0]))) {
+        const { sections } = await ask(`/api/v6/help/topic/${page}?audience=${audience}`);
+        for (const section of sections) shown.set(section.citation, section.text);
+      }
+      const lost = wanted.filter(({ citation, names }) => !names.some((name) => (shown.get(citation) || '').includes(name)));
+      assert.deepEqual(lost.map(({ citation }) => citation), []);
     });
   }
 });

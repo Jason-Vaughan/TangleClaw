@@ -2,16 +2,20 @@
 
 /*
  * #4409: the comparison of what a server answers with a route index and a
- * guide, and the reading of the places where code looks at the path itself.
+ * guide, and the reading of the places where code looks at the path itself;
+ * the reading of a page's screens and controls, and their comparison with an
+ * index and the help.
  *
- * Every route, source, index and guide here is made up. This repository's own
- * are judged by `test/release-docs-parity-routes.test.js`.
+ * Every route, source, page, index and guide here is made up. This repository's
+ * own are judged by `test/release-docs-parity-routes.test.js` and
+ * `test/release-docs-parity.test.js`.
  */
 
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
 const { UnreadableInput } = require('../lib/cli-docs-parity');
-const { checkRouteDocs, directChecksIn } = require('../lib/surface-docs-parity');
+const { checkRouteDocs, checkScreenDocs, controlsIn, directChecksIn } = require('../lib/surface-docs-parity');
 
 const REGISTERED = [
   { method: 'GET', pattern: '/api/ports' },
@@ -238,5 +242,211 @@ describe('what cannot be judged (#4409)', () => {
 
   it('refuses a server without routes and a comparison without programs', () => {
     for (const over of [{ registered: [] }, { registered: null }, { clients: [] }]) assert.throws(() => found(over), UnreadableInput, JSON.stringify(over));
+  });
+});
+
+describe('the screens and controls of a page (#4409)', () => {
+  /** What is found in one file. */
+  const inFile = (file, text) => controlsIn([{ file, text }]).map((line) => line.replace(`${file}: `, ''));
+  /** What is found in some markup. */
+  const inPage = (text) => inFile('public/a.html', text);
+  /** What is found in a script. */
+  const inScript = (text) => inFile('public/a.js', text);
+
+  it('finds a screen by its role and by the end of its id', () => {
+    assert.deepEqual(inPage('<div role="dialog" id="askModal" aria-label="Ask"></div><div id="notesDrawer"></div><i role="tab" aria-labelledby="t1"></i><p id="Panels"></p>'),
+      ['screen:dialog #askModal Ask', 'screen #notesDrawer', 'screen:tab t1']);
+  });
+
+  it('finds a button with its words, also around other elements and in a role', () => {
+    assert.deepEqual(inPage('<button data-b="2" data-a>Go <svg><title>x</title></svg>on</button><div role="button" onclick="open(1)">Open <div>more</div> now</div><a role="link">No</a>'),
+      ['button [data-a data-b=2] Go on', 'div [onclick=open] Open more now']);
+  });
+
+  it('gives a field the label that names it, that is around it or right before it', () => {
+    assert.deepEqual(inPage('<label for="who">Who</label><p>x</p><input id="who" type="text" placeholder="a name"><label>Keep <input type="checkbox" name="keep"></label>'
+      + '<label>Kind</label> <select><option>One</option></select><p>y</p><textarea></textarea>'),
+    ['input:text #who Who | placeholder: a name', 'input:checkbox [name=keep] Keep', 'select Kind', 'textarea']);
+  });
+
+  it('leaves out what nobody sees', () => {
+    assert.deepEqual(inPage('<!-- <button>Old</button> --><input type="hidden" name="t"><style>button { x: "<button>" }</style>'), []);
+  });
+
+  it('names a control without words by its title, and else by its class or variable', () => {
+    assert.deepEqual(inPage('<button title="Shut it" class="x">×</button><button class="x icon">&times;</button>'), ['button × | title: Shut it', 'button [.x .icon] &times;']);
+    assert.deepEqual(inScript("const ui = {}; ui.shut = doc.createElement('button');"), ['button [ui.shut]']);
+  });
+
+  it('reads markup in a script across its values, pieces and comments', () => {
+    assert.deepEqual(inScript("const a = `<button id=\"${id}Close\" data-x=\"${x}\">${on ? 'Hide' : `Show ${{ n }.n}`} it</button>`; // don't\n"
+      + "const b = '<button' + ' id=\"a\">' + 'It\\'s \\u0041' + '</button>'; c.replace(/[`'\"/]/g, '');"),
+    ['button #…Close … Hide… Show … it', "button #a It's A"]);
+  });
+
+  it('finds what a script makes piece by piece, with what it sets on it', () => {
+    assert.deepEqual(inScript("const save = document.createElement('button'); save.id = 'save'; save.textContent = busy ? 'Saving…' : 'Save';\n"
+      + "save.setAttribute('aria-label', 'Save it'); const find = el(doc, 'input', { type: 'search' }); find.placeholder = 'Find'; el('button', { id: 'late', text: 'Late' }, 'er');\n"
+      + "save.closest('button'); save = other; save.title = 'Not this one';"),
+    ['button #save Saving… Save | aria-label: Save it', 'input:search placeholder: Find', 'button #late Late / er']);
+  });
+
+  it('finds a screen that a script makes, and the choices of a list', () => {
+    assert.deepEqual(inScript("box.setAttribute('role', 'dialog'); box.id = 'helpDrawer'; const TABS = [{ key: 'a', label: 'Alpha' }, { key: k, label: 'Beta' }, { id: 'c', name: 'C' }];"),
+      ['screen:dialog (made in code)', 'screen #helpDrawer', 'choice [a] Alpha']);
+  });
+
+  it('finds a control whatever its element is made with, and as one of two elements', () => {
+    assert.deepEqual(inScript("const next = make(owner, 'button', 'x-next', 'Next'); add(doc, pick ? 'button' : 'div', { type: 'button' }, 'Pick'); node.setAttribute('role', 'button'); f(a.b, 'button');"),
+      ['button x-next / Next', 'button Pick']);
+  });
+
+  it('marks words that come at run time, and reads those of a constant or a table', () => {
+    assert.deepEqual(inScript("const ID = 'go'; const NAMES = { a: 'One', b: 'Two' }; const a = el(doc, 'button', { id: ID }, NAMES[k]); const b = el(doc, 'button', { 'aria-label': name }, null);"),
+      ['button #go One… Two', 'button [b] aria-label: …']);
+  });
+
+  it('reads the words that a script puts inside a control', () => {
+    assert.deepEqual(inScript("const row = document.createElement('label'); const box = document.createElement('input'); row.appendChild(box); const text = document.createElement('span');\n"
+      + "text.textContent = 'Keep it'; row.append(text, document.createTextNode(' for now')); const other = document.createElement('label'); other.appendChild(document.createTextNode(name));"),
+    ['label Keep it / for now', 'input [box]', 'label [other] …']);
+  });
+
+  it('finds a choice by any name it has, and by whether it can be used', () => {
+    assert.deepEqual(inScript("const c = [{ v: 'cut', label: 'Cut' }, { optionsKey: 'skip', label: 'Skip' }, { label: 'Stop', disabled: true }, { label: 'Ask', run: () => ask() }, { label: 'Fine', tone: 'ok' }, { label: '', v: 'x' }];"),
+      ['choice [cut] Cut', 'choice [skip] Skip', 'choice Stop', 'choice Ask']);
+  });
+
+  it('finds the words that are handed to a function that makes a control of them', () => {
+    const own = "function tab(key, label) { return `<button data-k=\"${key}\">${label}</button>`; } const field = (label) => el(doc, 'input', { 'aria-label': label });";
+    assert.deepEqual(inScript(`${own} tab('one', 'First'); tab(k, busy ? 'Wait' : 'Go'); field('Name'); tab(k, l); tab({ a: 'No' }, () => 'No');`).filter((c) => c.includes('(')),
+      ['tab(one, First)', 'tab(Wait… Go)', 'field(Name)']);
+    assert.deepEqual(inScript("function note(text) { return `<p>${text}</p><button>Shut</button>`; } note('Saved');"), ['button Shut']);
+  });
+
+  it('follows a word that one function hands on to another, also when the two call each other', () => {
+    const own = 'const save = (text) => tab(text); function tab(label) { if (off) save(label); return `<button>${label}</button>`; } function log(text) { tab(name); }';
+    assert.deepEqual(inScript(`${own} save('Keep'); log('Kept'); save(node.getAttribute('data-x'));`), ['button …', 'save(Keep)']);
+  });
+
+  it('finds them in a call from another script, unless a function of that name makes no control', () => {
+    const files = [{ file: 'a.js', text: "function tab(label) { return `<button>${label}</button>`; }" }, { file: 'b.js', text: "tab('First');" }];
+    assert.deepEqual(controlsIn(files), ['a.js: button …', 'b.js: tab(First)']);
+    assert.deepEqual(controlsIn([...files, { file: 'c.js', text: 'function tab(text) { return text; }' }]), ['a.js: button …']);
+    assert.deepEqual(controlsIn([files[0], { file: 'b.js', text: "function tab(text) { return text; } tab('First');" }]), ['a.js: button …']);
+  });
+
+  it('finds the names in a list that a script makes controls of', () => {
+    assert.deepEqual(inScript("const ROLES = Object.freeze(['Lead', 'Builder']); ROLES.map((r) => `<button>${r}</button>`); ['All', ...tags].forEach((t) => { el('button', t); });\n"
+      + "for (const m of ['On', 'Off']) { el('button', m); } ROLES.map((r) => r.length); a['x'].map((r) => el('button', r));").filter((c) => !c.startsWith('button')),
+    ['ROLES[Lead, Builder]', '[All, …]', '[On, Off]']);
+  });
+
+  it('reads a script inside a page', () => {
+    assert.deepEqual(inPage("<button>One</button><script>x.innerHTML = '<button>Two</button>';</script>"), ['button One', 'button Two']);
+  });
+
+  it('refuses a script it cannot read to its end', () => {
+    for (const text of ["a = 'x", 'a = `x', 'a = `x ${b', 'a = /x']) assert.throws(() => inScript(text), UnreadableInput, text);
+  });
+});
+
+describe('the comparison of the screens with their index and the help (#4409)', () => {
+  const PAGE = '<div role="dialog" id="askModal" aria-label="Ask"><button id="go">Go</button><button>Again</button></div>';
+  const SCRIPT = "x.innerHTML = '<button>Again</button><button>Again</button>'; y = el('button', 'More');";
+  const HELP = '# A\n\n## Asking\n\n**Ask** opens the question. **Repeat** asks it again.\n\n## Other\n\nRepeat after me.\n';
+  const ASK = { 'public/a.html': ['screen:dialog #askModal Ask', 'button #go Go', 'button Again'] };
+  const REPEAT = { 'public/a.js': ['button Again', 'button Again', 'button More'] };
+
+  /** One screen of the index, with a line that fits its controls unless another is given. */
+  function screen(title, controls, reason, over = {}) {
+    const lines = Object.entries(controls).flatMap(([file, list]) => list.map((control) => `${file}: ${control}`)).sort();
+    const digest = crypto.createHash('sha256').update(lines.join('\n')).digest('hex').slice(0, 12);
+    return { title, help: 'help-a#asking', checked: `${digest}: ${reason}`, controls, ...over };
+  }
+  const ask = (over) => screen('Ask', ASK, 'the question and both buttons are explained', over);
+  const repeat = (over) => screen('Repeat', REPEAT, 'asking again belongs to the question', over);
+
+  /** The findings as text, for the given changes to what agrees. */
+  const differ = ({ page = PAGE, script = SCRIPT, screens = [ask(), repeat()], help = HELP } = {}) => checkScreenDocs({
+    files: [{ file: 'public/a.html', text: page }, { file: 'public/a.js', text: script }], index: { schema: 'tc.ui-surfaces/v1', screens }, manual: { 'help-a': help }
+  }).map(({ kind, what }) => `${kind}: ${what}`);
+
+  it('finds nothing when they agree, in whatever order the controls are listed', () => {
+    assert.deepEqual(differ(), []);
+    assert.deepEqual(differ({ screens: [repeat(), ask({ controls: { 'public/a.html': [...ASK['public/a.html']].reverse() } })] }), []);
+  });
+
+  it('finds a new control, a removed one and one more of the same', () => {
+    assert.deepEqual(differ({ page: `${PAGE}<select id="kind"></select>` }), ['missing-control: public/a.html: select #kind']);
+    assert.deepEqual(differ({ page: PAGE.replace('<button id="go">Go</button>', '') }), ['stale-control: public/a.html: button #go Go']);
+    assert.deepEqual(differ({ script: SCRIPT.replace("</button>'", "</button><button>Again</button>'") }), ['missing-control: public/a.js: button Again']);
+    assert.deepEqual(differ({ script: SCRIPT.replace('<button>Again</button>', '') }), ['stale-control: public/a.js: button Again']);
+  });
+
+  it('finds another name, other words and one put in the place of another', () => {
+    assert.deepEqual(differ({ page: PAGE.replace('"go"', '"run"') }), ['missing-control: public/a.html: button #run Go', 'stale-control: public/a.html: button #go Go']);
+    assert.deepEqual(differ({ page: PAGE.replace('Go<', 'Run<') }), ['missing-control: public/a.html: button #go Run', 'stale-control: public/a.html: button #go Go']);
+    assert.deepEqual(differ({ page: PAGE.replace('<button>Again</button>', '<textarea></textarea>') }), ['missing-control: public/a.html: textarea', 'stale-control: public/a.html: button Again']);
+    assert.deepEqual(differ({ script: SCRIPT.replace("'More'", "'Less'") }), ['missing-control: public/a.js: button Less', 'stale-control: public/a.js: button More']);
+    assert.deepEqual(differ({ page: PAGE.replace('"Ask"', '"Question"') }),
+      ['missing-control: public/a.html: screen:dialog #askModal Question', 'stale-control: public/a.html: screen:dialog #askModal Ask']);
+  });
+
+  it('finds each of these changes where a function, a table or a list gives a control its words', () => {
+    const sources = {
+      "tab('one', 'First');": ["tab('two', 'Second');", 'tab(one, First)', 'tab(two, Second)'],
+      "tab(k, 'Third');": ["tab(k, 'Fourth');", 'tab(Third)', 'tab(Fourth)'],
+      "make(owner, 'button', 'x', 'Next');": ["make(owner, 'button', 'x', 'Back');", 'button x / Next', 'button x / Back'],
+      "c = { v: 'cut', label: 'Cut' };": ["c = { v: 'hold', label: 'Hold' };", 'choice [cut] Cut', 'choice [hold] Hold'],
+      "d = { label: 'Stop', disabled: on };": ["d = { label: 'Halt', disabled: on };", 'choice Stop', 'choice Halt'],
+      "['On', 'Off'].map((m) => tab(m, m) + `<button>${m}</button>`);": ["['On', 'Out'].map((m) => tab(m, m) + `<button>${m}</button>`);", '[On, Off]', '[On, Out]'],
+      "l = el('label'); l.append(document.createTextNode('Keep'));": ["l = el('label'); l.append(document.createTextNode('Drop'));", 'label Keep', 'label Drop']
+    };
+    const maker = 'function tab(key, label) { return `<button data-k="${key}">${label}</button>`; }\n';
+    const all = Object.keys(sources);
+    const script = maker + all.join('\n');
+    const found = controlsIn([{ file: 'public/a.js', text: script }]).map((line) => line.replace('public/a.js: ', ''));
+    const against = (changed) => differ({ script: changed, screens: [ask(), screen('Repeat', { 'public/a.js': found }, 'asking again belongs to the question')] });
+    assert.deepEqual(against(script), []);
+    for (const [source, [other, was, is]] of Object.entries(sources)) {
+      assert.deepEqual(against(script.replace(source, other)), [`missing-control: public/a.js: ${is}`, `stale-control: public/a.js: ${was}`], `another in place of ${source}`);
+    }
+    for (const source of all.slice(0, 5)) {
+      const [other, was, is] = sources[source];
+      assert.deepEqual(against(`${script}\n${other}`), [`missing-control: public/a.js: ${is}`], `one more beside ${source}`);
+      assert.deepEqual(against(script.replace(source, '')), [`stale-control: public/a.js: ${was}`], `without ${source}`);
+    }
+  });
+
+  it('finds a line that was written for other controls', () => {
+    const controls = { 'public/a.html': [...ASK['public/a.html'], 'select #kind'] };
+    const [digest] = screen('Ask', controls, '').checked.split(':');
+    assert.deepEqual(differ({ page: `${PAGE}<select id="kind"></select>`, screens: [ask({ controls }), repeat()] }), [`outdated-check: Ask: its controls are ${digest} now`]);
+  });
+
+  it('finds a reason that is empty, general or copied', () => {
+    for (const reason of ['', 'no change needed', 'Checked: the help still looks fine, no update necessary.', 'button button button button']) {
+      assert.deepEqual(differ({ screens: [screen('Ask', ASK, reason), repeat()] }), ['general-reason: Ask'], reason);
+    }
+    assert.deepEqual(differ({ screens: [ask(), screen('Repeat', REPEAT, 'the question and both buttons are explained')] }), ['repeated-text: Repeat and Ask']);
+  });
+
+  it('finds help that is not there or does not name the screen', () => {
+    assert.deepEqual(differ({ screens: [ask({ help: 'help-a#gone' }), repeat({ help: 'help-b#asking' })] }), ['missing-section: Ask: help-a#gone', 'missing-section: Repeat: help-b#asking']);
+    assert.deepEqual(differ({ screens: [ask(), repeat({ help: 'help-a#other' })] }), ['screen-not-named-in-help: Repeat: help-a#other']);
+  });
+
+  it('finds two screens with one title', () => {
+    assert.deepEqual(differ({ screens: [ask(), repeat({ title: 'Ask' })] }), ['repeated-screen: Ask']);
+  });
+
+  it('refuses an index without its shape, and pages without a control', () => {
+    for (const over of [{ title: ' ' }, { help: 'help-a' }, { checked: null }, { controls: null }, { controls: {} }, { controls: { 'public/a.html': [] } }, { controls: { 'public/a.html': [''] } }]) {
+      assert.throws(() => differ({ screens: [ask(over), repeat()] }), UnreadableInput, JSON.stringify(over));
+    }
+    for (const screens of [[], null]) assert.throws(() => differ({ screens }), UnreadableInput);
+    assert.throws(() => differ({ page: '', script: '' }), UnreadableInput);
+    assert.throws(() => checkScreenDocs({ files: [{ file: 'a.html', text: PAGE }], index: { schema: 'other', screens: [ask()] }, manual: {} }), UnreadableInput);
   });
 });
