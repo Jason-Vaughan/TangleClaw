@@ -17,7 +17,10 @@ const childProcess = require('node:child_process');
 
 /** Every blocking tmux or git command asked for, as one line each. */
 const blocking = [];
-/** Answers a blocking tmux command in place of the refusal, while a test has set it. */
+/**
+ * Answers a blocking tmux command in place of the refusal, while a test has set it. It gets the command without `tmux`,
+ * a function that really runs it, as the product would, with another program in tmux's place, and the options it was to run with.
+ */
 let answerBlocking = null;
 for (const name of ['execSync', 'execFileSync', 'spawnSync']) {
   const real = childProcess[name];
@@ -26,7 +29,7 @@ for (const name of ['execSync', 'execFileSync', 'spawnSync']) {
     const command = [args[0], ...(Array.isArray(args[1]) ? args[1] : [])].join(' ');
     if (!/(^|[\s/])(tmux|git)(\s|$)/.test(command)) return real(...args);
     blocking.push(command);
-    if (answerBlocking && command.startsWith('tmux ')) return answerBlocking(command.slice(5));
+    if (answerBlocking && command.startsWith('tmux ')) return answerBlocking(command.slice(5), (program) => real(command.replace('tmux', program), ...args.slice(1)), args[1]);
     throw new Error(`a blocking call: ${command}`);
   };
 }
@@ -74,7 +77,8 @@ let server;
 
 /**
  * Set how the stand-in for tmux behaves.
- * @param {string} m - `live`, `gated` (answers once the file `gate` is there), `survey`, `no-capture` (every capture fails) or `blank`
+ * @param {string} m - `live`, `gated` (answers once the file `gate` is there), `survey`, `no-capture` (every capture fails), `blank`,
+ *   `absent` (says that the session is not there) or `lost` (fails with the same exit code, and says something else)
  * @returns {void}
  */
 const mode = (m) => fs.writeFileSync(path.join(dir, 'mode'), m);
@@ -263,6 +267,8 @@ mode=$(cat "${dir}/mode")
 [ "$mode" = "gated" ] && while [ ! -e "${dir}/gate" ]; do sleep 0.05; done
 case "$mode $*" in
   "no-capture capture-pane"*) echo "no current target" >&2; exit 1 ;;
+  "absent has-session"*) echo "can't find session: tc-pane-a" >&2; exit 1 ;;
+  "lost has-session"*) echo "lost server" >&2; exit 1 ;;
   "blank capture-pane"*) printf '\\n\\n\\n\\n'; exit 0 ;;
 esac
 case "$*" in
@@ -594,16 +600,35 @@ describe('what changes while tmux is thinking (#4417)', () => {
     assert.deepEqual((await answer).lines, ['the new session']);
   });
 
-  it('a session that is replaced during both looks: a peek serves neither, a status asks on the spot', async () => {
+  it('a session that is replaced during a peek, and whose successor ends during the second look: there is no session, 404', async () => {
+    let current = start();
+    let reads = 0;
+    tmux.probeSessionAsync = async () => LIVE;
+    tmux.capturePaneAsync = async () => {
+      reads += 1;
+      store.sessions.kill(current.id, 'over');
+      if (reads === 1) current = start();
+      return { lines: ['an old session'], alternateScreen: false };
+    };
+    const { status, body } = await get('/api/sessions/pane-a/peek?lines=5');
+    assert.deepEqual([status, body.code, reads], [404, 'NOT_FOUND', 2]);
+    assert.match(body.error, /No active session/);
+    assert.ok(!JSON.stringify(body).includes('an old session'));
+  });
+
+  it('a session that is replaced during both looks: a peek does not know, 503, and a status asks on the spot', async () => {
     let current = start();
     let reads = 0;
     /** Another session takes the project's place while tmux is being asked. */
     const replace = () => { reads += 1; store.sessions.kill(current.id, 'replaced'); current = start(); };
     tmux.probeSessionAsync = async () => LIVE;
     tmux.capturePaneAsync = async () => { replace(); return { lines: ['an old session'], alternateScreen: false }; };
-    const peeked = await sessions.peek('pane-a', { lines: 5 });
-    assert.equal(peeked.lines, null);
-    assert.match(peeked.error, /was replaced while its pane was read/);
+    const peeked = await get('/api/sessions/pane-a/peek?lines=5');
+    // The third session is there and nobody read its pane: that is not "there is no such pane".
+    assert.deepEqual([peeked.status, peeked.body.code, peeked.body.lines], [503, 'LIVENESS_UNKNOWN', undefined]);
+    assert.match(peeked.body.error, /was replaced while its pane was read/);
+    assert.ok(!JSON.stringify(peeked.body).includes('an old session'));
+    assert.equal(store.sessions.get(current.id).status, 'active');
     assert.equal(reads, 2, 'and it does not go on for ever');
 
     reads = 0;
@@ -619,15 +644,95 @@ describe('what changes while tmux is thinking (#4417)', () => {
 
   it('a session that starts and dies while a project without one is asked about is not kept alive by the old answer', async () => {
     const held = byHand();
-    let probing = false;
-    tmux.probeSessionAsync = () => { probing = true; return held.promise; };
+    let probes = 0;
+    // The old answer is the first one alone. Whoever asks after it hears that the pane is gone.
+    tmux.probeSessionAsync = async () => { probes += 1; return probes === 1 ? held.promise : GONE; };
     tmux.probeSession = () => GONE;
     const answer = sessions.getSessionStatusAsync('pane-a');
-    await until(() => probing, 'tmux to be asked');
+    await until(() => probes === 1, 'tmux to be asked');
     const session = start();
     held.resolve(LIVE);
     const { active, lastSession } = await answer;
     assert.deepEqual([active, lastSession.sessionId, lastSession.status], [false, session.id, 'crashed']);
+  });
+
+  it('an answer given for a project without a session is not used for one that has just been declared dead', () => {
+    const session = start();
+    tmux.probeSession = () => GONE;
+    const { active, lastSession } = sessions.getSessionStatus('pane-a', { untracked: LIVE });
+    assert.deepEqual([active, lastSession.sessionId, lastSession.status], [false, session.id, 'crashed']);
+  });
+
+  /** A session that starts and is over again at once. */
+  const comeAndGo = () => { const session = start(); store.sessions.kill(session.id, 'came and went'); return session; };
+
+  for (const [what, second, active, untracked] of [
+    ['its pane is gone: no session, and the one that ended is named', GONE, false, undefined],
+    ['its pane is still there: that is a pane without a session', LIVE, true, true],
+    ['tmux does not say: unknown, and the one that ended is named', SILENT, null, undefined]
+  ]) {
+    it(`a session that starts and ends while a project without one is asked about; ${what}`, async () => {
+      const earlier = comeAndGo();
+      const held = byHand();
+      let probes = 0;
+      tmux.probeSessionAsync = async () => { probes += 1; return probes === 1 ? held.promise : second; };
+      const answer = get('/api/sessions/pane-a/status');
+      await until(() => probes === 1, 'tmux to be asked');
+      const session = comeAndGo();
+      assert.notEqual(session.id, earlier.id);
+      held.resolve(LIVE);
+      const { body } = await answer;
+      assert.deepEqual([body.active, body.untracked, probes], [active, untracked, 2]);
+      if (active !== true) assert.deepEqual([body.lastSession.sessionId, body.lastSession.status], [session.id, 'killed']);
+      assert.deepEqual(blocking, []);
+    });
+  }
+
+  it('sessions that come and go during both looks: tmux is asked on the spot', async () => {
+    let latest = null;
+    let onTheSpot = 0;
+    let probes = 0;
+    tmux.probeSessionAsync = async () => { probes += 1; latest = comeAndGo(); return LIVE; };
+    tmux.probeSession = () => { onTheSpot += 1; return GONE; };
+    const { active, lastSession } = await sessions.getSessionStatusAsync('pane-a');
+    assert.deepEqual([active, lastSession?.sessionId, probes, onTheSpot], [false, latest.id, 2, 1]);
+  });
+
+  it('a project that is deleted while tmux is asked, and one that takes its name', async () => {
+    const make = () => store.projects.create({ name: 'pane-c', path: path.join(dir, 'pane-c'), engine: 'claude' });
+    fs.mkdirSync(path.join(dir, 'pane-c'));
+    let project = make();
+    let probes = 0;
+    try {
+      tmux.probeSessionAsync = async () => {
+        probes += 1;
+        if (probes === 1) { store.projects.delete(project.id); project = make(); return LIVE; }
+        return GONE;
+      };
+      assert.equal((await sessions.getSessionStatusAsync('pane-c')).active, false, 'the answer was about the other project');
+      assert.equal(probes, 2);
+      tmux.probeSessionAsync = async () => { store.projects.delete(project.id); project = null; return LIVE; };
+      assert.equal(await sessions.getSessionStatusAsync('pane-c'), null);
+    } finally {
+      if (project) store.projects.delete(project.id);
+    }
+  });
+
+  it('a web session has no pane: its status is given without asking tmux', async () => {
+    const { id } = store.projects.getByName('pane-a');
+    store.sessions.start({ projectId: id, engineId: 'claude', sessionMode: 'webui' });
+    const { body } = await get('/api/sessions/pane-a/status');
+    assert.deepEqual([body.active, body.sessionMode, body.tmuxSession], [true, 'webui', null]);
+    assert.deepEqual([asked(), blocking], [[], []]);
+  });
+
+  it('a pane without a session is believed at the first look when nothing changed, also after an earlier session', async () => {
+    comeAndGo();
+    let probes = 0;
+    tmux.probeSessionAsync = async () => { probes += 1; return LIVE; };
+    const { body } = await get('/api/sessions/pane-a/status');
+    assert.deepEqual([body.active, body.untracked, probes], [true, true, 1]);
+    assert.deepEqual(blocking, []);
   });
 
   it('a blocker nobody touched is cleared by a pane that shows the prompt', async () => {
@@ -678,7 +783,7 @@ describe('a tmux that falls silent in the middle of a peek (#4417)', () => {
   // How a command can go without an answer, or with tmux's own "no". Made anew each time: the reader marks what it gets.
   const notStarted = () => Object.assign(new Error('spawn tmux EAGAIN'), { code: 'EAGAIN', syscall: 'spawn tmux' });
   const killed = () => Object.assign(new Error('killed'), { killed: true, signal: 'SIGKILL', code: null });
-  const saysNo = () => Object.assign(new Error("can't find session"), { code: 1 });
+  const saysNo = () => Object.assign(new Error('Command failed'), { code: 1, stderr: "can't find session: tc-pane-a\n" });
   const UNKNOWN = [503, 'LIVENESS_UNKNOWN'];
   const ABSENT = [404, 'NOT_FOUND'];
 
@@ -739,6 +844,155 @@ describe('a tmux that falls silent in the middle of a peek (#4417)', () => {
     };
     const { status, body } = await get('/api/sessions/pane-a/peek?full=true');
     assert.deepEqual([status, body.code, captures], [...UNKNOWN, 2]);
+  });
+});
+
+describe('tmux ends with 1 for "it is not there" and for "I cannot say" (#4417)', () => {
+  /** What tmux writes when there is no such session, or no server that could have one. */
+  const ABSENT = ["can't find session: tc-pane-a", 'no server running on /none/default', 'error connecting to /none/default (No such file or directory)'];
+  /** What it writes when it did not get as far as looking. */
+  const UNCLEAR = ['lost server', 'protocol version mismatch (client 8, server 7)', 'error connecting to /none/default (Permission denied)', 'server exited unexpectedly', ''];
+  // The command is in the message, as Node puts it there, and it is not what tmux said.
+  const failed = (said, exit) => Object.assign(new Error(`Command failed: tmux has-session -t =tc-pane-a:\n${said}\n`), { ...exit, stderr: said && `${said}\n` });
+
+  /**
+   * A tmux in the background with a pane that is there, except that one question whether it is there ends with 1.
+   * @param {number} nth - Which of these questions, counted from 1
+   * @param {string} said - What tmux writes to stderr then
+   * @returns {{asked: number}} How many of these questions came
+   */
+  const failing = (nth, said) => {
+    const seen = { asked: 0 };
+    tmux._async.execFile = (_file, args, _options, done) => {
+      if (args[0] === 'has-session') seen.asked += 1;
+      if (args[0] === 'has-session' && seen.asked === nth) { setImmediate(done, failed(said, { code: 1 }), '', said && `${said}\n`); return; }
+      const answer = says('0,node')(args);
+      if (answer instanceof Error) setImmediate(done, answer, '', answer.message);
+      else setImmediate(done, null, answer, '');
+    };
+    return seen;
+  };
+  /** A blocking tmux that fails with these words, and has no TCC server. */
+  const failingOnTheSpot = (said) => {
+    answerBlocking = (line) => { throw failed(line.startsWith('-L') ? 'no server running on /none' : said, { status: 1 }); };
+  };
+
+  for (const [nth, which] of [[1, 'the first question'], [2, 'the question of the reader itself']]) {
+    it(`a peek, ${which}: 404 only for tmux's own word that it is not there`, async () => {
+      start();
+      for (const [words, answer] of [[UNCLEAR, [503, 'LIVENESS_UNKNOWN']], [ABSENT, [404, 'NOT_FOUND']]]) {
+        for (const said of words) {
+          const seen = failing(nth, said);
+          const { status, body } = await get('/api/sessions/pane-a/peek');
+          assert.deepEqual([status, body.code, seen.asked], [...answer, nth], `"${said}"`);
+        }
+      }
+      assert.deepEqual(blocking, []);
+    });
+
+    it(`a status, ${which}: idle is unknown, and no crash is recorded`, async () => {
+      const session = start();
+      for (const said of UNCLEAR) {
+        const seen = failing(nth, said);
+        const { body } = await get('/api/sessions/pane-a/status');
+        assert.deepEqual([body.active, body.idle, body.lastOutputAge, body.incomplete, body.cause, seen.asked],
+          [true, null, null, ['idle', 'lastOutputAge'], 'tmux-failed', nth], `"${said}"`);
+        assert.equal(store.sessions.get(session.id).status, 'active');
+      }
+      assert.deepEqual(blocking, [], 'and nobody had to wait to find that out');
+    });
+
+    it(`a status, ${which} says that it is not there: the last question, on the spot, must say so too`, async () => {
+      const session = start();
+      for (const said of UNCLEAR) {
+        failing(nth, ABSENT[0]);
+        failingOnTheSpot(said);
+        const { body } = await get('/api/sessions/pane-a/status');
+        assert.deepEqual([body.active, body.idle, body.incomplete, body.cause], [true, null, ['idle', 'lastOutputAge'], 'tmux-failed'], `"${said}"`);
+        assert.equal(store.sessions.get(session.id).status, 'active', `"${said}"`);
+      }
+      assert.ok(blocking.length > 0, 'it was asked');
+    });
+  }
+
+  for (const said of ABSENT) {
+    it(`a status that hears it both times records the crash: "${said}"`, async () => {
+      const session = start();
+      failing(1, said);
+      failingOnTheSpot(said);
+      const { body } = await get('/api/sessions/pane-a/status');
+      assert.deepEqual([body.active, body.lastSession.sessionId, body.lastSession.status], [false, session.id, 'crashed']);
+    });
+  }
+
+  it('a session replaced during both looks, and then tmux cannot say: nothing is recorded', async () => {
+    let current = start();
+    tmux.probeSessionAsync = async () => LIVE;
+    tmux.readPaneAsync = async () => { store.sessions.kill(current.id, 'replaced'); current = start(); return paneOf(AT_REST); };
+    failingOnTheSpot('lost server');
+    const { body } = await get('/api/sessions/pane-a/status');
+    assert.deepEqual([body.active, body.sessionId, body.idle, body.cause], [true, current.id, null, 'tmux-failed']);
+    assert.equal(store.sessions.get(current.id).status, 'active');
+  });
+
+  it('no session, and tmux cannot say whether a pane is there: unknown, with the session that ended', async () => {
+    const session = start();
+    store.sessions.kill(session.id, 'over');
+    failing(1, 'lost server');
+    const { body } = await get('/api/sessions/pane-a/status');
+    assert.deepEqual([body.active, body.incomplete, body.cause, body.lastSession.sessionId], [null, ['active'], 'tmux-failed', session.id]);
+    tmux.probeSessionAsync = async () => { store.sessions.kill(start().id, 'came and went'); return LIVE; };
+    failingOnTheSpot('lost server');
+    const onTheSpot = (await get('/api/sessions/pane-a/status')).body;
+    assert.deepEqual([onTheSpot.active, onTheSpot.cause], [null, 'tmux-failed'], 'the same when it is asked on the spot');
+  });
+
+  it('with programs that really run, on both ways to ask', async () => {
+    const session = start();
+    const program = path.join(dir, 'tmux');
+    mode('lost');
+    assert.equal((await get('/api/sessions/pane-a/peek')).status, 503);
+    assert.equal((await get('/api/sessions/pane-a/status')).body.cause, 'tmux-failed');
+    assert.deepEqual(blocking, []);
+    mode('absent');
+    assert.equal((await get('/api/sessions/pane-a/peek')).status, 404);
+    // The background hears that it is not there. By the time of the last question the server is lost.
+    answerBlocking = (_line, run) => { mode('lost'); return run(program); };
+    const { body } = await get('/api/sessions/pane-a/status');
+    assert.deepEqual([body.active, body.cause, store.sessions.get(session.id).status], [true, 'tmux-failed', 'active']);
+    mode('absent');
+    answerBlocking = (_line, run) => run(program);
+    const ended = (await get('/api/sessions/pane-a/status')).body;
+    assert.deepEqual([ended.active, ended.lastSession?.status], [false, 'crashed']);
+    // The shell's own word for a program it cannot find. What it says goes to who asked, not to the server's log as well.
+    let stdio;
+    answerBlocking = (_line, run, options) => { ({ stdio } = options); return run(path.join(dir, 'no-such-program')); };
+    assert.deepEqual(tmux.probeSession('tc-pane-a', { strict: true }), { live: false, answered: false, cause: 'probe-failed', noTmux: true });
+    assert.equal(stdio, 'pipe');
+  });
+
+  it('a session whose name holds tmux\'s words is not absent for that', async () => {
+    for (const said of ['lost server\n', '']) {
+      const error = Object.assign(new Error(`Command failed: tmux has-session -t =session not found:\n${said}`), { code: 1 });
+      tmux._async.execFile = (_file, _args, _options, done) => setImmediate(done, error, '', said);
+      assert.equal((await tmux.probeSessionAsync('session not found', PATIENT, { strict: true })).answered, false, `"${said}"`);
+    }
+  });
+
+  it('who does not ask strictly hears what it always heard', async () => {
+    failing(1, 'lost server');
+    assert.deepEqual(await tmux.probeSessionAsync('tc-pane-a', PATIENT), GONE);
+    for (const read of ['readPaneAsync', 'capturePaneAsync']) {
+      failing(1, 'lost server');
+      await assert.rejects(tmux[read]('tc-pane-a', { lines: 5 }), (err) => /does not exist/.test(err.message) && !err.tcTimedOut, read);
+    }
+    failingOnTheSpot('lost server');
+    assert.deepEqual(tmux.probeSession('tc-pane-a'), GONE);
+    assert.match(blocking.at(-1), / 2>\/dev\/null$/);
+    // The status that others in the server ask for directly is one of them.
+    const session = start();
+    assert.equal(sessions.getSessionStatus('pane-a').active, false);
+    assert.equal(store.sessions.get(session.id).status, 'crashed');
   });
 });
 
@@ -964,12 +1218,29 @@ describe('a status that waits says what the blocking one says (#4417)', () => {
   });
 
   it('no session: a pane under its name, none, no answer, and no tmux at all', async () => {
-    tmux.probeSession = () => GONE;
-    for (const [probe, active] of [[LIVE, true], [GONE, false], [SILENT, null], [{ ...SILENT, cause: 'probe-failed' }, false]]) {
+    for (const [probe, active] of [
+      [LIVE, true], [GONE, false], [SILENT, null], [{ ...SILENT, cause: 'tmux-failed' }, null],
+      // Not started: without the program there can be no pane; without a free process there may well be one.
+      [{ ...SILENT, cause: 'probe-failed', noTmux: true }, false], [{ ...SILENT, cause: 'probe-failed', noTmux: false }, null]
+    ]) {
       tmux.probeSessionAsync = async () => probe;
-      assert.equal((await sessions.getSessionStatusAsync('pane-a')).active, active, JSON.stringify(probe));
+      const status = await sessions.getSessionStatusAsync('pane-a');
+      assert.deepEqual([status.active, status.cause], [active, active === null ? probe.cause : null], JSON.stringify(probe));
     }
     assert.equal(await sessions.getSessionStatusAsync('nobody-here'), null);
+    assert.deepEqual(blocking, []);
+  });
+
+  it('no session, and tmux is not started: on a machine without it there is none, without a free process nobody knows', async () => {
+    tmux._async.bin = path.join(dir, 'no-such-program');
+    const { body } = await get('/api/sessions/pane-a/status');
+    assert.deepEqual([body.active, body.incomplete, body.cause], [false, [], null]);
+    tmux._async.execFile = (_file, _args, _options, done) => {
+      setImmediate(done, Object.assign(new Error('spawn tmux EAGAIN'), { code: 'EAGAIN', syscall: 'spawn tmux' }), '', '');
+    };
+    const full = (await get('/api/sessions/pane-a/status')).body;
+    assert.deepEqual([full.active, full.incomplete, full.cause], [null, ['active'], 'probe-failed']);
+    assert.deepEqual(blocking, []);
   });
 
   for (const engineId of ['claude', 'openclaw']) {
