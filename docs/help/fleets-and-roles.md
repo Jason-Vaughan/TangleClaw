@@ -24,7 +24,7 @@ Admin-PM must wait for a direct instruction from the Operator in the Operator's 
 
 A separate action, `medusa-cross-fleet-policy-set`, lets Admin-PM set the global policy for project messages. Send `PATCH /api/config/medusa-cross-fleet-policy` with only `{"medusaCrossFleetPolicy":"blocked"}` or `{"medusaCrossFleetPolicy":"opt-in"}`. The latter restores the default, which requires explicit consent on each send outside the fleet.
 
-Admin-PM must present its current launch binding, enabled API bearer token, recorded write authority and current positive `X-TangleClaw-Authority-Generation`. Fleet provisioning alone grants no such right. The action grants no general settings access. The Operator can also use this route with an active signed-in session and CSRF token. Keep the two identities separate. Changes apply to subsequent sends immediately.
+Admin-PM needs a current launch binding, an enabled API bearer token and recorded write authority. The request must include the authority generation header with a positive integer matching the current generation. Fleet provisioning alone grants no such right. The action grants no general settings access. The Operator can also use this route with an active signed-in session and CSRF token. Keep the two identities separate. Changes apply to subsequent sends immediately.
 
 ## Fleet coordinators
 
