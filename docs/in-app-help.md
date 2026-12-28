@@ -69,3 +69,48 @@ share it. It does not cover:
 - a machine name on its own, unless it is part of an address on the page or stands
   where a connection's host is shown
 - project names, or other private words it has no way to recognise
+
+## What keeps Help true
+
+Tests compare the documentation with the code on every pull request, also on one
+that changes only documents. They take commands from what `tc` declares, operations from the
+server's own route table, and flags and controls from the code as it is written. Something
+new, gone or renamed there fails until somebody has written it down. The limits are below.
+
+| Compared | With | The list that belongs to it |
+|---|---|---|
+| The `tc` commands and flags | the section of their verb in `docs/tc-cli-reference.md` | `docs/cli-help-index.json` |
+| The operations the server answers | the section of their family in `docs/api-guide.md` | `docs/api-route-index.json` |
+| The buttons, fields, tabs, panels and dialogs in the dashboard's files | the section that names their screen | `docs/ui-surfaces.json` |
+| The settings with a default in the code, and the routes an entry names | the entry, shown in Help | `docs/settings-registry.json` |
+| The export for the website | the guides in `docs/help/` and the settings | `docs/manual-manifest.json` |
+
+They also search Help once for each `tc` verb, family of operations and screen, as a
+person and as an agent, and require the section that describes it. They do not search
+for each single subcommand, flag or control.
+
+**When a control changes,** the test names the entry to correct. Read the section of
+that screen again. Then put the digest the test shows into `checked`, with a few
+words on what the section says of the screen. A general reason such as "no change
+needed" is refused.
+
+**What the tests cannot see:**
+
+- a flag, or the words on a control, that the code puts together or fetches only while it runs
+- an address answered outside the route table, when the code puts it together
+- a control that does something else than before under the same words
+- the single options of a selection field
+- two controls on one screen that are alike in everything: they are counted, not told apart
+- which command a flag belongs to when one piece of code reads the flags of several
+- whether a description is right, and the order and values of arguments
+- whether the website has published the export
+
+Those stay with the author and the reviewers. The tests are
+`test/release-docs-parity.test.js` and `test/release-docs-parity-routes.test.js`. To
+list only the differences of the commands, without a test run:
+
+```sh
+manifest=$(mktemp)
+node bin/tc help --json > "$manifest"
+node scripts/cli-docs-parity.js --manifest "$manifest"
+```

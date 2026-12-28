@@ -221,6 +221,19 @@ The direct-`[Unreleased]`-edit route "What is still manual" used to describe for
 request ended once the two pull requests open on 2026-10-21 (#2385, #2217) had both closed: every pull
 request now logs through a fragment.
 
+## The documentation gate
+
+A pull request that changes only documentation, records or the version runs a short
+job in `.github/workflows/test.yml` instead of the whole suite. Its last command names
+`test/release-*.test.js`, so the files that compare the documentation with the code have
+names that begin that way. A release that changes only the version and `CHANGELOG.md`
+is judged by them too. `test/ci-workflow.test.js` fails when one of those files is
+renamed or that command no longer runs it. What they compare, and what they cannot
+see, is in [In-app help](in-app-help.md#what-keeps-help-true).
+
+This gate blocks. The note about a pull request without a documentation change
+(`lib/docs-parity-gate.js`) is a separate hint in the wrap drawer and blocks nothing.
+
 ## Files a release needs besides the version
 
 Two tests fail a release PR that carries only `version.json` and the promoted `CHANGELOG.md`:
