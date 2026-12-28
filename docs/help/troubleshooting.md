@@ -32,7 +32,7 @@ The live install serves whatever branch its checkout is on. The banner names the
 
 Search the knowledge base for the behaviour; the settings registry is indexed beside the guides, so the answer names the setting, its default, its routes and the page that explains it.
 
-If something gets in your way and no setting explains it, **Report Friction** in the Fleet View (the flag) records what kind of trouble it was and one line about it, for the operator to take up or dismiss.
+If something gets in your way and no setting explains it, **Report Friction** in the Fleet View (the flag) records what kind of trouble it was and one line about it, for the operator to take up or dismiss. You may close the dialog while a line is still being sent. If the server then refuses the line, the dialog comes back on its own with that line and the reason, ready to fix and send again. If you have already opened a fresh line by then, the fresh line stays as you typed it and the earlier refusal is shown beside it, naming the line that was not recorded.
 
 ## Finding a `tc` command
 
