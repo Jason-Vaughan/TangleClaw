@@ -27,7 +27,7 @@ function receipt(over = {}) {
   return {
     receiptId: 'cbr_1', assignmentId: 'asg-1', chunkNumber: 1, train: 'v6.9.1', lane: 'Lane B', builder: 'Lane B',
     planRef: 'plans/x.md', commitSha: SHA, verificationReceipt: { passed: 12 }, planCheckpoint: { step: 1 },
-    state: 'prepare_clear', clearAttempts: 0, clearTargetSessionId: null, clearOutcome: null, supersededAt: null, ...over
+    reflectionDetail: null, childAccountingDetail: null, state: 'prepare_clear', clearAttempts: 0, clearTargetSessionId: null, clearOutcome: null, supersededAt: null, ...over
   };
 }
 
@@ -162,6 +162,15 @@ describe('tc chunk-boundary (#4406)', () => {
       assert.deepEqual([shouted.code, shouted.stderr], [0, ''], 'the server keeps the commit in lower case');
       assert.match(shouted.stdout, /^Already recorded\./);
       assert.equal(shouted.calls[0][2].commitSha, SHA.toUpperCase());
+      const one = (flag, text) => (text === null ? good : [...good, flag, text]);
+      for (const [flag, field] of [['--reflection-detail', 'reflectionDetail'], ['--children-detail', 'childAccountingDetail']]) {
+        for (const [given, onRecord] of [[null, null], ['text A', 'text A'], ['text A', 'text B'], ['text A', null], [null, 'text B']]) {
+          const r = await run(one(flag, given), { [`POST ${BASE}`]: { ok: true, replay: true, receipt: receipt({ [field]: onRecord }) } });
+          const what = `${field}: ${given} on ${onRecord}`;
+          if (given === onRecord) assert.deepEqual([r.code, /^Already recorded\./.test(r.stdout)], [0, true], what);
+          else assert.deepEqual([r.code, r.stdout, /nothing was recorded.*differs in (\w+)\./.exec(r.stderr)?.[1]], [2, '', field], what);
+        }
+      }
       for (const [over, field] of [[{ commitSha: 'b'.repeat(40) }, 'commitSha'], [{ verificationReceipt: { passed: 11 } }, 'verificationReceipt'], [{ train: 'v6.9.0' }, 'train']]) {
         const other = await run(good, { [`POST ${BASE}`]: { ok: true, replay: true, receipt: receipt(over) } });
         assert.deepEqual([other.code, other.stdout], [2, '']);
@@ -228,7 +237,7 @@ describe('tc chunk-boundary (#4406)', () => {
   });
 
   it('says that nothing was sent when it is a lookup before the change that got no answer', async () => {
-    const intent = { receipt: receipt({ state: 'clear_intent_sent', clearAttempts: 1, clearTargetSessionId: 41 }) };
+    const intent = { boundClear: true, receipt: receipt({ state: 'clear_intent_sent', clearAttempts: 1, clearTargetSessionId: 41 }) };
     for (const [argv, answers] of [
       [good, { whoami: noAnswer() }],
       [['ready-to-clear', 'cbr_1'], { whoami: noAnswer() }],
@@ -263,16 +272,17 @@ describe('tc chunk-boundary (#4406)', () => {
   });
 
   describe('clear', () => {
-    const sent = (over) => ({ receipt: receipt({ state: 'clear_intent_sent', clearAttempts: 1, clearTargetSessionId: 41, ...over }) });
+    const sent = (over) => ({ boundClear: true, receipt: receipt({ state: 'clear_intent_sent', clearAttempts: 1, clearTargetSessionId: 41, ...over }) });
     const at = (receiptAnswer, status, command) => ({
       [`GET ${BASE}/cbr_1`]: receiptAnswer, 'GET /api/sessions/Lane%20B/status': status, 'POST /api/sessions/Lane%20B/command': command
     });
-    const live = { active: true, sessionId: 41 };
+    const live = { active: true, sessionId: 41, incomplete: [], cause: null };
+    const posts = (r) => r.calls.filter((c) => c[0] === 'POST');
 
-    it('types exactly /clear into the session the intent names, and leaves the outcome to the coordinator', async () => {
-      const r = await run(['clear', 'cbr_1'], at(sent(), live, { ok: true }));
+    it('sends the receipt, the attempt and the session and no command, and leaves the outcome to the coordinator', async () => {
+      const r = await run(['clear', 'cbr_1'], at(sent({ clearAttempts: 3 }), live, { ok: true }));
       assert.equal(r.code, 0, r.stderr);
-      assert.deepEqual(r.calls.filter((c) => c[0] === 'POST'), [['POST', '/api/sessions/Lane%20B/command', { command: '/clear' }]]);
+      assert.deepEqual(posts(r), [['POST', '/api/sessions/Lane%20B/command', { chunkBoundaryClear: { receiptId: 'cbr_1', attempt: 3, sessionId: 41 } }]]);
       assert.match(r.stdout, /clear-outcome cbr_1 --project "Lane B" --outcome success/);
     });
 
@@ -293,8 +303,8 @@ describe('tc chunk-boundary (#4406)', () => {
 
     it('says that it does not know when the server could not find out whether a session is live', async () => {
       for (const [status, why] of [
-        [{ active: null, incomplete: ['active'], cause: 'read-timed-out', lastSession: { sessionId: 41 } }, /was not typed\. Whether "Lane B" has a live session is unknown \(read-timed-out\);/],
-        [{ active: null, incomplete: ['active'], cause: null, lastSession: null }, /was not typed\. Whether "Lane B" has a live session is unknown;/]
+        [{ active: null, incomplete: ['active'], cause: 'read-timed-out', lastSession: { sessionId: 41 } }, /nothing was sent\. Whether "Lane B" has a live session is unknown \(read-timed-out\);/],
+        [{ active: null, incomplete: ['active'], cause: null, lastSession: null }, /nothing was sent\. Whether "Lane B" has a live session is unknown;/]
       ]) {
         const r = await run(['clear', 'cbr_1'], at(sent(), status, { ok: true }));
         assert.deepEqual([r.code, r.stdout], [2, '']);
@@ -311,19 +321,75 @@ describe('tc chunk-boundary (#4406)', () => {
       };
       const r = await run(['clear', 'cbr_1'], at(sent(), untracked, { ok: true }));
       assert.deepEqual([r.code, r.stdout], [2, '']);
-      assert.match(r.stderr, /was not typed\. The intent names session 41, but the live pane of "Lane B" has no recorded session ID\./);
+      assert.match(r.stderr, /nothing was sent\. The intent names session 41, but the live pane of "Lane B" has no recorded session ID\./);
       assert.doesNotMatch(r.stderr, /undefined|no session/);
       assert.deepEqual(r.calls.filter((c) => c[0] === 'POST'), []);
     });
 
-    it('tells a refusal, where nothing was typed, from an answer that leaves it open', async () => {
-      const no = await run(['clear', 'cbr_1'], at(sent(), live, refused(409, 'TARGET_NOT_SAFE_TO_CLEAR', 'not safe to clear')));
-      assert.equal(no.code, 2);
-      assert.match(no.stderr, /was not typed\. Refused \[TARGET_NOT_SAFE_TO_CLEAR\]/);
-      for (const err of [noAnswer(), refused(500, 'INTERNAL_ERROR', 'tmux failed')]) {
+    it('sends nothing when the pane could not be seen, and does not call the session gone', async () => {
+      for (const over of [
+        { cause: 'read-timed-out', incomplete: ['idle', 'lastOutputAge'] }, { cause: 'read-failed', incomplete: [] }, { cause: null, incomplete: ['idle'] }
+      ]) {
+        const r = await run(['clear', 'cbr_1'], at(sent(), { ...live, ...over }, { ok: true }));
+        assert.deepEqual([r.code, r.stdout, posts(r)], [2, '', []], JSON.stringify(over));
+        assert.match(r.stderr, /nothing was sent\. The pane of "Lane B" could not be seen/);
+        assert.ok(!over.cause || r.stderr.includes(`(${over.cause})`), r.stderr);
+        assert.doesNotMatch(r.stderr, /no session|gone/);
+      }
+    });
+
+    it('sends nothing to a server that does not say it binds the clear', async () => {
+      for (const boundClear of [undefined, false, 'true', 1]) {
+        const r = await run(['clear', 'cbr_1'], at({ ...sent(), boundClear }, live, { ok: true }));
+        assert.deepEqual([r.code, r.stdout, posts(r)], [2, '', []], String(boundClear));
+        assert.match(r.stderr, /nothing was sent\. This server cannot bind the clear/);
+      }
+    });
+
+    it('types nothing through a server from before the bound clear, even when the receipt was read from a newer one', async () => {
+      const typed = [];
+      /**
+       * How the command route began before it knew the bound clear: raw keys first, then the text it cannot do without.
+       * @param {object} body - The request body
+       * @returns {object} The answer
+       */
+      const olderServer = (body) => {
+        if (body && typeof body.rawKey === 'string') { typed.push(body.rawKey); return { ok: true }; }
+        if (!body || !body.command) throw refused(400, 'BAD_REQUEST', 'command is required');
+        typed.push(body.command);
+        return { ok: true };
+      };
+      const answers = at(sent(), live, null);
+      const asked = [];
+      const r = await verb.run({
+        argv: ['clear', 'cbr_1', '--project', 'Lane B'], env: {}, getJson: async (p) => answers[`GET ${p}`],
+        postJson: async (p, body) => { asked.push(p); return olderServer(body); }
+      });
+      assert.deepEqual([r.code, typed, asked], [2, [], ['/api/sessions/Lane%20B/command']]);
+      assert.match(r.stderr, /did not paste \/clear\. Refused \[BAD_REQUEST\]: command is required/);
+    });
+
+    it('says that the request did not paste only for a refusal known to come before the paste, and sends once whatever the answer', async () => {
+      const known = {
+        400: ['BAD_REQUEST'], 403: ['LAUNCH_BINDING_REQUIRED', 'LAUNCH_BINDING_INVALID', 'SLASH_COMMAND_OPERATOR_ONLY'], 423: ['CONTROL_HELD', 'CONTROL_STOPPED'],
+        409: ['COORDINATOR_FENCED', 'COORDINATOR_REFRESH_DUE', 'COORDINATOR_EPOCH_MISMATCH', 'CLEAR_BINDING_CHANGED', 'TARGET_NOT_SAFE_TO_CLEAR',
+          'STARTUP_NOT_READY', 'STARTUP_DIALOG', 'WRAP_RUNNING', 'MODEL_ADMISSION_HELD']
+      };
+      for (const [status, codes] of Object.entries(known)) {
+        for (const code of codes) {
+          const no = await run(['clear', 'cbr_1'], at(sent(), live, refused(Number(status), code, 'the reason')));
+          assert.deepEqual([no.code, no.stderr, posts(no).length], [2, `tc: this request did not paste /clear. Refused [${code}]: the reason\n`, 1]);
+        }
+      }
+      for (const err of [
+        noAnswer(), refused(500, 'INTERNAL_ERROR', 'tmux failed'), refused(503, 'CLEAR_BINDING_CHANGED', 'a known code that is not a refusal'),
+        refused(404, 'NOT_FOUND', 'tmux session not found'), refused(409, 'SOMETHING_NEW', 'unknown'), refused(409, undefined, 'no code'),
+        Object.assign(new Error('answered 409 with a page'), { status: 409 }), Object.assign(new Error('no status'), { code: 'CONTROL_HELD' })
+      ]) {
         const open = await run(['clear', 'cbr_1'], at(sent(), live, err));
-        assert.equal(open.code, 2);
-        assert.match(open.stderr, /may or may not have been typed.*Do not send it again.*--outcome uncertain/);
+        assert.deepEqual([open.code, open.stdout, posts(open).length], [2, '', 1], err.message);
+        assert.match(open.stderr, /may or may not have been typed.*Do not send it again.*--outcome uncertain/, err.message);
+        assert.doesNotMatch(open.stderr, /did not paste/);
       }
     });
   });
