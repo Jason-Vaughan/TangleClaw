@@ -18,6 +18,7 @@
     "pickerHidden",
     "remote",
     "silentPrimeScript",
+    "silentRulesCheckScript",
     "silentRulesScript",
     "statusPage"
   ]

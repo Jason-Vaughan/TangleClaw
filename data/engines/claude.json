@@ -226,5 +226,6 @@
     "componentName": "Claude Code"
   },
   "silentPrimeScript": "sessionstart-prime-claude.sh",
-  "silentRulesScript": "sessionstart-rules-claude.sh"
+  "silentRulesScript": "sessionstart-rules-claude.sh",
+  "silentRulesCheckScript": "sessionstart-verify-rules-claude.sh"
 }

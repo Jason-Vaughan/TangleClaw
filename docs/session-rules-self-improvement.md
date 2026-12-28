@@ -233,6 +233,32 @@ outgrew them is named by id in the last file, with a pointer to `tc rules`. A se
 engine that pulls its rules in the launch sequence re-reads them with `tc rules`; nothing is
 rewritten for it.
 
+### Checking the rule files (#4424)
+
+The files can fall behind the store: a rewrite that failed half-way, a rule set that outgrew its
+hooks, a file that went missing. So on Claude, with `silentPrime` on, one more session-start hook
+runs on `startup`, `clear` and `compact`. `data/hooks/sessionstart-verify-rules-claude.sh` asks
+`GET /api/tc/rules-check` once and prints one short text:
+
+| Result | When | What it says |
+|---|---|---|
+| match | every file a registered hook prints holds exactly the rules in force | the time, the rule numbers and the set digest |
+| mismatch | a rule is missing, has another text, is no longer in force or is named as not carried; a file is missing; the files are part new and part old | the rule numbers and files, and "Run `tc rules` before you act" |
+| unknown | the launch is not verified, the server does not answer in time or not in the fixed form, a file or the settings cannot be read, the installed engine profile is not the one TangleClaw ships, a file is longer than one hook can hand over, or only the text around the rules differs, as after an update | the reason, and "Run `tc rules` before you act" |
+
+The server renders the rules again with the functions the launch and the refresh use
+(`lib/rules-check.js`) and compares whole files. It answers only the project's verified, current
+launch, and it writes nothing: no file, engine profile, ledger row, receipt or readiness. The hook waits at most two
+seconds for the answer, does not try again, and always ends with exit code 0.
+
+What it does not do:
+
+- It compares files at one moment. The hooks of one start run side by side, so it does not know what
+  another hook printed. It does not show that anyone read the rules, and it attests no launch.
+- It covers this one hook. A Claude project with `silentPrime` off, and every Codex, Grok and
+  Antigravity session, reads its rules by hand with `tc rules` (#4442).
+- It changes nothing about the receipt of the startup delivery, which can still get lost (#4443).
+
 ## The automatic loop (#569)
 
 Before this, the loop existed on paper only: nothing advanced a learning's tier, and

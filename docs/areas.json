@@ -137,6 +137,7 @@
         "lib/methodology-topics.js",
         "lib/store/session-rules.js",
         "lib/rule-receipt-redelivery.js",
+        "lib/rules-check.js",
         "lib/adr-viewer.js",
         "lib/rules-compress-preview.js",
         "lib/team-templates.js",
