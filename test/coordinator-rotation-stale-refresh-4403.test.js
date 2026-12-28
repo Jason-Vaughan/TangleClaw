@@ -2,7 +2,9 @@
 // #4403: a `governed-refresh-due` row left behind by a coordinator on a
 // NON-REBINDABLE engine (Claude, Antigravity) must not fence or escalate the
 // coordinator that replaced it on Codex after a governed wrap and relaunch,
-// while a Codex-era row keeps fencing through an ordinary Codex relaunch.
+// while a Codex-era row keeps fencing through an ordinary Codex relaunch,
+// including a Codex launch whose startup-control channel was UNAVAILABLE and
+// left only a closed `none`/`unknown` placeholder behind (A-691-4445-1).
 // Exercises `lib/coordinator-rotation.js#_unresolvedRefreshDueDecision` through
 // its public readers (`gate`, `isRefreshFenced`, `checkGovernedRefreshDue`,
 // `checkLifecycleDecisionOverdue`). The fixture is the one
@@ -64,6 +66,25 @@ function bindCoordinatorAdapter(session, adapter) {
   const sequence = store.launchSequences.getBySession(session.id);
   assert.ok(sequence, 'test session has its launch sequence');
   return store.startupControlChannels.open({ sessionId: session.id, sequenceId: sequence.id, engineId: session.engineId, adapter, adapterState: {} });
+}
+
+/**
+ * Record that the session's launch got NO channel, as `lib/sessions.js`
+ * does: a closed row whose adapter is the `none` or `unknown` placeholder.
+ * @param {object} session
+ * @param {'none'|'unknown'} placeholder
+ * @returns {object}
+ */
+function recordUnavailableChannel(session, placeholder) {
+  const sequence = store.launchSequences.getBySession(session.id);
+  assert.ok(sequence, 'test session has its launch sequence');
+  const row = store.startupControlChannels.recordUnavailable({
+    sessionId: session.id, sequenceId: sequence.id, engineId: session.engineId,
+    adapter: placeholder, reason: 'engine_profile_unreadable: test fixture'
+  });
+  assert.equal(row.state, 'closed');
+  assert.equal(row.adapter, placeholder, 'the placeholder is persisted as the adapter, as in production');
+  return row;
 }
 
 /**
@@ -242,5 +263,135 @@ describe('#4403 — a stale refresh row from a non-rebindable launch does not fe
     assert.equal(tick.reason, 'no-longer-due');
     assert.match(decisionRouting.getDecisionRequest(fired.request.decisionId).auditRationale,
       /source adapter antigravity is non-rebindable.*now runs on codex.*#4403/);
+  });
+
+  describe('A-691-4445-1: a closed unavailable channel is missing evidence, never the adapter\'s name', () => {
+    /**
+     * A Codex coordinator whose launch got no channel fires the refresh
+     * decision, is replaced by an ordinary Codex relaunch, and the row is
+     * then driven through the fence, a not-due tick and the overdue check.
+     * @param {'none'|'unknown'} placeholder
+     * @param {'superseded'|'expired'} ending - How the row ends silently.
+     * @returns {Promise<void>}
+     */
+    async function codexRelaunchKeepsObligation(placeholder, ending) {
+      const nowMs = Date.parse(START);
+      store.coordinatorRoles.grant({ roleId: 'role-1', projectId: PM_PROJECT, role: 'project-manager', note: null, now: START });
+      const first = startDeciderSession(PM_PROJECT, { receiptState: 'complete', receiptAgeMs: MINUTE, nowMs });
+      recordUnavailableChannel(first.session, placeholder);
+      assert.equal(store.startupControlChannels.getOpenBySession(first.session.id), null, 'no open channel: the launch had none');
+      const fired = await rotation.checkGovernedRefreshDue(PM_PROJECT, refreshDeps({ capturePane: async () => 'Context 8% left' }));
+      assert.equal(fired.due, true, `test setup: the Codex coordinator (${placeholder}) is due`);
+      assert.equal(rotation.isRefreshFenced(PM_PROJECT), true, 'the recorded engine is Codex: the fence is actionable');
+      if (ending === 'expired') {
+        store.getDb().prepare('UPDATE decision_requests SET deadline_at = ? WHERE decision_id = ?')
+          .run(new Date(Date.now() - MINUTE).toISOString(), fired.request.decisionId);
+        assert.equal(decisionRouting.getDecisionRequest(fired.request.decisionId).state, decisionRouting.STATES.EXPIRED, 'test setup');
+      }
+
+      store.sessions.kill(first.session.id);
+      const second = startDeciderSession(PM_PROJECT, { receiptState: 'complete', receiptAgeMs: MINUTE, nowMs });
+      bindCoordinatorAdapter(second.session, 'codex');
+      const stale = decisionRouting.getDecisionRequest(fired.request.decisionId);
+      assert.equal(stale.state, ending === 'expired' ? decisionRouting.STATES.EXPIRED : decisionRouting.STATES.SUPERSEDED,
+        'silent terminal row, as the hold describes');
+      assert.equal(stale.auditRationale, null);
+
+      const refused = rotation.gate({ projectId: PM_PROJECT, access: accessFor(second), threadId: 't', action: 'medusa-send' });
+      assert.equal(refused && refused.body.code, 'COORDINATOR_REFRESH_DUE',
+        `a ${placeholder} placeholder is not an engine: the Codex obligation is still open`);
+      assert.equal(rotation.isRefreshFenced(PM_PROJECT), true);
+
+      backdate(fired.request.decisionId, second.session);
+      const tick = await rotation.checkGovernedRefreshDue(PM_PROJECT, refreshDeps({ capturePane: async () => 'Context 50% left' }));
+      assert.equal(tick.due, false);
+      assert.equal(decisionRouting.getDecisionRequest(fired.request.decisionId).auditRationale, null,
+        'no recovery rationale is recorded for a Codex-era row, whatever its channel row says');
+      assert.equal(rotation.isRefreshFenced(PM_PROJECT), true, 'still fenced after the not-due tick');
+
+      const escalated = rotation.checkLifecycleDecisionOverdue(PM_PROJECT, overdueDeps(fired.request.createdAt));
+      assert.equal(escalated.fired, true, 'the unresolved Codex row past the bound is escalated');
+      assert.equal(escalated.reason, 'overdue');
+      assert.equal(escalated.request.gate, 'lifecycle-decision-unserviced');
+    }
+
+    for (const placeholder of ['none', 'unknown']) {
+      it(`Codex with a closed '${placeholder}' channel -> ordinary Codex relaunch: the silently SUPERSEDED row keeps fencing and escalates`, async () => {
+        await codexRelaunchKeepsObligation(placeholder, 'superseded');
+      });
+      it(`Codex with a closed '${placeholder}' channel -> ordinary Codex relaunch: the silently EXPIRED row keeps fencing and escalates`, async () => {
+        await codexRelaunchKeepsObligation(placeholder, 'expired');
+      });
+    }
+
+    it('missing evidence: a placeholder channel on a session that records no engine leaves the source indeterminate, so the row stays unresolved', async () => {
+      const nowMs = Date.parse(START);
+      store.coordinatorRoles.grant({ roleId: 'role-1', projectId: PM_PROJECT, role: 'project-manager', note: null, now: START });
+      const first = startDeciderSession(PM_PROJECT, { receiptState: 'complete', receiptAgeMs: MINUTE, nowMs });
+      recordUnavailableChannel(first.session, 'none');
+      const fired = await rotation.checkGovernedRefreshDue(PM_PROJECT, refreshDeps({ capturePane: async () => 'Context 8% left' }));
+      assert.equal(fired.due, true);
+      // The session row's engine is lost (the column is NOT NULL, so the empty string is how "none recorded" looks).
+      store.getDb().prepare('UPDATE sessions SET engine_id = ? WHERE id = ?').run('', first.session.id);
+
+      store.sessions.kill(first.session.id);
+      const second = startDeciderSession(PM_PROJECT, { receiptState: 'complete', receiptAgeMs: MINUTE, nowMs });
+      bindCoordinatorAdapter(second.session, 'codex');
+      const refused = rotation.gate({ projectId: PM_PROJECT, access: accessFor(second), threadId: 't', action: 'medusa-send' });
+      assert.equal(refused && refused.body.code, 'COORDINATOR_REFRESH_DUE', 'an indeterminate source is never recovered');
+      assert.equal(rotation.isRefreshFenced(PM_PROJECT), true);
+      backdate(fired.request.decisionId, second.session);
+      const tick = await rotation.checkGovernedRefreshDue(PM_PROJECT, refreshDeps({ capturePane: async () => 'Context 50% left' }));
+      assert.equal(tick.due, false);
+      assert.equal(decisionRouting.getDecisionRequest(fired.request.decisionId).auditRationale, null, 'nothing is explained that is not known');
+      const escalated = rotation.checkLifecycleDecisionOverdue(PM_PROJECT, overdueDeps(fired.request.createdAt));
+      assert.equal(escalated.fired, true);
+    });
+
+    it('reliable source engine fallback: a Claude launch whose channel was unavailable is still a Claude launch, recovered once it has ended', async () => {
+      const nowMs = Date.parse(START);
+      store.coordinatorRoles.grant({ roleId: 'role-1', projectId: PM_PROJECT, role: 'project-manager', note: null, now: START });
+      const claude = startDeciderSession(PM_PROJECT, { receiptState: 'complete', receiptAgeMs: MINUTE, nowMs, engineId: 'claude' });
+      recordUnavailableChannel(claude.session, 'unknown');
+      const fired = await rotation.checkGovernedRefreshDue(PM_PROJECT, refreshDeps({ capturePane: async () => '| 8% left' }));
+      assert.equal(fired.due, true);
+      assert.equal(rotation.isRefreshFenced(PM_PROJECT), false, 'Claude has no rebind path, placeholder or not');
+
+      store.sessions.kill(claude.session.id);
+      const codex = startDeciderSession(PM_PROJECT, { receiptState: 'complete', receiptAgeMs: MINUTE, nowMs });
+      bindCoordinatorAdapter(codex.session, 'codex');
+      assert.equal(rotation.gate({ projectId: PM_PROJECT, access: accessFor(codex), threadId: 't', action: 'medusa-send' }), null);
+      assert.equal(rotation.isRefreshFenced(PM_PROJECT), false);
+      assert.equal(rotation.checkLifecycleDecisionOverdue(PM_PROJECT, overdueDeps(fired.request.createdAt)).fired, false);
+      backdate(fired.request.decisionId, codex.session);
+      const tick = await rotation.checkGovernedRefreshDue(PM_PROJECT, refreshDeps({ capturePane: async () => 'Context 50% left' }));
+      assert.equal(tick.reason, 'no-longer-due');
+      assert.match(decisionRouting.getDecisionRequest(fired.request.decisionId).auditRationale,
+        /source adapter claude is non-rebindable.*now runs on codex.*#4403/, 'the recorded engine, not the placeholder, is named');
+    });
+
+    it('genuine historical adapter precedence: a closed real codex channel outranks a non-rebindable engine id, so the row stays unresolved', async () => {
+      const nowMs = Date.parse(START);
+      store.coordinatorRoles.grant({ roleId: 'role-1', projectId: PM_PROJECT, role: 'project-manager', note: null, now: START });
+      // A session row that says claude but whose launch in fact ran a codex channel: the channel is the better evidence.
+      const first = startDeciderSession(PM_PROJECT, { receiptState: 'complete', receiptAgeMs: MINUTE, nowMs, engineId: 'claude' });
+      const channel = bindCoordinatorAdapter(first.session, 'codex');
+      const fired = await rotation.checkGovernedRefreshDue(PM_PROJECT, refreshDeps({ capturePane: async () => 'Context 8% left' }));
+      assert.equal(fired.due, true);
+      assert.equal(rotation.isRefreshFenced(PM_PROJECT), true, 'the open codex channel makes the fence actionable');
+      const closed = store.startupControlChannels.close(channel.id, 'launch ended', 'ok');
+      assert.equal(closed.state, 'closed');
+      assert.equal(closed.adapter, 'codex', 'a genuine adapter name survives the close');
+
+      store.sessions.kill(first.session.id);
+      const second = startDeciderSession(PM_PROJECT, { receiptState: 'complete', receiptAgeMs: MINUTE, nowMs });
+      bindCoordinatorAdapter(second.session, 'codex');
+      const refused = rotation.gate({ projectId: PM_PROJECT, access: accessFor(second), threadId: 't', action: 'medusa-send' });
+      assert.equal(refused && refused.body.code, 'COORDINATOR_REFRESH_DUE', 'the closed codex channel is evidence the launch could have rotated');
+      backdate(fired.request.decisionId, second.session);
+      await rotation.checkGovernedRefreshDue(PM_PROJECT, refreshDeps({ capturePane: async () => 'Context 50% left' }));
+      assert.equal(decisionRouting.getDecisionRequest(fired.request.decisionId).auditRationale, null);
+      assert.equal(rotation.checkLifecycleDecisionOverdue(PM_PROJECT, overdueDeps(fired.request.createdAt)).fired, true);
+    });
   });
 });
