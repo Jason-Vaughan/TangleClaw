@@ -164,8 +164,10 @@ const updateBeacon = window.tcCreateUpdateBeacon({
 // page supplies only how to probe and what to render.
 const reconnectPolicy = tcCreateReconnectPolicy({
   probe: () => loadProjects(),
-  // A request of its own, so it never writes the page's `api.lastError`.
-  confirm: () => window.tcCreateApi({ setConnected: reportConnection })('/api/version'),
+  // A request of its own, so it never writes the page's `api.lastError`. It
+  // reports to the policy's callback for this one check, not to
+  // `reportConnection`, which could not tell when the check ends too late.
+  confirm: (report) => window.tcCreateApi({ setConnected: report })('/api/version'),
   onDown: () => setConnected(false),
   onUp: () => setConnected(true),
   onEscalate: () => renderUnreachableState(),
@@ -241,8 +243,9 @@ async function retryConnectionNow() {
 
 /**
  * Take one request's outcome, answered or not (#4418). Every `api()` of this
- * page reports here and never to `setConnected`: the policy decides when
- * missing answers are an outage, and `setConnected` only shows it.
+ * page reports here, except the policy's own checks, and never to
+ * `setConnected`: the policy decides when missing answers are an outage, and
+ * `setConnected` only shows it.
  * @param {boolean} answered
  */
 function reportConnection(answered) {
@@ -2830,6 +2833,8 @@ async function doLaunchProject(name, launchMode, continuityMode, acknowledgeStra
 
     if (!res.ok) {
       if (btn) { btn.textContent = originalText; btn.classList.remove('is-launching'); }
+      // A refusal is an answer too. The service worker's own 503 is not one.
+      reportConnection(!(res.status === 503 && data.error === 'network-unreachable'));
       // #1539: stranded wraps hold the launch. Show them and let the operator
       // acknowledge and launch in one step, with the same launch choices.
       if (data.code === 'STRANDED_WRAPS' && Array.isArray(data.items) && data.items.length > 0) {

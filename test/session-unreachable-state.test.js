@@ -280,6 +280,8 @@ describe('a short stall shows nothing on the session page (#4418)', () => {
 
   it('every request path of the page reports to the policy, never straight to the toast', () => {
     assert.doesNotMatch(SESSION_SRC, /tcCreateApi\(\{ setConnected \}/);
+    assert.deepEqual(SESSION_SRC.match(/window\.tcCreateApi\(\{.*?\}\)/g).sort(),
+      ['window.tcCreateApi({ setConnected: report })', 'window.tcCreateApi({ setConnected: reportConnection })']);
     const calls = SESSION_SRC.match(/^.*\bsetConnected\((true|false)\).*$/gm).map((l) => l.trim());
     assert.deepEqual(calls, ['onDown: () => setConnected(false),', 'onUp: () => setConnected(true),']);
   });

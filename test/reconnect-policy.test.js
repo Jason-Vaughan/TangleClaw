@@ -25,6 +25,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { liftDeclaration } = require('./helpers/lift');
 
 const SRC = fs.readFileSync(
   path.join(__dirname, '..', 'public', 'reconnect-policy.js'), 'utf8');
@@ -569,8 +570,8 @@ describe('both pages are wired to the one policy (#941 root cause)', () => {
  * A policy on a simulated clock that fires every timer when it is due, wired
  * the way both pages wire it: `onDown` begins the outage, `onUp` ends it.
  * `answer` says what a request gets at the moment it is made: `true` (an
- * answer), `false` (none), `'refused'` (the server answered with a refusal,
- * which `api()` reports to nobody) or `'hangs'`.
+ * answer), `false` (none), `'silent'` (it ends without a word, as `api()` does
+ * for an answer it cannot read) or `'hangs'`.
  * @param {(at: number) => (boolean|string)} answer
  * @param {object} [opts] - Overrides for the policy.
  * @returns {object}
@@ -581,15 +582,15 @@ function makeSuspicionHarness(answer, opts = {}) {
   const h = { clock: 0, shown: [], checks: [], escalatedAt: null, probes: 0, timers, defaults: mod.TC_RECONNECT_DEFAULTS };
   let id = 0;
   let down = false;
-  h.request = async () => {
+  h.request = async (say = (answered) => h.policy.report(answered)) => {
     const got = answer(h.clock);
     if (got === 'hangs') await new Promise(() => {});
     if (got === 'throws') throw new Error('planted');
-    if (got !== 'refused') h.policy.report(got);
+    if (got !== 'silent') say(got);
   };
   h.policy = mod.tcCreateReconnectPolicy({
     probe: () => { h.probes++; return h.request(); },
-    confirm: () => { h.checks.push(h.clock); return h.request(); },
+    confirm: (say) => { h.checks.push(h.clock); return h.request(say); },
     onDown: () => { if (!down) { down = true; h.shown.push(['down', h.clock]); h.policy.begin(); } },
     onUp: () => { if (down) { down = false; h.shown.push(['up', h.clock]); h.policy.end(); } },
     onEscalate: () => { h.escalatedAt = h.clock; },
@@ -659,6 +660,18 @@ describe('one missing answer is a suspicion, not an outage (#4418)', () => {
     assert.deepEqual(h.shown, [['down', h.defaults.graceMs]]);
   });
 
+  for (const [when, at, sent] of [['before its check is due', 1000, []], ['while its check is out', 3000, [2000]]]) {
+    it(`an answer ${when} takes the suspicion's timer with it: no further request`, async () => {
+      const h = makeSuspicionHarness(() => 'hangs');
+      h.policy.report(false);
+      await h.pass(at);
+      h.policy.report(true);
+      assert.equal(h.timers.length, 0, 'nothing is left to fire');
+      await h.pass(20000);
+      assert.deepEqual(h.checks, sent);
+    });
+  }
+
   it('a check that never ends is an outage too, not an endless suspicion', async () => {
     const h = makeSuspicionHarness(() => 'hangs');
     h.policy.report(false);
@@ -673,8 +686,8 @@ describe('one missing answer is a suspicion, not an outage (#4418)', () => {
     assert.deepEqual(h.shown.map(([what]) => what), ['down']);
   });
 
-  it('a refusal is an answer: it ends the suspicion', async () => {
-    const h = makeSuspicionHarness(() => 'refused');
+  it('a check that ends without a word was answered: it ends the suspicion', async () => {
+    const h = makeSuspicionHarness(() => 'silent');
     h.policy.report(false);
     await h.pass(20000);
     assert.deepEqual(h.shown, []);
@@ -693,8 +706,14 @@ describe('one missing answer is a suspicion, not an outage (#4418)', () => {
     assert.equal(h.policy.isSuspected(), true);
   });
 
-  // `api()` reports a refusal to nobody, so the check itself is all that says it.
-  for (const [how, end] of [['a refusal', (c) => c.resolve()], ['an error', (c) => c.reject(new Error('planted'))]]) {
+  it('without a check of its own the policy still finds the outage', async () => {
+    const h = makeSuspicionHarness(() => true, { confirm: undefined });
+    h.policy.report(false);
+    await h.pass(6000 + h.defaults.baseDelayMs);
+    assert.deepEqual(h.shown.map(([what]) => what), ['down', 'up'], 'found without a check, ended by the probe');
+  });
+
+  for (const [how, end] of [['no word', (c) => c.resolve()], ['an error', (c) => c.reject(new Error('planted'))]]) {
     /**
      * A policy whose first check stays out until the test ends it, while a
      * second suspicion is already open.
@@ -740,20 +759,22 @@ describe('one missing answer is a suspicion, not an outage (#4418)', () => {
     });
   }
 
-  it('a check already counted as unanswered does not touch the next one when it ends', async () => {
-    const out = [];
-    const h = makeSuspicionHarness(() => false, {
-      graceMs: 60000, // long enough for a second check inside one suspicion
-      confirm: () => new Promise((resolve) => { out.push(resolve); })
+  for (const [how, end] of [['without a word', (c) => c.resolve()], ['with a missing answer', (c) => { c.say(false); c.resolve(); }]]) {
+    it(`a check already counted as unanswered does not touch the next one when it ends ${how}`, async () => {
+      const out = [];
+      const h = makeSuspicionHarness(() => false, {
+        graceMs: 60000, // long enough for a second check inside one suspicion
+        confirm: (say) => new Promise((resolve) => { out.push({ say, resolve }); })
+      });
+      h.policy.report(false);
+      await h.pass(2 * h.defaults.confirmDelayMs + h.defaults.confirmTimeoutMs);
+      assert.equal(out.length, 2, 'the first check timed out and the second is out');
+      const armed = h.timers.map((t) => t.at);
+      end(out[0]);
+      await new Promise((r) => setImmediate(r));
+      assert.deepEqual(h.timers.map((t) => t.at), armed, 'the deadline of the second check stands');
     });
-    h.policy.report(false);
-    await h.pass(2 * h.defaults.confirmDelayMs + h.defaults.confirmTimeoutMs);
-    assert.equal(out.length, 2, 'the first check timed out and the second is out');
-    const armed = h.timers.map((t) => t.at);
-    out[0]();
-    await new Promise((r) => setImmediate(r));
-    assert.deepEqual(h.timers.map((t) => t.at), armed, 'the deadline of the second check stands');
-  });
+  }
 
   it('the ceiling counts from the first missing answer, not from the moment it was shown', async () => {
     const h = makeSuspicionHarness(() => false);
@@ -788,4 +809,285 @@ describe('one missing answer is a suspicion, not an outage (#4418)', () => {
     await h.pass(8000);
     assert.equal(h.shown.length, 2);
   });
+});
+
+const PAGES = {
+  'landing.js': { probe: 'loadProjects', escalate: 'renderUnreachableState', recover: 'hideUnreachableState' },
+  'session.js': { probe: 'pollStatus', escalate: 'renderSessionUnreachable', recover: 'hideSessionUnreachable' }
+};
+
+/** What the server, or something standing in for it, sends back. */
+const ANSWERS = {
+  ok: [200, {}],
+  refusal: [409, { error: 'The project is busy.', code: 'BUSY' }],
+  ownError: [503, { error: 'tmux did not answer', code: 'TMUX_UNAVAILABLE' }],
+  offline: [503, { error: 'network-unreachable', detail: 'Failed to fetch' }],
+  cached: [200, {}, { 'x-tc-cache-fallback': '1' }],
+  gateway: [502, '<html>Bad Gateway</html>', { 'content-type': 'text/html' }]
+};
+
+/**
+ * One page's own policy, `reportConnection` and `api()`, lifted from its source
+ * and running on the real `api-helper.js`, on a simulated clock. Every request
+ * stays out until the test ends it, so a test decides in which order they end.
+ * @param {string} page - A key of PAGES.
+ * @param {string[]} [extra] - More source to run in the page.
+ * @returns {object} `api`, `policy`, `ctx`, `shown`, `pass(ms)`, `sent(url)`,
+ *   `answer(request, kind)` and `cut(request)`
+ */
+function loadPage(page, extra = []) {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'public', page), 'utf8');
+  const helper = fs.readFileSync(path.join(__dirname, '..', 'public', 'api-helper.js'), 'utf8');
+  const h = { clock: 0, shown: [], out: [] };
+  const timers = [];
+  let id = 0;
+  const ctx = {
+    console: { log() {}, warn() {}, error() {} },
+    Date: { now: () => h.clock },
+    setTimeout: (fn, ms) => { timers.push({ id: ++id, at: h.clock + ms, fn }); return id; },
+    clearTimeout: (n) => { const i = timers.findIndex((t) => t.id === n); if (i !== -1) timers.splice(i, 1); },
+    fetch: (url) => new Promise((resolve, reject) => { h.out.push({ url, at: h.clock, resolve, reject }); }),
+    document: { querySelector: () => null },
+    // Kept out here: a list made inside the page is never strictly equal to one of ours.
+    show: (what) => { h.shown.push([what, h.clock]); }
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  vm.runInContext('Math.random = () => 0.5;', ctx);
+  vm.runInContext(SRC, ctx);
+  vm.runInContext(helper, ctx);
+  const { probe, escalate, recover } = PAGES[page];
+  vm.runInContext([
+    /^const api = window\.tcCreateApi\(.*\);$/m.exec(src)[0],
+    /^const reconnectPolicy = tcCreateReconnectPolicy\(\{[\s\S]*?^\}\);$/m.exec(src)[0],
+    liftDeclaration(src, 'function reportConnection(answered)'),
+    `async function ${probe}() { await api('/probe'); }`,
+    `function ${escalate}() {} function ${recover}() {}`,
+    // The page's own `setConnected` paints; what it decides is only this.
+    `let connected = true;
+     function setConnected(up) {
+       if (connected === up) return;
+       connected = up;
+       show(up ? 'up' : 'down');
+       if (up) reconnectPolicy.end(); else reconnectPolicy.begin();
+     }`,
+    'globalThis.api = api; globalThis.reconnectPolicy = reconnectPolicy;',
+    ...extra
+  ].join('\n'), ctx);
+  const settle = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
+  Object.assign(h, {
+    ctx,
+    api: ctx.api,
+    policy: ctx.reconnectPolicy,
+    /** Let `ms` pass, firing what falls due in order. */
+    async pass(ms) {
+      const end = h.clock + ms;
+      for (;;) {
+        const next = timers.filter((t) => t.at <= end).sort((a, b) => a.at - b.at || a.id - b.id)[0];
+        if (!next) break;
+        timers.splice(timers.indexOf(next), 1);
+        h.clock = next.at;
+        next.fn();
+        await settle();
+      }
+      h.clock = end;
+    },
+    /** @returns {object} The newest request to `url`, which must be out. */
+    sent(url) {
+      const r = h.out.filter((o) => o.url === url).pop();
+      assert.ok(r, `${url} must have been asked`);
+      return r;
+    },
+    /** End a request with one of ANSWERS. */
+    async answer(request, kind) {
+      const [status, body, headers = { 'content-type': 'application/json' }] = ANSWERS[kind];
+      request.resolve({
+        ok: status < 400,
+        status,
+        headers: { get: (name) => headers[name.toLowerCase()] || null },
+        json: async () => { if (typeof body === 'string') throw new SyntaxError('not JSON'); return body; }
+      });
+      await settle();
+    },
+    /** End a request as a dropped connection does. */
+    async cut(request) { request.reject(new TypeError('Failed to fetch')); await settle(); },
+    /** Make a request of the page's own and end it at once. */
+    async ask(kind) {
+      const done = h.api('/own');
+      if (kind) await h.answer(h.sent('/own'), kind); else await h.cut(h.sent('/own'));
+      return done;
+    }
+  });
+  return h;
+}
+
+for (const page of Object.keys(PAGES)) {
+  describe(`${page}: a check speaks only for its own suspicion (#4418)`, () => {
+    /**
+     * A failure at 0 s, its check out since 2 s, an answer at 3 s, and a new
+     * failure at 4 s, whose own check is out since 6 s. The clock stands at 9 s.
+     * @returns {Promise<{h: object, old: object, own: object}>} The two checks
+     */
+    async function twoChecksOut() {
+      const h = loadPage(page);
+      await h.ask();
+      await h.pass(2000);
+      const old = h.sent('/api/version');
+      await h.pass(1000);
+      await h.ask('ok');
+      await h.pass(1000);
+      await h.ask();
+      await h.pass(5000);
+      const own = h.sent('/api/version');
+      assert.deepEqual([old.at, own.at, h.clock], [2000, 6000, 9000]);
+      return { h, old, own };
+    }
+
+    it('an old check that is cut late does not make the next suspicion an outage', async () => {
+      const { h, old, own } = await twoChecksOut();
+      await h.cut(old);
+      assert.deepEqual(h.shown, []);
+      assert.equal(h.policy.isSuspected(), true);
+      await h.answer(own, 'ok');
+      assert.equal(h.policy.isSuspected(), false);
+      await h.pass(30000);
+      assert.deepEqual(h.shown, []);
+    });
+
+    for (const kind of ['ok', 'refusal']) {
+      it(`an old check answered late (${kind}) neither ends the next suspicion nor the outage it becomes`, async () => {
+        const first = await twoChecksOut();
+        await first.h.answer(first.old, kind);
+        assert.equal(first.h.policy.isSuspected(), true);
+
+        const { h, old, own } = await twoChecksOut();
+        await h.ask();
+        assert.deepEqual(h.shown, [['down', 9000]]);
+        await h.answer(old, kind);
+        assert.deepEqual(h.shown, [['down', 9000]]);
+        await h.answer(own, kind);
+        assert.deepEqual(h.shown, [['down', 9000], ['up', 9000]], 'its own check does end it');
+      });
+    }
+
+    /**
+     * An outage shown at 7 s because the check of 2 s got no answer within its
+     * 5 s. The clock stands at 8 s and the check is still out.
+     * @returns {Promise<{h: object, check: object}>}
+     */
+    async function ownOutage() {
+      const h = loadPage(page);
+      await h.ask();
+      await h.pass(8000);
+      assert.deepEqual(h.shown, [['down', 7000]]);
+      return { h, check: h.sent('/api/version') };
+    }
+
+    it('a check answered after its deadline ends its own outage at once', async () => {
+      const { h, check } = await ownOutage();
+      await h.answer(check, 'ok');
+      assert.deepEqual(h.shown, [['down', 7000], ['up', 8000]]);
+    });
+
+    it('once that outage has ended, the same check ends neither a new suspicion nor a new outage', async () => {
+      const suspected = await ownOutage();
+      await suspected.h.ask('ok');
+      await suspected.h.ask();
+      await suspected.h.answer(suspected.check, 'ok');
+      assert.equal(suspected.h.policy.isSuspected(), true);
+
+      const { h, check } = await ownOutage();
+      await h.ask('ok');
+      await h.ask();
+      await h.pass(5000);
+      await h.ask();
+      assert.deepEqual(h.shown.map(([what]) => what), ['down', 'up', 'down']);
+      await h.answer(check, 'ok');
+      assert.equal(h.shown.length, 3);
+    });
+  });
+
+  describe(`${page}: a refusal is an answer (#4418)`, () => {
+    for (const kind of ['refusal', 'ownError']) {
+      it(`${kind} at 4.9 s between two failures: nothing is shown, and the caller still gets the reason`, async () => {
+        const h = loadPage(page);
+        await h.ask();
+        await h.pass(4900);
+        assert.equal(await h.ask(kind), null);
+        const [, body] = ANSWERS[kind];
+        assert.deepEqual([h.api.lastError, h.api.lastErrorCode], [body.error, body.code]);
+        assert.deepEqual({ ...h.api.lastBody }, body);
+        await h.pass(100);
+        await h.ask();
+        assert.deepEqual(h.shown, []);
+      });
+    }
+
+    it('a refused check ends the suspicion, also when another request failed while it was out', async () => {
+      const h = loadPage(page);
+      await h.ask();
+      await h.pass(2500);
+      await h.ask();
+      await h.answer(h.sent('/api/version'), 'refusal');
+      assert.equal(h.policy.isSuspected(), false);
+      await h.pass(30000);
+      assert.deepEqual(h.shown, []);
+      assert.equal(h.out.filter((o) => o.url === '/api/version').length, 1, 'and no further check runs');
+    });
+
+    for (const kind of ['offline', 'cached', 'gateway']) {
+      it(`what stands in for the server (${kind}) is still no answer`, async () => {
+        const h = loadPage(page);
+        await h.ask(kind);
+        await h.pass(2000);
+        await h.answer(h.sent('/api/version'), kind);
+        assert.equal(h.policy.isSuspected(), true);
+        await h.pass(3000);
+        await h.ask(kind);
+        assert.deepEqual(h.shown, [['down', 5000]]);
+        assert.equal(h.api.lastError, 'Connection lost.');
+      });
+    }
+  });
+}
+
+describe('landing.js: its two requests beside the shared api() count too (#4418)', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'public', 'landing.js'), 'utf8');
+
+  it('the one-request read of the isolation notice: refused at 4.9 s, nothing is shown', async () => {
+    const h = loadPage('landing.js', [
+      'let isolationOverrideBannerRead = 0;',
+      'function renderIsolationOverrideBanner(settings, failure) { globalThis.painted = failure; }',
+      liftDeclaration(src, 'async function refreshIsolationOverrideBanner()')
+    ]);
+    await h.ask();
+    await h.pass(4900);
+    const read = h.ctx.refreshIsolationOverrideBanner();
+    await h.answer(h.sent('/api/launch/isolation-overrides'), 'refusal');
+    assert.equal(await read, true);
+    assert.deepEqual({ ...h.ctx.painted }, { error: 'The project is busy.', code: 'BUSY' });
+    await h.pass(100);
+    await h.ask();
+    assert.deepEqual(h.shown, []);
+  });
+
+  for (const [kind, shown] of [['refusal', []], ['offline', [['down', 5000]]]]) {
+    it(`a launch answered with "${kind}" at 4.9 s, then a failure at 5 s`, async () => {
+      const h = loadPage('landing.js', [
+        'let strandedLaunch = null;',
+        'function launchRefusalIsOverridable() { return false; }',
+        'function showToast(text) { globalThis.said = text; }',
+        liftDeclaration(src, 'async function doLaunchProject')
+      ]);
+      await h.ask();
+      await h.pass(4900);
+      const launch = h.ctx.doLaunchProject('alpha', 'default');
+      await h.answer(h.sent('/api/sessions/alpha'), kind);
+      await launch;
+      assert.equal(h.ctx.said, `Launch failed: ${ANSWERS[kind][1].error}`);
+      await h.pass(100);
+      await h.ask();
+      assert.deepEqual(h.shown, shown);
+    });
+  }
 });

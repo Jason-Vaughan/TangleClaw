@@ -222,8 +222,10 @@ function buildEngineOptions(engineList, selectedId) {
 // to say something true.
 const reconnectPolicy = tcCreateReconnectPolicy({
   probe: () => pollStatus(),
-  // A request of its own, so it never writes the page's `api.lastError`.
-  confirm: () => window.tcCreateApi({ setConnected: reportConnection })('/api/version'),
+  // A request of its own, so it never writes the page's `api.lastError`. It
+  // reports to the policy's callback for this one check, not to
+  // `reportConnection`, which could not tell when the check ends too late.
+  confirm: (report) => window.tcCreateApi({ setConnected: report })('/api/version'),
   onDown: () => setConnected(false),
   onUp: () => setConnected(true),
   onEscalate: () => renderSessionUnreachable(),
@@ -561,8 +563,9 @@ async function retrySessionConnectionNow() {
 
 /**
  * Take one request's outcome, answered or not (#4418). Every `api()` of this
- * page reports here and never to `setConnected`: the policy decides when
- * missing answers are an outage, and `setConnected` only shows it.
+ * page reports here, except the policy's own checks, and never to
+ * `setConnected`: the policy decides when missing answers are an outage, and
+ * `setConnected` only shows it.
  * @param {boolean} answered
  */
 function reportConnection(answered) {

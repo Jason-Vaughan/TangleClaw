@@ -53,8 +53,8 @@
    * **One failed request is not an outage (#4418).** A page hands every answer
    * and every missing answer to `report()`. A first missing answer opens a
    * SUSPICION, which shows nothing: a light check runs every couple of seconds,
-   * and any answer to anything ends the suspicion. Only when nothing has
-   * answered for `graceMs` is it an outage, and `onDown` tells the page. So a
+   * and any reported answer ends the suspicion. Only when no answer has been
+   * reported for `graceMs` is it an outage, and `onDown` tells the page. So a
    * host that stalls for a few seconds does not flash "Connection lost" and
    * "Reconnected", and a server that is really gone is still named seconds
    * later, without waiting for the page's own next poll.
@@ -67,10 +67,12 @@
    * @param {() => Promise<void>} opts.probe - One reconnect attempt. Expected to
    *   flip the page's connection state through its own `setConnected`, which is
    *   what calls `end()` on success.
-   * @param {() => Promise<*>} [opts.confirm] - One light request, made while an
-   *   outage is only suspected. Like `probe` it must report its own missing
-   *   answer through `report(false)`; one that ends without doing so was
-   *   answered. Defaults to `probe`.
+   * @param {(report: (answered: boolean) => void) => Promise<*>} [opts.confirm] -
+   *   One light request, made while an outage is only suspected. It gives its
+   *   outcome to the `report` it is handed, never to the policy's own: that one
+   *   cannot tell a check that ends late from a request made just now. One that
+   *   ends without a word was answered with something unreadable. Without a
+   *   `confirm`, every check counts as unanswered.
    * @param {() => void} [opts.onDown] - Called when a suspicion becomes an
    *   outage. The page shows it and calls `begin()`.
    * @param {() => void} [opts.onUp] - Called for every answer, outage or not.
@@ -95,7 +97,7 @@
     const probe = typeof o.probe === 'function' ? o.probe : async () => {};
     const onEscalate = typeof o.onEscalate === 'function' ? o.onEscalate : () => {};
     const onRecover = typeof o.onRecover === 'function' ? o.onRecover : () => {};
-    const confirm = typeof o.confirm === 'function' ? o.confirm : probe;
+    const confirm = typeof o.confirm === 'function' ? o.confirm : async (report) => report(false);
     const onDown = typeof o.onDown === 'function' ? o.onDown : () => {};
     const onUp = typeof o.onUp === 'function' ? o.onUp : () => {};
     const graceMs = typeof o.graceMs === 'number' ? o.graceMs : DEFAULT_GRACE_MS;
@@ -141,10 +143,13 @@
     // which is the elsewhere the norm requires.
     let ceilingTimer = null;
     // The open suspicion, or null: when the first unanswered request was
-    // reported, how many reports it has had, and its pending timer. Every
-    // callback below compares its own suspicion with this one, so a check that
-    // ends late cannot speak for a suspicion that was answered meanwhile.
+    // reported, and its pending timer. A check compares its own suspicion with
+    // this one before it changes anything, so one that ends late cannot speak
+    // for a suspicion that was opened after it.
     let suspicion = null;
+    // The suspicion the open outage grew from, or null. The answer to one of its
+    // own checks ends that outage, and no other.
+    let outageFrom = null;
 
     /**
      * Next delay, spread across ±`jitterRatio` of the base.
@@ -163,6 +168,12 @@
       suspicion = null;
     }
 
+    /** Take one answer: whatever was suspected is over, and the page hears it. */
+    function answered() {
+      clearSuspicion();
+      onUp();
+    }
+
     /**
      * Take one missing answer: open a suspicion, or, once nothing has answered
      * for the grace, turn it into an outage. The suspicion is still open while
@@ -172,11 +183,10 @@
     function unanswered() {
       if (outageStartedAt !== null) return;
       if (!suspicion) {
-        suspicion = { since: now(), reports: 1, timer: null };
+        suspicion = { since: now(), timer: null };
         scheduleConfirm(suspicion);
         return;
       }
-      suspicion.reports++;
       if (now() - suspicion.since < graceMs) return;
       try {
         onDown();
@@ -192,20 +202,36 @@
     function scheduleConfirm(mine) {
       mine.timer = schedule(async () => {
         mine.timer = null;
-        const before = mine.reports;
         let settled = false;
-        // `fetch` has no deadline: on a host that swallows packets the check
-        // itself would hang for minutes, and the suspicion with it. This timer
-        // needs no look at `suspicion`: whatever ends one cancels it.
-        mine.timer = schedule(() => {
-          mine.timer = null;
+        /**
+         * Take this check's outcome, for its own suspicion only. A missing
+         * answer counts once. An answer counts even after the deadline below:
+         * the server is speaking now, so it ends the suspicion, or the outage
+         * the suspicion became.
+         * @param {boolean} ok - Whether the server answered.
+         */
+        const settle = (ok) => {
+          const late = settled;
           settled = true;
+          if (ok) {
+            if (suspicion === mine || outageFrom === mine) answered();
+            return;
+          }
+          if (late || suspicion !== mine) return;
+          if (mine.timer !== null) cancel(mine.timer);
+          mine.timer = null;
           unanswered();
           if (suspicion === mine) scheduleConfirm(mine);
+        };
+        // `fetch` has no deadline: on a host that swallows packets the check
+        // itself would hang for minutes, and the suspicion with it.
+        mine.timer = schedule(() => {
+          mine.timer = null;
+          settle(false);
         }, confirmTimeoutMs);
         let threw = false;
         try {
-          await confirm();
+          await confirm(settle);
         } catch (err) {
           // prawduct:allow prawduct/broad-except -- the check is caller-supplied
           // and may fail in any way; it counts as unanswered, and is logged.
@@ -214,15 +240,7 @@
             global.console.warn('[tc] connection check threw; counting it as unanswered', err);
           }
         }
-        if (settled || suspicion !== mine) return;
-        settled = true;
-        if (mine.timer !== null) {
-          cancel(mine.timer);
-          mine.timer = null;
-        }
-        if (threw) unanswered();
-        else if (mine.reports === before) clearSuspicion(); // an answer, if only a refusal
-        if (suspicion === mine) scheduleConfirm(mine);
+        if (!settled) settle(!threw);
       }, nextDelayMs(confirmDelayMs));
     }
 
@@ -302,15 +320,11 @@
       /**
        * Take one request's outcome: whether the server answered it. This is
        * what a page gives its `api()` as `setConnected`.
-       * @param {boolean} answered
+       * @param {boolean} wasAnswered
        */
-      report(answered) {
-        if (!answered) {
-          unanswered();
-          return;
-        }
-        clearSuspicion();
-        onUp();
+      report(wasAnswered) {
+        if (wasAnswered) answered();
+        else unanswered();
       },
 
       /**
@@ -322,6 +336,7 @@
       begin() {
         if (outageStartedAt === null) {
           outageStartedAt = suspicion ? suspicion.since : now();
+          outageFrom = suspicion;
           escalated = false;
           generation++;
           // Armed here rather than after a probe, so a stalled probe cannot
@@ -355,6 +370,7 @@
         // re-arm a chain after the server has come back.
         generation++;
         outageStartedAt = null;
+        outageFrom = null;
         escalated = false;
         onRecover();
       },

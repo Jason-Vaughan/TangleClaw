@@ -857,6 +857,8 @@
           // null return stays the contract; this is the side channel beside
           // lastError/lastErrorCode, cleared on every success below.
           api.lastBody = data;
+          // The server refused, so the server answered (#4418).
+          setConnected(true);
           console.error(`API ${url}: ${api.lastError}${api.lastErrorCode ? ` (${api.lastErrorCode})` : ''}`);
           return null;
         }
