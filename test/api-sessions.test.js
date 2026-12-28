@@ -2669,10 +2669,12 @@ describe('api-sessions', () => {
         const tmux = require('../lib/tmux');
         const project = store.projects.getByName('api-sess-test');
         const session = store.sessions.start({ projectId: project.id, engineId, tmuxSession: 'peek-composer-3661' });
-        const real = { has: tmux.hasSession, capture: tmux.capturePane, read: tmux._readDraft };
+        const real = { probeSessionAsync: tmux.probeSessionAsync, capturePaneAsync: tmux.capturePaneAsync, readPaneAsync: tmux.readPaneAsync, _readDraft: tmux._readDraft };
         const reads = [];
-        tmux.hasSession = () => true;
-        tmux.capturePane = () => ({ lines: ['❯ run the tests'], alternateScreen: false });
+        const cap = { lines: ['❯ run the tests'], alternateScreen: false };
+        tmux.probeSessionAsync = async () => ({ answered: true, live: true, cause: null });
+        tmux.capturePaneAsync = async () => cap;
+        tmux.readPaneAsync = async () => ({ cap, above: 0, cursor: null });
         tmux._readDraft = (tmuxSession, engine) => {
           reads.push({ tmuxSession, engine });
           if (draft instanceof Error) throw draft;
@@ -2681,9 +2683,7 @@ describe('api-sessions', () => {
         try {
           await fn(reads);
         } finally {
-          tmux.hasSession = real.has;
-          tmux.capturePane = real.capture;
-          tmux._readDraft = real.read;
+          Object.assign(tmux, real);
           store.sessions.kill(session.id, 'test cleanup');
         }
       }
@@ -2698,7 +2698,7 @@ describe('api-sessions', () => {
           assert.equal(Object.hasOwn(other.body, 'composer'), false, 'only the exact composer=1 opts in');
         });
         await withPane('claude', { state: 'empty', text: '' }, async () => {
-          const result = require('../lib/sessions').peek('api-sess-test', { lines: 40 });
+          const result = await require('../lib/sessions').peek('api-sess-test', { lines: 40 });
           assert.equal(Object.hasOwn(result, 'composer'), false, 'the lib result has no composer key either');
         });
       });
