@@ -14,7 +14,8 @@
 // policy; role checks come first; a command aimed at another repository
 // never borrows the checkout's list; absent and invalid settings differ.
 //
-// Large tier: it spawns the wrappers (Node scripts), a stub `gh` that
+// Large tier: it spawns the wrappers (Node scripts, asynchronously, so the
+// stand-in server this process serves can answer them), a stub `gh` that
 // behaves as GitHub would for the methods a repository supports, a stub
 // `tmux` (the lane), a stub `curl` that carries the request to a local HTTP
 // server standing in for the GitHub REST endpoint, and `git` for the
@@ -26,7 +27,10 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
-const { execFileSync, spawnSync } = require('node:child_process');
+const { execFileSync, spawn } = require('node:child_process');
+
+/** Upper bound on one wrapper child, and on one stub request to the stand-in server: a hang is a failure, never a wait. */
+const CHILD_TIMEOUT_MS = 20_000;
 
 const ROOT = fs.mkdtempSync(path.join(os.tmpdir(), 'mrg-wrap-4404-'));
 // The refusal log is settled when the wrappers are written, from the base
@@ -79,17 +83,24 @@ function checkout(name, opts = {}) {
 }
 
 /**
- * Run a generated wrapper as the named lane would, from a checkout.
+ * Run a generated wrapper as the named lane would, from a checkout. Asynchronous
+ * on purpose: the stub `curl` talks to the stand-in server THIS process serves,
+ * so a synchronous spawn would block the event loop the server needs and the
+ * child would wait forever for its response. The child is bounded by
+ * {@link CHILD_TIMEOUT_MS} and killed on expiry; the real exit code, signal,
+ * stdout and stderr are returned.
  * @param {'gh'|'curl'} binary
  * @param {string[]} args
  * @param {{lane: string, cwd: string, supported?: string[]}} ctx - `supported`: the merge methods the
  *   stub `gh`'s repository accepts (all three when omitted)
- * @returns {{status: number, stdout: string, stderr: string}}
+ * @returns {Promise<{status: (number|null), signal: (string|null), stdout: string, stderr: string}>}
  */
 function run(binary, args, ctx) {
-  const r = spawnSync(process.execPath, [path.join(WRAPPER_DIR, binary), ...args], {
+  const child = spawn(process.execPath, [path.join(WRAPPER_DIR, binary), ...args], {
     cwd: ctx.cwd,
-    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+    timeout: CHILD_TIMEOUT_MS,
+    killSignal: 'SIGKILL',
     env: {
       PATH: `${WRAPPER_DIR}:${STUB_DIR}:${NODE_DIR}:/usr/bin:/bin`,
       HOME: path.join(ROOT, 'home'),
@@ -101,7 +112,16 @@ function run(binary, args, ctx) {
       STUB_GH_SUPPORTED: (ctx.supported || ['merge', 'squash', 'rebase']).join(',')
     }
   });
-  return { status: r.status, stdout: r.stdout || '', stderr: r.stderr || '' };
+  let stdout = ''; let stderr = '';
+  child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');
+  child.stdout.on('data', (c) => { stdout += c; }); child.stderr.on('data', (c) => { stderr += c; });
+  return new Promise((resolve, reject) => {
+    child.on('error', reject);
+    child.on('close', (status, signal) => {
+      if (signal) stderr += `\n[test] child killed by ${signal} after ${CHILD_TIMEOUT_MS} ms\n`;
+      resolve({ status, signal, stdout, stderr });
+    });
+  });
 }
 
 /** @returns {object[]} Every call the stub `gh` recorded so far. */
@@ -145,6 +165,7 @@ const url = new URL(args.find((a) => /^https?:/.test(a)));
 const method = args[args.indexOf('-X') + 1] || 'GET';
 const body = args.includes('-d') ? args[args.indexOf('-d') + 1] : '';
 const req = http.request({ host: url.hostname, port: url.port, path: url.pathname, method, headers: { 'content-type': 'application/json' } }, (res) => { res.resume(); res.on('end', () => process.exit(res.statusCode >= 400 ? 22 : 0)); });
+req.setTimeout(${CHILD_TIMEOUT_MS / 2}, () => { process.stderr.write('curl stub: no response from the stand-in server\\n'); req.destroy(); process.exit(28); });
 req.on('error', () => process.exit(7));
 req.end(body);
 `);
@@ -171,25 +192,25 @@ req.end(body);
 });
 
 after(async () => {
-  if (api.server) await new Promise((resolve) => api.server.close(resolve));
+  if (api.server) { api.server.closeAllConnections?.(); await new Promise((resolve) => api.server.close(resolve)); }
   fs.rmSync(ROOT, { recursive: true, force: true });
 });
 
 describe('#4404: the generated gh wrapper resolves the policy for the actual target, run for real', () => {
-  it('\u00a71 an unrestricted squash-only repository: no configuration, --squash reaches gh and is accepted', () => {
+  it('\u00a71 an unrestricted squash-only repository: no configuration, --squash reaches gh and is accepted', async () => {
     const cwd = checkout('unrestricted-squash-only');
     const before = ghCalls().length;
-    const r = run('gh', ['pr', 'merge', '7', '--squash', '--match-head-commit', 'abc123'], { lane: 'TV-INT', cwd, supported: ['squash'] });
+    const r = await run('gh', ['pr', 'merge', '7', '--squash', '--match-head-commit', 'abc123'], { lane: 'TV-INT', cwd, supported: ['squash'] });
     assert.equal(r.status, 0, r.stderr);
     const calls = ghCalls();
     assert.equal(calls.length, before + 1);
     assert.deepEqual(calls[calls.length - 1].args, ['pr', 'merge', '7', '--squash', '--match-head-commit', 'abc123']);
   });
 
-  it('\u00a71 the same repository\'s refusal of --merge is gh\'s own, passed through once: no switch, no retry, no guard refusal', () => {
+  it('\u00a71 the same repository\'s refusal of --merge is gh\'s own, passed through once: no switch, no retry, no guard refusal', async () => {
     const cwd = checkout('unrestricted-squash-only-2');
     const before = ghCalls().length;
-    const r = run('gh', ['pr', 'merge', '7', '--merge'], { lane: 'TV-INT', cwd, supported: ['squash'] });
+    const r = await run('gh', ['pr', 'merge', '7', '--merge'], { lane: 'TV-INT', cwd, supported: ['squash'] });
     assert.equal(r.status, 1);
     assert.match(r.stderr, /merge method not allowed/i);
     assert.doesNotMatch(r.stderr, /refused \[/, 'the guard refused nothing; the repository did');
@@ -197,31 +218,31 @@ describe('#4404: the generated gh wrapper resolves the policy for the actual tar
     assert.equal(blocked().filter((b) => b.commandText === 'gh pr merge 7 --merge' && b.lane === 'TV-INT').length, 0);
   });
 
-  it('\u00a71 a multi-method repository accepts each supported selection, and a request naming no method is left to the repository', () => {
+  it('\u00a71 a multi-method repository accepts each supported selection, and a request naming no method is left to the repository', async () => {
     const cwd = checkout('unrestricted-multi');
     const before = ghCalls().length;
     for (const method of ['--merge', '--squash', '--rebase']) {
-      const r = run('gh', ['pr', 'merge', '7', method], { lane: 'TV-INT', cwd, supported: ['merge', 'squash', 'rebase'] });
+      const r = await run('gh', ['pr', 'merge', '7', method], { lane: 'TV-INT', cwd, supported: ['merge', 'squash', 'rebase'] });
       assert.equal(r.status, 0, `${method}: ${r.stderr}`);
     }
-    assert.equal(run('gh', ['pr', 'merge', '7'], { lane: 'TV-INT', cwd }).status, 0);
+    assert.equal((await run('gh', ['pr', 'merge', '7'], { lane: 'TV-INT', cwd })).status, 0);
     assert.equal(ghCalls().length, before + 4);
   });
 
-  it('\u00a72 an explicitly restricted repository refuses every excluded method, --merge included, naming the allowed set; gh is never reached', () => {
+  it('\u00a72 an explicitly restricted repository refuses every excluded method, --merge included, naming the allowed set; gh is never reached', async () => {
     const cwd = checkout('restricted-squash-only', { mergeMethods: ['squash'] });
     const before = ghCalls().length;
     for (const method of ['--merge', '--rebase', '-m', '-r']) {
-      const r = run('gh', ['pr', 'merge', '7', method], { lane: 'TV-INT', cwd });
+      const r = await run('gh', ['pr', 'merge', '7', method], { lane: 'TV-INT', cwd });
       assert.equal(r.status, 1, method);
       assert.match(r.stderr, /MERGE_METHOD_FORBIDDEN/, method);
       assert.match(r.stderr, /this target's policy allows --squash/, method);
     }
-    const ambiguous = run('gh', ['pr', 'merge', '7'], { lane: 'TV-INT', cwd });
+    const ambiguous = await run('gh', ['pr', 'merge', '7'], { lane: 'TV-INT', cwd });
     assert.equal(ambiguous.status, 1);
     assert.match(ambiguous.stderr, /MERGE_METHOD_AMBIGUOUS/);
     assert.equal(ghCalls().length, before);
-    const ok = run('gh', ['pr', 'merge', '7', '--squash'], { lane: 'TV-INT', cwd, supported: ['squash'] });
+    const ok = await run('gh', ['pr', 'merge', '7', '--squash'], { lane: 'TV-INT', cwd, supported: ['squash'] });
     assert.equal(ok.status, 0, ok.stderr);
     const last = blocked().filter((b) => b.lane === 'TV-INT').pop();
     assert.equal(last.mergePolicy, 'restricted');
@@ -230,37 +251,37 @@ describe('#4404: the generated gh wrapper resolves the policy for the actual tar
     assert.equal(last.mergeTarget, 'acme/widgets');
   });
 
-  it('\u00a73 TangleClaw\'s own Integrator: a true merge reaches gh; squash and rebase are refused even where the checkout allows all three (zero gap)', () => {
+  it('\u00a73 TangleClaw\'s own Integrator: a true merge reaches gh; squash and rebase are refused even where the checkout allows all three (zero gap)', async () => {
     const cwd = checkout('tc-widened', { mergeMethods: ['merge', 'squash', 'rebase'], origin: 'https://github.com/Jason-Vaughan/TangleClaw.git' });
     const before = ghCalls().length;
-    const merge = run('gh', ['pr', 'merge', '4404', '--merge', '--match-head-commit', 'def456'], { lane: 'TC-Lane-INT', cwd });
+    const merge = await run('gh', ['pr', 'merge', '4404', '--merge', '--match-head-commit', 'def456'], { lane: 'TC-Lane-INT', cwd });
     assert.equal(merge.status, 0, merge.stderr);
     assert.deepEqual(ghCalls()[before].args, ['pr', 'merge', '4404', '--merge', '--match-head-commit', 'def456']);
     for (const method of ['--squash', '--rebase', '-s', '-r']) {
-      const r = run('gh', ['pr', 'merge', '4404', method], { lane: 'TC-Lane-INT', cwd });
+      const r = await run('gh', ['pr', 'merge', '4404', method], { lane: 'TC-Lane-INT', cwd });
       assert.equal(r.status, 1, method);
       assert.match(r.stderr, /MERGE_METHOD_FORBIDDEN/, method);
       assert.match(r.stderr, /TangleClaw's own fleet \(TC-Lane-INT\) merges only via a true merge commit/, method);
     }
-    assert.equal(run('gh', ['pr', 'merge', '4404'], { lane: 'TC-Lane-INT', cwd }).status, 1, 'a TangleClaw lane must name --merge');
+    assert.equal((await run('gh', ['pr', 'merge', '4404'], { lane: 'TC-Lane-INT', cwd })).status, 1, 'a TangleClaw lane must name --merge');
     assert.equal(ghCalls().length, before + 1, 'only the true merge reached gh');
     const tcLast = blocked().filter((b) => b.lane === 'TC-Lane-INT').pop();
     assert.equal(tcLast.mergePolicySource, 'tangleclaw-fleet+tangleclaw-repository');
     assert.equal(tcLast.mergePolicyBasis, 'standalone-restricted+tangleclaw-floor', 'the checkout\'s own (widened) list and the floor both applied');
   });
 
-  it('\u00a73 the TangleClaw repository as target is true-merge-only from any lane and checkout, even one listing squash', () => {
+  it('\u00a73 the TangleClaw repository as target is true-merge-only from any lane and checkout, even one listing squash', async () => {
     const cwd = checkout('tc-by-origin', { mergeMethods: ['merge', 'squash'], origin: 'https://github.com/Jason-Vaughan/TangleClaw.git' });
-    const r = run('gh', ['pr', 'merge', '4404', '--squash'], { lane: 'TV-INT', cwd });
+    const r = await run('gh', ['pr', 'merge', '4404', '--squash'], { lane: 'TV-INT', cwd });
     assert.equal(r.status, 1);
     assert.match(r.stderr, /the TangleClaw repository \(Jason-Vaughan\/TangleClaw\) merges only via a true merge commit/);
     const own = checkout('tc-by-flag-own', { mergeMethods: ['merge', 'squash'], origin: 'https://github.com/Jason-Vaughan/TangleClaw.git' });
-    assert.equal(run('gh', ['pr', 'merge', '4404', '--repo', 'jason-vaughan/tangleclaw', '--squash'], { lane: 'TV-INT', cwd: own }).status, 1, 'named, but it is this checkout: the floor applies');
-    assert.equal(run('gh', ['pr', 'merge', '4404', '--repo', 'jason-vaughan/tangleclaw', '--merge'], { lane: 'TV-INT', cwd: own }).status, 0);
+    assert.equal((await run('gh', ['pr', 'merge', '4404', '--repo', 'jason-vaughan/tangleclaw', '--squash'], { lane: 'TV-INT', cwd: own })).status, 1, 'named, but it is this checkout: the floor applies');
+    assert.equal((await run('gh', ['pr', 'merge', '4404', '--repo', 'jason-vaughan/tangleclaw', '--merge'], { lane: 'TV-INT', cwd: own })).status, 0);
     const other = checkout('tc-by-flag', { mergeMethods: ['squash'], origin: 'git@github.com:acme/widgets.git' });
     const before = ghCalls().length;
     for (const method of ['--squash', '--merge']) {
-      const flagged = run('gh', ['pr', 'merge', '4404', '--repo', 'Jason-Vaughan/TangleClaw', method], { lane: 'TV-INT', cwd: other });
+      const flagged = await run('gh', ['pr', 'merge', '4404', '--repo', 'Jason-Vaughan/TangleClaw', method], { lane: 'TV-INT', cwd: other });
       assert.equal(flagged.status, 1, method);
       assert.match(flagged.stderr, /MERGE_POLICY_UNDETERMINED/, 'from another checkout the TangleClaw repository\'s further restrictions cannot be read: a known floor waives nothing');
     }
@@ -268,19 +289,19 @@ describe('#4404: the generated gh wrapper resolves the policy for the actual tar
     assert.equal(blocked().pop().mergePolicyBasis, 'undeterminable');
   });
 
-  it('role first: a Builder is refused for the role under an unrestricted, a restricted and an undeterminable policy', () => {
+  it('role first: a Builder is refused for the role under an unrestricted, a restricted and an undeterminable policy', async () => {
     for (const [name, opts] of [['role-unrestricted', {}], ['role-restricted', { mergeMethods: ['squash'] }], ['role-invalid', { mergeMethods: 'squash' }]]) {
       const cwd = checkout(name, opts);
-      const r = run('gh', ['pr', 'merge', '7', '--squash'], { lane: 'TV-Lane-A', cwd });
+      const r = await run('gh', ['pr', 'merge', '7', '--squash'], { lane: 'TV-Lane-A', cwd });
       assert.equal(r.status, 1, name);
       assert.match(r.stderr, /MERGE_ROLE_FORBIDDEN/, name);
     }
   });
 
-  it('\u00a72 target changes: a command naming another repository never borrows this checkout\'s list and is undeterminable; naming its own applies it', () => {
+  it('\u00a72 target changes: a command naming another repository never borrows this checkout\'s list and is undeterminable; naming its own applies it', async () => {
     const cwd = checkout('named-target', { mergeMethods: ['squash'], origin: 'git@github.com:acme/widgets.git' });
     const before = ghCalls().length;
-    const other = run('gh', ['pr', 'merge', '7', '--repo', 'other/repo', '--squash'], { lane: 'TV-INT', cwd });
+    const other = await run('gh', ['pr', 'merge', '7', '--repo', 'other/repo', '--squash'], { lane: 'TV-INT', cwd });
     assert.equal(other.status, 1);
     assert.match(other.stderr, /MERGE_POLICY_UNDETERMINED/);
     assert.match(other.stderr, /names repository other\/repo, not this checkout's origin \(acme\/widgets\)/);
@@ -288,22 +309,22 @@ describe('#4404: the generated gh wrapper resolves the policy for the actual tar
     assert.equal(last.mergePolicy, 'undeterminable');
     assert.equal(last.mergeTarget, 'other/repo');
     assert.equal(ghCalls().length, before, 'an undeterminable policy lets nothing through, --merge included');
-    assert.equal(run('gh', ['pr', 'merge', '7', '--repo', 'other/repo', '--merge'], { lane: 'TV-INT', cwd }).status, 1);
-    const own = run('gh', ['pr', 'merge', '7', '--repo', 'acme/widgets', '--squash'], { lane: 'TV-INT', cwd, supported: ['squash'] });
+    assert.equal((await run('gh', ['pr', 'merge', '7', '--repo', 'other/repo', '--merge'], { lane: 'TV-INT', cwd })).status, 1);
+    const own = await run('gh', ['pr', 'merge', '7', '--repo', 'acme/widgets', '--squash'], { lane: 'TV-INT', cwd, supported: ['squash'] });
     assert.equal(own.status, 0, own.stderr);
   });
 
-  it('\u00a72 absent is not invalid: a missing or empty project file is unrestricted, an invalid or unreadable one refuses everything', () => {
+  it('\u00a72 absent is not invalid: a missing or empty project file is unrestricted, an invalid or unreadable one refuses everything', async () => {
     const none = checkout('absent-none');
-    assert.equal(run('gh', ['pr', 'merge', '7', '--rebase'], { lane: 'TV-INT', cwd: none }).status, 0);
+    assert.equal((await run('gh', ['pr', 'merge', '7', '--rebase'], { lane: 'TV-INT', cwd: none })).status, 0);
     const empty = checkout('absent-empty', { raw: '{}' });
-    assert.equal(run('gh', ['pr', 'merge', '7', '--rebase'], { lane: 'TV-INT', cwd: empty }).status, 0);
+    assert.equal((await run('gh', ['pr', 'merge', '7', '--rebase'], { lane: 'TV-INT', cwd: empty })).status, 0);
     const nul = checkout('absent-null', { raw: JSON.stringify({ mergeMethods: null }) });
-    assert.equal(run('gh', ['pr', 'merge', '7', '--rebase'], { lane: 'TV-INT', cwd: nul }).status, 0, 'an explicit null is "no restriction", not invalid');
+    assert.equal((await run('gh', ['pr', 'merge', '7', '--rebase'], { lane: 'TV-INT', cwd: nul })).status, 0, 'an explicit null is "no restriction", not invalid');
     for (const [name, raw, re] of [['invalid-value', JSON.stringify({ mergeMethods: 'squash' }), /must be a non-empty array/], ['invalid-json', '{not json', /could not be read as JSON/]]) {
       const cwd = checkout(name, { raw });
       for (const method of ['--merge', '--squash']) {
-        const r = run('gh', ['pr', 'merge', '7', method], { lane: 'TV-INT', cwd });
+        const r = await run('gh', ['pr', 'merge', '7', method], { lane: 'TV-INT', cwd });
         assert.equal(r.status, 1, `${name} ${method}`);
         assert.match(r.stderr, /MERGE_POLICY_UNDETERMINED/, name);
         assert.match(r.stderr, re, name);
@@ -312,27 +333,27 @@ describe('#4404: the generated gh wrapper resolves the policy for the actual tar
     }
   });
 
-  it('a command that is not a merge passes through untouched, whatever the checkout configures', () => {
+  it('a command that is not a merge passes through untouched, whatever the checkout configures', async () => {
     const cwd = checkout('passthrough', { mergeMethods: ['squash'] });
     const before = ghCalls().length;
-    const r = run('gh', ['pr', 'view', '7'], { lane: 'TV-Lane-A', cwd });
+    const r = await run('gh', ['pr', 'view', '7'], { lane: 'TV-Lane-A', cwd });
     assert.equal(r.status, 0, r.stderr);
     assert.deepEqual(ghCalls()[before].args, ['pr', 'view', '7']);
   });
 });
 
 describe('#4404: the generated curl wrapper, against an isolated REST stand-in', () => {
-  it('\u00a71 an unrestricted squash-only repository over REST: squash reaches the server; the server\'s 405 for merge is curl\'s own exit, once', () => {
+  it('\u00a71 an unrestricted squash-only repository over REST: squash reaches the server; the server\'s 405 for merge is curl\'s own exit, once', async () => {
     const cwd = checkout('curl-unrestricted');
     const url = `http://127.0.0.1:${api.port}/repos/acme/widgets/pulls/7/merge`;
     api.supported = ['squash'];
     try {
       const before = api.puts.length;
-      const ok = run('curl', ['-X', 'PUT', url, '-d', '{"merge_method":"squash"}'], { lane: 'TV-INT', cwd });
+      const ok = await run('curl', ['-X', 'PUT', url, '-d', '{"merge_method":"squash"}'], { lane: 'TV-INT', cwd });
       assert.equal(ok.status, 0, ok.stderr);
       assert.equal(api.puts.length, before + 1);
       assert.match(api.puts[before].body, /"squash"/);
-      const refused = run('curl', ['-X', 'PUT', url, '-d', '{"merge_method":"merge"}'], { lane: 'TV-INT', cwd });
+      const refused = await run('curl', ['-X', 'PUT', url, '-d', '{"merge_method":"merge"}'], { lane: 'TV-INT', cwd });
       assert.equal(refused.status, 22, 'the server refused; the wrapper passed its answer through');
       assert.doesNotMatch(refused.stderr, /refused \[/);
       assert.equal(api.puts.length, before + 2, 'one request, no retry');
@@ -341,42 +362,42 @@ describe('#4404: the generated curl wrapper, against an isolated REST stand-in',
     }
   });
 
-  it('\u00a72 a restricted repository over REST: squash reaches the server; merge and rebase are refused before any request', () => {
+  it('\u00a72 a restricted repository over REST: squash reaches the server; merge and rebase are refused before any request', async () => {
     const cwd = checkout('curl-squash-only', { mergeMethods: ['squash'] });
     const url = `http://127.0.0.1:${api.port}/repos/acme/widgets/pulls/7/merge`;
     const before = api.puts.length;
-    const ok = run('curl', ['-X', 'PUT', url, '-d', '{"merge_method":"squash"}'], { lane: 'TV-INT', cwd });
+    const ok = await run('curl', ['-X', 'PUT', url, '-d', '{"merge_method":"squash"}'], { lane: 'TV-INT', cwd });
     assert.equal(ok.status, 0, ok.stderr);
     assert.equal(api.puts.length, before + 1);
     assert.equal(api.puts[before].path, '/repos/acme/widgets/pulls/7/merge');
     for (const method of ['merge', 'rebase']) {
-      const no = run('curl', ['-X', 'PUT', url, '-d', `{"merge_method":"${method}"}`], { lane: 'TV-INT', cwd });
+      const no = await run('curl', ['-X', 'PUT', url, '-d', `{"merge_method":"${method}"}`], { lane: 'TV-INT', cwd });
       assert.equal(no.status, 1, method);
       assert.match(no.stderr, /curl: refused \[MERGE_METHOD_FORBIDDEN\]/, method);
     }
     assert.equal(api.puts.length, before + 1);
   });
 
-  it('\u00a73 TangleClaw\'s own Integrator over REST: a true merge reaches the server, squash and rebase never do, under a widened checkout policy', () => {
+  it('\u00a73 TangleClaw\'s own Integrator over REST: a true merge reaches the server, squash and rebase never do, under a widened checkout policy', async () => {
     const cwd = checkout('curl-tc', { mergeMethods: ['merge', 'squash', 'rebase'], origin: 'https://github.com/Jason-Vaughan/TangleClaw.git' });
     const url = `http://127.0.0.1:${api.port}/repos/Jason-Vaughan/TangleClaw/pulls/4404/merge`;
     const before = api.puts.length;
-    const ok = run('curl', ['-X', 'PUT', url, '-d', '{"merge_method":"merge","sha":"def456"}'], { lane: 'TC-Lane-INT', cwd });
+    const ok = await run('curl', ['-X', 'PUT', url, '-d', '{"merge_method":"merge","sha":"def456"}'], { lane: 'TC-Lane-INT', cwd });
     assert.equal(ok.status, 0, ok.stderr);
     assert.equal(api.puts.length, before + 1);
     assert.match(api.puts[before].body, /"merge"/);
     for (const method of ['squash', 'rebase']) {
-      const r = run('curl', ['-X', 'PUT', url, '-d', `{"merge_method":"${method}"}`], { lane: 'TC-Lane-INT', cwd });
+      const r = await run('curl', ['-X', 'PUT', url, '-d', `{"merge_method":"${method}"}`], { lane: 'TC-Lane-INT', cwd });
       assert.equal(r.status, 1, method);
       assert.match(r.stderr, /TangleClaw's own fleet/, method);
     }
     assert.equal(api.puts.length, before + 1, 'only the true merge reached the server');
   });
 
-  it('a Builder\'s REST merge is refused for the role and never reaches the server', () => {
+  it('a Builder\'s REST merge is refused for the role and never reaches the server', async () => {
     const cwd = checkout('curl-builder', { mergeMethods: ['squash'] });
     const before = api.puts.length;
-    const r = run('curl', ['-X', 'PUT', `http://127.0.0.1:${api.port}/repos/acme/widgets/pulls/7/merge`, '-d', '{"merge_method":"squash"}'], { lane: 'TV-Lane-B', cwd });
+    const r = await run('curl', ['-X', 'PUT', `http://127.0.0.1:${api.port}/repos/acme/widgets/pulls/7/merge`, '-d', '{"merge_method":"squash"}'], { lane: 'TV-Lane-B', cwd });
     assert.equal(r.status, 1);
     assert.match(r.stderr, /MERGE_ROLE_FORBIDDEN/);
     assert.equal(api.puts.length, before);
