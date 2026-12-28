@@ -459,7 +459,7 @@ describe('merge-role-guard: merge-method policy for the actual target, TangleCla
         assert.equal(a.basis, 'unrestricted-managed');
         assert.equal(a.methods, null);
         assert.equal(a.target, 'github.com/acme/widgets');
-        assert.match(a.reason, /no .*project\.json at or above/);
+        assert.match(a.reason, /no .*project\.json at the top level of the checkout/);
         const b = guard.resolveMergePolicy({ cwd: empty, commandText: 'gh pr merge 7 --rebase', lane: 'TV-INT', originUrl: ACME, topLevel: empty });
         assert.equal(b.kind, 'unrestricted');
         assert.match(b.reason, /configures no mergeMethods/);
