@@ -1,14 +1,21 @@
 'use strict';
 
-// #4404: the generated `gh`/`curl` merge-role-guard wrappers, RUN, against an
-// isolated stand-in for GitHub. Until this file nothing executed a generated
-// wrapper end to end; the classifier was tested alone. The charter's proof
-// for v6.9.1 item 6 lives here: TangleClaw's own fleet is permitted a true
-// merge and refused squash and rebase, with no configuration able to widen
-// it, while a fleet whose repository merges only by squash opts in through
-// its checkout's `.tangleclaw/project.json` (`mergeMethods`).
+// #4404 (Architect ruling A-691-4404-1): the generated `gh`/`curl`
+// merge-role-guard wrappers, RUN, against an isolated stand-in for GitHub.
+// Until this file nothing executed a generated wrapper end to end; the
+// classifier was tested alone. The ruling's evidence (§4) lives here: an
+// unrestricted squash-only repository accepts squash with no configuration
+// and the repository's own refusal of an unsupported method is passed
+// through unchanged (one attempt, no switch, no retry); a multi-method
+// repository accepts the methods it supports; an explicitly restricted
+// repository refuses every excluded method, merge included; TangleClaw's
+// own fleet and the TangleClaw repository reach the server with a true
+// merge only, squash and rebase refused even under a widened checkout
+// policy; role checks come first; a command aimed at another repository
+// never borrows the checkout's list; absent and invalid settings differ.
 //
-// Large tier: it spawns the wrappers (Node scripts), a stub `gh`, a stub
+// Large tier: it spawns the wrappers (Node scripts), a stub `gh` that
+// behaves as GitHub would for the methods a repository supports, a stub
 // `tmux` (the lane), a stub `curl` that carries the request to a local HTTP
 // server standing in for the GitHub REST endpoint, and `git` for the
 // checkout's origin. Nothing leaves the loopback interface.
@@ -34,8 +41,12 @@ const RECORD = path.join(ROOT, 'gh-calls.jsonl');
 const BLOCKED_LOG = path.join(process.env.TANGLECLAW_HOME, 'logs', 'merge-role-guard-blocked.jsonl');
 const NODE_DIR = path.dirname(process.execPath);
 
-/** The GitHub stand-in: records every request body it is sent. @type {{server: http.Server, port: number, puts: object[]}} */
-const api = { server: null, port: 0, puts: [] };
+/**
+ * The GitHub REST stand-in: records every PUT and answers 405 for a merge
+ * method the repository does not support, as api.github.com does.
+ * @type {{server: http.Server, port: number, puts: object[], supported: string[]}}
+ */
+const api = { server: null, port: 0, puts: [], supported: ['merge', 'squash', 'rebase'] };
 
 /**
  * Write one executable Node stub into the stub directory.
@@ -71,7 +82,8 @@ function checkout(name, opts = {}) {
  * Run a generated wrapper as the named lane would, from a checkout.
  * @param {'gh'|'curl'} binary
  * @param {string[]} args
- * @param {{lane: string, cwd: string}} ctx
+ * @param {{lane: string, cwd: string, supported?: string[]}} ctx - `supported`: the merge methods the
+ *   stub `gh`'s repository accepts (all three when omitted)
  * @returns {{status: number, stdout: string, stderr: string}}
  */
 function run(binary, args, ctx) {
@@ -85,7 +97,8 @@ function run(binary, args, ctx) {
       TMUX: '/tmp/stub,1,0',
       STUB_LANE: ctx.lane,
       STUB_RECORD: RECORD,
-      STUB_API_PORT: String(api.port)
+      STUB_API_PORT: String(api.port),
+      STUB_GH_SUPPORTED: (ctx.supported || ['merge', 'squash', 'rebase']).join(',')
     }
   });
   return { status: r.status, stdout: r.stdout || '', stderr: r.stderr || '' };
@@ -106,8 +119,24 @@ before(async () => {
   fs.mkdirSync(path.join(ROOT, 'home'), { recursive: true });
   // The lane, as `tmux display-message -p "#S"` would answer it.
   writeStub('tmux', 'process.stdout.write(`${process.env.STUB_LANE || \'\'}\\n`);');
-  // The real `gh`, as far as this test is concerned: whatever reaches it was permitted.
-  writeStub('gh', 'require(\'node:fs\').appendFileSync(process.env.STUB_RECORD, `${JSON.stringify({ args: process.argv.slice(2), lane: process.env.STUB_LANE })}\\n`);');
+  // The real `gh`, as far as this test is concerned: whatever reaches it was
+  // permitted by the guard. It records the call, then answers as GitHub
+  // would: a `pr merge` naming a method the repository does not support is
+  // refused with gh's own wording and exit 1, like a squash-only repository
+  // answering `--merge`.
+  writeStub('gh', `
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+fs.appendFileSync(process.env.STUB_RECORD, \`\${JSON.stringify({ args, lane: process.env.STUB_LANE })}\\n\`);
+if (args[0] === 'pr' && args[1] === 'merge') {
+  const supported = (process.env.STUB_GH_SUPPORTED || '').split(',');
+  const method = args.includes('--merge') || args.includes('-m') ? 'merge' : args.includes('--squash') || args.includes('-s') ? 'squash' : args.includes('--rebase') || args.includes('-r') ? 'rebase' : null;
+  if (method && !supported.includes(method)) {
+    process.stderr.write('X Pull request merge method not allowed: ' + method + ' merges are not allowed on this repository\\n');
+    process.exit(1);
+  }
+}
+`);
   // The real `curl`: carries a PUT to the local stand-in server, like curl would to api.github.com.
   writeStub('curl', `
 const http = require('node:http');
@@ -115,7 +144,7 @@ const args = process.argv.slice(2);
 const url = new URL(args.find((a) => /^https?:/.test(a)));
 const method = args[args.indexOf('-X') + 1] || 'GET';
 const body = args.includes('-d') ? args[args.indexOf('-d') + 1] : '';
-const req = http.request({ host: url.hostname, port: url.port, path: url.pathname, method, headers: { 'content-type': 'application/json' } }, (res) => { res.resume(); res.on('end', () => process.exit(0)); });
+const req = http.request({ host: url.hostname, port: url.port, path: url.pathname, method, headers: { 'content-type': 'application/json' } }, (res) => { res.resume(); res.on('end', () => process.exit(res.statusCode >= 400 ? 22 : 0)); });
 req.on('error', () => process.exit(7));
 req.end(body);
 `);
@@ -124,6 +153,13 @@ req.end(body);
     req.on('data', (c) => { data += c; });
     req.on('end', () => {
       if (req.method === 'PUT') api.puts.push({ path: req.url, body: data });
+      let method = null;
+      try { method = JSON.parse(data || '{}').merge_method || null; } catch { method = null; }
+      if (req.method === 'PUT' && method && !api.supported.includes(method)) {
+        res.writeHead(405, { 'content-type': 'application/json' });
+        res.end('{"message":"Merge method not allowed"}');
+        return;
+      }
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end('{"merged":true}');
     });
@@ -139,31 +175,61 @@ after(async () => {
   fs.rmSync(ROOT, { recursive: true, force: true });
 });
 
-describe('#4404: the generated gh wrapper applies the checkout\'s merge methods, run for real', () => {
-  it('a squash-only repository: another fleet\'s Integrator is permitted --squash, which reaches gh', () => {
-    const cwd = checkout('squash-only', { mergeMethods: ['squash'] });
+describe('#4404: the generated gh wrapper resolves the policy for the actual target, run for real', () => {
+  it('\u00a71 an unrestricted squash-only repository: no configuration, --squash reaches gh and is accepted', () => {
+    const cwd = checkout('unrestricted-squash-only');
     const before = ghCalls().length;
-    const r = run('gh', ['pr', 'merge', '7', '--squash', '--match-head-commit', 'abc123'], { lane: 'TV-INT', cwd });
+    const r = run('gh', ['pr', 'merge', '7', '--squash', '--match-head-commit', 'abc123'], { lane: 'TV-INT', cwd, supported: ['squash'] });
     assert.equal(r.status, 0, r.stderr);
     const calls = ghCalls();
     assert.equal(calls.length, before + 1);
     assert.deepEqual(calls[calls.length - 1].args, ['pr', 'merge', '7', '--squash', '--match-head-commit', 'abc123']);
   });
 
-  it('the same repository refuses --rebase, naming the one method it allows, and gh is never reached', () => {
-    const cwd = checkout('squash-only-2', { mergeMethods: ['squash'] });
+  it('\u00a71 the same repository\'s refusal of --merge is gh\'s own, passed through once: no switch, no retry, no guard refusal', () => {
+    const cwd = checkout('unrestricted-squash-only-2');
     const before = ghCalls().length;
-    const r = run('gh', ['pr', 'merge', '7', '--rebase'], { lane: 'TV-INT', cwd });
+    const r = run('gh', ['pr', 'merge', '7', '--merge'], { lane: 'TV-INT', cwd, supported: ['squash'] });
     assert.equal(r.status, 1);
-    assert.match(r.stderr, /MERGE_METHOD_FORBIDDEN/);
-    assert.match(r.stderr, /this project allows --squash/);
-    assert.equal(ghCalls().length, before);
-    const last = blocked().pop();
-    assert.equal(last.mergePolicy, 'mergeMethods');
-    assert.equal(last.lane, 'TV-INT');
+    assert.match(r.stderr, /merge method not allowed/i);
+    assert.doesNotMatch(r.stderr, /refused \[/, 'the guard refused nothing; the repository did');
+    assert.equal(ghCalls().length, before + 1, 'exactly one attempt reached gh');
+    assert.equal(blocked().filter((b) => b.commandText === 'gh pr merge 7 --merge' && b.lane === 'TV-INT').length, 0);
   });
 
-  it('TangleClaw\'s own Integrator: true merge permitted, squash and rebase refused, even where the checkout allows all three (zero gap)', () => {
+  it('\u00a71 a multi-method repository accepts each supported selection, and a request naming no method is left to the repository', () => {
+    const cwd = checkout('unrestricted-multi');
+    const before = ghCalls().length;
+    for (const method of ['--merge', '--squash', '--rebase']) {
+      const r = run('gh', ['pr', 'merge', '7', method], { lane: 'TV-INT', cwd, supported: ['merge', 'squash', 'rebase'] });
+      assert.equal(r.status, 0, `${method}: ${r.stderr}`);
+    }
+    assert.equal(run('gh', ['pr', 'merge', '7'], { lane: 'TV-INT', cwd }).status, 0);
+    assert.equal(ghCalls().length, before + 4);
+  });
+
+  it('\u00a72 an explicitly restricted repository refuses every excluded method, --merge included, naming the allowed set; gh is never reached', () => {
+    const cwd = checkout('restricted-squash-only', { mergeMethods: ['squash'] });
+    const before = ghCalls().length;
+    for (const method of ['--merge', '--rebase', '-m', '-r']) {
+      const r = run('gh', ['pr', 'merge', '7', method], { lane: 'TV-INT', cwd });
+      assert.equal(r.status, 1, method);
+      assert.match(r.stderr, /MERGE_METHOD_FORBIDDEN/, method);
+      assert.match(r.stderr, /this target's policy allows --squash/, method);
+    }
+    const ambiguous = run('gh', ['pr', 'merge', '7'], { lane: 'TV-INT', cwd });
+    assert.equal(ambiguous.status, 1);
+    assert.match(ambiguous.stderr, /MERGE_METHOD_AMBIGUOUS/);
+    assert.equal(ghCalls().length, before);
+    const ok = run('gh', ['pr', 'merge', '7', '--squash'], { lane: 'TV-INT', cwd, supported: ['squash'] });
+    assert.equal(ok.status, 0, ok.stderr);
+    const last = blocked().filter((b) => b.lane === 'TV-INT').pop();
+    assert.equal(last.mergePolicy, 'restricted');
+    assert.equal(last.mergePolicySource, 'project-config');
+    assert.equal(last.mergeTarget, 'acme/widgets');
+  });
+
+  it('\u00a73 TangleClaw\'s own Integrator: a true merge reaches gh; squash and rebase are refused even where the checkout allows all three (zero gap)', () => {
     const cwd = checkout('tc-widened', { mergeMethods: ['merge', 'squash', 'rebase'], origin: 'https://github.com/Jason-Vaughan/TangleClaw.git' });
     const before = ghCalls().length;
     const merge = run('gh', ['pr', 'merge', '4404', '--merge', '--match-head-commit', 'def456'], { lane: 'TC-Lane-INT', cwd });
@@ -175,44 +241,63 @@ describe('#4404: the generated gh wrapper applies the checkout\'s merge methods,
       assert.match(r.stderr, /MERGE_METHOD_FORBIDDEN/, method);
       assert.match(r.stderr, /TangleClaw's own fleet \(TC-Lane-INT\) merges only via a true merge commit/, method);
     }
+    assert.equal(run('gh', ['pr', 'merge', '4404'], { lane: 'TC-Lane-INT', cwd }).status, 1, 'a TangleClaw lane must name --merge');
     assert.equal(ghCalls().length, before + 1, 'only the true merge reached gh');
+    assert.equal(blocked().filter((b) => b.lane === 'TC-Lane-INT').pop().mergePolicySource, 'tangleclaw-fleet+tangleclaw-repository');
   });
 
-  it('a Builder of a squash-only fleet is refused for the role, before the method policy is consulted', () => {
-    const cwd = checkout('squash-only-builder', { mergeMethods: ['squash'] });
-    const r = run('gh', ['pr', 'merge', '7', '--squash'], { lane: 'TV-Lane-A', cwd });
+  it('\u00a73 the TangleClaw repository as target is true-merge-only from any lane and checkout, even one listing squash', () => {
+    const cwd = checkout('tc-by-origin', { mergeMethods: ['merge', 'squash'], origin: 'https://github.com/Jason-Vaughan/TangleClaw.git' });
+    const r = run('gh', ['pr', 'merge', '4404', '--squash'], { lane: 'TV-INT', cwd });
     assert.equal(r.status, 1);
-    assert.match(r.stderr, /MERGE_ROLE_FORBIDDEN/);
+    assert.match(r.stderr, /the TangleClaw repository \(Jason-Vaughan\/TangleClaw\) merges only via a true merge commit/);
+    const other = checkout('tc-by-flag', { mergeMethods: ['squash'], origin: 'git@github.com:acme/widgets.git' });
+    const flagged = run('gh', ['pr', 'merge', '4404', '--repo', 'Jason-Vaughan/TangleClaw', '--squash'], { lane: 'TV-INT', cwd: other });
+    assert.equal(flagged.status, 1);
+    assert.match(flagged.stderr, /the TangleClaw repository/);
+    assert.equal(run('gh', ['pr', 'merge', '4404', '--repo', 'Jason-Vaughan/TangleClaw', '--merge'], { lane: 'TV-INT', cwd: other }).status, 0);
   });
 
-  it('a command naming another repository does not borrow this checkout\'s policy; naming its own does', () => {
-    const cwd = checkout('squash-only-repo-flag', { mergeMethods: ['squash'], origin: 'git@github.com:acme/widgets.git' });
+  it('role first: a Builder is refused for the role under an unrestricted, a restricted and an undeterminable policy', () => {
+    for (const [name, opts] of [['role-unrestricted', {}], ['role-restricted', { mergeMethods: ['squash'] }], ['role-invalid', { mergeMethods: 'squash' }]]) {
+      const cwd = checkout(name, opts);
+      const r = run('gh', ['pr', 'merge', '7', '--squash'], { lane: 'TV-Lane-A', cwd });
+      assert.equal(r.status, 1, name);
+      assert.match(r.stderr, /MERGE_ROLE_FORBIDDEN/, name);
+    }
+  });
+
+  it('\u00a72 target changes: a command naming another repository never borrows this checkout\'s list and is undeterminable; naming its own applies it', () => {
+    const cwd = checkout('named-target', { mergeMethods: ['squash'], origin: 'git@github.com:acme/widgets.git' });
+    const before = ghCalls().length;
     const other = run('gh', ['pr', 'merge', '7', '--repo', 'other/repo', '--squash'], { lane: 'TV-INT', cwd });
     assert.equal(other.status, 1);
-    assert.match(other.stderr, /MERGE_METHOD_FORBIDDEN/);
+    assert.match(other.stderr, /MERGE_POLICY_UNDETERMINED/);
+    assert.match(other.stderr, /names repository other\/repo, not this checkout's origin \(acme\/widgets\)/);
     const last = blocked().pop();
-    assert.equal(last.mergePolicy, 'default');
-    assert.match(last.mergePolicyReason, /names repository other\/repo, not this checkout's origin \(acme\/widgets\)/);
-    const own = run('gh', ['pr', 'merge', '7', '--repo', 'acme/widgets', '--squash'], { lane: 'TV-INT', cwd });
+    assert.equal(last.mergePolicy, 'undeterminable');
+    assert.equal(last.mergeTarget, 'other/repo');
+    assert.equal(ghCalls().length, before, 'an undeterminable policy lets nothing through, --merge included');
+    assert.equal(run('gh', ['pr', 'merge', '7', '--repo', 'other/repo', '--merge'], { lane: 'TV-INT', cwd }).status, 1);
+    const own = run('gh', ['pr', 'merge', '7', '--repo', 'acme/widgets', '--squash'], { lane: 'TV-INT', cwd, supported: ['squash'] });
     assert.equal(own.status, 0, own.stderr);
   });
 
-  it('no project.json: the Rule #282 default holds for every fleet (--merge yes, --squash no)', () => {
-    const cwd = checkout('unconfigured');
-    assert.equal(run('gh', ['pr', 'merge', '7', '--merge'], { lane: 'TV-INT', cwd }).status, 0);
-    const r = run('gh', ['pr', 'merge', '7', '--squash'], { lane: 'TV-INT', cwd });
-    assert.equal(r.status, 1);
-    assert.match(r.stderr, /every PR merges via a true merge commit/);
-    assert.equal(blocked().pop().mergePolicy, 'default');
-  });
-
-  it('an invalid mergeMethods value never widens anything: the default holds and the log says invalid', () => {
-    const cwd = checkout('invalid', { mergeMethods: 'squash' });
-    const r = run('gh', ['pr', 'merge', '7', '--squash'], { lane: 'TV-INT', cwd });
-    assert.equal(r.status, 1);
-    const last = blocked().pop();
-    assert.equal(last.mergePolicy, 'invalid');
-    assert.match(last.mergePolicyReason, /mergeMethods in .*project\.json must be a non-empty array/);
+  it('\u00a72 absent is not invalid: a missing or empty project file is unrestricted, an invalid or unreadable one refuses everything', () => {
+    const none = checkout('absent-none');
+    assert.equal(run('gh', ['pr', 'merge', '7', '--rebase'], { lane: 'TV-INT', cwd: none }).status, 0);
+    const empty = checkout('absent-empty', { raw: '{}' });
+    assert.equal(run('gh', ['pr', 'merge', '7', '--rebase'], { lane: 'TV-INT', cwd: empty }).status, 0);
+    for (const [name, raw, re] of [['invalid-value', JSON.stringify({ mergeMethods: 'squash' }), /must be a non-empty array/], ['invalid-json', '{not json', /could not be read as JSON/]]) {
+      const cwd = checkout(name, { raw });
+      for (const method of ['--merge', '--squash']) {
+        const r = run('gh', ['pr', 'merge', '7', method], { lane: 'TV-INT', cwd });
+        assert.equal(r.status, 1, `${name} ${method}`);
+        assert.match(r.stderr, /MERGE_POLICY_UNDETERMINED/, name);
+        assert.match(r.stderr, re, name);
+      }
+      assert.equal(blocked().pop().mergePolicy, 'undeterminable');
+    }
   });
 
   it('a command that is not a merge passes through untouched, whatever the checkout configures', () => {
@@ -225,7 +310,26 @@ describe('#4404: the generated gh wrapper applies the checkout\'s merge methods,
 });
 
 describe('#4404: the generated curl wrapper, against an isolated REST stand-in', () => {
-  it('a squash-only repository\'s Integrator: squash reaches the server; rebase is refused before any request', () => {
+  it('\u00a71 an unrestricted squash-only repository over REST: squash reaches the server; the server\'s 405 for merge is curl\'s own exit, once', () => {
+    const cwd = checkout('curl-unrestricted');
+    const url = `http://127.0.0.1:${api.port}/repos/acme/widgets/pulls/7/merge`;
+    api.supported = ['squash'];
+    try {
+      const before = api.puts.length;
+      const ok = run('curl', ['-X', 'PUT', url, '-d', '{"merge_method":"squash"}'], { lane: 'TV-INT', cwd });
+      assert.equal(ok.status, 0, ok.stderr);
+      assert.equal(api.puts.length, before + 1);
+      assert.match(api.puts[before].body, /"squash"/);
+      const refused = run('curl', ['-X', 'PUT', url, '-d', '{"merge_method":"merge"}'], { lane: 'TV-INT', cwd });
+      assert.equal(refused.status, 22, 'the server refused; the wrapper passed its answer through');
+      assert.doesNotMatch(refused.stderr, /refused \[/);
+      assert.equal(api.puts.length, before + 2, 'one request, no retry');
+    } finally {
+      api.supported = ['merge', 'squash', 'rebase'];
+    }
+  });
+
+  it('\u00a72 a restricted repository over REST: squash reaches the server; merge and rebase are refused before any request', () => {
     const cwd = checkout('curl-squash-only', { mergeMethods: ['squash'] });
     const url = `http://127.0.0.1:${api.port}/repos/acme/widgets/pulls/7/merge`;
     const before = api.puts.length;
@@ -233,14 +337,15 @@ describe('#4404: the generated curl wrapper, against an isolated REST stand-in',
     assert.equal(ok.status, 0, ok.stderr);
     assert.equal(api.puts.length, before + 1);
     assert.equal(api.puts[before].path, '/repos/acme/widgets/pulls/7/merge');
-    assert.match(api.puts[before].body, /"squash"/);
-    const no = run('curl', ['-X', 'PUT', url, '-d', '{"merge_method":"rebase"}'], { lane: 'TV-INT', cwd });
-    assert.equal(no.status, 1);
-    assert.match(no.stderr, /curl: refused \[MERGE_METHOD_FORBIDDEN\]/);
+    for (const method of ['merge', 'rebase']) {
+      const no = run('curl', ['-X', 'PUT', url, '-d', `{"merge_method":"${method}"}`], { lane: 'TV-INT', cwd });
+      assert.equal(no.status, 1, method);
+      assert.match(no.stderr, /curl: refused \[MERGE_METHOD_FORBIDDEN\]/, method);
+    }
     assert.equal(api.puts.length, before + 1);
   });
 
-  it('TangleClaw\'s own Integrator over REST: a true merge reaches the server, squash and rebase never do', () => {
+  it('\u00a73 TangleClaw\'s own Integrator over REST: a true merge reaches the server, squash and rebase never do, under a widened checkout policy', () => {
     const cwd = checkout('curl-tc', { mergeMethods: ['merge', 'squash', 'rebase'], origin: 'https://github.com/Jason-Vaughan/TangleClaw.git' });
     const url = `http://127.0.0.1:${api.port}/repos/Jason-Vaughan/TangleClaw/pulls/4404/merge`;
     const before = api.puts.length;

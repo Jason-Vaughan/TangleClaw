@@ -292,17 +292,33 @@ describe('merge-role-guard: multi-fleet Integrators & standalone merge methods (
   });
 });
 
-describe('merge-role-guard: per-project merge methods, TangleClaw true-merge-only (#4404)', () => {
+describe('merge-role-guard: merge-method policy for the actual target, TangleClaw true-merge-only (#4404, A-691-4404-1)', () => {
   const fs = require('node:fs');
   const os = require('node:os');
   const path = require('node:path');
+  const TC = 'https://github.com/Jason-Vaughan/TangleClaw.git';
+  const ACME = 'git@github.com:acme/widgets.git';
 
-  it('exports the fail-closed default and the fleet pattern', () => {
-    assert.deepEqual(guard.DEFAULT_MERGE_METHODS, ['merge']);
+  /** A temp checkout root holding `.tangleclaw/project.json` with `raw`, or none. @returns {string} */
+  function root(raw) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mrg-4404-'));
+    if (raw !== undefined) {
+      fs.mkdirSync(path.join(dir, '.tangleclaw'));
+      fs.writeFileSync(path.join(dir, '.tangleclaw', 'project.json'), raw);
+    }
+    return dir;
+  }
+
+  it('exports the floors and the policy kinds', () => {
     assert.equal(guard.TRUE_MERGE_ONLY_LANE_RE.test('TC-Lane-INT'), true);
     assert.equal(guard.TRUE_MERGE_ONLY_LANE_RE.test('TC-Lane-A'), true);
     assert.equal(guard.TRUE_MERGE_ONLY_LANE_RE.test('TV-INT'), false);
     assert.equal(guard.TRUE_MERGE_ONLY_LANE_RE.test('Monad-1'), false);
+    assert.deepEqual(guard.TRUE_MERGE_ONLY_REPOS, ['Jason-Vaughan/TangleClaw']);
+    assert.equal(guard.isTrueMergeOnlyRepo('jason-vaughan/tangleclaw'), true);
+    assert.equal(guard.isTrueMergeOnlyRepo('acme/widgets'), false);
+    assert.equal(guard.isTrueMergeOnlyRepo(null), false);
+    assert.deepEqual(guard.MERGE_POLICY_KINDS, ['unrestricted', 'restricted', 'undeterminable']);
   });
 
   it('mergeMethodsProblem accepts a non-empty distinct subset and names what is wrong otherwise', () => {
@@ -314,15 +330,25 @@ describe('merge-role-guard: per-project merge methods, TangleClaw true-merge-onl
     assert.match(guard.mergeMethodsProblem(['squash', 'squash']), /must not repeat/);
   });
 
-  it('resolveMergeMethodsFromConfig: absent is the default, a bad value is the default with a warning, never wider', () => {
-    assert.deepEqual(guard.resolveMergeMethodsFromConfig(undefined), { methods: ['merge'], source: 'default', warning: null });
-    assert.deepEqual(guard.resolveMergeMethodsFromConfig(null), { methods: ['merge'], source: 'default', warning: null });
-    const bad = guard.resolveMergeMethodsFromConfig(['everything']);
-    assert.deepEqual(bad.methods, ['merge']);
-    assert.equal(bad.source, 'invalid');
-    assert.match(bad.warning, /mergeMethods in .*project\.json may hold only/);
-    const good = guard.resolveMergeMethodsFromConfig(['squash', 'rebase']);
-    assert.deepEqual(good, { methods: ['squash', 'rebase'], source: 'mergeMethods', warning: null });
+  it('readProjectMergeMethods keeps absent, listed and invalid apart (absent is never invalid, invalid is never absent)', () => {
+    const none = root('{}');
+    const listed = root(JSON.stringify({ mergeMethods: ['squash', 'rebase'] }));
+    const badValue = root(JSON.stringify({ mergeMethods: 'squash' }));
+    const badJson = root('{not json');
+    const notObject = root('[1]');
+    try {
+      const f = (d) => path.join(d, '.tangleclaw', 'project.json');
+      assert.equal(guard.readProjectMergeMethods(f(none)).kind, 'none');
+      assert.deepEqual(guard.readProjectMergeMethods(f(listed)), { kind: 'list', methods: ['squash', 'rebase'], reason: `mergeMethods in ${f(listed)}: squash, rebase` });
+      assert.equal(guard.readProjectMergeMethods(f(badValue)).kind, 'invalid');
+      assert.match(guard.readProjectMergeMethods(f(badValue)).reason, /must be a non-empty array/);
+      assert.equal(guard.readProjectMergeMethods(f(badJson)).kind, 'invalid');
+      assert.match(guard.readProjectMergeMethods(f(badJson)).reason, /could not be read as JSON/);
+      assert.equal(guard.readProjectMergeMethods(f(notObject)).kind, 'invalid');
+      assert.equal(guard.readProjectMergeMethods(path.join(none, 'missing.json')).kind, 'invalid');
+    } finally {
+      for (const d of [none, listed, badValue, badJson, notObject]) fs.rmSync(d, { recursive: true, force: true });
+    }
   });
 
   it('parseRepoFromCommand reads --repo/-R in every gh spelling and the REST path, else null', () => {
@@ -350,101 +376,221 @@ describe('merge-role-guard: per-project merge methods, TangleClaw true-merge-onl
     assert.equal(guard.repoFromOriginUrl(null), null);
   });
 
-  it('another fleet\'s Integrator may use a configured method, is refused an unconfigured one naming the allowed set', () => {
-    assert.equal(guard.evaluateMergeRoleGuard({ commandText: 'gh pr merge 7 --squash', lane: 'TV-INT', allowedMergeMethods: ['squash'] }).ok, true);
-    const r = guard.evaluateMergeRoleGuard({ commandText: 'gh pr merge 7 --rebase', lane: 'TV-INT', allowedMergeMethods: ['squash'] });
-    assert.equal(r.code, 'MERGE_METHOD_FORBIDDEN');
-    assert.match(r.message, /this project allows --squash \(mergeMethods in .*project\.json\)/);
-  });
-
-  it('TangleClaw\'s own fleet stays true-merge-only whatever set is offered (zero transition gap)', () => {
-    for (const lane of ['TC-Lane-INT', 'tc-lane-int', 'TC-Lane-A']) {
-      const r = guard.evaluateMergeRoleGuard({ commandText: 'gh pr merge 7 --squash', lane, allowedMergeMethods: ['merge', 'squash', 'rebase'] });
-      assert.equal(r.ok, false, lane);
-    }
-    const int = guard.evaluateMergeRoleGuard({ commandText: 'gh pr merge 7 --squash', lane: 'TC-Lane-INT', allowedMergeMethods: ['squash'] });
-    assert.equal(int.code, 'MERGE_METHOD_FORBIDDEN');
-    assert.match(int.message, /TangleClaw's own fleet \(TC-Lane-INT\) merges only via a true merge commit/);
-    assert.equal(guard.evaluateMergeRoleGuard({ commandText: 'gh pr merge 7 --rebase', lane: 'TC-Lane-INT', allowedMergeMethods: ['rebase'] }).code, 'MERGE_METHOD_FORBIDDEN');
-    assert.equal(guard.evaluateMergeRoleGuard({ commandText: 'gh pr merge 7 --merge', lane: 'TC-Lane-INT', allowedMergeMethods: ['squash'] }).ok, true);
-  });
-
-  it('a Builder in a squash-only project is still refused for the role, before any method policy', () => {
-    const r = guard.evaluateMergeRoleGuard({ commandText: 'gh pr merge 7 --squash', lane: 'TV-Lane-A', allowedMergeMethods: ['squash'] });
-    assert.equal(r.code, 'MERGE_ROLE_FORBIDDEN');
-  });
-
   it('findProjectConfigFile walks up from a subdirectory and answers null above every project', () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mrg-4404-'));
+    const base = root();
     try {
-      const proj = path.join(root, 'proj');
+      const proj = path.join(base, 'proj');
       fs.mkdirSync(path.join(proj, '.tangleclaw'), { recursive: true });
       fs.mkdirSync(path.join(proj, 'deep', 'er'), { recursive: true });
       fs.writeFileSync(path.join(proj, '.tangleclaw', 'project.json'), '{}');
       assert.equal(guard.findProjectConfigFile(path.join(proj, 'deep', 'er')), path.join(proj, '.tangleclaw', 'project.json'));
-      assert.equal(guard.findProjectConfigFile(proj), path.join(proj, '.tangleclaw', 'project.json'));
-      fs.mkdirSync(path.join(root, 'bare'));
-      // The temp root's own ancestors hold no project.json either, so the walk ends at null.
-      assert.equal(guard.findProjectConfigFile(path.join(root, 'bare')), null);
+      fs.mkdirSync(path.join(base, 'bare'));
+      assert.equal(guard.findProjectConfigFile(path.join(base, 'bare')), null);
     } finally {
-      fs.rmSync(root, { recursive: true, force: true });
+      fs.rmSync(base, { recursive: true, force: true });
     }
   });
 
-  it('allowedMergeMethodsFor: configured set applies to the checkout\'s own repository only', () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mrg-4404-'));
-    try {
-      fs.mkdirSync(path.join(root, '.tangleclaw'), { recursive: true });
-      fs.writeFileSync(path.join(root, '.tangleclaw', 'project.json'), JSON.stringify({ mergeMethods: ['squash'] }));
-      const origin = 'git@github.com:acme/widgets.git';
-      const own = guard.allowedMergeMethodsFor({ cwd: root, commandText: 'gh pr merge 7 --squash', originUrl: origin });
-      assert.deepEqual(own.methods, ['squash']);
-      assert.equal(own.source, 'mergeMethods');
-      const named = guard.allowedMergeMethodsFor({ cwd: root, commandText: 'gh pr merge 7 --repo ACME/Widgets --squash', originUrl: origin });
-      assert.equal(named.source, 'mergeMethods', 'the same repository, case aside');
-      const other = guard.allowedMergeMethodsFor({ cwd: root, commandText: 'gh pr merge 7 --repo other/repo --squash', originUrl: origin });
-      assert.deepEqual(other.methods, ['merge']);
-      assert.equal(other.source, 'default');
-      assert.match(other.reason, /names repository other\/repo, not this checkout's origin \(acme\/widgets\)/);
-      const noOrigin = guard.allowedMergeMethodsFor({ cwd: root, commandText: 'gh api repos/acme/widgets/pulls/7/merge -f merge_method=squash', originUrl: null });
-      assert.equal(noOrigin.source, 'default', 'no origin to match against: the policy is not borrowed');
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
-    }
+  describe('resolveMergePolicy (§1 unrestricted, §2 explicit restrictions, §3 TangleClaw floors)', () => {
+    it('an ordinary repository with no project file and no list is unrestricted: the repository decides', () => {
+      const none = root();
+      const empty = root('{}');
+      try {
+        const a = guard.resolveMergePolicy({ cwd: none, commandText: 'gh pr merge 7 --squash', lane: 'TV-INT', originUrl: ACME });
+        assert.equal(a.kind, 'unrestricted');
+        assert.equal(a.methods, null);
+        assert.equal(a.target, 'acme/widgets');
+        assert.match(a.reason, /no .*project\.json at or above/);
+        const b = guard.resolveMergePolicy({ cwd: empty, commandText: 'gh pr merge 7 --rebase', lane: 'TV-INT', originUrl: ACME });
+        assert.equal(b.kind, 'unrestricted');
+        assert.match(b.reason, /configures no mergeMethods/);
+      } finally {
+        fs.rmSync(none, { recursive: true, force: true }); fs.rmSync(empty, { recursive: true, force: true });
+      }
+    });
+
+    it('a valid list restricts all three methods for the checkout\'s own repository, named or not', () => {
+      const d = root(JSON.stringify({ mergeMethods: ['squash'] }));
+      try {
+        const own = guard.resolveMergePolicy({ cwd: d, commandText: 'gh pr merge 7 --merge', lane: 'TV-INT', originUrl: ACME });
+        assert.deepEqual([own.kind, own.methods, own.source], ['restricted', ['squash'], 'project-config']);
+        const named = guard.resolveMergePolicy({ cwd: d, commandText: 'gh pr merge 7 --repo ACME/Widgets --merge', lane: 'TV-INT', originUrl: ACME });
+        assert.deepEqual([named.kind, named.methods], ['restricted', ['squash']], 'the same repository, case aside');
+      } finally {
+        fs.rmSync(d, { recursive: true, force: true });
+      }
+    });
+
+    it('absent is unrestricted; malformed, unreadable and not-an-object are undeterminable, never read as absent', () => {
+      for (const [raw, re] of [[JSON.stringify({ mergeMethods: 'squash' }), /must be a non-empty array/], ['{not json', /could not be read as JSON/], ['[]', /not a JSON object/], [JSON.stringify({ mergeMethods: ['squash', 'ff'] }), /may hold only/]]) {
+        const d = root(raw);
+        try {
+          const r = guard.resolveMergePolicy({ cwd: d, commandText: 'gh pr merge 7 --merge', lane: 'TV-INT', originUrl: ACME });
+          assert.equal(r.kind, 'undeterminable', raw);
+          assert.equal(r.methods, null);
+          assert.match(r.reason, re);
+        } finally {
+          fs.rmSync(d, { recursive: true, force: true });
+        }
+      }
+    });
+
+    it('a command naming another repository never borrows this checkout\'s list: its policy is undeterminable here', () => {
+      const d = root(JSON.stringify({ mergeMethods: ['squash'] }));
+      try {
+        const other = guard.resolveMergePolicy({ cwd: d, commandText: 'gh pr merge 7 --repo other/repo --squash', lane: 'TV-INT', originUrl: ACME });
+        assert.equal(other.kind, 'undeterminable');
+        assert.equal(other.target, 'other/repo');
+        assert.match(other.reason, /names repository other\/repo, not this checkout's origin \(acme\/widgets\)/);
+        const noOrigin = guard.resolveMergePolicy({ cwd: d, commandText: 'gh api repos/acme/widgets/pulls/7/merge -f merge_method=squash', lane: 'TV-INT', originUrl: null });
+        assert.equal(noOrigin.kind, 'undeterminable', 'no origin to match the named repository against');
+        assert.match(noOrigin.reason, /no readable origin/);
+      } finally {
+        fs.rmSync(d, { recursive: true, force: true });
+      }
+    });
+
+    it('TangleClaw\'s fleet floor: a TC-Lane-* lane is bounded to a true merge, whatever the checkout lists', () => {
+      const d = root(JSON.stringify({ mergeMethods: ['merge', 'squash', 'rebase'] }));
+      try {
+        for (const lane of ['TC-Lane-INT', 'tc-lane-int', 'TC-Lane-A']) {
+          const r = guard.resolveMergePolicy({ cwd: d, commandText: 'gh pr merge 7 --squash', lane, originUrl: ACME });
+          assert.deepEqual([r.kind, r.methods], ['restricted', ['merge']], lane);
+          assert.match(r.source, /tangleclaw-fleet/);
+        }
+        const none = root();
+        try {
+          const r = guard.resolveMergePolicy({ cwd: none, commandText: 'gh pr merge 7 --squash', lane: 'TC-Lane-INT', originUrl: ACME });
+          assert.deepEqual([r.kind, r.methods, r.source], ['restricted', ['merge'], 'tangleclaw-fleet'], 'no project file: the floor alone');
+        } finally {
+          fs.rmSync(none, { recursive: true, force: true });
+        }
+      } finally {
+        fs.rmSync(d, { recursive: true, force: true });
+      }
+    });
+
+    it('TangleClaw\'s repository floor: the TangleClaw repository as target is bounded to a true merge from any checkout and lane', () => {
+      const widened = root(JSON.stringify({ mergeMethods: ['merge', 'squash', 'rebase'] }));
+      const acme = root(JSON.stringify({ mergeMethods: ['squash'] }));
+      try {
+        const byOrigin = guard.resolveMergePolicy({ cwd: widened, commandText: 'gh pr merge 4404 --squash', lane: 'TV-INT', originUrl: TC });
+        assert.deepEqual([byOrigin.kind, byOrigin.methods, byOrigin.target], ['restricted', ['merge'], 'Jason-Vaughan/TangleClaw']);
+        assert.match(byOrigin.source, /tangleclaw-repository/);
+        const byFlag = guard.resolveMergePolicy({ cwd: acme, commandText: 'gh pr merge 4404 --repo Jason-Vaughan/TangleClaw --squash', lane: 'TV-INT', originUrl: ACME });
+        assert.deepEqual([byFlag.kind, byFlag.methods], ['restricted', ['merge']], 'named from another checkout: the floor is known, the other list is not borrowed');
+        const byRest = guard.resolveMergePolicy({ cwd: acme, commandText: 'curl -X PUT https://api.github.com/repos/jason-vaughan/tangleclaw/pulls/4404/merge -d \'{"merge_method":"rebase"}\'', lane: 'TV-INT', originUrl: ACME });
+        assert.deepEqual([byRest.kind, byRest.methods], ['restricted', ['merge']]);
+        const both = guard.resolveMergePolicy({ cwd: widened, commandText: 'gh pr merge 4404 --squash', lane: 'TC-Lane-INT', originUrl: TC });
+        assert.equal(both.source, 'tangleclaw-fleet+tangleclaw-repository');
+      } finally {
+        fs.rmSync(widened, { recursive: true, force: true }); fs.rmSync(acme, { recursive: true, force: true });
+      }
+    });
+
+    it('restrictions intersect: a squash-only list under the TangleClaw floor leaves no method at all', () => {
+      const d = root(JSON.stringify({ mergeMethods: ['squash'] }));
+      try {
+        const r = guard.resolveMergePolicy({ cwd: d, commandText: 'gh pr merge 4404 --squash', lane: 'TV-INT', originUrl: TC });
+        assert.deepEqual([r.kind, r.methods], ['restricted', []]);
+      } finally {
+        fs.rmSync(d, { recursive: true, force: true });
+      }
+    });
   });
 
-  it('allowedMergeMethodsFor: no file, an invalid value and unreadable JSON all resolve to the default and say why', () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mrg-4404-'));
-    try {
-      const none = guard.allowedMergeMethodsFor({ cwd: root, commandText: 'gh pr merge 7 --squash' });
-      assert.deepEqual(none.methods, ['merge']);
-      assert.match(none.reason, /no .*project\.json at or above/);
-      fs.mkdirSync(path.join(root, '.tangleclaw'));
-      fs.writeFileSync(path.join(root, '.tangleclaw', 'project.json'), JSON.stringify({ mergeMethods: 'squash' }));
-      const invalid = guard.allowedMergeMethodsFor({ cwd: root, commandText: 'gh pr merge 7 --squash' });
-      assert.equal(invalid.source, 'invalid');
-      assert.deepEqual(invalid.methods, ['merge']);
-      fs.writeFileSync(path.join(root, '.tangleclaw', 'project.json'), '{not json');
-      const broken = guard.allowedMergeMethodsFor({ cwd: root, commandText: 'gh pr merge 7 --squash' });
-      assert.equal(broken.source, 'default');
-      assert.match(broken.reason, /could not be read as JSON/);
-    } finally {
-      fs.rmSync(root, { recursive: true, force: true });
-    }
+  describe('evaluateMergeRoleGuard with a resolved policy', () => {
+    const unrestricted = { kind: 'unrestricted', methods: null, target: 'acme/widgets', source: null, reason: 'no project.json' };
+    const squashOnly = { kind: 'restricted', methods: ['squash'], target: 'acme/widgets', source: 'project-config', reason: 'mergeMethods: squash' };
+    const multi = { kind: 'restricted', methods: ['squash', 'rebase'], target: 'acme/widgets', source: 'project-config', reason: 'mergeMethods: squash, rebase' };
+    const unknown = { kind: 'undeterminable', methods: null, target: 'other/repo', source: null, reason: 'names repository other/repo' };
+
+    it('unrestricted: another fleet\'s Integrator may request any method, or none, and the repository decides', () => {
+      for (const cmd of ['gh pr merge 7 --merge', 'gh pr merge 7 --squash', 'gh pr merge 7 --rebase', 'gh pr merge 7 -s', 'gh pr merge 7']) {
+        const r = guard.evaluateMergeRoleGuard({ commandText: cmd, lane: 'TV-INT', mergePolicy: unrestricted });
+        assert.equal(r.ok, true, cmd);
+        assert.match(r.result.reason, /the repository decides/);
+      }
+    });
+
+    it('restricted: a squash-only list refuses merge AND rebase, permits squash, and refuses a request naming no method', () => {
+      assert.equal(guard.evaluateMergeRoleGuard({ commandText: 'gh pr merge 7 --squash', lane: 'TV-INT', mergePolicy: squashOnly }).ok, true);
+      const merge = guard.evaluateMergeRoleGuard({ commandText: 'gh pr merge 7 --merge', lane: 'TV-INT', mergePolicy: squashOnly });
+      assert.equal(merge.code, 'MERGE_METHOD_FORBIDDEN');
+      assert.match(merge.message, /--merge is forbidden; this target's policy allows --squash/);
+      assert.equal(guard.evaluateMergeRoleGuard({ commandText: 'gh pr merge 7 --rebase', lane: 'TV-INT', mergePolicy: squashOnly }).code, 'MERGE_METHOD_FORBIDDEN');
+      const none = guard.evaluateMergeRoleGuard({ commandText: 'gh pr merge 7', lane: 'TV-INT', mergePolicy: squashOnly });
+      assert.equal(none.code, 'MERGE_METHOD_AMBIGUOUS');
+      assert.match(none.message, /restricted to --squash/);
+      assert.equal(guard.evaluateMergeRoleGuard({ commandText: 'gh pr merge 7 --rebase', lane: 'TV-INT', mergePolicy: multi }).ok, true);
+      assert.equal(guard.evaluateMergeRoleGuard({ commandText: 'gh pr merge 7 --merge', lane: 'TV-INT', mergePolicy: multi }).code, 'MERGE_METHOD_FORBIDDEN');
+    });
+
+    it('undeterminable: every method is refused, merge included, with the reason', () => {
+      for (const cmd of ['gh pr merge 7 --merge', 'gh pr merge 7 --squash', 'gh pr merge 7']) {
+        const r = guard.evaluateMergeRoleGuard({ commandText: cmd, lane: 'TV-INT', mergePolicy: unknown });
+        assert.equal(r.code, 'MERGE_POLICY_UNDETERMINED', cmd);
+        assert.match(r.message, /names repository other\/repo/);
+      }
+    });
+
+    it('the role is checked before any policy: a Builder is refused for the role under every kind', () => {
+      for (const policy of [unrestricted, squashOnly, unknown]) {
+        assert.equal(guard.evaluateMergeRoleGuard({ commandText: 'gh pr merge 7 --squash', lane: 'TV-Lane-A', mergePolicy: policy }).code, 'MERGE_ROLE_FORBIDDEN');
+      }
+    });
+
+    it('TangleClaw\'s fleet is bounded to a true merge here too, even against an unrestricted or widened policy (zero gap, no per-call widening)', () => {
+      const widened = { kind: 'restricted', methods: ['merge', 'squash', 'rebase'], target: 'acme/widgets', source: 'project-config', reason: 'all three' };
+      for (const policy of [unrestricted, widened]) {
+        for (const lane of ['TC-Lane-INT', 'tc-lane-int']) {
+          const ok = guard.evaluateMergeRoleGuard({ commandText: 'gh pr merge 7 --merge', lane, mergePolicy: policy });
+          assert.equal(ok.ok, true, lane);
+          for (const cmd of ['gh pr merge 7 --squash', 'gh pr merge 7 --rebase', 'gh pr merge 7 -s', 'gh pr merge 7 -r']) {
+            const r = guard.evaluateMergeRoleGuard({ commandText: cmd, lane, mergePolicy: policy, allowedMergeMethods: ['squash', 'rebase'] });
+            assert.equal(r.code, 'MERGE_METHOD_FORBIDDEN', `${lane} ${cmd}`);
+            assert.match(r.message, /TangleClaw's own fleet \(.*\) merges only via a true merge commit/);
+          }
+          assert.equal(guard.evaluateMergeRoleGuard({ commandText: 'gh pr merge 7', lane, mergePolicy: policy }).code, 'MERGE_METHOD_AMBIGUOUS', 'a TangleClaw lane must name --merge');
+        }
+      }
+    });
+
+    it('TangleClaw\'s repository is bounded to a true merge here too, whatever lane and policy kind', () => {
+      const tc = { kind: 'unrestricted', methods: null, target: 'Jason-Vaughan/TangleClaw', source: null, reason: 'mis-resolved on purpose' };
+      assert.equal(guard.evaluateMergeRoleGuard({ commandText: 'gh pr merge 4404 --merge', lane: 'TV-INT', mergePolicy: tc }).ok, true);
+      const r = guard.evaluateMergeRoleGuard({ commandText: 'gh pr merge 4404 --squash', lane: 'TV-INT', mergePolicy: tc });
+      assert.equal(r.code, 'MERGE_METHOD_FORBIDDEN');
+      assert.match(r.message, /the TangleClaw repository \(Jason-Vaughan\/TangleClaw\) merges only via a true merge commit/);
+      assert.equal(guard.evaluateMergeRoleGuard({ commandText: 'gh pr merge 4404 --merge', isOperator: true, mergePolicy: { ...tc, kind: 'restricted', methods: ['squash'] } }).code, 'MERGE_METHOD_FORBIDDEN', 'the floor and a squash-only list leave nothing');
+    });
+
+    it('a malformed mergePolicy is an invalid input, never a permission', () => {
+      assert.equal(guard.evaluateMergeRoleGuard({ commandText: 'gh pr merge 7 --squash', lane: 'TV-INT', mergePolicy: { kind: 'anything-goes' } }).code, 'MERGE_ROLE_GUARD_INVALID');
+      assert.equal(guard.evaluateMergeRoleGuard({ commandText: 'gh pr merge 7 --squash', lane: 'TV-INT', mergePolicy: null }).code, 'MERGE_ROLE_GUARD_INVALID');
+    });
+
+    it('without a policy the standalone Rule #282 path is unchanged: merge only, Monad-1 squash, the per-call hatch, never a TC lane', () => {
+      assert.equal(guard.evaluateMergeRoleGuard({ commandText: 'gh pr merge 7 --squash', lane: 'TV-INT' }).code, 'MERGE_METHOD_FORBIDDEN');
+      assert.equal(guard.evaluateMergeRoleGuard({ commandText: 'gh pr merge 7 --squash', lane: 'Monad-1' }).ok, true);
+      assert.equal(guard.evaluateMergeRoleGuard({ commandText: 'gh pr merge 7 --rebase', lane: 'TV-INT', allowedMergeMethods: ['rebase'] }).ok, true);
+      const tc = guard.evaluateMergeRoleGuard({ commandText: 'gh pr merge 7 --squash', lane: 'TC-Lane-INT', allowedMergeMethods: ['squash'] });
+      assert.equal(tc.code, 'MERGE_METHOD_FORBIDDEN');
+      assert.match(tc.message, /TangleClaw's own fleet \(TC-Lane-INT\)/);
+    });
   });
 
-  it('a blocked-attempt record carries the merge policy the wrapper applied, when given', () => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mrg-4404-'));
+  it('a blocked-attempt record carries the resolved policy, its source, reason and target, when given', () => {
+    const d = root();
     try {
-      const file = path.join(root, 'blocked.jsonl');
-      guard.recordBlockedAttempt(file, { commandText: 'gh pr merge 7 --squash', lane: 'TC-Lane-INT', code: 'MERGE_METHOD_FORBIDDEN', message: 'x', mergePolicy: 'mergeMethods', mergePolicyReason: null });
+      const file = path.join(d, 'blocked.jsonl');
+      guard.recordBlockedAttempt(file, { commandText: 'gh pr merge 7 --squash', lane: 'TC-Lane-INT', code: 'MERGE_METHOD_FORBIDDEN', message: 'x', mergePolicy: 'restricted', mergePolicySource: 'tangleclaw-fleet', mergePolicyReason: 'lane', mergeTarget: 'acme/widgets' });
       guard.recordBlockedAttempt(file, { commandText: 'gh pr merge 7 --squash', lane: 'TC-Lane-A', code: 'MERGE_ROLE_FORBIDDEN', message: 'y' });
       const [a, b] = fs.readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
-      assert.equal(a.mergePolicy, 'mergeMethods');
-      assert.equal(a.mergePolicyReason, null);
+      assert.deepEqual([a.mergePolicy, a.mergePolicySource, a.mergePolicyReason, a.mergeTarget], ['restricted', 'tangleclaw-fleet', 'lane', 'acme/widgets']);
       assert.equal('mergePolicy' in b, false);
     } finally {
-      fs.rmSync(root, { recursive: true, force: true });
+      fs.rmSync(d, { recursive: true, force: true });
     }
   });
 });
