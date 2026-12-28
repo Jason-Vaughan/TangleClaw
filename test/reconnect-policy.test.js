@@ -908,9 +908,9 @@ function loadPage(page, extra = []) {
       assert.ok(r, `${url} must have been asked`);
       return r;
     },
-    /** End a request with one of ANSWERS. */
+    /** End a request with one of ANSWERS, or with an answer of that form. */
     async answer(request, kind) {
-      const [status, body, headers = { 'content-type': 'application/json' }] = ANSWERS[kind];
+      const [status, body, headers = { 'content-type': 'application/json' }] = Array.isArray(kind) ? kind : ANSWERS[kind];
       request.resolve({
         ok: status < 400,
         status,
@@ -1131,8 +1131,11 @@ describe('landing.js: the project list\'s own message does not flash in a stall 
            return list;
          }
        };
-       function collectTags() {} function collectEngines() {} function renderProjects() {}
-       function renderSessionCount() {} function updateUnregisteredToggle() {} function sendBootBeacon() {}
+       const did = (what) => () => { page.did.push(what); };
+       const collectTags = did('tags'), collectEngines = did('engines'), renderProjects = did('render'),
+         renderSessionCount = did('count'), updateUnregisteredToggle = did('toggle'), sendBootBeacon = did('beacon');
+       const loadOrphanHooksInventory = async () => { page.did.push('hooks'); };
+       globalThis.page = { did: [], state };
        globalThis.loadProjects = loadProjects; globalThis.showToast = showToast;`
     ]);
     const said = [];
@@ -1280,6 +1283,80 @@ describe('landing.js: the project list\'s own message does not flash in a stall 
     await h.fail(14000);
     assert.deepEqual(h.said.slice(2), [[FAILED, 14000]]);
   });
+
+  /** A server answer with these projects; a name in capitals is archived. */
+  const listOf = (names, scan) => [200, { projects: names.map((name) => ({ name, archived: name === name.toUpperCase() })), scan }];
+  /** What the dashboard has of the list, and what it did with it. */
+  const shownOf = (h) => {
+    const { state, did } = h.ctx.page;
+    return JSON.parse(JSON.stringify({ all: state.projects.map((p) => p.name), archived: state.archivedProjects.map((p) => p.name), scan: state.projectsScan, did }));
+  };
+
+  /** A page that has a list, lost a request, and now waits for the repeated one. */
+  async function pageWithRepeatOut() {
+    const h = listPage();
+    h.ctx.page.state.orphanHooksRepairInFlight = false;
+    await h.answer(h.load(), listOf(['alpha', 'OLD'], 'first'));
+    await h.fail(0);
+    await h.pass(2000);
+    await h.answer(h.sent('/api/version'), 'ok');
+    assert.equal(h.sent(LIST).at, 2000);
+    return h;
+  }
+
+  for (const from of ['this tab\'s poll', 'another tab']) {
+    it(`a repeated request answered late never replaces the newer list of ${from}`, async () => {
+      const h = await pageWithRepeatOut();
+      const repeated = h.sent(LIST);
+      await h.pass(8000);
+      const newer = listOf(['alpha', 'beta'], 'newer');
+      if (from === 'another tab') {
+        h.ctx.otherTab = newer[1];
+        await h.ctx.loadProjects({ poll: true });
+        await new Promise((r) => setImmediate(r));
+        h.ctx.otherTab = null;
+      } else {
+        h.ctx.loadProjects({ poll: true });
+        await h.answer(h.sent('/api/projects'), newer);
+      }
+      const before = shownOf(h);
+      assert.deepEqual([before.all, before.archived, before.scan], [['alpha', 'beta', 'OLD'], ['OLD'], 'newer']);
+      h.api('/api/ports');
+      await h.cut(h.sent('/api/ports'));
+      assert.equal(h.policy.isSuspected(), true);
+      await h.pass(1000);
+      await h.answer(repeated, listOf(['alpha', 'gone', 'OLD', 'OLDER'], 'older'));
+      assert.deepEqual(shownOf(h), before, 'no list, no archived list, no scan and no side effect of the old one');
+      assert.equal(h.policy.isSuspected(), false, 'but the server did answer');
+      h.ctx.loadProjects({ poll: true });
+      assert.equal(h.out.filter((r) => r.url.startsWith('/api/projects')).pop().url, LIST, 'the next poll brings the archived projects');
+    });
+  }
+
+  it('a repeated request that is still the newest is shown in full', async () => {
+    const h = await pageWithRepeatOut();
+    const { did } = shownOf(h);
+    await h.answer(h.sent(LIST), listOf(['beta', 'OLDER'], 'again'));
+    const now = shownOf(h);
+    assert.deepEqual([now.all, now.archived, now.scan], [['beta', 'OLDER'], ['OLDER'], 'again']);
+    assert.deepEqual(now.did.slice(did.length), ['tags', 'engines', 'render', 'count', 'toggle', 'beacon', 'hooks']);
+  });
+
+  for (const [newer, shown] of [['its own', 'newer'], ['another tab\'s', 'early']]) {
+    it(`of two ordinary requests that overlap, the later one being ${newer}, the ${shown} list stays`, async () => {
+      const h = listPage();
+      await h.answer(h.load(), listOf(['alpha', 'OLD'], 'first'));
+      const older = h.load();
+      if (newer === 'its own') await h.answer(h.load(), listOf(['newer', 'OLD'], 'newer'));
+      else {
+        h.ctx.otherTab = listOf(['newer'], 'newer')[1];
+        await h.ctx.loadProjects({ poll: true });
+      }
+      await h.answer(older, listOf(['early', 'OLD'], 'early'));
+      const { all, scan } = shownOf(h);
+      assert.deepEqual([all, scan], [[shown, 'OLD'], shown]);
+    });
+  }
 
   it('a list that comes hides no message but its own', async () => {
     const h = listPage();

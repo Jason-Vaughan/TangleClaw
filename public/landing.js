@@ -2217,14 +2217,16 @@ function renderHeldWakeBadge(project) {
 /**
  * Load the project list and render it.
  *
- * Takes one optional argument, `{poll: true}`, which the background poll
- * passes (#3515). With no argument (every other caller: first paint, actions,
+ * Takes one optional argument. The background poll passes `{poll: true}`
+ * (#3515). With no argument (every other caller: first paint, actions,
  * the reconnect probe) it is this tab's own fetch of the full list, archived
  * included, exactly as before. The poll instead goes through the cross-tab
  * coalescer and asks for registered projects only, folding in the last
  * archived list it has. The archived list is refreshed every
  * ARCHIVED_REFRESH_EVERY_POLLS polls, every poll while the Archived section is
- * open, and whenever there is none yet. The argument is read from
+ * open, and whenever there is none yet. The one repeated request after a
+ * missing answer passes `{again: true}` (#4418): nobody waits for it, so any
+ * list that came later wins over it. The argument is read from
  * `arguments`, so the declaration stays `loadProjects()`, the exact text
  * several tests lift it by.
  *
@@ -2315,9 +2317,18 @@ async function loadProjects() {
   const fetched0 = await projectsPromise;
   const data = typeof tcHydrateProjectEngines === 'function' ? tcHydrateProjectEngines(fetched0) : fetched0;
   const failedText = 'Could not load the project list — retrying…';
+  // A list that was asked for later may be on the page already. Then this one
+  // is old news, and nothing of it is shown. A list taken over from another tab
+  // can be older than its place in the order says, so it outdates a failure and
+  // the repeated request below, but not a list this tab asked for itself.
+  const newest = data && !opts.again ? state._projectsOwnTicket : state._projectsLoadedTicket;
+  if (ticket < (newest || 0)) {
+    // The later list may have come without the archived projects: get them with
+    // the next poll.
+    if (data && includeArchived) state._projectsPollCount = -1;
+    return;
+  }
   if (!data) {
-    // A later request has the list already, so this failure is old news.
-    if (ticket < (state._projectsLoadedTicket || 0)) return;
     if (answered === false) {
       // An outage speaks for the list too, and what fails after it counts anew.
       if (reconnectPolicy.isOutage()) {
@@ -2334,7 +2345,7 @@ async function loadProjects() {
       reconnectPolicy.onceAnswered(() => {
         if (state._projectsTicket !== ticket || state._projectsAskedAgainFor === since) return;
         state._projectsAskedAgainFor = since;
-        loadProjects();
+        loadProjects({ again: true });
       });
       if (Date.now() - since < window.TC_RECONNECT_DEFAULTS.graceMs) return;
     }
@@ -2349,6 +2360,7 @@ async function loadProjects() {
     return;
   }
   state._projectsLoadedTicket = Math.max(state._projectsLoadedTicket || 0, ticket);
+  if (answered !== null) state._projectsOwnTicket = ticket;
   state._projectsUnansweredSince = null;
   if (state._projectsLoadFailing) {
     state._projectsLoadFailing = false;
