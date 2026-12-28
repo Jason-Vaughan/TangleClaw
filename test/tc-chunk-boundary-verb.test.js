@@ -291,6 +291,19 @@ describe('tc chunk-boundary (#4406)', () => {
       }
     });
 
+    it('says that it does not know when the server could not find out whether a session is live', async () => {
+      for (const [status, why] of [
+        [{ active: null, incomplete: ['active'], cause: 'read-timed-out', lastSession: { sessionId: 41 } }, /was not typed\. Whether "Lane B" has a live session is unknown \(read-timed-out\);/],
+        [{ active: null, incomplete: ['active'], cause: null, lastSession: null }, /was not typed\. Whether "Lane B" has a live session is unknown;/]
+      ]) {
+        const r = await run(['clear', 'cbr_1'], at(sent(), status, { ok: true }));
+        assert.deepEqual([r.code, r.stdout], [2, '']);
+        assert.match(r.stderr, why);
+        assert.doesNotMatch(r.stderr, /no session/);
+        assert.deepEqual(r.calls.filter((c) => c[0] === 'POST'), []);
+      }
+    });
+
     it('tells a refusal, where nothing was typed, from an answer that leaves it open', async () => {
       const no = await run(['clear', 'cbr_1'], at(sent(), live, refused(409, 'TARGET_NOT_SAFE_TO_CLEAR', 'not safe to clear')));
       assert.equal(no.code, 2);
