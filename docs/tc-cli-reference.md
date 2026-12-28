@@ -2,19 +2,24 @@
 
 `tc` is the command a session uses to talk to TangleClaw from inside its own terminal: who it is, what the rest of the fleet is doing, its mail, its launch context, and the state it reports.
 
-**Applies to:** TangleClaw 5.35.0. Other versions may have a different roster; on any install, `tc --help` is the authority.
+**Applies to:** the TangleClaw version this page came with. Other versions may have a different roster; on any install, `tc --help` is the authority.
 
 **If this page and your install disagree, your install is right.** `tc --help` prints the roster of the version you are running. Stop and use its help and error output until this page is corrected.
 
 ## Fast help
 
-```bash
-tc --help
-```
+| Command | What it does |
+| --- | --- |
+| `tc help --json` | Prints the whole verb roster as a stable, machine-readable manifest: id, usage and summary per verb, and syntax, purpose, authority and exit codes per subcommand. For an agent to read instead of the prose. |
 
-`tc --help` prints the roster and exits 0. `tc` with no verb prints the same roster as a usage error and exits 1.
+The forms of help:
 
-`tc --help`, and `tc` with no verb, answer before reading the environment, so they work anywhere. Every verb depends on the identity and API variables TangleClaw exports into every session it launches (`TANGLECLAW_API`, `TANGLECLAW_PROJECT_ID`, `TANGLECLAW_LAUNCH_ID` and others), and `tc` deliberately does not guess those values when run outside a session TangleClaw launched. It is normally on `PATH` in a launched pane.
+- `tc --help` or `tc -h` prints the roster and exits 0. `tc` with no verb prints the same roster as a usage error and exits 1.
+- `tc --help --json` or `tc -h --json` prints the same JSON as `tc help --json`.
+- `tc <verb> --help` or `tc <verb> -h` prints that verb's usage and summary and exits 0, for every verb. It is always text, also with `--json` after it.
+- `tc chunk-boundary <step> --help` or `tc chunk-boundary <step> -h` prints the usage of that one step. No other verb has help for a single subcommand.
+
+All of these but the last, and `tc` with no verb, answer before reading the environment, so they work anywhere. Every verb depends on the identity and API variables TangleClaw exports into every session it launches (`TANGLECLAW_API`, `TANGLECLAW_PROJECT_ID`, `TANGLECLAW_LAUNCH_ID` and others), and `tc` deliberately does not guess those values when run outside a session TangleClaw launched. It is normally on `PATH` in a launched pane.
 
 ## Command families at a glance
 
@@ -22,6 +27,7 @@ This page lists every top-level verb `tc --help` shows, including the restricted
 
 | Family | Purpose |
 | --- | --- |
+| `help` | Print the verb roster, as text or JSON. |
 | `whoami`, `capabilities` | Identify this session and its permitted capabilities. |
 | `sessions`, `freshness` | Inspect the fleet and its checkout or launch-isolation state. |
 | `message` | Exchange and account for switchboard messages. |
@@ -31,6 +37,10 @@ This page lists every top-level verb `tc --help` shows, including the restricted
 | `workload` | Report this session's work and clearance state. |
 | `decision` | Record, read and answer a durable interactive decision this lane is blocked on. |
 | `rotation`, `finalize`, `handoff` | Govern coordinator context rotation, session retirement, and explicit stale-handoff recovery. |
+| `wrap` | Start a project's session wrap with its default answers. |
+| `fleet` | Fleet Coordinator authority, provisioning of a fleet's sessions, and the lifecycle policy. |
+| `capture` | Read the last lines of a session's pane. |
+| `kaizen` | Record and read Observer findings and friction pings. |
 | `launch` | Thread-bound canonical relaunch of ANOTHER project's session (continuity companion), with a read-only authorization/readiness check. |
 | `branch` | Check whether a branch can be retired safely. |
 | `queue`, `check` | Use the merge queue, and watch a named check on an exact commit. |
@@ -58,9 +68,10 @@ The important distinction is: **new or unattested launch = `tc start next`; alre
 
 ## Identity and discovery
 
+Who this session is and what is around it: `tc whoami`, `tc capabilities`, `tc sessions`, `tc freshness`, `tc ports`, `tc rules` and `tc learnings`. Shared documents have their own section, [Shared documents](#shared-documents).
+
 | Command | What it does |
 | --- | --- |
-| `tc help --json` | Prints the whole verb roster as a stable, machine-readable manifest (id, usage, summary per verb) -- for an agent to retrieve rather than parse the prose `tc --help` prints. |
 | `tc whoami` | Shows this pane's resolved project/session identity, TangleClaw location and available capabilities. |
 | `tc capabilities` | Lists enabled and disabled capabilities and the reason for each state. |
 | `tc sessions` | Lists every live TangleClaw session visible across projects, with its composed workload state. |
@@ -68,19 +79,37 @@ The important distinction is: **new or unattested launch = `tc start next`; alre
 | `tc sessions isolation --replaced <session-id,…>` | Checks whether named older sessions were ended and their projects relaunched with isolation. The IDs are comma-separated. |
 | `tc freshness` | Shows the commit of each visible live checkout and its relationship to `origin/main`. |
 | `tc ports` | Shows PortHub leases. Check this before binding a port. |
-| `tc docs` | Lists shared documents available through this pane's project groups, with this project's notice setting for each. The other `tc docs` forms are under [Shared documents](#shared-documents). |
 | `tc rules` | Lists this project's durable session rules and their review state. |
 | `tc learnings` | Lists the project's recorded cross-session learnings. |
-| `tc usage windows [--sprint-start <time>]` | Multi-provider usage & quota window telemetry: rolling 5-hour/weekly/monthly token windows per provider/model parsed from each engine's own local transcript log, the weekly reset schedule, and a recommended Builder model-tier policy. A model with no use since the earliest window began is not listed. While the server is still reading the logs, the answer is a partial one and says so. `--sprint-start` sets where the sprint window begins, at most 180 days back; without it that is the latest version tag. Every percentage it prints is remaining capacity and is labelled `% remaining` (a missing one prints `—`); the latest probe's remaining capacity, with one indented line per sub-tier such as Claude's `fable`, follows the calibration line when the probe can be read (#3570). |
-| `tc usage calibrate --provider <id>` | Records an operator's percentage correction against a provider's own reported remaining headroom. |
+
+## Usage and quota
+
+`tc usage` reads how much of each provider's quota is used: `tc usage windows`, `tc usage calibrate`, `tc usage refresh`, `tc usage probe` and `tc usage interval`.
+
+| Command | What it does |
+| --- | --- |
+| `tc usage windows [--provider <id>] [--sprint-start <iso-date-or-epoch-ms>]` | Multi-provider usage & quota window telemetry: rolling 5-hour/weekly/monthly token windows per provider/model parsed from each engine's own local transcript log, the weekly reset schedule, and a recommended Builder model-tier policy. A model with no use since the earliest window began is not listed. While the server is still reading the logs, the answer is a partial one and says so. `--provider` limits the answer to one provider. `--sprint-start` sets where the sprint window begins, at most 180 days back; without it that is the latest version tag. Every percentage it prints is remaining capacity and is labelled `% remaining` (a missing one prints `—`); the latest probe's remaining capacity, with one indented line per sub-tier such as Claude's `fable`, follows the calibration line when the probe can be read (#3570). |
+| `tc usage calibrate --provider <id> [--weekly-pct <n>] [--five-hour-pct <n>]` | Records an operator's percentage correction against a provider's own reported remaining headroom, for the weekly window, the 5-hour window or both. |
 | `tc usage refresh [--provider <id>]` | Runs the automated CLI `/usage`/`/status` probe now (one provider, or all three — `claude -p "/usage"`, `agy -p "/usage"`, a disposable Codex utility session's own status row), and feeds a successful reading into the same calibration `windows`/`calibrate` already read (#3132). |
 | `tc usage probe [--provider <id>]` | The probe's last-persisted reading per provider (or one), without forcing a new probe. |
 | `tc usage interval <15m\|30m\|1h\|manual>` | Sets the automated probe's background refresh cadence; `manual` runs no background schedule at all. |
-| `tc model switch <project> --engine <id> --model <id>` | A governed model/engine switch for a live session: `boundary` mode (default) only switches a session provably at a clean chunk boundary; `outage-takeover` snapshots an unresponsive session's worktree before terminating it. A verified Fleet Coordinator (in its own namespace) or a delegated-lifecycle holder may request `outage-takeover` on a sibling only when that lane is verifiably stuck: an explicit error-loop marker, not READY for 5+ minutes, or a workload receipt absent/expired for 15+ minutes with the engine idle or unobserved for 15+ minutes; a healthy or still-working lane is refused (`TAKEOVER_TARGET_HEALTHY` / `TAKEOVER_NOT_ELIGIBLE`) with the evidence printed. A takeover reports the successor session it launched, with the engine and model it converged to (#3514). |
+
+## Model switch
+
+| Command | What it does |
+| --- | --- |
+| `tc model switch <project> --engine <id> --model <id> [--effort <level>] [--mode boundary\|outage-takeover] [--reason <text>]` | A governed model/engine switch for a live session: `boundary` mode (default) only switches a session provably at a clean chunk boundary; `outage-takeover` snapshots an unresponsive session's worktree before terminating it. A verified Fleet Coordinator (in its own namespace) or a delegated-lifecycle holder may request `outage-takeover` on a sibling only when that lane is verifiably stuck: an explicit error-loop marker, not READY for 5+ minutes, or a workload receipt absent/expired for 15+ minutes with the engine idle or unobserved for 15+ minutes; a healthy or still-working lane is refused (`TAKEOVER_TARGET_HEALTHY` / `TAKEOVER_NOT_ELIGIBLE`) with the evidence printed. A takeover reports the successor session it launched, with the engine and model it converged to (#3514). |
+
+## Starting a wrap
+
+| Command | What it does |
+| --- | --- |
 | `tc wrap <project> --auto-mode` | CLI parity for a wrap's one-click intelligent-defaults mode (#3282, `options.auto`): auto-leaves dirty-at-launch foreign files exactly as `keepSessionRunning` already does, and asks nothing beyond that a manual wrap would not also ask — a secret match or the TangleClaw-state untrack offer still blocks. `--auto-mode` is required; this verb has no interactive per-file questionnaire of its own. Accepts the same flags the drawer's own wrap options carry: `--keep-running`, `--skip-tests`, `--skip-ai`, `--pr merge\|defer\|ignore`, `--bump patch\|minor\|major`, `--password <pw>`. Same caller gate a manual wrap already enforces (operator, Admin-PM, the project's own verified session, or a standing #1578 hierarchy delegate). |
 | `tc wrap --self --auto-mode` | Same as above, but resolves the target project from this pane's own identity (`tc whoami`) instead of a positional name — a session wrapping (or handing off) its own run, or a Delegate (PM) working through its fleet one member at a time and finishing with its own. |
 
 ## Switchboard messaging
+
+Mail between sessions: `tc message send`, `tc message read`, `tc message ack`, `tc message status`, `tc message sent`, `tc message owed`, `tc message close` and `tc message retract`.
 
 | Command | What it does |
 | --- | --- |
@@ -89,7 +118,8 @@ The important distinction is: **new or unattested launch = `tc start next`; alre
 | `tc message send --cross-fleet <workspace-id> <text...>` | Requests an intentional cross-fleet send. The alias `--allow-cross-fleet` has the same effect. |
 | `tc message send --no-wake <workspace-id> <text...>` | Delivers to the recipient's inbox without typing an active `[TangleClaw Switchboard]` pane wake for it — for an informational/FYI/receipt copy to anyone other than the next action owner. |
 | `tc message send --stdin <workspace-id>` or `tc message send --body-file <path> <workspace-id>` | Sends literal message text read from stdin or a file instead of shell argv — the way to send text containing backticks, `$()`, or other shell-special characters without it being substituted before `tc` ever sees it. `--stdin`/`--body-file` are LEADING flags, same as every other `message send` flag — they go BEFORE `<workspace-id>`, never after it. Placed after `<workspace-id>` (where only message text may go), `tc` refuses with a usage error rather than silently sending the flag's own name as literal text. |
-| `tc message read` | Reads this session's inbox and verifies that its listener is actually listening before claiming an empty inbox. Each message starts with its id and sender, followed by `(your superior, confirmed)` when TangleClaw's own record confirms that your superior sent it, and by `(Fleet Project Manager)` or `(Admin-PM (Admin Fleet))` when that record confirms a sender with that role; a "prepare to wrap" or "prepare to clear" without `(your superior, confirmed)` between its sender and the colon should be asked back (`docs/session-hierarchy.md`). Further lines of its text are indented, control characters are shown as `\uXXXX`, and an id or sender with unusual characters is quoted. |
+| `tc message send [--codec <id>] [--profile <name>] [--canonical-json <json>\|--canonical-file <path>] <workspace-id> <text...>` | Sends a coded message beside its plain text. Off unless the server runs with `TANGLECLAW_MEDUSA_CODECS=1`; otherwise the send is refused. `--canonical-json` and `--canonical-file` exclude each other. The code describes the message and gives no authority. |
+| `tc message read [--audit]` | Reads this session's inbox and verifies that its listener is actually listening before claiming an empty inbox. Each message starts with its id and sender, followed by `(your superior, confirmed)` when TangleClaw's own record confirms that your superior sent it, and by `(Fleet Project Manager)` or `(Admin-PM (Admin Fleet))` when that record confirms a sender with that role; a "prepare to wrap" or "prepare to clear" without `(your superior, confirmed)` between its sender and the colon should be asked back (`docs/session-hierarchy.md`). Further lines of its text are indented, control characters are shown as `\uXXXX`, and an id or sender with unusual characters is quoted. `--audit` prints the audit text of a coded message in place of its plain text. |
 | `tc message ack <message-id> [<message-id>...]` | Marks received messages handled. This does not replace closing an exchange that you initiated. |
 | `tc message status <workspace-id>` | Shows whether a peer is reachable and why a message may not have been picked up. |
 | `tc message sent` | Lists open exchanges initiated by this session. |
@@ -105,6 +135,8 @@ Put either cross-fleet flag before the workspace ID, including on replies such a
 
 ## Shared documents
 
+`tc docs` lists the documents, `tc docs lock`, `unlock`, `base` and `attest` cover an edit, and `mute`, `unmute`, `subscribe` and `default` set the notices. `tc docs manual` and `tc docs router` read local manifests; `tc docs workspace-publish` publishes a project's workspace document.
+
 Background: [shared-document revisions and notices](medusa-delivery.md#shared-document-revisions-and-notices).
 
 | Command | What it does |
@@ -116,6 +148,12 @@ Background: [shared-document revisions and notices](medusa-delivery.md#shared-do
 | `tc docs attest <doc> --base <saved-digest>` | Attests the edit made from the saved base. The digest must be the one `tc docs base` printed before the edit. |
 | `tc docs mute\|unmute\|subscribe\|default <doc>` | Sets this project's notice setting for one document. `unmute` clears it, as `default` does. |
 | `tc docs mute\|unmute\|subscribe\|default --group <group>` | Sets the same for a whole group. A document's own setting overrides its group's. |
+| `tc docs manual list [--file <manifest>]` | Lists the pages and sections of the product manual as JSON. Reads the installed manifest, or the one `--file` names; asks no server. |
+| `tc docs manual show <ref> [--file <manifest>]` | Shows where one page or `page#section` of the manual stands. Exits 2 when there is none. |
+| `tc docs router topic <id> [--version <semver>] [--file <manifest>]` | Finds the document for a topic in the local AI document manifest, with `--version` the one valid for that version. |
+| `tc docs router role <role> [--file <manifest>]` | Lists the documents meant for a role. An empty list is an answer and exits 0. |
+| `tc docs router command <cmd> [--file <manifest>]` | Lists the documents about a command. An empty list exits 0 here too. |
+| `tc docs workspace-publish <project> <sprints\|charter\|roadmap\|reports\|kaizen> --file <path> --base <sha256\|absent>` | Publishes one of a project's five workspace documents from a file. `--base` is the exact digest of the published version, or `absent` for the first one, so a change made by somebody else is refused instead of overwritten. The operator, a verified Fleet Coordinator or an assigned delegate may publish. Exits 3 when the server refuses. |
 
 `<doc>` is a document's id or name, and `<group>` a group's id or name. Take the document's lock (`tc docs lock`) before `base` and release it (`tc docs unlock`) after `attest`. Attested authorship records that the lock holder named its base; it is not proof of who wrote the bytes.
 
@@ -186,7 +224,7 @@ A thin client over `/api/v6/kaizen/*` (#3324): detect an Observer Gate 4 finding
 
 | Command | What it does |
 | --- | --- |
-| `tc candidate submit --kind <milestone\|operator-action-required> --receipt workload:<seq> --text "<text>"` | Offers a milestone or operator action to the Admin-PM, backed by this session's workload receipt. It posts nothing to the operator by itself. |
+| `tc candidate submit --kind <milestone\|operator-action-required> --receipt workload:<seq> (--text "<text>"\|--text-file <file>\|--stdin) [--request-id <id>]` | Offers a milestone or operator action to the Admin-PM, backed by this session's workload receipt. It posts nothing to the operator by itself. |
 | `tc candidate status [<id>]` | Reads what became of a submitted candidate. |
 
 Get `<seq>` from `tc workload show`. Repeat `--receipt workload:<seq>` to cite more of this session's receipts. `--text-file <file>` or `--stdin` can each replace `--text`, for literal text containing shell-special characters; `--request-id <id>` makes an uncertain submission safe to retry. The Admin-PM reviews, merges, rejects or approves the candidate.
@@ -203,32 +241,32 @@ These commands require the live Admin-PM's bridge credential. The bridge itself 
 | `tc bridge destinations` | Lists reachable project destinations and whether they are running. |
 | `tc bridge nicknames` | Lists saved destination nicknames. |
 | `tc bridge nickname <name>` | Explains one nickname, its target and provenance. |
-| `tc bridge nickname set <name> --to <dest> --answered-by <route-id>` | Saves a nickname requested by the operator. |
-| `tc bridge nickname rename <name> <new-name> --answered-by <route-id>` | Renames a nickname without changing its target. |
-| `tc bridge nickname forget <name> --answered-by <route-id>` | Removes a nickname. |
+| `tc bridge nickname set <name> --to <dest> --answered-by <route-id> [--request-id <id>]` | Saves a nickname requested by the operator. |
+| `tc bridge nickname rename <name> <new-name> --answered-by <route-id> [--request-id <id>]` | Renames a nickname without changing its target. |
+| `tc bridge nickname forget <name> --answered-by <route-id> [--request-id <id>]` | Removes a nickname. |
 | `tc bridge routes [--state <state>]` | Lists routes, oldest first, without their message bodies. |
 | `tc bridge read <route-id>` | Reads one route, its held text, state and version. |
-| `tc bridge route <route-id> --version <n> --to <dest>` | Sends a held message to the chosen destination. `--answered-by <route-id>` adopts a correlated operator reply when required. |
-| `tc bridge ask <route-id> --version <n> --text "<question>"` | Asks the operator a clarification while keeping the original message held. |
-| `tc bridge ask-launch <route-id> --version <n> --project <project>` | Asks whether to launch a stopped project's session; does not launch it. |
-| `tc bridge launch <route-id> --version <n> --answered-by <route-id>` | Records the correlated operator consent, then has the server launch the session and deliver the held message when ready. |
-| `tc bridge decline <route-id> --version <n> --answered-by <route-id>` | Closes a held message on the operator's no or cancel without launching or delivering it. |
-| `tc bridge answer <route-id> --version <n> --text "<text>"` | Sends Admin-PM's answer to the operator. |
-| `tc bridge release <route-id> --version <n>` | Releases an unchanged operator reply that the gateway is holding. |
-| `tc bridge pin <route-id> --version <n> --to <dest>` | Pins the conversation's destination. |
-| `tc bridge close <route-id> --version <n>` | Closes a route, clears its text and withdraws any unposted item for it. |
+| `tc bridge route <route-id> --version <n> --to <dest> [--request-id <id>]` | Sends a held message to the chosen destination. `--answered-by <route-id>` adopts a correlated operator reply when required. |
+| `tc bridge ask <route-id> --version <n> (--text "<question>"\|--text-file <file>) [--request-id <id>]` | Asks the operator a clarification while keeping the original message held. |
+| `tc bridge ask-launch <route-id> --version <n> --project <project> [--request-id <id>]` | Asks whether to launch a stopped project's session; does not launch it. |
+| `tc bridge launch <route-id> --version <n> --answered-by <route-id> [--request-id <id>]` | Records the correlated operator consent, then has the server launch the session and deliver the held message when ready. |
+| `tc bridge decline <route-id> --version <n> --answered-by <route-id> [--request-id <id>]` | Closes a held message on the operator's no or cancel without launching or delivering it. |
+| `tc bridge answer <route-id> --version <n> (--text "<text>"\|--text-file <file>) [--request-id <id>]` | Sends Admin-PM's answer to the operator. |
+| `tc bridge release <route-id> --version <n> [--request-id <id>]` | Releases an unchanged operator reply that the gateway is holding. |
+| `tc bridge pin <route-id> --version <n> --to <dest> [--request-id <id>]` | Pins the conversation's destination. |
+| `tc bridge close <route-id> --version <n> [--request-id <id>]` | Closes a route, clears its text and withdraws any unposted item for it. |
 | `tc bridge candidates` | Lists submitted notice candidates waiting for a decision. |
 | `tc bridge candidate <candidate-id>` | Reads a candidate, its text, receipts and version. |
-| `tc bridge approve <candidate-id> --version <n>` | Rechecks its receipts and releases a verified notice to the operator; optional `--text` or `--text-file` supplies Admin-PM's wording. |
-| `tc bridge reject <candidate-id> --version <n>` | Rejects a candidate; nothing is posted. |
-| `tc bridge merge <candidate-id> --version <n> --into <candidate-id>` | Folds a duplicate candidate and its receipts into another candidate. |
+| `tc bridge approve <candidate-id> --version <n> [--request-id <id>]` | Rechecks its receipts and releases a verified notice to the operator; optional `--text` or `--text-file` supplies Admin-PM's wording. |
+| `tc bridge reject <candidate-id> --version <n> [--request-id <id>]` | Rejects a candidate; nothing is posted. |
+| `tc bridge merge <candidate-id> --version <n> --into <candidate-id> [--request-id <id>]` | Folds a duplicate candidate and its receipts into another candidate. |
 | `tc bridge blocked` | Lists outbound items the helper could not post. |
-| `tc bridge requeue <item-id>` | Returns a set-aside item to the helper's mailbox. |
-| `tc bridge withdraw <item-id>` | Permanently withdraws an item that has not been posted. |
+| `tc bridge requeue <item-id> [--request-id <id>]` | Returns a set-aside item to the helper's mailbox. |
+| `tc bridge withdraw <item-id> [--request-id <id>]` | Permanently withdraws an item that has not been posted. |
 | `tc bridge circuit ack <episode>` | Acknowledges an open bridge configuration episode; it remains open. |
-| `tc bridge reset --requeue` or `tc bridge reset --withdraw` | Closes the configuration episode and either retries or withdraws its set-aside items. |
+| `tc bridge reset --requeue [--request-id <id>]` or `tc bridge reset --withdraw [--request-id <id>]` | Closes the configuration episode and either retries or withdraws its set-aside items. |
 
-`<dest>` is `master` or a reachable project's ID, name, slug or nickname. `tc bridge destinations` shows the valid values. `tc bridge ask` and `answer` accept `--text-file <file>` in place of `--text`.
+`<dest>` is `master` or a reachable project's ID, name, slug or nickname. `tc bridge destinations` shows the valid values.
 
 ## Durable control state
 
@@ -243,7 +281,9 @@ Background: [control state](control-state.md).
 | `tc control release <assignment-id> <expected-generation> <reason-code> <hold-id...>` | With authority, releases named holds using the generation just observed. |
 | `tc control stop <assignment-id> <reason-code>` | With authority, permanently stops the assignment. A new assignment is required to work again. |
 
-### Chunk boundaries
+## Chunk boundaries
+
+`tc chunk-boundary` has ten steps: `create`, `ready-to-clear`, `clear-intent`, `clear`, `clear-outcome`, `ready-after-clear`, `show`, `list`, `validate-next-dispatch` and `reconcile`.
 
 The chunk-boundary protocol from a pane. The server decides who may do what and in which order; these commands only ask it. A refusal prints the server's code and exits 2, and nothing has changed. No answer exits 2 as well. If it was missing before the change was sent, the command says that nothing was sent. If the wait ran out after that, it says that the change may have been recorded: look with `show` before you repeat it. After `clear`, record `uncertain` instead. For `reconcile`, and when the connection failed while another change was being sent, only the general API error is printed: look before you repeat it there too. `tc chunk-boundary <subverb> --help` prints that subverb's arguments. `--project <name>` names another project's lane; without it, the pane's own project is meant.
 
@@ -257,7 +297,7 @@ The normal course: the Builder runs `create` and `ready-to-clear`. The coordinat
 | `tc chunk-boundary clear <receipt-id> [--project <name>]` | Types `/clear` into the session the intent names. The request names the receipt, the attempt and the session. The server checks that the caller may clear the lane and that no HOLD stands, and checks all three names again right before the paste; it also asks whether the lane is safe to clear. If anything has changed, it refuses. Nothing is sent when the lane's pane cannot be read or the server does not know this kind of request. |
 | `tc chunk-boundary clear-outcome <receipt-id> --outcome <success\|uncertain\|failed> [--detail <text>] [--project <name>]` | Records how the attempt ended. Only `success` lets the Builder complete the boundary. |
 | `tc chunk-boundary ready-after-clear <receipt-id> [--generation <id>]` | The Builder's own word that it is back after the clear. This completes the boundary. |
-| `tc chunk-boundary show <receipt-id>` | One receipt with its evidence. `--assignment <assignment-id> --chunk <n>` finds it by chunk, `--json` prints it as the server holds it. |
+| `tc chunk-boundary show <receipt-id>` | One receipt with its evidence. `--assignment <assignment-id> --chunk <n> [--project <name>]` finds it by chunk, `--json` prints it as the server holds it. |
 | `tc chunk-boundary list --assignment <assignment-id> [--project <name>]` | An assignment's receipts from chunk 1 on. It ends at the first chunk without a receipt and says so. |
 | `tc chunk-boundary validate-next-dispatch --assignment <assignment-id> --train <vX.Y.Z> --next-chunk <n> [--lane <name>] [--builder <name>] [--expected-commit <40-hex-sha>] [--project <name>]` | Whether the next chunk may be dispatched. Exits 0 only when it may; a HOLD exits 2 with its reason. |
 | `tc chunk-boundary reconcile --assignment <assignment-id> --train <vX.Y.Z>` | Records the next completed chunk boundary when the target assignment's wrapped predecessor has a digest-matched complete final handoff consumed by its READY successor. Prints the receipt and publication IDs; API refusals are reported as failures. |
@@ -289,19 +329,7 @@ Background: [fleet workload](fleet-workload.md).
 | Command | What it does |
 | --- | --- |
 | `tc workload show` | Shows this launch's latest workload receipt and the composed availability/clearance verdict coordinators see. |
-| `tc workload set <state> --clearance <clearance> --summary "<one line>"` | Records the lane's current work and clearability. States: `working`, `waiting-external`, `blocked`, `complete`. Clearances: `safe-to-clear`, `do-not-clear`, `unknown`. |
-
-Optional `workload set` metadata:
-
-```text
---wait <ci|review|operator|peer|merge|other>
---wait-detail "<text>"
---issue <n>        # repeatable
---pr <n>           # repeatable
---task <id>        # repeatable
---branch <name>
---head <sha>
-```
+| `tc workload set <state> --clearance <clearance> --summary "<one line>" [--wait <ci\|review\|operator\|peer\|merge\|other>] [--wait-detail "<text>"] [--issue <n>]... [--pr <n>]... [--task <id>]... [--branch <name>] [--head <sha>]` | Records the lane's current work and clearability. States: `working`, `waiting-external`, `blocked`, `complete`. Clearances: `safe-to-clear`, `do-not-clear`, `unknown`. `--issue`, `--pr` and `--task` may be repeated. |
 
 ## Fleet Coordinator / Decider
 
@@ -413,4 +441,4 @@ Never turn a refusal into permission by improvising around `tc`. Report the exac
 
 ## Keeping this page true
 
-The roster behind `tc --help` is the executable truth. A change that adds, removes or alters a `tc` verb or subcommand updates this page in the same change.
+The roster behind `tc --help` is the executable truth. A change that adds, removes or alters a `tc` verb, subcommand or flag updates this page in the same change. `test/release-docs-parity.test.js` compares the two on every pull request, also one that changes only documents, and names each command or flag that one side lacks. `docs/cli-help-index.json` says which section describes each verb.

@@ -236,6 +236,18 @@
           "heading": "Identity and discovery"
         },
         {
+          "anchor": "usage-and-quota",
+          "heading": "Usage and quota"
+        },
+        {
+          "anchor": "model-switch",
+          "heading": "Model switch"
+        },
+        {
+          "anchor": "starting-a-wrap",
+          "heading": "Starting a wrap"
+        },
+        {
           "anchor": "switchboard-messaging",
           "heading": "Switchboard messaging"
         },
@@ -274,6 +286,10 @@
         {
           "anchor": "durable-control-state",
           "heading": "Durable control state"
+        },
+        {
+          "anchor": "chunk-boundaries",
+          "heading": "Chunk boundaries"
         },
         {
           "anchor": "launch-onboarding-and-re-entry",
@@ -322,6 +338,239 @@
         {
           "anchor": "keeping-this-page-true",
           "heading": "Keeping this page true"
+        }
+      ]
+    },
+    {
+      "id": "api-guide",
+      "path": "docs/api-guide.md",
+      "title": "API Guide",
+      "audience": [
+        "human",
+        "nhe"
+      ],
+      "surfaces": [
+        "server.js",
+        "lib/routes/_kernel.js",
+        "docs/api-route-index.json"
+      ],
+      "sectionDepth": 2,
+      "sections": [
+        {
+          "anchor": "api-guide",
+          "heading": "API Guide"
+        },
+        {
+          "anchor": "how-requests-are-asked-and-answered",
+          "heading": "How requests are asked and answered"
+        },
+        {
+          "anchor": "server-status-version-and-updates",
+          "heading": "Server status, version and updates"
+        },
+        {
+          "anchor": "activity-scorecard-and-awareness",
+          "heading": "Activity, scorecard and awareness"
+        },
+        {
+          "anchor": "login-password-and-recovery",
+          "heading": "Login, password and recovery"
+        },
+        {
+          "anchor": "view-only-access",
+          "heading": "View-only access"
+        },
+        {
+          "anchor": "first-setup-and-https",
+          "heading": "First setup and HTTPS"
+        },
+        {
+          "anchor": "global-settings-and-rules",
+          "heading": "Global settings and rules"
+        },
+        {
+          "anchor": "session-rules-and-learnings",
+          "heading": "Session rules and learnings"
+        },
+        {
+          "anchor": "engines-models-and-canaries",
+          "heading": "Engines, models and canaries"
+        },
+        {
+          "anchor": "ports",
+          "heading": "Ports"
+        },
+        {
+          "anchor": "usage-and-quota",
+          "heading": "Usage and quota"
+        },
+        {
+          "anchor": "uploads-and-clipboard",
+          "heading": "Uploads and clipboard"
+        },
+        {
+          "anchor": "projects",
+          "heading": "Projects"
+        },
+        {
+          "anchor": "plans-and-stranded-wraps",
+          "heading": "Plans and stranded wraps"
+        },
+        {
+          "anchor": "project-documents-and-publishing",
+          "heading": "Project documents and publishing"
+        },
+        {
+          "anchor": "groups-and-shared-documents",
+          "heading": "Groups and shared documents"
+        },
+        {
+          "anchor": "session-history-and-continuity",
+          "heading": "Session history and continuity"
+        },
+        {
+          "anchor": "switchboard-messages",
+          "heading": "Switchboard messages"
+        },
+        {
+          "anchor": "chunk-boundaries",
+          "heading": "Chunk boundaries"
+        },
+        {
+          "anchor": "governed-wrap-and-finalize",
+          "heading": "Governed wrap and finalize"
+        },
+        {
+          "anchor": "wrapping-a-session",
+          "heading": "Wrapping a session"
+        },
+        {
+          "anchor": "merge-gate",
+          "heading": "Merge gate"
+        },
+        {
+          "anchor": "lifecycle-handoff",
+          "heading": "Lifecycle handoff"
+        },
+        {
+          "anchor": "launch-isolation-and-recovery",
+          "heading": "Launch, isolation and recovery"
+        },
+        {
+          "anchor": "engine-health-failover-and-model-switch",
+          "heading": "Engine health, failover and model switch"
+        },
+        {
+          "anchor": "decisions-and-permissions",
+          "heading": "Decisions and permissions"
+        },
+        {
+          "anchor": "sessions",
+          "heading": "Sessions"
+        },
+        {
+          "anchor": "release-leases-and-receipts",
+          "heading": "Release leases and receipts"
+        },
+        {
+          "anchor": "coordinator-roles-and-rotation",
+          "heading": "Coordinator roles and rotation"
+        },
+        {
+          "anchor": "launch-context-and-workload-of-a-session",
+          "heading": "Launch context and workload of a session"
+        },
+        {
+          "anchor": "fleet-coordinator-and-provisioning",
+          "heading": "Fleet coordinator and provisioning"
+        },
+        {
+          "anchor": "durable-control-state",
+          "heading": "Durable control state"
+        },
+        {
+          "anchor": "merge-queue-and-check-watches",
+          "heading": "Merge queue and check watches"
+        },
+        {
+          "anchor": "admin-pm",
+          "heading": "Admin-PM"
+        },
+        {
+          "anchor": "advisor",
+          "heading": "Advisor"
+        },
+        {
+          "anchor": "openclaw-connections",
+          "heading": "OpenClaw connections"
+        },
+        {
+          "anchor": "eval-audit",
+          "heading": "Eval audit"
+        },
+        {
+          "anchor": "operator-bridge-for-admin-pm",
+          "heading": "Operator bridge for Admin-PM"
+        },
+        {
+          "anchor": "operator-bridge-settings",
+          "heading": "Operator bridge settings"
+        },
+        {
+          "anchor": "operator-bridge-helper",
+          "heading": "Operator bridge helper"
+        },
+        {
+          "anchor": "sprint-waves-and-reports",
+          "heading": "Sprint waves and reports"
+        },
+        {
+          "anchor": "tanglelens",
+          "heading": "TangleLens"
+        },
+        {
+          "anchor": "kaizen",
+          "heading": "Kaizen"
+        },
+        {
+          "anchor": "help-and-glossary",
+          "heading": "Help and glossary"
+        },
+        {
+          "anchor": "settings-explained-and-branding",
+          "heading": "Settings explained and branding"
+        },
+        {
+          "anchor": "documentation-planes-and-parity",
+          "heading": "Documentation planes and parity"
+        },
+        {
+          "anchor": "project-charter",
+          "heading": "Project charter"
+        },
+        {
+          "anchor": "github-connection-and-webhook",
+          "heading": "GitHub connection and webhook"
+        },
+        {
+          "anchor": "authority-grants-and-leases",
+          "heading": "Authority, grants and leases"
+        },
+        {
+          "anchor": "recovery-and-incidents",
+          "heading": "Recovery and incidents"
+        },
+        {
+          "anchor": "conversations-and-attestations",
+          "heading": "Conversations and attestations"
+        },
+        {
+          "anchor": "hierarchy-of-projects-and-resources",
+          "heading": "Hierarchy of projects and resources"
+        },
+        {
+          "anchor": "placement-sandboxing-and-open-models",
+          "heading": "Placement, sandboxing and open models"
         }
       ]
     },
@@ -622,6 +871,10 @@
         {
           "anchor": "finding-the-setting-behind-a-behaviour",
           "heading": "Finding the setting behind a behaviour"
+        },
+        {
+          "anchor": "finding-a-tc-command",
+          "heading": "Finding a `tc` command"
         }
       ]
     }

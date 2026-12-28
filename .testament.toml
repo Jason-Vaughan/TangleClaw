@@ -64,6 +64,7 @@ files = [
   "test/ci-workflow-base-depth.test.js",
   "test/ci-workflow-checkout-step.test.js",
   "test/ci-workflow.test.js",
+  "test/cli-docs-parity.test.js",
   "test/clipboard-copy.test.js",
   "test/codex-held-messages.test.js",
   "test/config-write.test.js",
@@ -226,6 +227,7 @@ files = [
   "test/release-certification-isolation.test.js",
   "test/release-certification-scorecard.test.js",
   "test/release-certification-state-machine.test.js",
+  "test/release-docs-parity.test.js",
   "test/release-leases-mint-inflight.test.js",
   "test/release-leases-panel.test.js",
   "test/release-leases-theme.test.js",
@@ -490,7 +492,7 @@ checkouts = ["test/ci-status*", "test/gh*", "test/git-probe*", "test/github*"]
 system = ["test/logger*", "test/server-pauses*"]
 tc = ["test/tc*"]
 dashboard-ux = ["test/public*"]
-tooling = ["test/release-certification*", "test/soak*", "test/test-results*"]
+tooling = ["test/cli-docs*", "test/release-certification*", "test/soak*", "test/test-results*"]
 config = ["test/config*"]
 external-code-security = ["test/untrusted*"]
 fleet-views = ["test/fleet-workload*", "test/switchboard*"]
@@ -633,6 +635,7 @@ files = [
   "test/projects-async-io.test.js",
   "test/projects-dir-upgrade.test.js",
   "test/recovery-default.test.js",
+  "test/release-docs-parity-routes.test.js",
   "test/release-lease-mint-idempotency.test.js",
   "test/release-recommendation.test.js",
   "test/release-reviewer-roles.test.js",
@@ -692,6 +695,7 @@ files = [
   "test/store.test.js",
   "test/stranded-open-pr.test.js",
   "test/stranded-wraps.test.js",
+  "test/surface-docs-parity.test.js",
   "test/tailnet-cutover.test.js",
   "test/tanglelens-qa.test.js",
   "test/tcc-folders.test.js",
@@ -763,7 +767,7 @@ ports = ["test/port*"]
 update = ["test/api-update*", "test/update*"]
 checkouts = ["test/behind*", "test/checkout*"]
 tc = ["test/primer*"]
-tooling = ["test/soak*"]
+tooling = ["test/soak*", "test/surface*"]
 fleet-provisioning = ["test/fleet-provisioning*"]
 delegate-assignment = ["test/delegate-assignment*"]
 delegate-succession = ["test/delegate-succession*"]

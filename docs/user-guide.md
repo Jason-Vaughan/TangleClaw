@@ -4,6 +4,8 @@ This guide walks you through using TangleClaw — from first launch to managing 
 
 ## Getting Started
 
+Install what is listed here and start the server. On the first visit the **First-run setup wizard** asks for the rest, one step at a time.
+
 ### Prerequisites
 
 - **Node.js 22+** — required for `node:sqlite` and `node:test`
@@ -43,8 +45,8 @@ On first launch, TangleClaw creates `~/.tangleclaw/` with:
 - `engines/` — engine profile JSON files
 - `tangleclaw.db` — SQLite database for runtime state
 
-Open http://localhost:3102 in your browser. On a fresh install, a **setup wizard** will guide you
-through initial configuration:
+Open http://localhost:3102 in your browser. On a fresh install, the **First-run setup wizard** will guide
+you through initial configuration:
 
 1. **Welcome** — overview of what TangleClaw does
 2. **Projects Directory** — set where your project folders live (defaults to `~/Projects`).
@@ -142,6 +144,8 @@ TangleClaw works as a Progressive Web App:
 This gives you a full-screen app experience with no browser chrome.
 
 ## The Landing Page
+
+The **Dashboard header** opens every global tool. The **Project list** below it (Classic View) holds a card for each project, with filters. The Fleet Shell shows the same projects differently: the **Fleet View sidebar** lists fleets and their seats, and the **Fleet View tabs** hold chat, sprint, charter, roadmap, reports, Kaizen, documents, the wizard and Help. The **System health** panel appears when something is wrong with the machine itself, and names the command that fixes it.
 
 The landing page is your dashboard for managing projects and launching sessions.
 
@@ -533,6 +537,8 @@ regenerates it, which is usually the next session launch. An agent can see what 
 with `tc capabilities`, which reports it read-only.
 
 ## Sessions
+
+In the Fleet Shell you talk to a session in its **Chat**, with the terminal under the hood; **Chat history and recents** finds earlier conversations. The Classic View opens the **Session page** with the terminal itself. Its **Session tools** are the command bar, peek, copy and paste, upload and the secure clipboard. **Kill session** ends a session at once, without a wrap.
 
 Sessions are the core of TangleClaw — they're how you interact with AI engines on your projects.
 
@@ -1033,11 +1039,16 @@ Every plan or design doc a session writes to `<project>/.tangleclaw/plans/<name>
 
 ## TangleLens: Questions About Sprint Reports
 
-TangleLens answers questions from TangleClaw's own sprint reports and shows where each answer stands.
+**TangleLens** answers questions from TangleClaw's own sprint reports and shows where each answer stands.
 You reach it in two places:
 
 - the **Kaizen** tab, with **Explore with AI** and **Present with AI**
-- the presenter window, where **Open audience questions** gives an audience a code to ask with
+- the **Presenter window**, where **Open audience questions** gives an audience a code to ask with
+
+The presenter window also steers a second window that the audience sees. **Launch Audience Stage Window** opens it.
+**Prev Scene** and **Next Scene** change the scene, **Push Answer to Stage** shows the text you typed,
+**Spotlight Chart Metric** points at one value, and **Reset Stage Canvas** takes both away again. The QR buttons
+hide the question code or show it small or full-screen. **Palo Alto meetup** loads a ready-made set of scenes.
 
 ### Which Reports It Reads
 

@@ -19,11 +19,12 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { VERB_ROSTER } = require('../lib/tc-verbs');
+const { VERB_ROSTER, CHUNK_BOUNDARY_SUBVERBS, renderUsage, renderFamilyHelp, renderHelpManifest } = require('../lib/tc-verbs');
 const { baseDir } = require('../lib/tangleclaw-home');
 const { IMPLEMENTATION_SUBVERBS } = require('../lib/operating-primer');
 
 const ROOT = path.join(__dirname, '..');
+const { helpForms } = require('../docs/cli-help-index.json');
 const TC_BIN = path.join(ROOT, 'bin', 'tc');
 const PAGE = fs.readFileSync(path.join(ROOT, 'docs', 'tc-cli-reference.md'), 'utf8');
 
@@ -130,4 +131,61 @@ describe('docs/tc-cli-reference.md documents --no-wake and single-action-owner t
     assert.match(PAGE, /owns the next action/);
     assert.match(PAGE, /--no-wake/);
   });
+});
+
+describe('every form of help the page names answers (#4409)', () => {
+  /** Run `tc` with nothing it could reach a server or a pane with. */
+  const tc = (args) => {
+    const r = spawnSync(process.execPath, [TC_BIN, ...args], { env: { TANGLECLAW_HOME: baseDir() }, encoding: 'utf8' });
+    return { code: r.status, stdout: r.stdout, stderr: r.stderr };
+  };
+  /**
+   * Run `tc` for its JSON. That loads the store, whose `node:sqlite` makes Node
+   * itself write one notice of two lines to stderr. Those are taken out, and
+   * nothing else is; the JSON on stdout is never touched.
+   */
+  const tcJson = (args) => {
+    const r = tc(args);
+    return { ...r, stderr: r.stderr.replace(/^\(node:\d+\) ExperimentalWarning: SQLite is an experimental feature.*\n\(Use `node --trace-warnings .*\n/, '') };
+  };
+  /** What a form answers when all is well. */
+  const answer = (stdout) => ({ code: 0, stdout, stderr: '' });
+
+  const tested = {
+    tc: () => assert.deepEqual(tc([]), { code: 1, stdout: '', stderr: renderUsage() }),
+    'tc --help': () => assert.deepEqual(tc(['--help']), answer(renderUsage())),
+    'tc -h': () => assert.deepEqual(tc(['-h']), answer(renderUsage())),
+    'tc --help --json': () => assert.deepEqual(tcJson(['--help', '--json']), answer(renderHelpManifest())),
+    'tc -h --json': () => assert.deepEqual(tcJson(['-h', '--json']), answer(renderHelpManifest())),
+    'tc help --json': () => assert.deepEqual(tcJson(['help', '--json']), answer(renderHelpManifest())),
+    'tc <verb> --help': () => {
+      for (const verb of VERB_ROSTER) assert.deepEqual(tc([verb.id, '--help']), answer(renderFamilyHelp(verb)), verb.id);
+      const [first] = VERB_ROSTER;
+      assert.deepEqual(tc([first.id, '--help', '--json']), answer(renderFamilyHelp(first)), 'the help of a verb is text, also with --json');
+    },
+    'tc <verb> -h': () => {
+      for (const verb of VERB_ROSTER) assert.deepEqual(tc([verb.id, '-h']), answer(renderFamilyHelp(verb)), verb.id);
+    },
+    'tc chunk-boundary <step> --help': () => stepHelp('--help'),
+    'tc chunk-boundary <step> -h': () => stepHelp('-h')
+  };
+
+  /**
+   * The help of every step. It comes after `tc` has read its environment, so
+   * the verb is run here, with nothing it could ask a server by.
+   */
+  async function stepHelp(flag) {
+    const verb = VERB_ROSTER.find((v) => v.id === 'chunk-boundary');
+    for (const step of CHUNK_BOUNDARY_SUBVERBS) {
+      const r = await verb.run({ argv: [step, flag] });
+      assert.equal(r.code, 0, step);
+      assert.match(r.stdout, new RegExp(`^usage: tc chunk-boundary ${step} .*\\n$`));
+    }
+  }
+
+  it('has a test for each form docs/cli-help-index.json lists, and no other', () => {
+    assert.deepEqual(Object.keys(tested).sort(), [...helpForms].sort());
+  });
+
+  for (const [form, test] of Object.entries(tested)) it(`\`${form}\` answers`, test);
 });

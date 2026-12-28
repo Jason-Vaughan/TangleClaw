@@ -110,6 +110,15 @@
       "lifecycleState": "current"
     },
     {
+      "id": "api-guide",
+      "path": "docs/api-guide.md",
+      "anchor": "api-guide",
+      "roles": ["worker", "reviewer", "coordinator", "master"],
+      "commands": [],
+      "audience": ["human", "nhe"],
+      "lifecycleState": "current"
+    },
+    {
       "id": "user-guide",
       "path": "docs/user-guide.md",
       "anchor": "tangleclaw-user-guide",
