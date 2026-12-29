@@ -275,8 +275,9 @@ describe('activity observer freshness and failure (ADR 0020 §5)', () => {
   });
 });
 
-describe('detectModelRetirementFailure (#3440)', () => {
+describe('detectModelRetirementFailure (#3440, whole-line grammars #4421)', () => {
   const { detectModelRetirementFailure, MODEL_RETIREMENT_PATTERNS } = observerMod;
+  const suspected = (line) => detectModelRetirementFailure([line]).suspected;
 
   it('is not suspected for ordinary pane text', () => {
     assert.deepEqual(detectModelRetirementFailure(['> ', 'Thinking…', 'Wrote 3 files.']), { suspected: false, match: null });
@@ -324,6 +325,150 @@ describe('detectModelRetirementFailure (#3440)', () => {
   it('exports one pattern per documented signature', () => {
     assert.equal(MODEL_RETIREMENT_PATTERNS.length, 4);
   });
+
+  // #4421 — the engine's and the launch path's own exact notices stay recognized.
+  it('matches the engine refusal sentence with its replacement, exactly as lib/engine-models.js prints it', () => {
+    const line = 'This model has been retired. Use "replacement-id" instead.';
+    assert.deepEqual(detectModelRetirementFailure([line]), { suspected: true, match: line });
+    assert.equal(suspected('⎿  This model has been retired. Use "replacement-id" instead.'), true);
+  });
+
+  it('matches the launch refusal sentence exactly as lib/sessions.js prints it, dated or not', () => {
+    assert.equal(suspected('Model "example-id" has been retired on 2026-11-30. Suggested replacement: "next-id".'), true);
+    assert.equal(suspected('Model "example-id" has been retired. Suggested replacement: "next-id".'), true);
+  });
+
+  it('matches a tight one-line error form where the model itself is the subject', () => {
+    assert.equal(suspected('API Error: 404 the model "example-id" is deprecated'), true);
+    assert.equal(suspected('Error: model "example-id" was sunset'), true);
+    assert.equal(suspected("  Error: unknown model key 'example-id'"), true);
+  });
+
+  it('accepts only horizontal whitespace, a ⎿ marker, Error:, API Error: or code: in front of the message', () => {
+    assert.equal(suspected('\tmodel not found: x  '), true);
+    assert.equal(suspected('⎿ model not found: x'), true);
+    assert.equal(suspected('  MODEL_PLACEHOLDER_X '), true);
+    assert.equal(suspected('⏺ model not found: x'), false);
+    assert.equal(suspected('>> model not found: x'), false);
+  });
+
+  it('treats a trailing period as the only closing punctuation it accepts', () => {
+    assert.equal(suspected('model not found: x.'), true);
+    assert.equal(suspected('sunset notice: argon.'), true);
+    assert.equal(suspected('This model has been retired. Use "x" instead'), false, 'the exact engine form keeps its final period');
+    assert.equal(suspected('This model has been retired. Suggested replacement: "x".'), false, 'the tail of the other source form');
+    assert.equal(suspected('Model "x" has been retired. Use "y" instead.'), false, 'the tail of the other source form');
+  });
+
+  // #4421 — the issue's own examples: ordinary assistant prose on a healthy pane.
+  it('is not suspected for the prose the issue observed', () => {
+    assert.equal(suspected('⏺ I checked the roster and that session then retired, so the lane went quiet'), false);
+    assert.equal(suspected('that session then retired'), false);
+    assert.equal(suspected('in a retired session the queue row stays as it was'), false);
+  });
+
+  it('is not suspected for a quoted or Markdown-quoted report of a refusal, in any family', () => {
+    assert.equal(suspected('> Error: unknown model key "argon"'), false);
+    assert.equal(suspected('\x60model not found: argon\x60'), false);
+    assert.equal(suspected('⏺ The pane said "code: MODEL_PLACEHOLDER_RETIRED"'), false);
+    assert.equal(suspected('⏺ It printed "This model has been retired. Use "x" instead." so I switched'), false);
+    assert.equal(suspected('"sunset notice: argon" is the legacy label'), false);
+    assert.equal(suspected('> This model has been retired?'), false);
+  });
+
+  it('reads a quoted model key as an argument, never a quoted sentence as a notice', () => {
+    assert.equal(suspected('Error: unknown model key "argon"'), true);
+    assert.equal(suspected('For example, "model not found: x" would mean the key is gone'), false);
+  });
+
+  it('is not suspected for a model key or the state words inside prose', () => {
+    assert.equal(suspected('I restored the retired model claude-example in the config and relaunched'), false);
+    assert.equal(suspected('I fixed the error about the retired model'), false);
+    assert.equal(suspected('Deprecated: this helper will be removed in v7'), false);
+    assert.equal(suspected('sunset over the bay, then I wrote the test'), false);
+  });
+
+  it('is not suspected for a negation or a bare word standing where an adverb could', () => {
+    assert.equal(suspected('The model has not been retired; the roster still lists it'), false);
+    assert.equal(suspected('This model never was retired'), false);
+    assert.equal(suspected('model not found yesterday'), false);
+    assert.equal(suspected('unknown model key yesterday'), false);
+  });
+
+  it('is not suspected for an unrelated error, alone or followed by prose', () => {
+    assert.equal(suspected("Error: ENOENT: no such file or directory, open 'x'"), false);
+    assert.equal(suspected('API /api/v6/kaizen/pings: Too many friction pings (429)'), false);
+    assert.equal(suspected('Error: the roster call failed, so the retired model stays'), false);
+  });
+
+  it('is not suspected for a notice label other than the legacy sunset one', () => {
+    assert.equal(suspected('deprecation notice: argon'), false);
+    assert.equal(suspected('retirement notice: argon'), false);
+    assert.equal(suspected('Model-retirement notice: example-id'), false);
+  });
+
+  it('requires the sentinel to be nonempty, uppercase and the whole message', () => {
+    assert.equal(suspected('MODEL_PLACEHOLDER_'), false);
+    assert.equal(suspected('model_placeholder_retired'), false);
+    assert.equal(suspected('xMODEL_PLACEHOLDER_RETIRED'), false);
+    assert.equal(suspected('MODEL_PLACEHOLDER_RETIRED trailing words'), false);
+  });
+
+  it('is not suspected for a long near miss that carries a notice and more', () => {
+    assert.equal(suspected('This model has been retired. Use "x" instead. Then I reran the tests and everything passed, so the roster was the problem'), false);
+    assert.equal(suspected('⏺ Earlier the model list was refreshed; the lane has been quiet since then, and nothing was retired on our side, so I left the roster alone and moved on to the next queue row without changing anything else in the configuration'), false);
+    assert.equal(suspected('model retired on 2026-11-30 because the vendor said so and the roster still listed it the next morning'), false);
+    assert.equal(suspected('This model has been retired for a while now in my opinion'), false);
+    assert.equal(suspected('sunset notice: argon and others'), false);
+    assert.equal(suspected('model not found in the roster list after the refresh'), false);
+  });
+
+  it('does not join rows, so a notice wrapped across two pane rows matches on neither', () => {
+    assert.deepEqual(detectModelRetirementFailure(['This model has been', 'retired. Use "x" instead.']), { suspected: false, match: null });
+  });
+
+  it('returns the first accepted line, trimmed, after a rejected prose row', () => {
+    const result = detectModelRetirementFailure(['⏺ I noticed the lane was in a retired session', '  Error: unknown model key "argon"  ']);
+    assert.deepEqual(result, { suspected: true, match: 'Error: unknown model key "argon"' });
+  });
+
+  it('ignores non-string entries and gives the same answer on repeated calls', () => {
+    const lines = [null, 42, { text: 'model not found: x' }, undefined, 'model not found: x'];
+    const first = detectModelRetirementFailure(lines);
+    assert.deepEqual(first, { suspected: true, match: 'model not found: x' });
+    assert.deepEqual(detectModelRetirementFailure(lines), first);
+    assert.deepEqual(detectModelRetirementFailure([]), { suspected: false, match: null });
+    assert.deepEqual(detectModelRetirementFailure('model not found: x'), { suspected: false, match: null });
+  });
+
+  it('keeps the fixed phrases literal: a doubled space or a tab inside one is not the refusal', () => {
+    assert.equal(suspected('unknown  model key "argon"'), false);
+    assert.equal(suspected('model\tnot found: x'), false);
+    assert.equal(suspected('This  model has been retired.'), false);
+  });
+
+  it('accepts a dotted model key and refuses trailing punctuation beyond one period', () => {
+    assert.equal(suspected('model not found: gpt-4.1-mini'), true);
+    assert.equal(suspected('sunset notice: example.model.v2'), true);
+    assert.equal(suspected('Error: unknown model key "vendor/model.v2:latest"'), true);
+    assert.equal(suspected('model not found: x.'), true);
+    assert.equal(suspected('model not found: x..'), false);
+    assert.equal(suspected('sunset notice: argon...'), false);
+  });
+
+  it('accepts a status code only after API Error:', () => {
+    assert.equal(suspected('API Error: 404 model not found: x'), true);
+    assert.equal(suspected('API Error: model not found: x'), true);
+    assert.equal(suspected('Error: 404 model not found: x'), false);
+  });
+
+  it('exports stateless patterns: RegExp objects with no global or sticky flag', () => {
+    for (const pattern of MODEL_RETIREMENT_PATTERNS) {
+      assert.ok(pattern instanceof RegExp);
+      assert.equal(pattern.global, false);
+      assert.equal(pattern.sticky, false);
+    }
+  });
 });
 
 describe('model-retirement detection wired into tick()/get() (#3440)', () => {
@@ -365,6 +510,142 @@ describe('model-retirement detection wired into tick()/get() (#3440)', () => {
     const rec = obs.get(1);
     assert.equal(rec.modelRetirementSuspected, false);
     assert.equal(rec.modelRetirementMatch, null);
+  });
+
+  // #4421 — the issue's scenario end to end: prose on a healthy pane reads false/null.
+  it('reads false/null when the capture holds only the prose the issue observed', async () => {
+    const { obs } = harness({
+      sessions: [S(1)],
+      capture: async () => ({ lines: ['⏺ I checked the roster and that session then retired, so the lane went quiet', 'in a retired session the queue row stays as it was', '> '], cursor: null })
+    });
+    await obs.tick();
+    const rec = obs.get(1);
+    assert.equal(rec.modelRetirementSuspected, false);
+    assert.equal(rec.modelRetirementMatch, null);
+  });
+
+  it('propagates the refusal line, trimmed, past a rejected prose row', async () => {
+    const { obs } = harness({
+      sessions: [S(1)],
+      capture: async () => ({ lines: ['⏺ the lane was in a retired session', '  Error: unknown model key "argon"'], cursor: null })
+    });
+    await obs.tick();
+    const rec = obs.get(1);
+    assert.equal(rec.modelRetirementSuspected, true);
+    assert.equal(rec.modelRetirementMatch, 'Error: unknown model key "argon"');
+  });
+
+  it('clears the signal on the next capture once the refusal is gone (true → clean)', async () => {
+    const frames = [['Error: model not found: argon'], ['> ', 'Wrote 3 files.']];
+    const { obs } = harness({ sessions: [S(1)], capture: async () => ({ lines: frames.shift() || ['> '], cursor: null }) });
+    await obs.tick();
+    assert.equal(obs.get(1).modelRetirementSuspected, true);
+    await obs.tick();
+    const rec = obs.get(1);
+    assert.equal(rec.modelRetirementSuspected, false);
+    assert.equal(rec.modelRetirementMatch, null);
+  });
+});
+
+describe('model-retirement signal as its consumers read it, from real observer output (#4421)', () => {
+  // The consumers' own suites set the flag on fake observers; these drive the
+  // real tick()/get() record into them, so a prose capture must reach neither
+  // the terminal takeover path nor an unattended seat recovery, and a genuine
+  // refusal must reach both. No session, store, tmux or model switch is touched:
+  // the store, the sessions library and the recovery are injected doubles.
+  const PROSE = ['⏺ I checked the roster and that session then retired, so the lane went quiet', 'in a retired session the queue row stays as it was'];
+  const REFUSAL = ['> ', 'Error: unknown model key "argon"'];
+  let modelSwitch;
+  let adminSeats;
+  before(() => {
+    modelSwitch = require('../lib/model-switch');
+    adminSeats = require('../lib/admin-utility-seats');
+  });
+
+  /**
+   * One observed session on a fresh, known at-rest activity, as get() reports it.
+   * @param {string[]} lines - The captured pane lines
+   * @returns {Promise<{obs: object, observation: object, nowMs: number}>}
+   */
+  async function observed(lines) {
+    const { obs, clock } = harness({ sessions: [S(1)], capture: async () => ({ lines, cursor: null }) });
+    await obs.tick();
+    const observation = obs.get(1);
+    assert.equal(observation.activity, ACTIVITY.AT_REST, 'a fresh, known activity on both controls');
+    assert.notEqual(observation.observedAt, null);
+    assert.equal(observation.ageSeconds, 0);
+    return { obs, observation, nowMs: clock.t };
+  }
+
+  /**
+   * Takeover evidence for a launch that is READY with a current receipt.
+   * @param {object} observation - The observer's get() record
+   * @param {number} nowMs - Clock
+   * @returns {object}
+   */
+  const readyEvidence = (observation, nowMs) => ({
+    nowMs,
+    readinessState: 'ready',
+    readinessBlocker: null,
+    readyAt: new Date(nowMs - 60_000).toISOString(),
+    notReadySince: null,
+    launchStartedAt: new Date(nowMs - 120_000).toISOString(),
+    receipt: { current: true, staleSince: null, staleReason: null },
+    observation
+  });
+
+  it('a prose capture leaves a READY launch with a current receipt healthy and not eligible for takeover', async () => {
+    const { observation, nowMs } = await observed(PROSE);
+    assert.equal(observation.modelRetirementSuspected, false);
+    const verdict = modelSwitch.assessTakeoverEligibility(readyEvidence(observation, nowMs));
+    assert.equal(verdict.eligible, false);
+    assert.equal(verdict.healthy, true);
+    assert.equal(verdict.path, null);
+  });
+
+  it('a genuine refusal makes the same launch eligible on the terminal-error-loop path', async () => {
+    const { observation, nowMs } = await observed(REFUSAL);
+    assert.equal(observation.modelRetirementSuspected, true);
+    const verdict = modelSwitch.assessTakeoverEligibility(readyEvidence(observation, nowMs));
+    assert.equal(verdict.eligible, true);
+    assert.equal(verdict.healthy, false);
+    assert.equal(verdict.path, 'terminal-error-loop');
+  });
+
+  /**
+   * Run the unattended seat check against one isolated fake seat with a live
+   * session whose id the harness observes, every lifecycle call replaced.
+   * @param {object} obs - The real observer
+   * @returns {Promise<{seat: object, results: object, calls: Array<{name: string, observer: object}>}>}
+   */
+  async function seatCheck(obs) {
+    const seat = adminSeats.ADMIN_UTILITY_SEAT_DEFS[0];
+    const calls = [];
+    const results = await adminSeats.checkAndRecoverUtilitySeats({
+      observer: obs,
+      store: { projects: { getByName: (name) => (name === seat.name ? { id: 1, name } : null) }, engines: { get: () => null } },
+      sessionsLib: { getSessionStatus: (name) => (name === seat.name ? { active: true, sessionId: 1 } : null) },
+      modelSwitch: { attemptModelRetirementRecovery: (name, deps) => { calls.push({ name, observer: deps.observer }); return Promise.resolve({ ok: true, to: 'replacement-id' }); } }
+    });
+    return { seat, results, calls };
+  }
+
+  it('a prose capture starts no unattended seat recovery', async () => {
+    const { obs } = await observed(PROSE);
+    const { seat, results, calls } = await seatCheck(obs);
+    assert.equal(calls.length, 0);
+    assert.equal(results[seat.key], null);
+    for (const def of adminSeats.ADMIN_UTILITY_SEAT_DEFS) assert.equal(results[def.key], null);
+  });
+
+  it('a genuine refusal starts exactly one recovery for that seat, through the injected recovery', async () => {
+    const { obs } = await observed(REFUSAL);
+    const { seat, results, calls } = await seatCheck(obs);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].name, seat.name);
+    assert.equal(calls[0].observer, obs);
+    assert.deepEqual(results[seat.key], { ok: true, to: 'replacement-id' });
+    for (const def of adminSeats.ADMIN_UTILITY_SEAT_DEFS.slice(1)) assert.equal(results[def.key], null);
   });
 });
 
