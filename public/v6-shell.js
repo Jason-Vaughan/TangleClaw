@@ -2207,11 +2207,16 @@
    * the address bar supply. It hangs off `<body>`, not the shell's own root,
    * so the poll that redraws the shell every few seconds cannot take what is
    * half typed. Its two fields are locked from Send until the answer, so the
-   * answer always meets the line it is about.
+   * answer always meets the line it is about. An answer that arrives after
+   * the dialog was closed (#4405) has nothing on screen to land on, so it is
+   * handed back through `opts.onLateResult` with the line it is about,
+   * instead of being written into a node nobody sees; `opts.initial` brings
+   * such a line back, with its reason, when the shell reopens the dialog.
    * @param {Document} doc
    * @param {{route: string, submit: function({kind: string, summary: string, route: string}): Promise<{ok: boolean, message?: string}>,
-   *   onClose: function(): void}} opts
-   * @returns {{close: function(): void}}
+   *   onClose: function(): void, onLateResult?: function({ok: boolean, message?: string}, {kind: string, summary: string, route: string}): void,
+   *   initial?: {kind?: string, summary?: string, status?: string}|null}} opts
+   * @returns {{close: function(): void, noteEarlier: function(string): void}}
    */
   function openFrictionDialog(doc, opts) {
     const el = (tag, className, text, id) => {
@@ -2237,17 +2242,24 @@
       option.value = value;
       kind.appendChild(option);
     });
-    kind.value = FRICTION_KINDS[0][0];
+    const initial = opts.initial && typeof opts.initial === 'object' ? opts.initial : null;
+    kind.value = initial && FRICTION_KINDS.some(([value]) => value === initial.kind) ? initial.kind : FRICTION_KINDS[0][0];
     const summary = el('input', 'form-input', '', 'v6FrictionSummary');
     summary.type = 'text';
-    summary.value = '';
+    summary.value = initial && typeof initial.summary === 'string' ? initial.summary.slice(0, FRICTION_SUMMARY_MAX) : '';
     summary.maxLength = FRICTION_SUMMARY_MAX;
     ['autocomplete:off', 'data-1p-ignore:', 'data-lpignore:true', 'data-bwignore:'].forEach((pair) => {
       const [name, value] = pair.split(':');
       summary.setAttribute(name, value);
     });
-    const status = el('p', 'modal-text', '', 'v6FrictionStatus');
+    const status = el('p', 'modal-text v6-friction-text', '', 'v6FrictionStatus');
     status.setAttribute('role', 'status');
+    if (initial && initial.status) status.textContent = String(initial.status);
+    // #4405: word about an EARLIER line, one sent from a dialog that was
+    // closed before its answer came. Its own element, so it never displaces
+    // this dialog's status about the line in the box.
+    const earlier = el('p', 'modal-text v6-friction-text', '', 'v6FrictionEarlier');
+    earlier.setAttribute('role', 'status');
     const cancel = el('button', 'btn btn-secondary', 'Close', 'v6FrictionClose');
     cancel.type = 'button';
     const send = el('button', 'btn btn-primary', 'Send', 'v6FrictionSend');
@@ -2259,8 +2271,9 @@
     const form = el('form', '', '', 'v6FrictionForm');
     form.appendChild(field('What kind of friction?', kind));
     form.appendChild(field('What got in the way?', summary));
-    if (route) form.appendChild(el('p', 'modal-text', `Sent with this page's address: ${route}`));
+    if (route) form.appendChild(el('p', 'modal-text v6-friction-text', `Sent with this page's address: ${route}`));
     form.appendChild(status);
+    form.appendChild(earlier);
     form.appendChild(actions);
     const title = el('h3', 'modal-title', 'Report Friction', 'v6FrictionTitle');
     const box = el('div', 'modal-content');
@@ -2307,9 +2320,17 @@
         summary.focus();
         return;
       }
+      const sentKind = kind.value;
       setSending(true);
       status.textContent = 'Sending…';
-      const result = await opts.submit({ kind: kind.value, summary: text, route });
+      const result = await opts.submit({ kind: sentKind, summary: text, route });
+      if (!open) {
+        // #4405: closed while the line was on its way. Nothing below is on
+        // screen any more, so the answer goes back to the shell with the
+        // line it is about, never into a detached node.
+        if (typeof opts.onLateResult === 'function') opts.onLateResult(result, { kind: sentKind, summary: text, route });
+        return;
+      }
       setSending(false);
       if (result.ok) summary.value = '';
       status.textContent = result.ok
@@ -2319,7 +2340,9 @@
     });
     doc.body.appendChild(backdrop);
     summary.focus();
-    return { close };
+    /** @param {string} message - About an earlier line; written as text, leaving the line, choice, status and focus alone. */
+    const noteEarlier = (message) => { if (open) earlier.textContent = String(message || ''); };
+    return { close, noteEarlier };
   }
 
   /**
@@ -15074,6 +15097,10 @@
     // #3551: the live controller's friction submit, and the dialog while it is open.
     let frictionReporter = null;
     let frictionDialog = null;
+    /** #4405: set at teardown, so an answer that arrives after the shell is gone has no dialog to bring back. */
+    let frictionShellGone = false;
+    /** The notices of refused friction lines shown while the Operator was typing elsewhere (#4405), or null. */
+    let frictionNotices = null;
     // #3606 round 2 (PRR-A + PRR-B BLOCKING): the open popover's own
     // document-level Escape/outside-click dismissal listeners, attached
     // exactly once per open (never per render -- `doc` itself is stable
@@ -15350,17 +15377,133 @@
 
     /** Open Report Friction (#3551) for the page on screen, once; closing it returns to its button. */
     function showFrictionDialog() {
-      if (frictionDialog) return;
+      reopenFrictionDialog(null);
+    }
+
+    /**
+     * Open Report Friction (#3551), or bring it back with a line the server
+     * refused after its dialog was closed (#4405): the refused kind and line
+     * are in the box again, the reason is in the status, the page named is
+     * the one the line was filed from, and nothing is sent until Send.
+     * @param {{kind: string, summary: string, route: string, status: string}|null} initial
+     */
+    function reopenFrictionDialog(initial) {
+      if (frictionDialog || frictionShellGone) return;
       frictionDialog = openFrictionDialog(doc, {
-        route: (win && win.location && win.location.hash) || '',
+        route: initial ? initial.route : ((win && win.location && win.location.hash) || ''),
+        initial,
         submit: async (report) => (frictionReporter
           ? frictionReporter(report)
           : { ok: false, message: 'the page is still loading. Try again in a moment.' }),
+        onLateResult: noteLateFrictionResult,
         onClose: () => {
           frictionDialog = null;
           focusById('v6ReportFriction');
         }
       });
+    }
+
+    /**
+     * An answer to a friction line whose dialog was closed before it came
+     * (#4405). A success needs nothing on screen. A refusal must be seen:
+     * with a dialog open again, it is told there as word about an earlier
+     * line, leaving that dialog's own line, choice, status and focus as they
+     * are; with none open and the Operator typing in some other field, it is
+     * a notice that takes no focus and no keys, with a button that brings the
+     * dialog back; with none open and nothing being typed, the dialog comes
+     * back with the refused line and the reason. Once the shell is gone there
+     * is no screen to tell.
+     * @param {{ok: boolean, message?: string}} result
+     * @param {{kind: string, summary: string, route: string}} draft - The line the answer is about.
+     */
+    function noteLateFrictionResult(result, draft) {
+      if (!result || result.ok || frictionShellGone) return;
+      const reason = result.message || 'the server refused it';
+      if (frictionDialog) {
+        frictionDialog.noteEarlier(`An earlier line, “${draft.summary}”, was not recorded: ${reason}`);
+        return;
+      }
+      if (editingElsewhere()) {
+        showFrictionNotice(draft, reason);
+        return;
+      }
+      reopenFrictionDialog({ kind: draft.kind, summary: draft.summary, route: draft.route, status: `Not recorded: ${reason}` });
+    }
+
+    /**
+     * Whether the Operator is typing in a field of the page (#4405). The
+     * focused field takes the keys, so a dialog opened over it now would take
+     * the next keystrokes, and the Return meant for that field would send.
+     * @returns {boolean}
+     */
+    function editingElsewhere() {
+      const active = doc.activeElement;
+      if (!active || active === doc.body) return false;
+      const tag = String(active.tagName || '').toUpperCase();
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || active.isContentEditable === true;
+    }
+
+    /**
+     * Word of a refused friction line that takes no focus and no keys (#4405):
+     * a notice hung off `<body>`, so the shell's redraws leave it alone, kept
+     * clear of the field being typed in, that
+     * names the line and the reason and offers to bring the dialog back with
+     * that line, its kind, the page it was filed from and the reason. Built
+     * from text, never markup, because it repeats the line and the server's
+     * words. One notice per refused line; the last one gone takes the holder
+     * with it.
+     * @param {{kind: string, summary: string, route: string}} draft
+     * @param {string} reason
+     */
+    function showFrictionNotice(draft, reason) {
+      if (!frictionNotices) {
+        frictionNotices = doc.createElement('div');
+        frictionNotices.id = 'v6FrictionNotices';
+        frictionNotices.className = 'v6-friction-notices';
+        frictionNotices.setAttribute('role', 'status');
+        frictionNotices.setAttribute('aria-live', 'polite');
+        doc.body.appendChild(frictionNotices);
+      }
+      // Clear of the field being typed in: the stack takes whichever half of
+      // the viewport that field is not in, so it never covers the composer.
+      const active = doc.activeElement;
+      const rect = active && typeof active.getBoundingClientRect === 'function' ? active.getBoundingClientRect() : null;
+      const viewportH = win && typeof win.innerHeight === 'number' ? win.innerHeight : 0;
+      frictionNotices.classList.toggle('is-top', Boolean(rect && viewportH > 0 && (rect.top + rect.bottom) / 2 > viewportH / 2));
+      const item = doc.createElement('div');
+      item.className = 'v6-friction-notice';
+      const text = doc.createElement('span');
+      text.className = 'v6-friction-notice-text';
+      text.textContent = `Your friction line, “${draft.summary}”, was not recorded: ${reason}`;
+      const back = doc.createElement('button');
+      back.type = 'button';
+      back.className = 'btn btn-secondary btn-small v6-friction-notice-reopen';
+      back.textContent = 'Bring it back';
+      const dismiss = doc.createElement('button');
+      dismiss.type = 'button';
+      dismiss.className = 'btn btn-secondary btn-small v6-friction-notice-dismiss';
+      dismiss.textContent = 'Dismiss';
+      dismiss.setAttribute('aria-label', 'Dismiss this notice');
+      const drop = () => {
+        item.remove();
+        if (frictionNotices && !frictionNotices.firstElementChild) {
+          frictionNotices.remove();
+          frictionNotices = null;
+        }
+      };
+      dismiss.addEventListener('click', drop);
+      back.addEventListener('click', () => {
+        drop();
+        if (frictionDialog) {
+          frictionDialog.noteEarlier(`An earlier line, “${draft.summary}”, was not recorded: ${reason}`);
+          return;
+        }
+        reopenFrictionDialog({ kind: draft.kind, summary: draft.summary, route: draft.route, status: `Not recorded: ${reason}` });
+      });
+      item.appendChild(text);
+      item.appendChild(back);
+      item.appendChild(dismiss);
+      frictionNotices.appendChild(item);
     }
 
     /** @param {string} id */
@@ -20036,7 +20179,12 @@
         // <body> mid-redraw) must not outlive the shell, nor its websocket.
         hoodInteractive = false;
         disposeHoodTerminal();
+        frictionShellGone = true;
         if (frictionDialog) frictionDialog.close();
+        if (frictionNotices) {
+          frictionNotices.remove();
+          frictionNotices = null;
+        }
       }
     };
   }
