@@ -41,6 +41,41 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 <!-- Older entries live in .prawduct/change-log-archive/YYYY-MM.md, moved there verbatim by `prawduct-hook archive-change-log`. -->
 
+## 2026-12-29 — v6.9.1 live checks and exit records
+
+<!-- prawduct: type=docs | scope=release-v691 -->
+
+- v6.9.1 stays live. The measurements finished with one performance miss (#4395) and one unmet condition
+  for lifting the Architect's message restriction (#4403). Neither triggered a rollback.
+- The release went public at 19:33:24 UTC. The server started at 19:44:10 UTC on the merge of #4462,
+  `40ccc1152c7ba81440fa5f3ce5debf7a948d56ee`. The first project list took 3,504 ms. The fifth probe
+  returned the first complete list, 14,559 ms after the first probe began.
+- The release code and the offline backup both showed schema 90. The backup passed the integrity check.
+  The team used the server API after restart. Live schema, integrity and preservation of all seven table
+  counts remain unverified (#4463).
+- The first ten-minute baseline passed all 21 readings. During the measured hour from 22:05 to 23:05 UTC,
+  the server logged 19,390 responses and the proxy logged 12,528. Neither logged a 5xx response. There
+  were no pauses of a second or more and no project lists over four seconds. The longest list took
+  607 ms at the server and 644 ms at the proxy.
+- The median for compressed usage totals had to stay below 50 ms at both points. Across 54 responses
+  per log it was 42 ms at the server and 51.11675 ms at the proxy. The 99th percentiles were 192 ms and
+  194.8 ms respectively, both within the one-second limit. The proxy median missed again in the separate
+  15-minute diagnostic at 50.703 ms, against 32 ms at the server (15 responses per log). #4395 stays open.
+- Two or more Builders were active in 267 of 342 readings during the hour and 67 of 85 in the last quarter.
+  Both scheduled test runs passed. Two additional readings outside those turns flagged test processes
+  without identifying their source. No other database user appeared in 3,199 samples. Gaps of up to
+  1.16 seconds could hide shorter uses.
+- The diagnostic from 23:15 to 23:30 UTC had two or more Builders active in only 32 of 86 readings.
+  A full hour under heavy load remains outstanding. Neither faster pane reads (#4417) nor faster inbox
+  processing (#4419) was demonstrated at comparable load.
+- The dashboard and session page showed no false alarms. No live stall or loss of connection occurred,
+  so recovery remains untested (#4418). QA closed both tabs. A session using its saved Codex settings
+  started, became ready and answered a message without manual intervention.
+- The Architect still had a refresh due for the current session after the temporary deferral expired.
+  The check could not isolate the effect of an older session. The Architect can still reply in existing
+  threads while the restriction remains in place (#4403).
+- The website now links to v6.9.1 and serves the updated Help pages (TangleClaw-Website #14 and #15).
+
 ## 2026-12-29 — Prepare v6.9.1 for release
 
 <!-- prawduct: type=chore | scope=release-v691 -->
