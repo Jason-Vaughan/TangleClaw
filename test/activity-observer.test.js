@@ -17,6 +17,8 @@ const { createTmuxSandbox } = require('./helpers/tmux-sandbox');
 const observerMod = require('../lib/activity-observer');
 const { createObserver, ACTIVITY, TICK_BUDGET_MS, FRESH_MS, captureAsync } = observerMod;
 
+require('./_tmux-guard').installTmuxGuard();
+
 /**
  * A fake clock and harness.
  * @param {object} opts - Sessions, per-capture cost, verdict function
