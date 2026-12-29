@@ -29,6 +29,7 @@ const { checkScreenDocs } = require('../lib/surface-docs-parity');
 const { VERB_ROSTER, renderHelpManifest } = require('../lib/tc-verbs');
 const { readCliDocs } = require('../scripts/cli-docs-parity');
 const { buildBundle } = require('../scripts/export-public-help-kb');
+const { scan, readSources, checkRepository } = require('../scripts/retired-name-guard');
 
 const ROOT = path.join(__dirname, '..');
 const SCREENS = 'docs/ui-surfaces.json';
@@ -42,6 +43,154 @@ const GUIDES = 'docs/help/';
 const manifest = JSON.parse(read('docs/manual-manifest.json'));
 const { pages } = manifest;
 const { version } = JSON.parse(read('version.json'));
+
+describe('the retired names stay out of active copy (#4423)', () => {
+  const inspect = (file, text, rules) => scan(new Map([[file, text]]), rules);
+
+  it('checks the repository in both the small tier and the records job', () => {
+    assert.deepEqual(checkRepository(ROOT), []);
+  });
+
+  function sourceFixture(t) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-name-guard-'));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    function write(file, text = '') {
+      const target = path.join(root, file);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, text);
+    }
+    for (const file of ['server.js', 'bin/tc', 'public/index.html', 'lib/app.js', 'scripts/check.js',
+      'docs/release-process.md', 'data/global-rules.md', 'CONTRIBUTING.md', 'CHANGELOG.md']) write(file);
+    return { root, write };
+  }
+
+  const card = 'website/src/app/page.tsx';
+  const copy = '<h1>Project Master</h1>';
+
+  it('accepts the retired root website both absent and present without reading its copy', (t) => {
+    const { root, write } = sourceFixture(t);
+    const active = readSources(root);
+    assert.deepEqual(scan(active), []);
+    write(card, copy);
+    write('website/src/other.tsx', copy);
+    assert.deepEqual(readSources(root), active);
+  });
+
+  it('flags the same copy in active files and nested website directories', (t) => {
+    const { root, write } = sourceFixture(t);
+    write(card, copy);
+    const paths = ['docs/website/guide.md', 'lib/website/src/app/page.tsx', 'public/index.html', 'public/' + card];
+    for (const file of paths) write(file, copy);
+    assert.deepEqual(scan(readSources(root)).map((hit) => hit.split('. Use ')[0]),
+      paths.map((file) => `${file}:1: "Project Master"`));
+  });
+
+  it('points to every spelling, including the start of wrapped or split text', () => {
+    for (const [file, sample] of [
+      ['public/view.js', 'title = "Project Master"'],
+      ['public/website/src/app/page.tsx', '<h1>Admin-Master</h1>'],
+      ['bin/tc', 'say("projectMaster")'],
+      ['docs/help/start.md', 'ADMIN\tMaster'],
+      ['docs/release-process.md', 'Project\n Master'],
+      ['README.md', 'Project‑Master'],
+      ['data/global-rules.md', 'admin—MASTER'],
+      ['changelog.d/1.entry.fixed.md', 'Project.Master'],
+      ['lib/primer.js', 'const role = "Admin_Master"'],
+      ['lib/routes/example.js', "logEvent: 'ProjectMaster'"],
+      ['server.js', "log.info('Project Master relaunch')"],
+      ['server.js', "log.warn('Admin ' +\n  'Master')"],
+      ['scripts/show.js', "print('Pro' + 'ject-Mas' + 'ter')"]
+    ]) {
+      const hits = inspect(file, 'first\n' + sample);
+      assert.equal(hits.length, 1, sample);
+      assert.ok(hits[0].startsWith(file + ':2: '), hits[0]);
+      assert.match(hits[0], /Admin-PM.*Admin Fleet Settings/);
+    }
+  });
+
+  it('keeps the order stable and checks strings on both sides of comments', () => {
+    const hits = scan(new Map([
+      ['z.js', '// Project Master\nlog("https://example.org", "Admin-Master"); // AdminMaster'],
+      ['a.js', '/* Project Master */ show(`Project Master`); /* AdminMaster */ show("projectMaster")']
+    ]));
+    assert.deepEqual(hits.map((hit) => hit.split('. Use ')[0]),
+      ['a.js:1: "Project Master"', 'a.js:1: "projectMaster"', 'z.js:2: "Admin-Master"']);
+    assert.deepEqual(inspect('a.html', '<!-- Project Master -->'), []);
+    assert.deepEqual(inspect('a.css', '/* Admin-Master */'), []);
+    assert.deepEqual(inspect('a.md', 'Admin Fleet, Admin Fleet Settings, Admin-PM, Project Manager, project mastery, /api/master'), []);
+  });
+
+  it('keeps comment boundaries after regex literals with backticks, slashes and quotes', () => {
+    const lines = [
+      "const fence = /^[ \\t]*(```|~~~)/; // Project Master",
+      "/** Project Master's `id` is historical. */ show('Admin-Master');",
+      "const key = cell.replace(/`/g, ''); // Project Master",
+      "/** Project Master",
+      " * Keep the caller's `id` here.",
+      " */ log('Project Master'); // project-master",
+      "const url = /https?:[/]{2}[^\\s\"'`\\/]+/gi; /* Project Master */ show('projectMaster')",
+      "if (ready()) /[`'/]/.test(s); // Project Master",
+      "function hasTick(s) { return /`/.test(s); } /* Admin-Master */",
+      "show(total / divisor, 'https://example.org/Project-Master'); // Project Master"
+    ];
+    assert.deepEqual(inspect('lib/example.js', lines.join('\r\n')).map((hit) => hit.split('. Use ')[0]), [
+      'lib/example.js:2: "Admin-Master"', 'lib/example.js:6: "Project Master"',
+      'lib/example.js:7: "projectMaster"', 'lib/example.js:10: "Project-Master"'
+    ]);
+  });
+
+  it('checks template text and nested code without treating quoted comment markers as comments', () => {
+    const lines = [
+      "const label = `It's https://example.org/Project-Master",
+      "  ${name.replace(/`/g, '') /* Project Master */} // Admin-Master",
+      "  ${ok ? `nested ${value} Project Master` : '/* adminMaster */'}`; // Project Master",
+      "/** Project Master */ show(\"it's \\\"// Project Master\\\"\"); // AdminMaster",
+      "const pattern = /project-master/; // Project Master"
+    ];
+    assert.deepEqual(inspect('public/example.js', lines.join('\n')).map((hit) => hit.split('. Use ')[0]), [
+      'public/example.js:1: "Project-Master"', 'public/example.js:2: "Admin-Master"',
+      'public/example.js:3: "Project Master"', 'public/example.js:3: "adminMaster"',
+      'public/example.js:4: "Project Master"', 'public/example.js:5: "project-master"'
+    ]);
+  });
+
+  it('keeps the exact alias position beside comments and another use on the same line', () => {
+    const file = 'lib/legacy.js';
+    const alias = "const id = 'project-master';";
+    const source = "/** Project Master's old `id` */\n/* 🗨 */ " + alias + " log('Project Master');";
+    const hits = inspect(file, source, [[file, alias, 'Existing identifier']]);
+    assert.deepEqual(hits.map((hit) => hit.split('. Use ')[0]), ['lib/legacy.js:2: "Project Master"']);
+  });
+
+  it('permits one exact occurrence and rejects stale, broad or overlapping exceptions', () => {
+    const file = 'lib/compat.js';
+    const alias = "const alias = 'project-master';";
+    const rule = [file, alias, 'Stored alias'];
+    assert.deepEqual(inspect(file, alias, [rule]), []);
+    assert.equal(inspect(file, alias + ' show("Project Master")', [rule]).length, 1);
+    assert.equal(inspect(file, alias + '\n' + alias, [rule]).length, 1);
+    assert.equal(inspect('other.js', alias).length, 1);
+    assert.throws(() => inspect(file, '// ' + alias, [rule]), /Stale/);
+    assert.throws(() => inspect(file, alias, [[file, 'project-master', 'too broad']]), /specific context/);
+    assert.throws(() => inspect(file, alias, [rule, [...rule]]), /Overlapping/);
+    assert.throws(() => inspect(file, alias, [[file, alias, '']]), /Invalid/);
+    assert.throws(() => scan(new Map(), [rule]), /missing exception input/);
+  });
+
+  it('checks the unreleased changelog and release index but preserves published notes', () => {
+    const retired = 'Project Master';
+    const released = '\n## [1.2.3] - 2026-01-01\n' + retired;
+    assert.deepEqual(inspect('CHANGELOG.md', '## [Unreleased]' + released), []);
+    assert.equal(inspect('CHANGELOG.md', retired + released).length, 1);
+    assert.deepEqual(inspect('docs/releases/v1.2.3.md', retired), []);
+    assert.equal(inspect('docs/releases/index.md', retired).length, 1);
+    assert.equal(inspect('docs/adr/0999-new.md', retired).length, 1);
+  });
+
+  it('fails closed when required source directories are absent', () => {
+    assert.throws(() => checkRepository(path.join(ROOT, 'docs')), /ENOENT|Expected source directory/);
+  });
+});
 
 describe('the command reference and tc agree (#4409)', () => {
   it('has every command and flag in the section of its verb, and nothing else', () => {

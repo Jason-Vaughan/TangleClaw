@@ -296,7 +296,7 @@ describe('POST /api/master/api-token/rotate (#3978)', () => {
       const res = await send('POST', URL_PATH, {}, operator);
 
       assert.equal(res.status, 200, res.raw);
-      assert.match(logged, /Project Master API token replaced/, 'the replacement is logged');
+      assert.match(logged, /Admin-PM API token replaced/, 'the replacement is logged');
       const rows = store.getDb().prepare('SELECT * FROM activity_log ORDER BY id').all();
       const row = rows.find((r) => JSON.stringify(r).includes('operator-api-token-replacement'));
       assert.ok(row, 'and recorded');
