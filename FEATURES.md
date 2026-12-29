@@ -1,6 +1,6 @@
 # Feature Index
 
-## v6.9.1 — Session responsiveness, cross-fleet messages and chunk handoffs
+## v6.9.1 — Background Pane Reads, Connection Alerts and Cross-Fleet Messages
 
 - **Model switch timing (#4305)** — `test/model-switch.test.js`. The test confirms the switch after two missed polls, independent of machine speed. See `test/model-switch.test.js`.
 - **Connection alerts after five seconds without an answer (#4418)** — `public/reconnect-policy.js`. The dashboard and session page wait five seconds before reporting an outage. Any response counts, even a refusal. The dashboard tracks the project list separately and reports an explicit refusal immediately. See `test/reconnect-policy.test.js`.
