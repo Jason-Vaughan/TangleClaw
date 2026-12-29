@@ -1566,7 +1566,7 @@ route('POST', '/api/advisor/send', async (req, res, _params, body) => {
  */
 function _masterAuthorityProofOptions(action) {
   return {
-    logEvent: 'Refused a Project Master authority change',
+    logEvent: 'Refused an Admin-PM authority change',
     logContext: {},
     fallbackAction: action,
     sameOriginWhat: 'An Admin-PM authority change',
@@ -1663,7 +1663,7 @@ route('POST', '/api/master/api-token/rotate', (req, res) => {
   store.config.save(config);
   masterAuthority.recordApiTokenReplacement(config, replaced.replacedAt);
   const restartNeeded = master.readMasterTokenState(config).apiTokenStale;
-  log.info('Project Master API token replaced', { by: proof.actor || 'operator', restartNeeded });
+  log.info('Admin-PM API token replaced', { by: proof.actor || 'operator', restartNeeded });
   jsonResponse(res, 200, { replaced: true, replacedAt: replaced.replacedAt, restartNeeded });
 });
 

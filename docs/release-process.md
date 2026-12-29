@@ -234,6 +234,37 @@ see, is in [In-app help](in-app-help.md#what-keeps-help-true).
 This gate blocks. The note about a pull request without a documentation change
 (`lib/docs-parity-gate.js`) is a separate hint in the wrap drawer and blocks nothing.
 
+### Check names before opening a pull request
+
+Run `node scripts/retired-name-guard.js` from the repository root. The same check
+runs in `test/release-docs-parity.test.js` in the small tier and the records job.
+Use **Admin Fleet** for the fleet, **Admin Fleet Settings** for its settings and
+**Admin-PM** for the role. A **Project Manager** coordinates one project.
+
+The check reads dashboard source, Help, `bin/tc*`, server and library
+code (including log messages and primers), scripts, product data, active docs,
+root Markdown and changelog fragments. It recognizes changes in case, spacing,
+punctuation, line breaks and simple string concatenation. It checks source text.
+Review computed labels in the running interface as well.
+
+The live site moved to `Jason-Vaughan/TangleClaw-Website`. Until #4444 in
+milestone #180 deletes the retired `website/` tree at the repository root,
+the guard neither scans nor requires that tree. Nested paths such as
+`public/website/` remain in scope. Remove this temporary note with #4444.
+
+- Exit 0 means the check found no retired names outside reviewed exceptions.
+- Exit 1 lists the file, first line and spelling of each finding. Correct the
+  displayed words and keep existing API identifiers and discovery names intact.
+- Exit 2 means an input or exception needs attention. Restore missing sources
+  or review the exception against its original contract before rerunning.
+
+Published version sections of `CHANGELOG.md` and versioned notes in
+`docs/releases/` are historical. The release index and unreleased entries
+stay in scope. For a required historical quotation, migration hint or
+compatibility identifier, ask for review of the exact path, literal context
+and reason in the script's exception list. Each entry covers one occurrence.
+Remove it when the reference goes away. A second use needs its own review.
+
 ## Files a release needs besides the version
 
 Two tests fail a release PR that carries only `version.json` and the promoted `CHANGELOG.md`:
