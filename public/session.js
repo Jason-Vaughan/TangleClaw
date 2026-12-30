@@ -27,6 +27,8 @@ const projectName = sessionProjectName();
 
 const sessionState = {
   project: null,
+  // Undefined until classification finishes, null for an ordinary project.
+  utilityRaw: undefined,
   config: null,
   engines: [],
   session: null,
@@ -603,6 +605,56 @@ function setConnected(connected) {
 }
 
 // ── Data Loading ──
+
+// Only the server can establish the provisioned seat (including its home).
+// Reserve the four names even on a redacted, old or conflicting response.
+function bindUtilityTerminal(project) {
+  if (!project?.name || project.name !== projectName || !Number.isSafeInteger(project.id) || project.id <= 0) {
+    sessionState.utilityRaw?.stop();
+    sessionState.utilityRaw = undefined;
+    return;
+  }
+  const keys = new Map([['Admin-Claude', 'admin-claude'], ['Admin-Codex', 'admin-codex'],
+    ['Admin-AGY', 'admin-agy'], ['Admin-Grok', 'admin-grok']]);
+  const key = keys.get(project.name);
+  const reserved = name => [...keys.keys()].some(n => n.toLowerCase() === name?.toLowerCase());
+  if (!reserved(projectName) && !reserved(project.name) && !project.adminUtilitySeat &&
+      !project.tags?.includes('admin-fleet-utility-seat')) {
+    sessionState.utilityRaw = null;
+    return;
+  }
+  const current = target => {
+    const live = sessionState.session;
+    return Boolean(key && project.adminUtilitySeat === key && project.name === projectName &&
+      sessionState.project?.id === target.projectId && project.id === target.projectId &&
+      Number.isSafeInteger(project.id) && Number.isSafeInteger(target.sessionId) &&
+      live?.active && live.sessionMode !== 'webui' && live.project === project.name &&
+      live.sessionId === target.sessionId && !sessionState.ended && !sessionState.wrapping &&
+      !sessionState.masterOpen && !sessionState.advisorOpen);
+  };
+  if (typeof window.tcAdminRaw !== 'function') {
+    sessionState.utilityRaw = undefined;
+    return;
+  }
+  sessionState.utilityRaw = window.tcAdminRaw('terminalFrame', {
+    url: '/api/sessions/' + encodeURIComponent(project.name) + '/raw-terminal',
+    target: () => ({ projectId: project.id, sessionId: sessionState.session?.sessionId }),
+    current, theme: () => sessionState.config?.theme || 'dark', onReady: () => applyTerminalLayout(),
+    onStop: () => { ctrlArmed = false; paintCtrlKey(); }
+  }) ?? undefined;
+  sessionState.utilityRaw?.stop(false);
+}
+
+// Command handlers are wired before the initial parallel reads complete.
+// A missing project or a failed sibling read must leave both paths closed.
+function canSendSessionCommand() {
+  const raw = sessionState.utilityRaw;
+  if (raw === null || raw?.inspect()?.mode === 'input') return true;
+  showBannerActionToast(raw
+    ? 'Enable input on this terminal before sending commands.'
+    : 'Waiting for project details. Reload if the project could not be loaded.', true);
+  return false;
+}
 
 /**
  * Load project data and populate the banner.
@@ -1651,6 +1703,7 @@ function buildUpdatePrompt(data) {
  * @param {object} data - Update status data
  */
 async function injectUpdatePrompt(data) {
+  if (!canSendSessionCommand()) return;
   const prompt = buildUpdatePrompt(data);
   const result = await apiMutate(
     `/api/sessions/${encodeURIComponent(projectName)}/command`,
@@ -2164,9 +2217,12 @@ async function pollStatus() {
       if (sessionState.ended || reconnectTimer || reconnectExhausted
         || sessionState.terminalAttachedSessionId !== data.sessionId
         || sessionState.session?.sessionId !== data.sessionId || !data.tmuxSession) return null;
+      if (sessionState.utilityRaw !== null) return sessionState.utilityRaw?.inspect() || null;
       return { frame: document.getElementById('terminalFrame'), arg: projectName };
     });
   }
+  if (sessionState.utilityRaw && (!data?.active || data.wrapping || data.project !== projectName ||
+      data.sessionId !== sessionState.terminalAttachedSessionId)) sessionState.utilityRaw.stop(false);
   if (!data) return;
 
   sessionState.session = data;
@@ -2384,6 +2440,7 @@ let countdownTimer = null;
  * @param {object} statusData
  */
 function handleSessionEnded(statusData) {
+  sessionState.utilityRaw?.stop();
   sessionState.ended = true;
   stopPolling();
   cancelReconnectEpisode();
@@ -2863,7 +2920,10 @@ function setMasterDrawerStatus(status, text, showRetry) {
  * Open the Master drawer and run the ensure-then-attach flow.
  */
 function openMasterDrawer() {
+  if (sessionState.advisorOpen) closeAdvisorDrawer();
+  sessionState.utilityRaw?.stop(false);
   sessionState.masterOpen = true;
+  document.getElementById('masterDrawer').inert = false;
   document.getElementById('masterBackdrop').classList.add('open');
   document.getElementById('masterDrawer').classList.add('open');
   document.getElementById('masterBtn').setAttribute('aria-expanded', 'true');
@@ -2877,6 +2937,10 @@ function openMasterDrawer() {
  */
 function closeMasterDrawer() {
   sessionState.masterOpen = false;
+  sessionState.masterAttempt = null;
+  sessionState.masterEnsuring = false;
+  sessionState.masterRaw?.stop();
+  document.getElementById('masterDrawer').inert = true;
   document.getElementById('masterBackdrop').classList.remove('open');
   document.getElementById('masterDrawer').classList.remove('open');
   document.getElementById('masterBtn').setAttribute('aria-expanded', 'false');
@@ -2892,8 +2956,11 @@ function closeMasterDrawer() {
 async function ensureMasterDrawerAttached() {
   if (sessionState.masterEnsuring) return;
   sessionState.masterEnsuring = true;
+  const attempt = sessionState.masterAttempt = {};
+  const generation = sessionState.masterRaw?.generation;
   setMasterDrawerStatus('pending', 'Starting the Admin-PM session…');
   const result = await api('/api/master/ensure', { method: 'POST' });
+  if (sessionState.masterAttempt !== attempt) return;
   sessionState.masterEnsuring = false;
   if (!result) {
     // Same rule as the dashboard's panel, and it has to be the same rule: two
@@ -2915,7 +2982,7 @@ async function ensureMasterDrawerAttached() {
   // the enforcement tier but not the guard readback, and that readback is what
   // says whether the level is actually in force.
   if (masterBar) masterBar.loadAccess();
-  attachMasterDrawerFrame();
+  if (generation === sessionState.masterRaw?.generation) attachMasterDrawerFrame()?.view();
 }
 
 /**
@@ -2927,11 +2994,14 @@ async function ensureMasterDrawerAttached() {
  */
 function attachMasterDrawerFrame() {
   const frame = document.getElementById('masterDrawerFrame');
-  if (frame.dataset.attached === 'true') return;
-  frame.dataset.attached = 'true';
-  window.tcWireTerminalFrame(window, frame,
-    () => (sessionState.config && sessionState.config.theme) || 'dark');
-  frame.src = '/terminal/?arg=tangleclaw-master';
+  if (frame._adminRaw) return frame._adminRaw;
+  const theme = () => (sessionState.config && sessionState.config.theme) || 'dark';
+  window.tcWireTerminalFrame(window, frame, theme);
+  sessionState.masterRaw = window.tcAdminRaw?.('masterDrawerFrame', {
+    theme, target: () => ({ seat: 'master' }),
+    current: () => sessionState.masterOpen && !sessionState.masterEnsuring
+  });
+  return sessionState.masterRaw;
 }
 
 // ── Advisor (Morpheus) Drawer (#2819) ──
@@ -2951,7 +3021,10 @@ function setAdvisorDrawerStatus(status, text) {
  * Open the Advisor drawer and run the ensure-then-attach flow.
  */
 function openAdvisorDrawer() {
+  if (sessionState.masterOpen) closeMasterDrawer();
+  sessionState.utilityRaw?.stop(false);
   sessionState.advisorOpen = true;
+  document.getElementById('advisorDrawer').inert = false;
   document.getElementById('advisorBackdrop').classList.add('open');
   document.getElementById('advisorDrawer').classList.add('open');
   document.getElementById('advisorBtn').setAttribute('aria-expanded', 'true');
@@ -2965,6 +3038,10 @@ function openAdvisorDrawer() {
  */
 function closeAdvisorDrawer() {
   sessionState.advisorOpen = false;
+  sessionState.advisorAttempt = null;
+  sessionState.advisorEnsuring = false;
+  sessionState.advisorRaw?.stop();
+  document.getElementById('advisorDrawer').inert = true;
   document.getElementById('advisorBackdrop').classList.remove('open');
   document.getElementById('advisorDrawer').classList.remove('open');
   document.getElementById('advisorBtn').setAttribute('aria-expanded', 'false');
@@ -3123,8 +3200,11 @@ async function openAdvisorSettingsFromMaster() {
 async function ensureAdvisorDrawerAttached() {
   if (sessionState.advisorEnsuring) return;
   sessionState.advisorEnsuring = true;
+  const attempt = sessionState.advisorAttempt = {};
+  const generation = sessionState.advisorRaw?.generation;
   setAdvisorDrawerStatus('pending', 'Starting Advisor session…');
   const result = await api('/api/advisor/launch', { method: 'POST' });
+  if (sessionState.advisorAttempt !== attempt) return;
   sessionState.advisorEnsuring = false;
   if (!result) {
     const unknown = api.lastErrorCode === 'ADVISOR_LIVENESS_UNKNOWN';
@@ -3133,7 +3213,7 @@ async function ensureAdvisorDrawerAttached() {
   }
   setAdvisorDrawerStatus('live', result.created ? 'Advisor session started' : 'Advisor session live');
   if (advisorBar) advisorBar.loadModel(result.engine || null);
-  attachAdvisorDrawerFrame();
+  if (generation === sessionState.advisorRaw?.generation) attachAdvisorDrawerFrame()?.view();
 }
 
 /**
@@ -3141,11 +3221,14 @@ async function ensureAdvisorDrawerAttached() {
  */
 function attachAdvisorDrawerFrame() {
   const frame = document.getElementById('advisorDrawerFrame');
-  if (frame.dataset.attached === 'true') return;
-  frame.dataset.attached = 'true';
-  window.tcWireTerminalFrame(window, frame,
-    () => (sessionState.config && sessionState.config.theme) || 'dark');
-  frame.src = '/terminal/?arg=tangleclaw-advisor';
+  if (frame._adminRaw) return frame._adminRaw;
+  const theme = () => (sessionState.config && sessionState.config.theme) || 'dark';
+  window.tcWireTerminalFrame(window, frame, theme);
+  sessionState.advisorRaw = window.tcAdminRaw?.('advisorDrawerFrame', {
+    theme, target: () => ({ seat: 'advisor' }),
+    current: () => sessionState.advisorOpen && !sessionState.advisorEnsuring
+  });
+  return sessionState.advisorRaw;
 }
 
 // ── Terminal Setup ──
@@ -3162,14 +3245,31 @@ function attachAdvisorDrawerFrame() {
  */
 function setupTerminal(iframeUrl) {
   const frame = document.getElementById('terminalFrame');
+  if (sessionState.utilityRaw === undefined) {
+    terminalSetupStarted = false;
+    sessionState.terminalAttachedSessionId = null;
+    frame.inert = true;
+    frame.blur();
+    frame.removeAttribute('src');
+    showBannerActionToast('Terminal unavailable. Reload to retry the project lookup.', true);
+    return;
+  }
   terminalSetupStarted = true;
   sessionState.terminalAttachedSessionId = (sessionState.session && sessionState.session.sessionId) || null;
   cancelReconnectEpisode();
   // Shared readiness-retry pipeline (api-helper.js): theme + the #431 ⌥+drag
   // local-selection override + the #443 touch-scroll shim + #445 drag-copy.
+  if (sessionState.utilityRaw !== null) {
+    sessionState.utilityRaw.stop(false);
+    sessionState.utilityRaw.view();
+    return;
+  }
+  frame.inert = false;
   window.tcWireTerminalFrame(window, frame,
     () => (sessionState.config && sessionState.config.theme) || 'dark', () => applyTerminalLayout());
   requestAnimationFrame(() => {
+    // A deferred navigation must still belong to a confirmed ordinary project.
+    if (sessionState.utilityRaw !== null || document.getElementById('terminalFrame') !== frame) return;
     if (iframeUrl) {
       frame.src = iframeUrl;
     } else {
@@ -3295,6 +3395,7 @@ function toggleCommandBar() {
  * @param {string} command
  */
 async function sendCommand(command) {
+  if (!canSendSessionCommand()) return;
   if (!command || sessionState.ended) return;
   // The startup admission gate (#1633): the server refuses this exact send
   // with 409 STARTUP_NOT_READY anyway, but checking here first means the
@@ -4091,6 +4192,8 @@ function toggleTerminalText() {
  */
 function _sessionTerm() {
   const frame = document.getElementById('terminalFrame');
+  if (frame?.inert) return null;
+  if (frame?._adminRaw && frame._adminRaw.inspect()?.mode !== 'input') return null;
   try {
     const win = frame && frame.contentWindow;
     return (win && (win.term || win.terminal)) || null;
@@ -4154,6 +4257,12 @@ function closePasteCatcher() {
  * silently doing nothing.
  */
 async function pasteToTerminal() {
+  const raw = document.getElementById('terminalFrame')?._adminRaw;
+  const binding = raw?.inspect();
+  if (raw && binding?.mode !== 'input') {
+    showBannerActionToast('Enable input on this terminal before pasting.', true);
+    return;
+  }
   const nav = window.navigator;
   const path = tcPastePath({
     hasClipboardRead: !!(nav.clipboard && typeof nav.clipboard.readText === 'function'),
@@ -4162,6 +4271,7 @@ async function pasteToTerminal() {
   if (path === 'clipboard') {
     try {
       const text = await nav.clipboard.readText();
+      if (raw && raw.inspect()?.binding !== binding.binding) return;
       if (text) {
         if (!insertPasteText(text)) {
           showBannerActionToast("Couldn't paste: the terminal isn't ready yet.", true);
@@ -4173,6 +4283,8 @@ async function pasteToTerminal() {
       // Permission denied / API rejection — the catcher still works.
     }
   }
+  if (raw && raw.inspect()?.binding !== binding.binding) return;
+  document.getElementById('pasteCatcher').rawBinding = binding?.binding;
   openPasteCatcher();
 }
 
@@ -4182,6 +4294,9 @@ async function pasteToTerminal() {
  * real reason and keeps the modal open.
  */
 function insertFromPasteCatcher() {
+  const raw = document.getElementById('terminalFrame')?._adminRaw;
+  if (raw && (raw.inspect()?.mode !== 'input' ||
+      raw.inspect().binding !== document.getElementById('pasteCatcher').rawBinding)) return;
   const text = document.getElementById('pasteCatcherText').value;
   if (!text) {
     showBannerActionToast('Nothing to insert — paste into the box first.', true);
@@ -4228,6 +4343,7 @@ function paintCtrlKey() {
  */
 function _terminalDoc() {
   const frame = document.getElementById('terminalFrame');
+  if (frame?._adminRaw && frame._adminRaw.inspect()?.mode !== 'input') return null;
   try {
     const win = frame && frame.contentWindow;
     return (win && win.document) || null;
@@ -4717,7 +4833,7 @@ function openWrapModal() {
  */
 function syncWrapReleaseControls() {
   const project = sessionState.project || {};
-  const mode = project.releaseMode;
+  const mode = project.releaseMode ?? sessionState.wrapReleaseMode;
   const releaseGroup = document.getElementById('wrapReleaseGroup');
   const offNote = document.getElementById('wrapReleaseOff');
   const bumpGroup = document.getElementById('wrapBumpGroup');
@@ -4763,9 +4879,12 @@ async function refreshWrapReleaseMode() {
     return false;
   }
   if (!fresh || typeof fresh.releaseMode !== 'string') return false;
-  if (!sessionState.project) sessionState.project = {};
-  if (sessionState.project.releaseMode === fresh.releaseMode) return false;
-  sessionState.project.releaseMode = fresh.releaseMode;
+  // A Wrap probe can finish before initial project discovery. It supplies
+  // release settings only and must never create an attachable project.
+  const current = sessionState.project?.releaseMode ?? sessionState.wrapReleaseMode;
+  if (current === fresh.releaseMode) return false;
+  if (sessionState.project) sessionState.project.releaseMode = fresh.releaseMode;
+  else sessionState.wrapReleaseMode = fresh.releaseMode;
   syncWrapReleaseControls();
   return true;
 }
@@ -4945,7 +5064,7 @@ async function confirmWrap() {
     // choices before anything is sent.
     if (await refreshWrapReleaseMode()) {
       const errEl = document.getElementById('wrapError');
-      errEl.textContent = `This project's release mode is now ${sessionState.project.releaseMode}. Check Release, then press Wrap again.`;
+      errEl.textContent = `This project's release mode is now ${sessionState.project?.releaseMode ?? sessionState.wrapReleaseMode}. Check Release, then press Wrap again.`;
       errEl.classList.remove('hidden');
       return;
     }
@@ -8621,6 +8740,7 @@ async function finalizeFinishedWrap(sessionId) {
  * terminal state.
  */
 function handleWrapCompleted() {
+  sessionState.utilityRaw?.stop();
   sessionState.ended = true;
   sessionState.wrapping = false;
   sessionState.wrapCompleting = false;
@@ -8740,9 +8860,7 @@ function bindEvents() {
     esc,
     onRetry: ensureMasterDrawerAttached,
     wakeTarget() {
-      const frame = document.getElementById('masterDrawerFrame');
-      if (!sessionState.masterOpen || sessionState.masterEnsuring || !frame || frame.dataset.attached !== 'true') return null;
-      return { frame, arg: 'tangleclaw-master' };
+      return sessionState.masterRaw?.inspect() || null;
     },
     // Clear any previous failure before opening: a stale error line beside a
     // modal that just opened fine is its own lie.
@@ -8761,6 +8879,19 @@ function bindEvents() {
     onLaunch: ensureAdvisorDrawerAttached
   });
   advisorBar.mount();
+  // Classic session pages do not mount the dashboard privacy control.
+  const syncRawPrivacy = () => {
+    let allow = false;
+    try {
+      const saved = window.localStorage.getItem('tc_privacyBlur');
+      allow = saved === '0' || saved === null;
+    } catch { /* storage unavailable */ }
+    document.documentElement.setAttribute('data-tc-raw-allowed', allow ? 'yes' : 'no');
+  };
+  syncRawPrivacy();
+  window.addEventListener('storage', syncRawPrivacy);
+  attachMasterDrawerFrame();
+  attachAdvisorDrawerFrame();
   $('advisorBtn').addEventListener('click', openAdvisorDrawer);
   $('advisorCloseBtn').addEventListener('click', closeAdvisorDrawer);
   $('advisorBackdrop').addEventListener('click', closeAdvisorDrawer);
@@ -9050,6 +9181,7 @@ async function initSession() {
   // Keep the terminal's prompt above the soft keyboard (#1570): the shared
   // listener publishes the visible area while the keyboard is up.
   window.tcWireVisualViewport(window, document);
+  document.getElementById('terminalFrame').inert = true;
   bindEvents();
   // Not awaited: who is signed in has nothing to do with loading the session.
   loadBannerUser();
@@ -9069,9 +9201,10 @@ async function initSession() {
     })]);
   loadVersion();
 
-  if (!sessionState.project) {
-    // Project not found
+  bindUtilityTerminal(sessionState.project);
+  if (sessionState.utilityRaw === undefined) {
     document.getElementById('bannerName').textContent = 'Not Found';
+    setupTerminal();
     return;
   }
 

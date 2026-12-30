@@ -10,7 +10,7 @@
 // even after they hit Cmd+Shift+R. The network-first carve-out below
 // is the structural fix; this bump is the one-time unblock for
 // existing installs.
-const CACHE_NAME = 'tangleclaw-v3-90';
+const CACHE_NAME = 'tangleclaw-v3-91';
 const STATIC_ASSETS = [
   '/',
   '/style.css',
@@ -461,6 +461,7 @@ self.addEventListener('fetch', (event) => {
   // A Raw attachment belongs to one browser view. Never consult CacheStorage,
   // even offline. A response's no-store header alone cannot prevent cache.put.
   if (url.pathname.startsWith('/raw-terminal/') ||
+      /^\/api\/admin-fleet\/raw-terminal\/?$/.test(url.pathname) ||
       /^\/api\/sessions\/[^/]+\/raw-terminal\/?$/.test(url.pathname)) {
     event.respondWith(fetch(event.request, { cache: 'no-store' }));
     return;

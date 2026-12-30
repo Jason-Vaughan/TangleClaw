@@ -1368,9 +1368,18 @@ describe('medusa-wake — a live 167x27 Antigravity pane whose composer hides th
       assert.deepEqual(wake._assessPane(lines, ANTIGRAVITY, cursor), { idle: false, reason: 'not-at-rest' });
     });
 
-    it('a draft that is not the nudge', () => {
+    it('refuses a confirmed draft as input even without the idle hint (#4482)', () => {
       const { lines, cursor } = holding(['> please look at the failing test before you reply']);
-      assert.deepEqual(wake._assessPane(lines, ANTIGRAVITY, cursor), { idle: false, reason: 'not-at-rest' });
+      assert.deepEqual(wake._assessPane(lines, ANTIGRAVITY, cursor), { idle: false, reason: 'composer-has-input' });
+      for (const uncertain of [
+        lines.slice(0, -2), lines.slice(0, -1), lines.slice(UPPER + 1),
+        [...lines, '> Yes', '  No'], [...lines, 'Tab to select'], [...lines, 'Esc to exit']
+      ]) {
+        assert.deepEqual(wake._assessPane(uncertain, ANTIGRAVITY, cursor), { idle: false, reason: 'not-at-rest' });
+      }
+      for (const [marker, reason] of [['esc to cancel', 'turn-in-flight'], ['  ◯ builder  Working', 'agents-running']]) {
+        assert.deepEqual(wake._assessPane([...lines.slice(0, -1), marker], ANTIGRAVITY, cursor), { idle: false, reason });
+      }
     });
 
     it('a composer whose lower border was not seen', () => {
@@ -4978,6 +4987,41 @@ describe('sustained wake blockage (#4457)', () => {
       scan(90000);
       assert.equal(wake.wakeBlockFor(masterRecord).reason, 'input');
       assert.deepEqual(w.masterInjected, []);
+    });
+  }
+
+  for (const master of [false, true]) {
+    it('warns on a missing-hint draft and recovers after ' + (master ? 'Admin-PM drain' : 'project clearance'), () => {
+      const session = master
+        ? { ...antigravitySession(), id: 'master', isMaster: true, medusaWake: true }
+        : antigravitySession();
+      const rule = '─'.repeat(80);
+      const line = '> pending draft';
+      const w = installWorld({
+        sessions: master ? [] : [session], masterRecord: master ? session : null,
+        pane: [rule, line, rule, ' '.repeat(60) + 'Gemini 3.8 Flash'],
+        cursor: { line, x: line.length }
+      });
+      scan();
+      scan(89999);
+      assert.equal(wake.wakeBlockFor(session), null);
+      scan(1);
+      assert.equal(wake.wakeBlockFor(session).reason, 'input');
+      assert.deepEqual([...w.masterInjected, ...w.injected], []);
+      if (master) {
+        w.status.unread = 0;
+        w.inbox.length = 0;
+        scan(5000);
+        assert.deepEqual(w.masterInjected, []);
+      } else {
+        w.pane = AG_IDLE_PANE;
+        w.cursor = null;
+        scan(5000); // Changed transcript resets the idle streak.
+        assert.equal(w.injected.length, 0);
+        tickThroughDebounce();
+        assert.equal(w.injected.length, 1);
+      }
+      assert.equal(wake.wakeBlockFor(session), null);
     });
   }
 

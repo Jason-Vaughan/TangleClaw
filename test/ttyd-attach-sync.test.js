@@ -148,3 +148,65 @@ describe('Modern Raw target identity (#4448)', () => {
     await assert.rejects(ttydAttach.rawTarget(store, request, exec));
   });
 });
+
+describe('Admin Raw target identity (#4482)', () => {
+  const launch = 'abcdefgh0123456789abcd';
+  function fixture(seat, options = {}) {
+    return async (cmd, args) => {
+      assert.equal(cmd, 'tmux');
+      assert.equal(args[0], '-N');
+      assert.ok(!args.join(' ').includes(launch));
+      const backing = args.includes('-L') || args.includes('/tmp/backing');
+      if (args.includes('show-environment')) {
+        const token = backing ? options.backingLaunch || launch : options.launch ?? launch;
+        return { stdout: 'TANGLECLAW_ROLE=' + (options.role || seat) + '\nTANGLECLAW_LAUNCH_ID=' + token + '\n' };
+      }
+      assert.ok(args.includes('=tangleclaw-' + seat + ':'));
+      const socket = backing ? '/tmp/backing' : '/tmp/default';
+      const target = options.name || 'tangleclaw-' + seat;
+      const processInfo = options.proxy && !backing ? '1,tmux' : '0,cli';
+      return { stdout: [socket, options.panes || 1, 0, 87, '$2', target, '@4', options.pane || '%6',
+        1, 100, 30, 'on', processInfo].join(',') };
+    };
+  }
+
+  for (const seat of ['master', 'advisor']) {
+    it('pins the role, socket, launch and pane of ' + seat + ' without a project', async () => {
+      const resolve = (opts) => ttydAttach.rawTarget({}, { seat, mode: 'view' }, fixture(seat, opts));
+      const current = await resolve({ proxy: true });
+      assert.deepEqual(current.prefix, ['-S', '/tmp/backing']);
+      assert.deepEqual(current.proxy.prefix, ['-S', '/tmp/default']);
+      assert.equal(current.seat, seat);
+      assert.ok(!JSON.stringify(current).includes(launch));
+      const args = ttydAttach.rawArgs('/tmp/client', current, 'view');
+      assert.ok(!args.includes('--writable'));
+      assert.match(args.at(-1), /attach-session -E -r -f ignore-size/);
+      assert.notDeepEqual(await resolve({ pane: '%9' }), await resolve({}));
+      assert.notDeepEqual(await resolve({ launch: 'z'.repeat(22) }), await resolve({}));
+      for (const opts of [{ panes: 2 }, { role: 'project' }, { launch: '' }, { launch: 'bad' },
+        { name: 'other' }, { proxy: true, backingLaunch: 'x'.repeat(22) }]) {
+        await assert.rejects(resolve(opts), /Raw terminal unavailable/);
+      }
+    });
+  }
+
+  it('never resolves arbitrary client tmux names as seats', async () => {
+    await assert.rejects(ttydAttach.rawTarget({}, { seat: 'tangleclaw-master', mode: 'input' },
+      () => assert.fail('unexpected tmux lookup')), /Raw terminal unavailable/);
+  });
+});
+
+describe('Admin utility seat identity (#4482)', () => {
+  const { ADMIN_UTILITY_SEAT_DEFS, ADMIN_SEAT_TAG } = require('../lib/admin-utility-seats');
+  const home = require('../lib/tangleclaw-home').baseDir();
+  for (const { key, name } of ADMIN_UTILITY_SEAT_DEFS) {
+    it('checks both the home and management tag of ' + name, () => {
+      const row = { name, path: path.join(home, 'admin-seats', key), tags: [ADMIN_SEAT_TAG] };
+      assert.equal(ttydAttach.utilityIdentity(row), key);
+      assert.equal(ttydAttach.utilityIdentity({ ...row, path: '/other' }), 'collision');
+      assert.equal(ttydAttach.utilityIdentity({ ...row, tags: [] }), 'collision');
+      assert.equal(ttydAttach.utilityIdentity({ ...row, name: 'Other' }), 'collision');
+      assert.equal(ttydAttach.utilityIdentity({ name: 'Admin-Other' }), null);
+    });
+  }
+});

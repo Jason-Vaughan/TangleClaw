@@ -540,6 +540,8 @@ with `tc capabilities`, which reports it read-only.
 
 In the Fleet Shell you talk to a session in its **Chat**, with an optional **True Raw CLI** view; **Chat history and recents** finds earlier conversations. The Classic View opens the **Session page** with the terminal itself. Its **Session tools** are the command bar, peek, copy and paste, upload and the secure clipboard. **Kill session** ends a session at once, without a wrap.
 
+Admin-Claude, Admin-Codex, Admin-AGY and Admin-Grok open read-only, even from a direct link. Select **Enable input** and confirm before typing, pasting or sending a command. Switching seats or hiding the page ends that permission. Select **Open read-only** to reconnect.
+
 Sessions are the core of TangleClaw — they're how you interact with AI engines on your projects.
 
 ### Seeing the live CLI in Modern

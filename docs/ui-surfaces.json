@@ -736,7 +736,7 @@
     {
       "title": "Admin Fleet",
       "help": "help-fleets-and-roles#admin-pm",
-      "checked": "6a58590552d4: chat, terminal, attachments and the seats belong to Admin-PM, which this section introduces",
+      "checked": "9ab5d737e0c7: Admin-PM and Advisor open read-only terminals, with separate confirmation for keyboard input and paste",
       "controls": {
         "public/api-helper.js": [
           "button #…PasteBtn Paste | aria-label: Paste into Admin-PM terminal",
@@ -747,13 +747,18 @@
           "button #…WrapBtn Wrap",
           "choice [AccessRead] READ",
           "choice [AccessWrite] WRITE",
+          "input",
           "input:file #…UploadInput"
         ],
         "public/index.html": [
+          "button Open read-only",
+          "button Open read-only",
           "screen #masterPanel Admin Fleet"
         ],
         "public/session.html": [
           "button #masterCloseBtn &times; | aria-label: Close Admin Fleet",
+          "button Open read-only",
+          "button Open read-only",
           "screen:dialog #masterDrawer Admin Fleet"
         ],
         "public/ui.js": [
@@ -1710,7 +1715,7 @@
     {
       "title": "Session page",
       "help": "user-guide#sessions",
-      "checked": "11595dad529f: terminal, status, chime, account and sign out are described for the Classic View in this part of the guide",
+      "checked": "5168aa03aee3: the four utility seats use read-only terminals with a per-view input confirmation on the Classic session page",
       "controls": {
         "public/session.html": [
           "button #advisorBtn aria-label: Open Advisor",
@@ -1726,6 +1731,7 @@
           "button #settingsCloseBtn Close",
           "button #signOutBtn Sign out",
           "button #stayBtn Stay",
+          "button Open read-only",
           "input:checkbox #mouseToggle",
           "screen #settingsModal",
           "screen:dialog Session settings",
@@ -1738,7 +1744,8 @@
         "public/session.js": [
           "button #sessionUnreachableRetryBtn Retry now",
           "button [btn] …",
-          "choice Ask the agent"
+          "choice Ask the agent",
+          "tcAdminRaw(terminalFrame)"
         ]
       }
     },
