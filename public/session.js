@@ -632,7 +632,11 @@ function bindUtilityTerminal(project) {
       live.sessionId === target.sessionId && !sessionState.ended && !sessionState.wrapping &&
       !sessionState.masterOpen && !sessionState.advisorOpen);
   };
-  sessionState.utilityRaw = window.tcAdminRaw?.('terminalFrame', {
+  if (typeof window.tcAdminRaw !== 'function') {
+    sessionState.utilityRaw = undefined;
+    return;
+  }
+  sessionState.utilityRaw = window.tcAdminRaw('terminalFrame', {
     url: '/api/sessions/' + encodeURIComponent(project.name) + '/raw-terminal',
     target: () => ({ projectId: project.id, sessionId: sessionState.session?.sessionId }),
     current, theme: () => sessionState.config?.theme || 'dark', onReady: () => applyTerminalLayout(),
