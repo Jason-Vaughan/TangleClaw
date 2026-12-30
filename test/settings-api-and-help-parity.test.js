@@ -134,7 +134,7 @@ describe('the settings registry (docs/settings-registry.json)', () => {
   it('Admin Fleet Settings writes the wake preference only under global master, leaving the project key file-only', async () => {
     assert.equal(helpIndex.entryFor(registry, 'project', 'suppressNonActionableWakes').exposure, 'file');
     assert.equal(helpIndex.entryFor(registry, 'global', 'master').exposure, 'ui');
-    const source = fs.readFileSync(path.join(ROOT, 'public/api-helper.js'), 'utf8');
+    const apiHelperSource = fs.readFileSync(path.join(ROOT, 'public/api-helper.js'), 'utf8');
     const calls = [];
     const skipDocs = { disabled: false, defaultChecked: true, checked: false };
     const sandbox = {
@@ -145,7 +145,7 @@ describe('the settings registry (docs/settings-registry.json)', () => {
       apiMutate: async (url, method, body) => { calls.push({ url, method, body }); return { ok: true }; },
       _setMasterRulesStatus() {}, onSaved() {}, adoptSavedMasterSettings: async () => {}
     };
-    vm.runInNewContext(liftDeclaration(source, 'async function saveMasterSettings()'), sandbox);
+    vm.runInNewContext(liftDeclaration(apiHelperSource, 'async function saveMasterSettings()'), sandbox);
     await sandbox.saveMasterSettings();
     assert.equal(calls.length, 1);
     assert.equal(calls[0].url, '/api/config');
