@@ -1109,8 +1109,7 @@ describe('API endpoints', () => {
         medusaEnabled: false, medusaWake: false,
         // #3441 added Admin-PM's own model/effort pin, same reasoning.
         model: null, effort: null,
-        // #3496 added the Master's own broadcast opt-out, same reasoning.
-        suppressNonActionableWakes: false
+        suppressNonActionableWakes: true
       });
     });
 
@@ -1124,6 +1123,31 @@ describe('API endpoints', () => {
     });
 
     describe('master.suppressNonActionableWakes (#3496 PRR-B R1 BLOCKING 3 / Ruling A684-D-C2)', () => {
+      it('reports the quiet default and saved choices in Admin-PM status, even while stopped (#4456)', async (t) => {
+        const tmux = require('../lib/tmux');
+        t.mock.method(tmux, 'probeSessionAsync', async () => ({ live: false, answered: true, cause: null }));
+        t.mock.method(tmux, 'sessionCreatedAtAsync', async () => ({ createdAt: null, answered: true, cause: null }));
+        t.mock.method(require('../lib/engines'), 'resolveDefaultEngine', () => 'claude');
+        const original = store.config.load();
+        t.after(() => store.config.save(original));
+        store.config.save({ ...original, master: { autoStart: false } });
+        const readPreference = async () => {
+          const { status, data } = await request(server, 'GET', '/api/master/status');
+          assert.equal(status, 200);
+          return data.settings.suppressNonActionableWakes;
+        };
+        assert.equal(await readPreference(), true);
+        assert.equal(Object.hasOwn(store.config.load({ persistedOnly: true }).master, 'suppressNonActionableWakes'), false);
+        for (const value of [false, true]) {
+          const changed = await request(server, 'PATCH', '/api/config', { master: { suppressNonActionableWakes: value } });
+          assert.equal(changed.status, 200);
+          assert.equal(await readPreference(), value);
+          const unrelated = await request(server, 'PATCH', '/api/config', { master: { autoStart: !value } });
+          assert.equal(unrelated.status, 200);
+          assert.equal(await readPreference(), value);
+        }
+      });
+
       it('enables it through the supported PATCH path', async () => {
         const { status } = await request(server, 'PATCH', '/api/config', { master: { suppressNonActionableWakes: true } });
         assert.equal(status, 200);

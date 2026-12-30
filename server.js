@@ -227,6 +227,7 @@ const c1 = require('./lib/v6/c1-logical-projects');
 const e5 = require('./lib/v6/e5-kaizen-ledger');
 const e5Pings = require('./lib/v6/e5-kaizen-pings');
 const authorityService = require('./lib/v6/authority-service');
+const mergeRoleGuard = require('./lib/merge-role-guard');
 const transitionLedger = require('./lib/v6/transition-ledger');
 const incidentRegistry = require('./lib/v6/incident-registry');
 const b2 = require('./lib/v6/b2-conversation-layer');
@@ -4819,6 +4820,65 @@ route('GET', '/api/update-status', (_req, res) => {
   jsonResponse(res, 200, updateChecker.getCachedStatus());
 });
 
+// Fixed identifiers only. Never open a second handle or initialize a missing
+// table to make verification succeed.
+const UPDATE_VERIFICATION_SQL = `
+  SELECT (SELECT max(version) FROM main.schema_version) AS schemaVersion,
+         (SELECT count(*) FROM main.projects) AS projects,
+         (SELECT count(*) FROM main.sessions) AS sessions,
+         (SELECT count(*) FROM main.kaizen_items) AS kaizen_items,
+         (SELECT count(*) FROM main.release_leases) AS release_leases,
+         (SELECT count(*) FROM main.session_rules) AS session_rules,
+         (SELECT count(*) FROM main.shared_documents) AS shared_documents,
+         (SELECT count(*) FROM main.decision_requests) AS decision_requests`;
+
+/** Return only evidence bound to this boot. A late SHA baseline cannot prove what started. */
+function _updateVerification() {
+  const { runningVersion, startupSha, shaBaselineSource, startedAt } = serverInfo.getServerInfo();
+  if (shaBaselineSource !== 'startup' || typeof startupSha !== 'string' || !/^[0-9a-f]{40}$/.test(startupSha)
+    || typeof runningVersion !== 'string' || !/^\d+\.\d+\.\d+$/.test(runningVersion)
+    || typeof startedAt !== 'string' || !Number.isFinite(Date.parse(startedAt))
+    || new Date(startedAt).toISOString() !== startedAt || Date.parse(startedAt) > Date.now()) return null;
+  const db = store.getDb();
+  if (!db) return null;
+  // Pin the snapshot before checking it. A single failure is sufficient and
+  // the diagnostic must never travel with the result.
+  return require('./lib/store/_db')._withSavepoint(() => {
+    const { schemaVersion, ...counts } = db.prepare(UPDATE_VERIFICATION_SQL).get();
+    if (schemaVersion !== store.CURRENT_SCHEMA_VERSION
+      || Object.keys(counts).length !== 7
+      || !Object.values(counts).every((n) => Number.isSafeInteger(n) && n >= 0)) return null;
+    const check = db.prepare('PRAGMA main.quick_check(1)').all();
+    if (check.length !== 1 || check[0].quick_check !== 'ok') return null;
+    const checkedAt = new Date().toISOString();
+    if (checkedAt < startedAt) return null;
+    return { runningVersion, startupSha, startedAt, checkedAt, quickCheck: 'ok', schemaVersion, counts };
+  });
+}
+
+route('GET', '/api/update/verification', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  // GET bypasses the launch binding guard, including its signedInOperator option.
+  if (!_requireSignedInOperator(req, res, { action: 'verify the database after an update' })) return;
+  if ([sharedDocsAccess.LAUNCH_HEADER, sharedDocsAccess.PROJECT_HEADER, sharedDocsAccess.ROLE_HEADER,
+    sharedDocsAccess.AUTHORITY_GENERATION_HEADER, 'x-tangleclaw-engine-thread', 'x-tangleclaw-workspace-id']
+    .some((key) => Object.hasOwn(req.headers, key))) {
+    return errorResponse(res, 403, 'Use the signed-in dashboard without launch headers.', 'MIXED_CALLER');
+  }
+  if (reqUrl(req).search) {
+    return errorResponse(res, 400, 'The verification report takes no parameters.', 'INVALID_PARAMETERS');
+  }
+  let report;
+  try {
+    report = _updateVerification();
+  } catch {
+    // SQLite errors can include file paths and row content. Fail without echoing them.
+    report = null;
+  }
+  if (!report) return errorResponse(res, 503, 'Post-update verification failed or is unavailable.', 'VERIFICATION_UNAVAILABLE');
+  jsonResponse(res, 200, report);
+});
+
 // POST /api/update/check — measure now, rather than reporting whatever the
 // periodic timer last saw.
 //
@@ -5403,6 +5463,9 @@ route('GET', '/api/projects', async (req, res) => {
 
 // POST /api/projects/attach — Attach an existing filesystem directory as a project
 route('POST', '/api/projects/attach', async (req, res, _params, body) => {
+  if (body && Object.hasOwn(body, 'mayMergePrs')) {
+    return errorResponse(res, 403, 'Only a signed-in Operator can set May merge PRs after registration.', 'OPERATOR_REQUIRED');
+  }
   // Registering a directory as a project is the operator's (#1752).
   if (!operatorProjectCaller(req, res, 'attach a directory as a project')) return;
   if (!body || !body.name) {
@@ -5469,8 +5532,77 @@ route('POST', '/api/projects/repair-orphan-hooks', (req, res, _params, body) => 
   jsonResponse(res, 200, result);
 });
 
+// Read Git outside the policy transaction. Recheck the registration and
+// launch after the await, then resolve membership, policy and CAS together.
+async function mergePermissionCheckout(directory) {
+  const run = require('node:util').promisify(require('node:child_process').execFile);
+  const read = async (...args) => (await run('git', ['-C', directory, ...args], { timeout: 2000, maxBuffer: 16384 })).stdout.trim();
+  try {
+    const rootDigest = mergeRoleGuard.checkoutDigest(directory);
+    const root = await read('rev-parse', '--show-toplevel');
+    if (mergeRoleGuard.checkoutDigest(root) !== rootDigest) return null;
+    const target = mergeRoleGuard.repoFromOriginUrl(await read('remote', 'get-url', 'origin'));
+    return target ? { rootDigest, target: target.toLowerCase() } : null;
+  } catch {
+    // A missing checkout or unreadable remote must still permit revocation.
+    return null;
+  }
+}
+
+async function projectMergePermission(req, res, name, body) {
+  res.setHeader('Cache-Control', 'no-store');
+  const writing = body !== undefined;
+  const bound = [sharedDocsAccess.PROJECT_HEADER, sharedDocsAccess.ROLE_HEADER, sharedDocsAccess.LAUNCH_HEADER,
+    'x-tangleclaw-engine-thread', 'x-tangleclaw-workspace-id', 'x-tangleclaw-authority-generation']
+    .some(header => Object.hasOwn(req.headers, header));
+  const refused = () => errorResponse(res, 403, 'Only a signed-in Operator may change May merge PRs.', 'OPERATOR_REQUIRED');
+  const proof = _operatorProofOf(req);
+  if (writing && (bound || proof.clearance !== 'operator-verified')) return refused();
+  if (writing && (typeof body.mayMergePrs !== 'boolean' || typeof body.mergePermissionRevision !== 'string'
+    || Object.keys(body).length !== 2)) {
+    return errorResponse(res, 400, 'Send only May merge PRs and its current revision.', 'BAD_REQUEST');
+  }
+
+  const caller = bound ? sharedDocsAccess.resolveBinding(req) : sharedDocsAccess.resolveAccess(req);
+  if (bound ? (caller.kind !== sharedDocsAccess.KINDS.PROJECT || String(caller.projectId) !== name)
+    : caller.kind !== sharedDocsAccess.KINDS.OPERATOR) return refused();
+  const project = bound ? store.projects.get(caller.projectId) : store.projects.getByName(name);
+  if (!project) return errorResponse(res, 404, 'Project not found.', 'NOT_FOUND');
+  const checkout = await mergePermissionCheckout(project.path);
+  const current = store.projects.get(project.id);
+  const stale = () => errorResponse(res, 409, 'Project or merge permission changed. Reopen settings.', 'STALE_POLICY');
+  if (!current || current.name !== project.name || current.path !== project.path) return stale();
+  const lane = tmux.toSessionName(current.name);
+  if (bound) {
+    const active = store.sessions.getActive(project.id);
+    if (active?.id !== caller.sessionId || active.tmuxSession !== lane
+      || store.launchSequences.getBySession(active.id)?.launchId !== caller.launchId) return refused();
+  }
+  const ambiguous = other => {
+    if (other.id === project.id) return false;
+    if (tmux.toSessionName(other.name) === lane || other.path === current.path) return true;
+    // Two registration paths may be symlinks to the same checkout.
+    try { return mergeRoleGuard.checkoutDigest(other.path) === checkout.rootDigest; }
+    catch (err) { return err.code !== 'ENOENT'; }
+  };
+  const eligible = !!checkout && !current.archived && mergeRoleGuard.isStandaloneLane(lane)
+    && !store.projectGroups.getByProject(project.id).length && !store.coordinatorRoles.getActiveForProject(project.id)
+    && !store.projects.list().some(ambiguous);
+  const binding = { name: current.name, lane, ...checkout, eligible };
+  if (writing && body.mayMergePrs && !eligible) {
+    return errorResponse(res, 403, 'A unique standalone checkout with a readable origin is required.', 'STANDALONE_REQUIRED');
+  }
+  const result = writing
+    ? authorityService.setMergePermission(v6Db(), { projectId: project.id, binding, enabled: body.mayMergePrs,
+      revision: body.mergePermissionRevision, actor: proof.actor })
+    : authorityService.getMergePermission(v6Db(), project.id, binding);
+  if (!result) return stale();
+  return jsonResponse(res, 200, { ...result, canEdit: !bound && Boolean(req.tcSession) });
+}
+
 // GET /api/projects/:name
 route('GET', '/api/projects/:name', async (req, res, params) => {
+  if (parseQuery(reqUrl(req).search).mergePermission === '1') return projectMergePermission(req, res, params.name);
   const project = await projects.getProject(params.name);
   if (!project) {
     return errorResponse(res, 404, `Project "${params.name}" not found`, 'NOT_FOUND');
@@ -5715,6 +5847,9 @@ route('POST', '/api/projects/:project/stranded-wraps/open-pr', async (req, res, 
 
 // POST /api/projects
 route('POST', '/api/projects', (req, res, _params, body) => {
+  if (body && Object.hasOwn(body, 'mayMergePrs')) {
+    return errorResponse(res, 403, 'Only a signed-in Operator can set May merge PRs after registration.', 'OPERATOR_REQUIRED');
+  }
   // Creating a project scaffolds a directory and registers it: the operator's
   // (#1752), or — additively (#3697) — Admin-PM under its scoped
   // fleet-provisioning grant.
@@ -6112,6 +6247,7 @@ function _operatorConfirmationRefusal(project, body, allowlist) {
 }
 
 route('PATCH', '/api/projects/:name', async (req, res, params, body) => {
+  if (body && Object.hasOwn(body, 'mayMergePrs')) return projectMergePermission(req, res, params.name, body);
   // A project's own session may change its settings; only the operator may
   // change another project's, rename one (#1752), choose its launch recovery
   // mode (#1937, below), or decide its folder trust (#4267). A rename moves the

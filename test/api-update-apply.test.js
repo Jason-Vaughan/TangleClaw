@@ -1,6 +1,6 @@
 'use strict';
 
-const { describe, it, before, after, beforeEach, afterEach } = require('node:test');
+const { describe, it, before, after, beforeEach, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -14,19 +14,31 @@ const applier = require('../lib/update-applier');
 const updateRunner = require('../lib/update-runner');
 const store = require('../lib/store');
 const decisionRouting = require('../lib/decision-routing');
-const { bindProject } = require('./_shared-docs-callers');
+const { bindProject, operatorHeaders, sendAs, signInOperator } = require('./_shared-docs-callers');
+const serverInfo = require('../lib/server-info');
+const releaseLeases = require('../lib/release-leases');
+const serviceToken = require('../lib/service-token');
+const hostInventory = require('../lib/host-inventory');
+const tmux = require('../lib/tmux');
 
 // The route asks the control gate before applying (#1861), and a gate that
 // cannot read control state fails closed. A running server always has its
 // store; so does this harness, a scratch one with no lane held.
 let storeDir;
+const previousHome = { HOME: process.env.HOME, TANGLECLAW_HOME: process.env.TANGLECLAW_HOME };
 before(() => {
   storeDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-update-apply-'));
+  process.env.HOME = storeDir;
+  process.env.TANGLECLAW_HOME = storeDir;
   store._setBasePath(storeDir);
   store.init();
 });
 after(() => {
   store.close();
+  for (const [name, value] of Object.entries(previousHome)) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
   fs.rmSync(storeDir, { recursive: true, force: true });
 });
 
@@ -221,4 +233,135 @@ describe('POST /api/update/apply (UB #228/#229)', () => {
       assert.deepEqual(body, result);
     });
   });
+});
+
+describe('GET /api/update/verification (#4463)', () => {
+  const route = '/api/update/verification';
+  const boot = {
+    runningVersion: '9.8.7', startupSha: 'a'.repeat(40), shaBaselineSource: 'startup',
+    startedAt: '2026-01-02T03:04:05.678Z', diskVersion: 'private-disk-version'
+  };
+  const tables = [
+    'projects', 'sessions', 'kaizen_items', 'release_leases',
+    'session_rules', 'shared_documents', 'decision_requests'
+  ];
+  let listener, signedIn, projectHeaders, db;
+  const probes = [];
+  const read = (headers, suffix = '') => sendAs(listener, 'GET', route + suffix, undefined, headers);
+
+  before(async () => {
+    probes.push(mock.method(hostInventory._internal, 'execSync', () => '{}'));
+    probes.push(mock.method(tmux, 'readSessionEnv', () => ({ value: null, answered: true, cause: null })));
+    db = store.getDb();
+    // These two tables are normally created lazily. Only the fixture may create them.
+    decisionRouting.ensureDecisionSchema(db);
+    releaseLeases.ensureReleaseLeaseSchema(db);
+    const dir = path.join(storeDir, 'private-project');
+    fs.mkdirSync(dir);
+    projectHeaders = bindProject(store.projects.create({ name: 'private-project', path: dir, engine: 'claude' })).headers;
+    listener = server.createServer();
+    await new Promise((resolve) => listener.listen(0, '127.0.0.1', resolve));
+    store.config.save({
+      ...store.config.load(), authEnabled: true, basicAuthUser: null, basicAuthHash: null,
+      serviceTokenEnabled: true, serviceToken: serviceToken.generateToken()
+    });
+    signedIn = await signInOperator(listener);
+  });
+
+  after(async () => {
+    for (const probe of probes) probe.mock.restore();
+    if (listener) await new Promise((resolve) => listener.close(resolve));
+  });
+
+  it('refuses anonymous, ambient, service and live project callers before measuring the release', async (t) => {
+    const info = t.mock.method(serverInfo, 'getServerInfo', () => boot);
+    for (const headers of [
+      {}, operatorHeaders(listener), { Authorization: 'Bearer ' + store.config.load().serviceToken }, projectHeaders,
+      { ...signedIn, ...projectHeaders }
+    ]) {
+      const { status, data } = await read(headers);
+      assert.ok([401, 403].includes(status), String(status));
+      assert.doesNotMatch(JSON.stringify(data), /quickCheck|schemaVersion|counts|private-project/);
+    }
+    for (const header of [
+      'x-tangleclaw-launch-id', 'x-tangleclaw-project-id', 'x-tangleclaw-role',
+      'x-tangleclaw-authority-generation', 'x-tangleclaw-engine-thread', 'x-tangleclaw-workspace-id'
+    ]) {
+      for (const value of ['', '1']) {
+        const { status, data } = await read({ ...signedIn, [header]: value });
+        assert.equal(status, 403, header);
+        assert.equal(data.code, 'MIXED_CALLER', header);
+        assert.doesNotMatch(JSON.stringify(data), /quickCheck|schemaVersion|counts|private-project/);
+      }
+    }
+    assert.equal(info.mock.callCount(), 0);
+  });
+
+  it('does not grant access to an unsigned browser when the login gate stands down', async () => {
+    const config = store.config.load();
+    try {
+      store.config.save({ ...config, authEnabled: false });
+      const { status, data } = await read(operatorHeaders(listener));
+      assert.equal(status, 403);
+      assert.equal(data.code, 'LOGIN_GATE_REQUIRED');
+    } finally {
+      store.config.save(config);
+    }
+  });
+
+  it('returns only the fixed aggregates and exact boot facts, with a fresh check time and no cache', async (t) => {
+    t.mock.method(serverInfo, 'getServerInfo', () => boot);
+    const counts = Object.fromEntries(tables.map((name) => [name, db.prepare('SELECT count(*) AS n FROM ' + name).get().n]));
+    assert.ok(counts.projects > 0 && counts.sessions > 0);
+    const beforeRead = Date.now();
+    const { status, headers, data } = await read(signedIn);
+    assert.equal(status, 200, JSON.stringify(data));
+    assert.match(headers['cache-control'], /no-store/);
+    assert.equal(new Date(data.checkedAt).toISOString(), data.checkedAt);
+    assert.ok(Date.parse(data.checkedAt) >= beforeRead && Date.parse(data.checkedAt) <= Date.now());
+    assert.deepEqual(data, {
+      runningVersion: boot.runningVersion, startupSha: boot.startupSha, startedAt: boot.startedAt,
+      checkedAt: data.checkedAt, quickCheck: 'ok', schemaVersion: store.CURRENT_SCHEMA_VERSION, counts
+    });
+  });
+
+  it('refuses selector inputs and never substitutes a late disk baseline for a missing startup fact', async (t) => {
+    const info = t.mock.method(serverInfo, 'getServerInfo', () => boot);
+    assert.equal((await read(signedIn, '?table=users&path=other&sql=SELECT')).status, 400);
+    for (const missing of [
+      { startupSha: null }, { startupSha: 'abc1234' }, { shaBaselineSource: 'late' },
+      { runningVersion: null }, { startedAt: null }, { startedAt: '2099-01-02T03:04:05.678Z' }
+    ]) {
+      info.mock.mockImplementation(() => ({ ...boot, ...missing }));
+      const { status, data } = await read(signedIn);
+      assert.equal(status, 503);
+      assert.equal(data.counts, undefined);
+    }
+  });
+
+  for (const [problem, setup] of [
+    ['schema mismatch', 'INSERT INTO schema_version (version) SELECT MAX(version) + 1 FROM schema_version'],
+    ['missing table', 'DROP TABLE release_leases'],
+    ['failed integrity check', `CREATE TABLE private_diagnostic (value INTEGER CHECK (value > 0));
+      PRAGMA ignore_check_constraints = ON;
+      INSERT INTO private_diagnostic VALUES (-1);
+      PRAGMA ignore_check_constraints = OFF;`]
+  ]) {
+    it('fails closed without repairs or diagnostic text on ' + problem, async (t) => {
+      t.mock.method(serverInfo, 'getServerInfo', () => boot);
+      db.exec('SAVEPOINT report_fixture');
+      try {
+        db.exec(setup);
+        const { status, data } = await read(signedIn);
+        assert.equal(status, 503);
+        assert.deepEqual(Object.keys(data).sort(), ['code', 'error']);
+        assert.doesNotMatch(JSON.stringify(data), /private|release_leases|constraint|no such table|sqlite_error/i);
+        if (problem === 'missing table') {
+          assert.equal(db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'release_leases'").get(), undefined);
+        }
+      } finally {
+        db.exec('PRAGMA ignore_check_constraints = OFF; ROLLBACK TO report_fixture; RELEASE report_fixture');
+      }
+    });
+  }
 });

@@ -2561,6 +2561,15 @@ function openSettings(name, options) {
           </div>
         </div>
         <div id="settingsFleetAuthority">${renderFleetAuthoritySection(project)}</div>
+        <div class="form-group" data-tc-setting="mayMergePrs">
+          <label class="isolation-override-switch">
+            <input type="checkbox" id="settingsMayMergePrs" role="switch" aria-describedby="mergePermissionStatus" disabled>
+            <span class="toggle-switch" aria-hidden="true"></span>
+            <span>May merge PRs</span>
+          </label>
+          <div class="form-hint" id="mergePermissionStatus" role="status">Checking merge permission…</div>
+          <div class="form-hint">Only a signed-in Operator can change this. Confirmation saves and records the decision immediately. Merge methods and review holds still apply.</div>
+        </div>
         <div class="form-group" id="settingsSiblingAuthority">
           <div class="form-label">Coordinator sibling authority</div>
           <div class="form-hint">A verified Fleet Coordinator may change its sibling seats' settings and relaunch them at a chunk boundary (#3455). That authority comes from the fleet's governed policy and the coordinator's verification, not from a setting on this page.</div>
@@ -2800,6 +2809,48 @@ function openSettings(name, options) {
   }
 
   _showSettingsDialog();
+  if (typeof loadMergePermission === 'function') loadMergePermission(name);
+}
+
+// A separate decision, never part of Save Properties or Save & Launch.
+async function loadMergePermission(name) {
+  const toggle = document.getElementById('settingsMayMergePrs');
+  const status = document.getElementById('mergePermissionStatus');
+  if (!toggle || !status) return;
+  const url = `/api/projects/${encodeURIComponent(name)}`;
+  const current = () => settingsTarget === name && document.getElementById('settingsMayMergePrs') === toggle;
+  const unavailable = () => {
+    if (!current()) return;
+    toggle.disabled = true;
+    toggle.indeterminate = true;
+    status.textContent = 'Could not verify merge permission. Reopen settings to check the current decision.';
+  };
+  function render(decision) {
+    if (!current()) return;
+    if (!decision || typeof decision.revision !== 'string' || decision.name !== name) return unavailable();
+    toggle.checked = decision.enabled;
+    toggle.indeterminate = false;
+    toggle.disabled = !decision.canEdit || (!decision.eligible && !decision.enabled);
+    status.textContent = decision.effective ? `Allowed for ${decision.target}.`
+      : decision.enabled ? 'Inactive. The original checkout or its eligibility changed. Turn off to revoke the saved decision.'
+        : decision.eligible ? `Off for ${decision.target}.` : 'Unavailable. Requires a unique standalone checkout with a readable Git origin.';
+    toggle.onchange = async () => {
+      const enabled = toggle.checked;
+      toggle.checked = decision.enabled;
+      if (!current() || toggle.disabled || enabled === decision.enabled) return;
+      const action = enabled ? `Allow ${name} to merge pull requests in ${decision.target}?` : `Revoke merge permission for ${name}?`;
+      if (!window.confirm(action)) return;
+      toggle.disabled = true;
+      status.textContent = 'Saving merge permission…';
+      try {
+        render(await fleetGovernanceWrite(url, 'PATCH', {
+          mayMergePrs: enabled,
+          mergePermissionRevision: decision.revision
+        }));
+      } catch { unavailable(); }
+    };
+  }
+  try { render(await api(url + '?mergePermission=1')); } catch { unavailable(); }
 }
 
 /**

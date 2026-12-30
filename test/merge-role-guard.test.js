@@ -236,7 +236,7 @@ describe('merge-role-guard: evaluateMergeRoleGuard (#2601)', () => {
 });
 
 describe('merge-role-guard: multi-fleet Integrators & standalone merge methods (#3110)', () => {
-  for (const lane of ['TC-Lane-INT', 'TV-INT', 'TiLT-v2', 'Monad-1']) {
+  for (const lane of ['Example-Lane-INT', 'TV-INT']) {
     it(`_resolveRoleCategory resolves lane "${lane}" as 'integrator'`, () => {
       assert.equal(guard._resolveRoleCategory({ lane }), 'integrator');
     });
@@ -250,11 +250,11 @@ describe('merge-role-guard: multi-fleet Integrators & standalone merge methods (
     assert.equal(guard._resolveRoleCategory({ lane: 'Sprint-INT-Thing' }), null);
   });
 
-  it('_resolveRoleCategory resolves "TiLT v2" (a space, the real stored project name) the same as "TiLT-v2"', () => {
-    // PRR-B I-Gate R1 BLOCKING 2 (PR #3118): lib/routes/sessions.js resolves this module's
-    // `lane` from store.projects' own `name` column, which holds the space, not the
-    // tmux-session-name form a hyphen would be.
-    assert.equal(guard._resolveRoleCategory({ lane: 'TiLT v2' }), 'integrator');
+  it('former aliases confer neither merge nor hold authority, even with a caller flag', () => {
+    for (const lane of ['TiLT v2', 'TiLT-v2', 'Monad-1', 'Widgets']) {
+      assert.equal(guard._resolveRoleCategory({ lane }), null);
+      assert.equal(guard.evaluateMergeRoleGuard({ lane, commandText: 'gh pr merge 7 --merge', mayMergePrs: true }).code, 'MERGE_ROLE_FORBIDDEN');
+    }
   });
 
   for (const [lane, category] of [
@@ -272,21 +272,21 @@ describe('merge-role-guard: multi-fleet Integrators & standalone merge methods (
     assert.equal(guard._resolveRoleCategory({ lane: 'TV-A' }), null);
   });
 
-  for (const lane of ['TC-Lane-INT', 'TV-INT', 'TiLT-v2', 'Monad-1']) {
+  for (const lane of ['Example-Lane-INT', 'TV-INT']) {
     it(`allows lane "${lane}" to merge with --merge`, () => {
       const r = guard.evaluateMergeRoleGuard({ commandText: 'gh pr merge 123 --merge', lane });
       assert.equal(r.ok, true);
     });
   }
 
-  it('allows Monad-1 to merge with --squash (Rule #401 standalone-repo convention)', () => {
-    const r = guard.evaluateMergeRoleGuard({ commandText: 'gh pr merge 123 --squash', lane: 'Monad-1' });
+  it('allows an Operator in Monad-1 to merge with --squash (Rule #401 standalone-repo convention)', () => {
+    const r = guard.evaluateMergeRoleGuard({ isOperator: true, commandText: 'gh pr merge 123 --squash', lane: 'Monad-1' });
     assert.equal(r.ok, true);
     assert.equal(r.result.allowed, true);
   });
 
-  it('allows Monad-1 to merge with the short -s alias, same as --squash', () => {
-    const r = guard.evaluateMergeRoleGuard({ commandText: 'gh pr merge 123 -s', lane: 'Monad-1' });
+  it('allows an Operator in Monad-1 to merge with the short -s alias, same as --squash', () => {
+    const r = guard.evaluateMergeRoleGuard({ isOperator: true, commandText: 'gh pr merge 123 -s', lane: 'Monad-1' });
     assert.equal(r.ok, true);
   });
 
@@ -296,13 +296,13 @@ describe('merge-role-guard: multi-fleet Integrators & standalone merge methods (
     assert.equal(r.code, 'MERGE_METHOD_FORBIDDEN');
   });
 
-  it('still refuses TV-INT and TiLT-v2 using --squash -- only Monad-1 by name is exempted', () => {
+  it('still refuses TV-INT and TiLT-v2 using --squash -- the Monad-1 ceiling is separate', () => {
     assert.equal(guard.evaluateMergeRoleGuard({ commandText: 'gh pr merge 123 --squash', lane: 'TV-INT' }).code, 'MERGE_METHOD_FORBIDDEN');
-    assert.equal(guard.evaluateMergeRoleGuard({ commandText: 'gh pr merge 123 --squash', lane: 'TiLT-v2' }).code, 'MERGE_METHOD_FORBIDDEN');
+    assert.equal(guard.evaluateMergeRoleGuard({ isOperator: true, commandText: 'gh pr merge 123 --squash', lane: 'TiLT-v2' }).code, 'MERGE_METHOD_FORBIDDEN');
   });
 
   it('refuses Monad-1 using --rebase -- the exception is squash-only, not every non-merge method', () => {
-    const r = guard.evaluateMergeRoleGuard({ commandText: 'gh pr merge 123 --rebase', lane: 'Monad-1' });
+    const r = guard.evaluateMergeRoleGuard({ isOperator: true, commandText: 'gh pr merge 123 --rebase', lane: 'Monad-1' });
     assert.equal(r.code, 'MERGE_METHOD_FORBIDDEN');
   });
 
@@ -315,7 +315,7 @@ describe('merge-role-guard: multi-fleet Integrators & standalone merge methods (
   });
 
   it('refuses a non-array allowedMergeMethods', () => {
-    const r = guard.evaluateMergeRoleGuard({ commandText: 'gh pr merge 123 --merge', lane: 'Monad-1', allowedMergeMethods: 'squash' });
+    const r = guard.evaluateMergeRoleGuard({ isOperator: true, commandText: 'gh pr merge 123 --merge', lane: 'Monad-1', allowedMergeMethods: 'squash' });
     assert.equal(r.code, 'MERGE_ROLE_GUARD_INVALID');
   });
 
@@ -659,7 +659,7 @@ describe('merge-role-guard: merge-method policy for the actual target, TangleCla
 
     it('without a policy the standalone Rule #282 path holds: merge only, Monad-1 squash by its convention, the per-call hatch for an ordinary caller, never a TC lane', () => {
       assert.equal(guard.evaluateMergeRoleGuard({ commandText: 'gh pr merge 7 --squash', lane: 'TV-INT' }).code, 'MERGE_METHOD_FORBIDDEN');
-      assert.equal(guard.evaluateMergeRoleGuard({ commandText: 'gh pr merge 7 --squash', lane: 'Monad-1' }).ok, true);
+      assert.equal(guard.evaluateMergeRoleGuard({ isOperator: true, commandText: 'gh pr merge 7 --squash', lane: 'Monad-1' }).ok, true);
       assert.equal(guard.evaluateMergeRoleGuard({ commandText: 'gh pr merge 7 --rebase', lane: 'TV-INT', allowedMergeMethods: ['rebase'] }).ok, true);
       const tc = guard.evaluateMergeRoleGuard({ commandText: 'gh pr merge 7 --squash', lane: 'TC-Lane-INT', allowedMergeMethods: ['squash'] });
       assert.equal(tc.code, 'MERGE_METHOD_FORBIDDEN');
@@ -867,11 +867,11 @@ describe('merge-role-guard: #4404 corrections (A-691-4449-1; PRR-B on PR #4449) 
               assert.equal(p.basis, 'standalone-named', `${lane} ${name}`);
             }
             for (const method of guard.MERGE_METHODS) {
-              const v = guard.evaluateMergeRoleGuard({ commandText: `gh pr merge 7 --${method}`, lane, mergePolicy: p });
+              const v = guard.evaluateMergeRoleGuard({ isOperator: true, commandText: `gh pr merge 7 --${method}`, lane, mergePolicy: p });
               assert.equal(v.ok, expected.includes(method), `${lane} ${name} --${method}: ${v.message || 'allowed'}`);
               if (!v.ok) assert.equal(v.code, 'MERGE_METHOD_FORBIDDEN');
             }
-            assert.equal(guard.evaluateMergeRoleGuard({ commandText: 'gh pr merge 7', lane, mergePolicy: p }).code, 'MERGE_METHOD_AMBIGUOUS', `${lane} ${name}: a method must be named`);
+            assert.equal(guard.evaluateMergeRoleGuard({ isOperator: true, commandText: 'gh pr merge 7', lane, mergePolicy: p }).code, 'MERGE_METHOD_AMBIGUOUS', `${lane} ${name}: a method must be named`);
           } finally {
             fs.rmSync(d, { recursive: true, force: true });
           }
@@ -884,14 +884,14 @@ describe('merge-role-guard: #4404 corrections (A-691-4449-1; PRR-B on PR #4449) 
       try {
         const p = policyAt(d, 'gh pr merge 7 --merge', 'Monad-1');
         assert.deepEqual(p.methods, ['squash']);
-        const merge = guard.evaluateMergeRoleGuard({ commandText: 'gh pr merge 7 --merge', lane: 'Monad-1', mergePolicy: p });
+        const merge = guard.evaluateMergeRoleGuard({ isOperator: true, commandText: 'gh pr merge 7 --merge', lane: 'Monad-1', mergePolicy: p });
         assert.equal(merge.code, 'MERGE_METHOD_FORBIDDEN');
         assert.match(merge.message, /^--merge is forbidden; this target's policy allows --squash/, 'the list excluded it, so the policy is the reason');
         assert.doesNotMatch(merge.message, /^--merge is forbidden; Monad-1 merges only/, 'a convention that allows --merge is not the reason it was refused');
-        const rebase = guard.evaluateMergeRoleGuard({ commandText: 'gh pr merge 7 --rebase', lane: 'Monad-1', mergePolicy: p });
+        const rebase = guard.evaluateMergeRoleGuard({ isOperator: true, commandText: 'gh pr merge 7 --rebase', lane: 'Monad-1', mergePolicy: p });
         assert.equal(rebase.code, 'MERGE_METHOD_FORBIDDEN');
         assert.match(rebase.message, /^--rebase is forbidden; Monad-1 merges only via --merge or --squash under its own standalone convention/, 'outside the convention, the convention is the reason');
-        const direct = guard.evaluateMergeRoleGuard({ commandText: 'gh pr merge 7 --rebase', lane: 'Monad-1' });
+        const direct = guard.evaluateMergeRoleGuard({ isOperator: true, commandText: 'gh pr merge 7 --rebase', lane: 'Monad-1' });
         assert.match(direct.message, /^--rebase is forbidden; Monad-1 merges only via/, 'the same with no policy');
       } finally {
         fs.rmSync(d, { recursive: true, force: true });
@@ -909,13 +909,13 @@ describe('merge-role-guard: #4404 corrections (A-691-4449-1; PRR-B on PR #4449) 
       for (const policy of [UNRESTRICTED, wide, undefined]) {
         const opts = policy === undefined ? {} : { mergePolicy: policy };
         const label = policy === undefined ? 'no policy' : policy.kind;
-        assert.equal(guard.evaluateMergeRoleGuard({ commandText: 'gh pr merge 7 --rebase', lane: 'Monad-1', allowedMergeMethods: ['rebase'], ...opts }).code, 'MERGE_METHOD_FORBIDDEN', label);
-        assert.match(guard.evaluateMergeRoleGuard({ commandText: 'gh pr merge 7 --rebase', lane: 'Monad-1', ...opts }).message, /Monad-1 merges only via --merge or --squash under its own standalone convention/, label);
-        assert.equal(guard.evaluateMergeRoleGuard({ commandText: 'gh pr merge 7 --squash', lane: 'Monad-1', ...opts }).ok, true, label);
-        assert.equal(guard.evaluateMergeRoleGuard({ commandText: 'gh pr merge 7 --squash', lane: 'TiLT v2', allowedMergeMethods: ['squash'], ...opts }).code, 'MERGE_METHOD_FORBIDDEN', label);
-        assert.equal(guard.evaluateMergeRoleGuard({ commandText: 'gh pr merge 7 --merge', lane: 'TiLT-v2', ...opts }).ok, true, label);
-        assert.equal(guard.evaluateMergeRoleGuard({ commandText: 'gh pr merge 7', lane: 'Monad-1', ...opts }).code, 'MERGE_METHOD_AMBIGUOUS', label);
-        assert.equal(guard.evaluateMergeRoleGuard({ commandText: 'gh pr merge 7 --merge --squash', lane: 'Monad-1', ...opts }).code, 'MERGE_METHOD_AMBIGUOUS', label);
+        assert.equal(guard.evaluateMergeRoleGuard({ isOperator: true, commandText: 'gh pr merge 7 --rebase', lane: 'Monad-1', allowedMergeMethods: ['rebase'], ...opts }).code, 'MERGE_METHOD_FORBIDDEN', label);
+        assert.match(guard.evaluateMergeRoleGuard({ isOperator: true, commandText: 'gh pr merge 7 --rebase', lane: 'Monad-1', ...opts }).message, /Monad-1 merges only via --merge or --squash under its own standalone convention/, label);
+        assert.equal(guard.evaluateMergeRoleGuard({ isOperator: true, commandText: 'gh pr merge 7 --squash', lane: 'Monad-1', ...opts }).ok, true, label);
+        assert.equal(guard.evaluateMergeRoleGuard({ isOperator: true, commandText: 'gh pr merge 7 --squash', lane: 'TiLT v2', allowedMergeMethods: ['squash'], ...opts }).code, 'MERGE_METHOD_FORBIDDEN', label);
+        assert.equal(guard.evaluateMergeRoleGuard({ isOperator: true, commandText: 'gh pr merge 7 --merge', lane: 'TiLT-v2', ...opts }).ok, true, label);
+        assert.equal(guard.evaluateMergeRoleGuard({ isOperator: true, commandText: 'gh pr merge 7', lane: 'Monad-1', ...opts }).code, 'MERGE_METHOD_AMBIGUOUS', label);
+        assert.equal(guard.evaluateMergeRoleGuard({ isOperator: true, commandText: 'gh pr merge 7 --merge --squash', lane: 'Monad-1', ...opts }).code, 'MERGE_METHOD_AMBIGUOUS', label);
       }
     });
 
@@ -938,7 +938,7 @@ describe('merge-role-guard: #4404 corrections (A-691-4449-1; PRR-B on PR #4449) 
         'curl -X PUT https://api.github.com/repos/Jason-Vaughan/TangleClaw/pulls/1/merge -d \'{"merge_method":"squash"}\''
       ]) {
         for (const lane of ['TV-INT', 'Monad-1']) {
-          const r = guard.evaluateMergeRoleGuard({ commandText: cmd, lane, allowedMergeMethods: ['squash'] });
+          const r = guard.evaluateMergeRoleGuard({ isOperator: true, commandText: cmd, lane, allowedMergeMethods: ['squash'] });
           assert.equal(r.code, 'MERGE_METHOD_FORBIDDEN', `${lane}: ${cmd}`);
           assert.match(r.message, /the TangleClaw repository \(github\.com\/Jason-Vaughan\/TangleClaw\) merges only via a true merge commit/, `${lane}: ${cmd}`);
         }

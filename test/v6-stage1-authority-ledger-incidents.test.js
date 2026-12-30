@@ -184,8 +184,9 @@ describe('lib/v6/authority-service.js (#1149, V6-02)', () => {
     tmpDir = null;
   });
 
-  it('KEYS matches the real, live project-authority-settings registry exactly', () => {
-    assert.deepEqual(authorityService.KEYS, Object.keys(OPERATOR_AUTHORITY_SETTINGS));
+  it('KEYS imports only the file-backed registry and excludes the server merge decision', () => {
+    assert.equal(authorityService.KEYS.includes('mayMergePrs'), false);
+    assert.deepEqual(authorityService.KEYS, Object.keys(OPERATOR_AUTHORITY_SETTINGS).filter(key => key !== 'mayMergePrs'));
     // #3604 added `lifecyclePolicy` to the live registry (32 -> 33).
     assert.equal(authorityService.KEYS.length, 33);
   });

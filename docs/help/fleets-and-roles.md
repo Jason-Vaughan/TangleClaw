@@ -8,6 +8,10 @@ How a set of projects becomes a fleet, who coordinates it, and which roles carry
 
 Admin-PM leads the Admin Fleet across all projects. In Admin Fleet Settings, choose its access level (`read-only`, `suggest` or `write`), an optional pinned engine, model and effort, its launch mode, its scope and whether it starts at boot. Choose `write` carefully. It gives a persistent agent write access across the fleet.
 
+**Skip routine shared document updates** is on by default for Admin-PM. With it on, routine document changes stay out of the Admin-PM inbox. Older notices stay in the inbox but no longer wake Admin-PM on their own. Direct messages, escalations and requests for your decision still get through. Project inboxes keep their own settings.
+
+Upgrading keeps a saved choice, including an older off setting. To silence those updates, turn on the switch in **Admin Fleet Settings** and choose **Save**. Turn it off and save to receive future notices again.
+
 **May set up projects and fleets** is off by default. Only the Operator can turn it on after reviewing the list of actions. It requires `write` access and an active API token. Save leaves the switch alone. The Operator can turn it off at any time, and lowering access below `write` turns it off automatically.
 
 The switch grants API permission only. Stricter Hard rules can still prevent Admin-PM from using it. For example, the shipped “Read-only” rule limits changes to session lifecycle actions.

@@ -694,7 +694,7 @@
     {
       "title": "Admin Fleet Settings",
       "help": "help-fleets-and-roles#admin-pm",
-      "checked": "6afc35892f38: access level, engine, model, launch mode, scope, starting at boot and the provisioning switch are each described",
+      "checked": "e45a5b3a4f07: help covers access, engine, launch mode, scope, startup, provisioning and how to skip routine shared document updates",
       "controls": {
         "public/api-helper.js": [
           "button #masterSettingsCloseBtn Close",
@@ -709,6 +709,7 @@
           "button [data-action=open-advisor-settings] Advisor (Morpheus) &amp; Discord advisory settings &rarr;",
           "input:checkbox #masterAutoStart Start with server",
           "input:checkbox #masterFleetProvisioning May set up projects and fleets",
+          "input:checkbox #masterSkipRoutineDocs Skip routine shared document updates",
           "input:checkbox [data-action=master-toggle-rule data-rule-id] aria-label: Enable …",
           "input:radio [name=masterAccessLevel] …",
           "screen #masterSettingsModal",
@@ -1101,7 +1102,7 @@
     {
       "title": "Project settings",
       "help": "help-settings#project-settings",
-      "checked": "f248dd7c43a4: the four tabs and both save buttons are named; every single setting is in the registry below them",
+      "checked": "d4300214e5aa: the four tabs and both save buttons are named. May merge PRs explains immediate confirmation, revocation, the signed-in Operator requirement and standalone eligibility.",
       "controls": {
         "public/fleet-coordinator-ui.js": [
           "input:checkbox #…fleetCoordinatorToggle… Fleet Coordinator / Decider (can provision &amp; govern its own fleet)"
@@ -1153,6 +1154,7 @@
           "input:checkbox #settingsEvalAudit Eval Audit",
           "input:checkbox #settingsEvalAudit Eval Audit",
           "input:checkbox #settingsEvalAuditNotApplicable Eval Audit",
+          "input:checkbox #settingsMayMergePrs May merge PRs",
           "input:checkbox #settingsMedusa Enable Medusa session comms",
           "input:checkbox #settingsMedusaWake Auto-wake on inbound messages",
           "input:checkbox #settingsMedusaWakeNotApplicable Auto-wake on inbound messages",

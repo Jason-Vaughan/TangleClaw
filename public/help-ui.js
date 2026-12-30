@@ -29,7 +29,7 @@
       'bindAllInterfaces', 'stripAiCoauthors']),
     project: Object.freeze(['engine', 'defaultLaunchMode', 'showLaunchModePicker', 'silentPrime', 'releaseMode',
       'wrapKeepSessionRunning', 'tags', 'versionFilePath', 'featureIndexEnabled', 'projectMapEnabled', 'evalAuditMode',
-      'acceptFolderTrust', 'provenanceWatermark'])
+      'acceptFolderTrust', 'mayMergePrs', 'provenanceWatermark'])
   });
 
   /**
