@@ -701,3 +701,24 @@ describe('async pane reads — the timer uses them (#2086)', () => {
     });
   });
 });
+
+describe('completed wake observations (#4457)', () => {
+  it('rejects an in-flight read that crosses into another delivery episode', async () => {
+    const cell = matrix.makeSession(1, 'busy');
+    await withFleet([cell], {}, async (world) => {
+      await tickAndSettle(world);
+      await matrix.advance(world, world.clockMs + 90000);
+      await matrix.runTicksAsync(world, 1);
+      assert.equal(wake.wakeBlockFor(cell.record), null);
+      cell.inbox.splice(0, 1, { id: 'replacement', from: 'peer' });
+      await matrix.advance(world, world.clockMs + matrix.READ_TIMEOUT_MS);
+      assert.equal(wake.wakeBlockFor(cell.record), null);
+      await tickAndSettle(world);
+      assert.equal(wake.wakeBlockFor(cell.record), null);
+      await matrix.advance(world, world.clockMs + 90000);
+      await tickAndSettle(world);
+      assert.equal(wake.wakeBlockFor(cell.record).reason, 'busy');
+      assert.equal(world.injected.length, 0);
+    });
+  });
+});

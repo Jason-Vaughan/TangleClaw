@@ -342,6 +342,10 @@ async function loadServerInfo(opts) {
     // 1.5x the 60s server-info poll, same reasoning as loadPorts's own.
     ? await pollCoalescer.run('/api/server-info', () => coalesceInFlight('/api/server-info', () => api('/api/server-info')), { maxAgeMs: 90000 })
     : await coalesceInFlight('/api/server-info', () => api('/api/server-info'));
+  // The open Admin Fleet panel otherwise reads master status only on an action.
+  if (typeof masterBar !== 'undefined' && masterBar && typeof masterBar.setWakeBlock === 'function') {
+    masterBar.setWakeBlock(data?.masterWakeBlock || null);
+  }
   if (!data) return;
   state.restartMechanism = (typeof data.restartMechanism === 'string' && data.restartMechanism.length > 0)
     ? data.restartMechanism

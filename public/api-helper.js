@@ -3454,6 +3454,109 @@
     return `<p class="session-rules-empty session-rules-unknown" role="alert"><strong>${tcEscapeHtml(label)} unknown:</strong> the read failed${why}.${remedy}</p>`;
   }
 
+  // #4457. A server reason selects the copy. Never render a pane, message,
+  // error or draft preview. Inspection only reveals a connected terminal.
+  const wakeReasons = new Map([
+    ['input', 'The CLI has unsent input.'],
+    ['unconfirmed', 'The CLI could not be confirmed ready for input.'],
+    ['busy', 'The CLI is busy. It may still be working.'],
+    ['unreadable', 'The CLI could not be read.']
+  ]);
+
+  function wakeInspection(doc, resolve) {
+    try {
+      if (!resolve || doc.visibilityState !== 'visible' || doc.documentElement.classList.contains('tc-privacy-blur')) return null;
+      const saved = global.localStorage.getItem('tc_privacyBlur');
+      if (saved !== '0' && !(saved === null && typeof global.tcOpenHelp === 'function')) return null;
+      const target = resolve();
+      if (!target || !target.frame || !target.frame.isConnected || !target.arg) return null;
+      const frame = target.frame;
+      if (!frame.contentDocument || frame.contentDocument.readyState !== 'complete') return null;
+      const term = frame.contentWindow.term || frame.contentWindow.terminal;
+      if (!term || !term.options) return null;
+      const loaded = new URL(frame.contentWindow.location.href);
+      if (loaded.origin !== global.location.origin || loaded.pathname !== '/terminal/'
+        || loaded.href !== frame.src || loaded.searchParams.getAll('arg').length !== 1
+        || loaded.searchParams.get('arg') !== target.arg) return null;
+      return { ...target, term, url: loaded.href };
+    } catch {
+      // Browser storage, a detached frame or a cross-origin terminal may be inaccessible.
+      return null;
+    }
+  }
+
+  /**
+   * Paint a separate status line, preserving the listener badge and focus on
+   * routine polls. A click may reveal the existing frame, never attach one.
+   */
+  function tcPaintWakeBlock(doc, host, block, resolve) {
+    if (!host) return;
+    const copy = block && wakeReasons.get(block.reason);
+    const observed = block && Date.parse(block.observedAt);
+    const since = block && Date.parse(block.since);
+    const current = () => {
+      const age = Date.now() - observed;
+      return copy && observed - since >= 90000 && age >= 0 && age <= 120000;
+    };
+    const prior = host._wakeNotice;
+    if (prior?.expiry != null) global.clearTimeout(prior.expiry);
+    if (!current()) {
+      host.hidden = true;
+      host.textContent = '';
+      host._wakeNotice = null;
+      return;
+    }
+    const target = wakeInspection(doc, resolve);
+    const key = [block.reason, block.since, target?.url].join('|');
+    const reuse = prior && prior.key === key && prior.frame === target?.frame && prior.term === target?.term;
+    const notice = reuse ? prior : { key, frame: target?.frame, term: target?.term };
+    Object.assign(notice, { current, resolve, block });
+    host._wakeNotice = notice;
+    // A drawer may get no further reads. Withdraw stale evidence without polling.
+    if (typeof global.setTimeout === 'function' && typeof global.clearTimeout === 'function') {
+      notice.expiry = global.setTimeout(() => {
+        if (host._wakeNotice === notice && !notice.current()) tcPaintWakeBlock(doc, host, null);
+      }, observed + 120001 - Date.now());
+      notice.expiry?.unref?.();
+    }
+    if (reuse) return;
+    host.hidden = false;
+    host.textContent = 'Switchboard message waiting. ' + copy
+      + ' Check the CLI when it is safe. Save any draft before clearing it yourself. ';
+    if (!target) return;
+    const button = doc.createElement('button');
+    button.type = 'button';
+    button.className = 'btn btn-secondary btn-small';
+    button.textContent = 'Inspect CLI';
+    button.addEventListener('click', () => {
+      if (notice !== host._wakeNotice || !host.isConnected) return;
+      const live = notice.current() && wakeInspection(doc, notice.resolve);
+      if (!live || live.frame !== target.frame || live.term !== target.term || live.url !== target.url) {
+        tcPaintWakeBlock(doc, host, notice.current() ? notice.block : null, null);
+        return;
+      }
+      if (live.reveal) live.reveal();
+      live.frame.scrollIntoView({ block: 'nearest' });
+    });
+    host.appendChild(button);
+  }
+
+  /** Insert outside the button row so long messages wrap on narrow screens. */
+  function tcWakeNoticeAfter(doc, row, id) {
+    if (!row || !row.parentNode || typeof row.parentNode.insertBefore !== 'function') return null;
+    let host = doc.getElementById(id);
+    if (!host) {
+      host = doc.createElement('div');
+      host.id = id;
+      host.hidden = true;
+      host.className = 'form-hint form-hint--caveat';
+      host.setAttribute('role', 'status');
+      host.setAttribute('aria-atomic', 'true');
+      row.parentNode.insertBefore(host, row.nextSibling);
+    }
+    return host;
+  }
+
   // ── Master settings component ──
   // Access level (read-only enforced; higher tiers disabled until each ships
   // with real structural enforcement), engine, scope, availability, and the
@@ -6960,6 +7063,7 @@
           + 'Its durable notes under memory/ survive. The conversation it is holding does not — '
           + 'which is what restarting it is for. Reopening the drawer starts it again.')) return;
 
+        setWakeBlock(null);
         const result = await deps.apiMutate('/api/master/kill', 'POST', {});
         if (!result) {
           setError((deps.api && deps.api.lastError) || 'Admin-PM could not be stopped.');
@@ -7020,8 +7124,15 @@
      * @returns {void}
      */
     function setMedusa(status) {
+      setWakeBlock(status?.state === 'listening' && status.wakeBlock);
       if (!status) return;
       medusa.applyStatus(status);
+    }
+
+    function setWakeBlock(block) {
+      const row = doc.getElementById(deps.rootId);
+      const host = tcWakeNoticeAfter(doc, row, p + 'WakeBlock');
+      tcPaintWakeBlock(doc, host, block, deps.wakeTarget);
     }
 
     /**
@@ -7164,7 +7275,7 @@
 
     return {
       mount, setStatus, setModel, setError, setWarning, setAccess, setMedusa, loadAccess, loadModel,
-      killMaster, paste: pasteToMaster, medusa, toggleFullscreen, openPopout
+      setWakeBlock, killMaster, paste: pasteToMaster, medusa, toggleFullscreen, openPopout
     };
   }
 
@@ -8542,6 +8653,8 @@
   global.tcMasterAccessSegments = TC_MASTER_ACCESS_SEGMENTS;
   global.tcMasterGuardDegradedLabels = TC_MASTER_GUARD_DEGRADED;
   global.tcMasterControlBarMarkup = tcMasterControlBarMarkup;
+  global.tcWakeNoticeAfter = tcWakeNoticeAfter;
+  global.tcPaintWakeBlock = tcPaintWakeBlock;
   global.tcCreateMasterControlBar = tcCreateMasterControlBar;
   global.tcSanitizeMasterAttachmentFilename = tcSanitizeMasterAttachmentFilename;
   global.tcBindMasterDropzone = tcBindMasterDropzone;

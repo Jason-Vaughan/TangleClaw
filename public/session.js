@@ -2157,6 +2157,16 @@ function flowMedusaOutbound(label, status) { medusaControl.flowOutbound(label, s
 
 async function pollStatus() {
   const data = await api(`/api/sessions/${encodeURIComponent(projectName)}/status`);
+  if (typeof window.tcPaintWakeBlock === 'function') {
+    const host = window.tcWakeNoticeAfter(document, document.getElementById('banner'), 'sessionWakeBlock');
+    const active = data && data.active && data.project === projectName && data.sessionId != null;
+    window.tcPaintWakeBlock(document, host, active && data.wakeBlock, () => {
+      if (sessionState.ended || reconnectTimer || reconnectExhausted
+        || sessionState.terminalAttachedSessionId !== data.sessionId
+        || sessionState.session?.sessionId !== data.sessionId || !data.tmuxSession) return null;
+      return { frame: document.getElementById('terminalFrame'), arg: projectName };
+    });
+  }
   if (!data) return;
 
   sessionState.session = data;
@@ -8729,6 +8739,11 @@ function bindEvents() {
     apiMutate,
     esc,
     onRetry: ensureMasterDrawerAttached,
+    wakeTarget() {
+      const frame = document.getElementById('masterDrawerFrame');
+      if (!sessionState.masterOpen || sessionState.masterEnsuring || !frame || frame.dataset.attached !== 'true') return null;
+      return { frame, arg: 'tangleclaw-master' };
+    },
     // Clear any previous failure before opening: a stale error line beside a
     // modal that just opened fine is its own lie.
     onOpenSettings: () => { masterBar.setError(''); masterSettings.open(); }
