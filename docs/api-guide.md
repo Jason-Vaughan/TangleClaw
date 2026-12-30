@@ -340,6 +340,10 @@ The session that looks after all projects: start, stop and wrap it, talk to it, 
 
 **How to use it:** Its authority has three levels, and creating projects is a permission of its own; the operator sets both. Starting it twice does no harm. Moving folders is planned first and done only after the operator confirms. Its token can be replaced when it may have been seen.
 
+**Switchboard wake warnings.** A session can be listening while its CLI cannot accept a wake. Read `medusa.wakeBlock` on Admin-PM status, `wakeBlock` on active project session status or either active participant's Medusa status, and `masterWakeBlock` on server info. A null or absent field means there is no current warning.
+
+A warning requires at least two completed observations at least 90 seconds apart for the same pending delivery. The `reason` is `input`, `unconfirmed`, `busy` or `unreadable`. Only `input` indicates observed text. The UTC timestamps `since`, `reasonSince` and `observedAt` mark the start of the wait, the start of the current reason and the last observation. The warning includes no message or terminal text. A successful nudge clears it even if the message is unread. Evidence expires after two minutes. Reading status never initiates recovery.
+
 **Paths:** `/api/master/status`, `/api/master/ensure`, `/api/master/command`, `/api/master/authority`, `/api/master/utility-seats`
 
 ## Advisor
