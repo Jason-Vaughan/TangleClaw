@@ -100,6 +100,57 @@ describe('API — Medusa Chunk 02 routes (toggle / messages / read)', () => {
     return fake;
   }
 
+  it('shares Admin-PM wake evidence across status reads without a dashboard probe (#4457)', async (t) => {
+    const wake = require('../lib/medusa-wake');
+    const master = require('../lib/master');
+    const block = { reason: 'unconfirmed', since: '2026-12-30T01:00:00.000Z',
+      reasonSince: '2026-12-30T01:01:00.000Z', observedAt: '2026-12-30T01:01:30.000Z' };
+    const saved = store.config.load();
+    store.config.save({ ...saved, master: { ...saved.master, medusaEnabled: true, medusaWake: true } });
+    t.after(() => store.config.save(saved));
+    t.mock.method(wake, 'wakeBlockFor', (s) => s.isMaster ? block : null);
+    let live = true;
+    t.mock.method(wake, 'masterIsLive', () => live);
+    const probe = t.mock.method(master, 'masterLiveness', () => ({ answered: true, live }));
+    t.mock.method(medusa, 'getStatus', () => ({ state: 'listening', unread: 1 }));
+    t.mock.method(medusa, 'getLoops', async () => []);
+    t.mock.method(master, 'getMasterStatusAsync', async () => master.getMasterStatus({
+      home: tempDir, tmuxLib: { probeSession: () => ({ answered: true, live }),
+        sessionCreatedAt: () => ({ answered: true, createdAt: 100 }), capturePane: () => ({ lines: [] }) }
+    }));
+    const get = async (path) => (await req(path, 'GET', null, dashboard())).data;
+    assert.deepEqual((await get('/api/server-info')).masterWakeBlock, block);
+    assert.equal(probe.mock.callCount(), 0);
+    assert.deepEqual((await get('/api/master/medusa/status')).wakeBlock, block);
+    assert.deepEqual((await get('/api/master/status')).medusa.wakeBlock, block);
+    live = null;
+    assert.equal((await get('/api/server-info')).masterWakeBlock, null);
+  });
+
+  it('only projects a wake warning for the current project on a listening control (#4457)', async (t) => {
+    const wake = require('../lib/medusa-wake');
+    const saved = store.projectConfig.load(project.path);
+    store.projectConfig.save(project.path, { ...saved, medusaEnabled: true, medusaWake: true });
+    t.after(() => store.projectConfig.save(project.path, saved || {}));
+    const block = { reason: 'busy', since: '2026-12-30T01:00:00.000Z',
+      reasonSince: '2026-12-30T01:01:00.000Z', observedAt: '2026-12-30T01:01:30.000Z' };
+    const read = t.mock.method(wake, 'wakeBlockFor', () => block);
+    const status = () => req('/api/sessions/switchboard/medusa/status', 'GET', null, dashboard());
+    assert.equal((await status()).data.wakeBlock, null);
+    assert.equal(read.mock.callCount(), 0);
+    seedListener();
+    const result = await status();
+    assert.equal(result.data.state, 'listening');
+    assert.deepEqual(result.data.wakeBlock, block);
+    assert.equal(read.mock.calls[0].arguments[0].id, active.id);
+    // Historical fallback ids cannot qualify for the active-session field.
+    const other = store.projects.create({ name: 'offline', path: tempDir, engine: 'claude' });
+    const prior = await req('/api/sessions/' + other.name + '/medusa/status?sessionId=' + active.id, 'GET', null, dashboard());
+    assert.equal(prior.status, 200);
+    assert.equal(Object.hasOwn(prior.data, 'wakeBlock'), false);
+    assert.equal(read.mock.callCount(), 1);
+  });
+
   it('toggle returns 404 for an unknown project', async () => {
     const { status } = await req('/api/sessions/nope/medusa/toggle', 'POST', {}, dashboard());
     assert.equal(status, 404);
