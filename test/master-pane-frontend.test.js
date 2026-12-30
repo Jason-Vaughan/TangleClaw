@@ -796,14 +796,17 @@ describe('Project Master pane — landing page (chunk G slice 2, #331)', () => {
           let finish;
           const win = loadApiHelperGlobals();
           win.console = { error() {} };
-          win.fetch = async (_url, opts) => {
+          const accept = async (_url, opts) => {
             term.pasted.push(JSON.parse(opts.body).command);
             await new Promise(resolve => { finish = resolve; });
+          };
+          win.fetch = async (...args) => {
+            await accept(...args);
             if (loss === 'missing response') throw new TypeError('Failed to fetch');
             return { status: 200, ok: true, json: async () => { throw new SyntaxError('truncated'); } };
           };
           const api = loss === 'thrown request'
-            ? async (...args) => { await win.fetch(...args); throw new Error('lost'); }
+            ? async (...args) => { await accept(...args); throw new Error('lost'); }
             : win.tcCreateApi({ requestTracker: null });
           const { doc, sandbox, window } = mountChatWorkspace(term, api);
           const input = doc.getElementById('masterChatInput');
