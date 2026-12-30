@@ -63,6 +63,12 @@
       ]
     },
     "lib/tc-verbs.js": {
+      "helpRequestPath": [
+        "help search"
+      ],
+      "helpRequestPath setting": [
+        "help setting"
+      ],
       "runSessions": [
         "sessions isolation"
       ],
