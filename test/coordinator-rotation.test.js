@@ -28,6 +28,8 @@ const rotation = require('../lib/coordinator-rotation');
 const { sendAs } = require('./_shared-docs-callers');
 const { FakeAppServer } = require('./helpers/ws-test-server');
 
+require('./_tmux-guard').installTmuxGuard();
+
 const PRIOR = '01a0e89b-70d8-7313-a00d-dbd017115385';
 const NEXT = '01a0e89b-0000-7000-8000-00000000c1ea';
 const HEAD = 'a'.repeat(40);
@@ -854,6 +856,9 @@ describe('coordinator context rotation (#2032)', () => {
       workloadReceipt();
       const woken = [];
       const body = { rotationId: rot.rotationId, attemptKey: rot.attemptKey, generation: rot.generation, resumeNonce: nonce(), receipt: receipt(rot) };
+      // HTTP admission checks the Advisor's tmux environment even for a
+      // project request. This fixture has no live Advisor or tmux session.
+      t.mock.method(require('../lib/tmux'), 'readSessionEnv', () => ({ answered: true, value: null, cause: null }));
       const api = require('../server').createServer();
       await new Promise((resolve) => api.listen(0, '127.0.0.1', resolve));
       t.after(() => new Promise((resolve) => api.close(resolve)));
@@ -893,6 +898,10 @@ describe('coordinator context rotation (#2032)', () => {
         assert.equal(replay.status, 200);
         assert.equal(replay.data.replayed, true);
         assert.deepEqual(store.coordinatorRotations.get(body.rotationId), completed);
+        const events = store.getDb().prepare(
+          "SELECT COUNT(*) AS n FROM decision_request_events WHERE decision_id = ? AND kind = 'superseded'"
+        ).get(decision().decisionId);
+        assert.equal(events.n, 1);
         assert.deepEqual(woken, [{ sessionId: session.id, reason: 'rotation-closed' }]);
       });
     }
@@ -903,8 +912,12 @@ describe('coordinator context rotation (#2032)', () => {
       const stale = ledger.grantedForDecision(decision().decisionId);
       const revoked = ledger.transitionIf(deferralId, 'revoked', { at: new Date(clockMs).toISOString() });
       assert.equal(revoked.written, true);
+      assert.equal(stale.length, 1);
       t.mock.method(ledger, 'grantedForDecision', () => stale);
+      const transition = t.mock.method(ledger, 'transitionIf');
       assert.equal((await post(body)).status, 200);
+      assert.equal(transition.mock.callCount(), 1);
+      assert.deepEqual(transition.mock.calls[0].result, { written: false, deferral: revoked.deferral });
       assert.deepEqual(ledger.get(deferralId), revoked.deferral);
       assert.equal(decision().state, 'superseded');
       assert.equal(woken.length, 1);
