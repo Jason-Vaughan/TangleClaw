@@ -812,7 +812,7 @@
       if (consecutiveFailures >= effectiveThreshold) realSetConnected(false);
     };
 
-    async function api(url, fetchOpts) {
+    async function api(url, fetchOpts, onRefusal) {
       const handle = tracker ? tracker.begin(url, fetchOpts && fetchOpts.signal) : null;
       const sentOpts = handle && handle.signal ? Object.assign({}, fetchOpts, { signal: handle.signal }) : fetchOpts;
       try {
@@ -857,6 +857,9 @@
           // null return stays the contract; this is the side channel beside
           // lastError/lastErrorCode, cleared on every success below.
           api.lastBody = data;
+          // Scope proof of a refusal to this request. Other in-flight reads
+          // can overwrite lastBody before the caller resumes after await.
+          if (typeof onRefusal === 'function') onRefusal(res.status, data);
           // The server refused, so the server answered (#4418).
           setConnected(true);
           console.error(`API ${url}: ${api.lastError}${api.lastErrorCode ? ` (${api.lastErrorCode})` : ''}`);
@@ -3593,6 +3596,7 @@
       const term = frame.contentWindow.term || frame.contentWindow.terminal;
       if (!term || item.socket.readyState !== 1) return fail(item);
       global.clearTimeout(item.timer);
+      item.term = term;
       item.ready = true;
       const input = item.mode === 'input';
       frame.inert = !input;
@@ -3625,7 +3629,12 @@
 
     function inspect() {
       if (!current(active) || !active.ready || active.socket.readyState !== 1) return null;
-      return { arg: id, frame, binding: active, rawView: active.view, mode: active.mode };
+      try {
+        const win = frame.contentWindow;
+        if (frame.hidden || win.location.href !== frame.src ||
+            (win.term || win.terminal) !== active.term) return null;
+      } catch { return null; }
+      return { arg: id, frame, term: active.term, binding: active, rawView: active.view, mode: active.mode };
     }
 
     action.addEventListener('click', () => {

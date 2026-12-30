@@ -11437,9 +11437,10 @@ function readMasterTerminalSnapshot(term) {
  * stream unresolved at a time — so a send made while another is still
  * active queues here instead, and {@link _dispatchNextQueuedMasterSend}
  * pastes it for real only once the turn ahead of it has retired.
- * @type {string[]}
+ * @type {{text: string, binding: object, term: object}[]}
  */
 let _masterSendQueue = [];
+let _masterDeliveryUnconfirmed = false;
 
 /**
  * The turn currently in flight — at most one entry, by construction of
@@ -11993,7 +11994,7 @@ function _partitionMasterTerminalDelta(delta, turns) {
  * @returns {void}
  */
 function syncMasterAssistantTurnsFromTerminal(term) {
-  if (_masterActiveTurns.length === 0) return;
+  if (!_masterActiveTurns.length || _masterActiveTurns[0].pending) return;
   const now = readMasterTerminalSnapshot(term);
   const delta = _masterTerminalLineDelta(_masterActiveBaseline, now);
   const buckets = _partitionMasterTerminalDelta(delta, _masterActiveTurns);
@@ -12093,7 +12094,9 @@ function syncMasterAssistantTurnsFromTerminal(term) {
  * @returns {void}
  */
 function _armMasterSettleTimer(term) {
+  const turn = _masterActiveTurns[0];
   _masterSettleTimer = setTimeout(() => {
+    if (_masterActiveTurns[0] !== turn) return;
     _masterSettleTimer = null;
     const freshNow = readMasterTerminalSnapshot(term);
     if (_isMasterEngineBlocking(freshNow)) { _armMasterSettleTimer(term); return; }
@@ -12111,7 +12114,9 @@ function _armMasterSettleTimer(term) {
  * @returns {void}
  */
 function _armMasterNoReplyTimer(term) {
+  const turn = _masterActiveTurns[0];
   _masterNoReplyTimer = setTimeout(() => {
+    if (_masterActiveTurns[0] !== turn) return;
     _masterNoReplyTimer = null;
     const freshNow = readMasterTerminalSnapshot(term);
     if (_isMasterEngineBlocking(freshNow)) { _armMasterNoReplyTimer(term); return; }
@@ -12137,12 +12142,19 @@ function _armMasterNoReplyTimer(term) {
  */
 async function _dispatchNextQueuedMasterSend(term) {
   if (_masterActiveTurns.length > 0) return;
-  const text = _masterSendQueue.shift();
-  if (text === undefined) {
+  const queued = _masterSendQueue[0];
+  if (!queued) {
     if (typeof _masterActiveDispose === 'function') _masterActiveDispose();
     _masterActiveDispose = null;
     return;
   }
+  // Retirement can run from a timer after the viewer has been replaced.
+  const viewer = document.getElementById('masterFrame')?._adminRaw?.inspect();
+  if (!viewer || viewer.binding !== queued.binding || viewer.term !== queued.term || viewer.term !== term) {
+    cancelMasterReadback('Viewer disconnected or changed. Queued messages were cancelled. Check Admin-PM before resending.');
+    return;
+  }
+  const { text } = _masterSendQueue.shift();
   _masterActiveBaseline = readMasterTerminalSnapshot(term);
   // Marked busy SYNCHRONOUSLY, before the delivery await below: pushing
   // this only after the await let a second call made while the first was
@@ -12150,33 +12162,30 @@ async function _dispatchNextQueuedMasterSend(term) {
   // still empty, shift the next queued text, and fire a second concurrent
   // request into the same live pane, which is exactly the single-in-flight
   // invariant #3218 R-Gate R6 BLOCKING 1 established `_masterSendQueue` to
-  // prevent. Popped back off below if delivery turns out to have failed,
-  // since no turn actually started.
-  const turn = { sentText: text, assistantTurnEl: null, _lastContent: '', _sawBusy: false };
+  // prevent. Ignore terminal events until this request is confirmed.
+  const turn = { sentText: text, pending: true, assistantTurnEl: null, _lastContent: '', _sawBusy: false };
   _masterActiveTurns.push(turn);
-  let delivered = false;
-  // Without an attached terminal there is nothing to read a reply back
-  // from, so the turn could never be tracked even if the server accepted
-  // it — refused here, before the request, the same way the old
-  // `term.paste`-less path always refused it client-side.
-  if (term) {
-    try {
-      const result = await api('/api/master/command', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ command: text })
-      });
-      delivered = Boolean(result && result.ok);
-    } catch (err) {
-      delivered = false;
-    }
-  }
+  let result, refusal;
+  try {
+    result = await api('/api/master/command', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ command: text })
+    }, (status, body) => {
+      if ((status === 400 && body.code === 'BAD_REQUEST') ||
+          (status === 404 && body.code === 'MASTER_NOT_RUNNING') ||
+          (status === 409 && ['MASTER_PANE_BUSY', 'MASTER_COMPOSER_OCCUPIED'].includes(body.code))) {
+        refusal = body.error || 'Command refused';
+      }
+    });
+  } catch { /* A missing response cannot prove non-delivery. */ }
   if (_masterActiveTurns[0] !== turn) return;
-  if (!delivered) {
-    _masterActiveTurns.pop();
-    const reason = api.lastError ? ` (${api.lastError})` : '';
-    appendMasterChatTurn('assistant', `Could not deliver that to Admin-PM${reason} — open Under the Hood and type it there directly.`);
-    _dispatchNextQueuedMasterSend(term);
+  turn.pending = false;
+  if (result?.ok !== true) {
+    _masterDeliveryUnconfirmed = !refusal;
+    cancelMasterReadback(refusal
+      ? `Admin-PM refused the message. ${refusal}. Queued messages were cancelled.`
+      : 'Delivery unconfirmed. Check Under the Hood before retrying to avoid sending twice. Queued messages were cancelled.');
     return;
   }
   _armMasterNoReplyTimer(term);
@@ -12236,20 +12245,28 @@ async function sendMasterChatMessage() {
       input.readOnly = false;
     }
   }
-  const win = document.getElementById('masterFrame')?.contentWindow;
-  const term = win && (win.term || win.terminal);
+  const viewer = raw?.inspect();
+  if (!viewer?.term || !viewer.binding) {
+    appendMasterChatTurn('assistant', 'Message not sent. Reopen the terminal and check your draft.');
+    return;
+  }
+  if (_masterDeliveryUnconfirmed) {
+    if (!window.confirm('Previous delivery unconfirmed. Have you checked Admin-PM and verified it is safe to send?')) return;
+    _masterDeliveryUnconfirmed = false;
+  }
   appendMasterChatTurn('user', text);
   input.value = '';
-  _masterSendQueue.push(text);
-  await _dispatchNextQueuedMasterSend(term);
+  _masterSendQueue.push({ text, binding: viewer.binding, term: viewer.term });
+  await _dispatchNextQueuedMasterSend(viewer.term);
 }
 
-function cancelMasterReadback() {
+function cancelMasterReadback(message) {
+  if (_masterActiveTurns[0]?.pending) _masterDeliveryUnconfirmed = true;
   _clearMasterTurnTimers();
   if (_masterActiveDispose) _masterActiveDispose();
   _masterActiveDispose = null;
   if (_masterActiveTurns.length || _masterSendQueue.length) {
-    appendMasterChatTurn('assistant', 'Terminal closed. Check delivery before resending. Queued messages were cancelled.');
+    appendMasterChatTurn('assistant', message || 'Terminal closed. Check delivery before resending. Queued messages were cancelled.');
   }
   _masterActiveTurns.length = 0;
   _masterSendQueue.length = 0;

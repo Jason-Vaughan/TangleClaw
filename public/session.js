@@ -27,6 +27,8 @@ const projectName = sessionProjectName();
 
 const sessionState = {
   project: null,
+  // Undefined until classification finishes, null for an ordinary project.
+  utilityRaw: undefined,
   config: null,
   engines: [],
   session: null,
@@ -607,12 +609,16 @@ function setConnected(connected) {
 // Only the server can establish the provisioned seat (including its home).
 // Reserve the four names even on a redacted, old or conflicting response.
 function bindUtilityTerminal(project) {
+  if (!project?.name || !Number.isSafeInteger(project.id)) return;
   const keys = new Map([['Admin-Claude', 'admin-claude'], ['Admin-Codex', 'admin-codex'],
     ['Admin-AGY', 'admin-agy'], ['Admin-Grok', 'admin-grok']]);
   const key = keys.get(project.name);
   const reserved = name => [...keys.keys()].some(n => n.toLowerCase() === name?.toLowerCase());
   if (!reserved(projectName) && !reserved(project.name) && !project.adminUtilitySeat &&
-      !project.tags?.includes('admin-fleet-utility-seat')) return;
+      !project.tags?.includes('admin-fleet-utility-seat')) {
+    sessionState.utilityRaw = null;
+    return;
+  }
   const current = target => {
     const live = sessionState.session;
     return Boolean(key && project.adminUtilitySeat === key && project.name === projectName &&
@@ -629,6 +635,17 @@ function bindUtilityTerminal(project) {
     onStop: () => { ctrlArmed = false; paintCtrlKey(); }
   });
   sessionState.utilityRaw.stop(false);
+}
+
+// Command handlers are wired before the initial parallel reads complete.
+// A missing project or a failed sibling read must leave both paths closed.
+function canSendSessionCommand() {
+  const raw = sessionState.utilityRaw;
+  if (raw === null || raw?.inspect()?.mode === 'input') return true;
+  showBannerActionToast(raw
+    ? 'Enable input on this terminal before sending commands.'
+    : 'Waiting for project details. Reload if the project could not be loaded.', true);
+  return false;
 }
 
 /**
@@ -1678,10 +1695,7 @@ function buildUpdatePrompt(data) {
  * @param {object} data - Update status data
  */
 async function injectUpdatePrompt(data) {
-  if (sessionState.utilityRaw && sessionState.utilityRaw.inspect()?.mode !== 'input') {
-    showBannerActionToast('Enable input on this terminal before sending commands.', true);
-    return;
-  }
+  if (!canSendSessionCommand()) return;
   const prompt = buildUpdatePrompt(data);
   const result = await apiMutate(
     `/api/sessions/${encodeURIComponent(projectName)}/command`,
@@ -3361,10 +3375,7 @@ function toggleCommandBar() {
  * @param {string} command
  */
 async function sendCommand(command) {
-  if (sessionState.utilityRaw && sessionState.utilityRaw.inspect()?.mode !== 'input') {
-    showBannerActionToast('Enable input on this terminal before sending commands.', true);
-    return;
-  }
+  if (!canSendSessionCommand()) return;
   if (!command || sessionState.ended) return;
   // The startup admission gate (#1633): the server refuses this exact send
   // with 409 STARTUP_NOT_READY anyway, but checking here first means the

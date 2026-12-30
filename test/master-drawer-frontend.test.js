@@ -300,6 +300,64 @@ describe('Admin attachment retirement (#4482)', () => {
     });
   }
 
+  it('blocks both send paths during project and sibling reads, on lookup failure and on replacement (#4482)', async () => {
+    const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'session.js'), 'utf8');
+    for (const name of ['Admin-Codex', 'demo']) {
+      const input = { value: 'keep draft' };
+      const posts = [];
+      const state = { session: { project: name, active: true, sessionId: 41 } };
+      let enabled;
+      const win = { tcAdminRaw: (_id, options) => ({
+        stop() { enabled = null; },
+        inspect: () => enabled && options.current(enabled) ? { mode: 'input' } : null
+      }) };
+      const ctx = {
+        projectName: name, sessionState: state, window: win,
+        document: { getElementById: id => id === 'commandInput' ? input : {} },
+        buildUpdatePrompt: () => 'update', showBannerActionToast() {}, addToHistory() {}, setTimeout() {},
+        apiMutate: async (_url, method, body) => { posts.push([method, body.command]); return { ok: true }; }
+      };
+      const actions = new Function(...Object.keys(ctx), [
+        'function bindUtilityTerminal(', 'function canSendSessionCommand(',
+        'async function sendCommand(', 'async function injectUpdatePrompt('
+      ].map(decl => liftDeclaration(source, decl)).join('\n') +
+        '\nreturn {bindUtilityTerminal, sendCommand, injectUpdatePrompt};')(...Object.values(ctx));
+      async function attempt() {
+        await actions.sendCommand(input.value);
+        await actions.injectUpdatePrompt({});
+      }
+      let finishProject, finishSibling;
+      const projectRead = new Promise(r => { finishProject = r; });
+      const sibling = new Promise(r => { finishSibling = r; });
+      const loading = Promise.all([projectRead, sibling]).then(() => actions.bindUtilityTerminal(state.project));
+      await attempt();
+      state.project = null;
+      await attempt();
+      state.project = { name, id: 10, adminUtilitySeat: name === 'demo' ? undefined : 'admin-codex' };
+      finishProject();
+      await attempt();
+      assert.deepEqual(posts, []);
+      assert.equal(input.value, 'keep draft');
+      finishSibling();
+      await loading;
+      if (name !== 'demo') {
+        await attempt();
+        assert.deepEqual(posts, []);
+        assert.equal(input.value, 'keep draft');
+        enabled = { projectId: 10, sessionId: 41 };
+      }
+      await attempt();
+      assert.deepEqual(posts, [['POST', 'keep draft'], ['POST', 'update']]);
+      if (name !== 'demo') {
+        state.session.sessionId++;
+        input.value = 'next draft';
+        await attempt();
+        assert.equal(posts.length, 2);
+        assert.equal(input.value, 'next draft');
+      }
+    }
+  });
+
   it('selects only verified utility projects and fails closed on stale status and collisions', () => {
     const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'session.js'), 'utf8');
     for (const name of ['Admin-Claude', 'Admin-Codex', 'Admin-AGY', 'Admin-Grok', 'Admin-Other']) {
@@ -310,7 +368,7 @@ describe('Admin attachment retirement (#4482)', () => {
         liftDeclaration(source, 'function bindUtilityTerminal(') + '\nreturn bindUtilityTerminal;')(name, state, win);
       bind(project);
       if (name === 'Admin-Other') {
-        assert.equal(state.utilityRaw, undefined);
+        assert.equal(state.utilityRaw, null);
         continue;
       }
       const raw = state.utilityRaw;
