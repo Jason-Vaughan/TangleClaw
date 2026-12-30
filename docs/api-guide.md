@@ -180,6 +180,8 @@ Mail between sessions: send, read, answer, close, take back, and see who can be 
 
 **How to use it:** Every write needs the launch headers of the session that acts. A message to another fleet follows the policy in Settings and may be refused with `CROSS_FLEET_FORBIDDEN`. Whoever starts an exchange closes it. The fleet-wide reads list messages that were not noticed.
 
+Both participants’ Medusa status reads can report a `wakeBlock`. Its `reason` is `input`, `unconfirmed`, `busy` or `unreadable`. Only `input` means text was observed. The warning contains no message or terminal text.
+
 **Paths:** `/api/sessions/:project/medusa/send`, `/api/master/medusa/send`, `/api/medusa/deliveries`, `/api/medusa/escalations`
 
 ## Chunk boundaries
@@ -270,6 +272,8 @@ Start, watch, type into and end a project's session.
 
 **How to use it:** `POST` starts one and `DELETE` ends it. `status` says whether it works or waits, and `peek` returns what the terminal shows. A line that starts with `/` is typed only for the operator or under an authorized clear (`SLASH_COMMAND_OPERATOR_ONLY`). The process lists are for OpenClaw.
 
+Active session status shows `wakeBlock` after at least two checks at least 90 seconds apart find the same wake blocked. The UTC timestamps `since`, `reasonSince` and `observedAt` mark the start of the wait, the start of the current reason and the last observation. Null or absent means no current warning.
+
 **Paths:** `/api/sessions/:project`, `/api/sessions/:project/status`, `/api/sessions/:project/peek`, `/api/sessions/:project/command`
 
 ## Release leases and receipts
@@ -339,6 +343,8 @@ The session that looks after all projects: start, stop and wrap it, talk to it, 
 **Who uses it:** The operator, on the Admin Fleet page.
 
 **How to use it:** Its authority has three levels, and creating projects is a permission of its own; the operator sets both. Starting it twice does no harm. Moving folders is planned first and done only after the operator confirms. Its token can be replaced when it may have been seen.
+
+Admin-PM can be listening while its CLI cannot take a wake. Read `medusa.wakeBlock` on status or `masterWakeBlock` on server info. A successful nudge clears the warning even if the message remains unread. Evidence expires after two minutes.
 
 **Paths:** `/api/master/status`, `/api/master/ensure`, `/api/master/command`, `/api/master/authority`, `/api/master/utility-seats`
 

@@ -152,6 +152,24 @@ describe('#768 the bar behaves', () => {
     return { doc, ids, bar, opened };
   }
 
+  it('keeps the blocked wake separate from the listener and clears it on a missing status', () => {
+    for (const prefix of ['masterPanel', 'masterDrawer']) {
+      const { bar, doc, ids } = mounted(prefix);
+      doc.body.insertBefore = (el) => { doc.body.appendChild(el); doc._register(el); };
+      bar.mount();
+      const at = Date.now();
+      bar.setMedusa({ state: 'listening', unread: 1, enabled: true, wakeBlock: {
+        reason: 'unconfirmed', since: new Date(at - 90000).toISOString(), observedAt: new Date(at).toISOString()
+      } });
+      const notice = ids[prefix + 'WakeBlock'];
+      assert.equal(notice.getAttribute('role'), 'status');
+      assert.match(notice.textContent, /could not be confirmed ready/);
+      assert.equal(bar.medusa.state.state, 'listening');
+      bar.setMedusa(null);
+      assert.equal(notice.hidden, true);
+    }
+  });
+
   it('mount is idempotent — a second mount does not double-bind', () => {
     // Asserted by MOUNTING TWICE, never by matching the source: a regex for the
     // guard passes whether or not the second mount is inert.
@@ -2796,5 +2814,101 @@ describe('#3541 tcCreateMasterControlBar: deps.onKilled fires only on an affirma
     bar.mount();
     assert.doesNotThrow(() => doc.getElementById(prefix + 'KillBtn').dispatch('click'));
     await flush();
+  });
+});
+
+describe('blocked wake notice (#4457)', () => {
+  function page() {
+    const g = loadApiHelperGlobals();
+    const { doc, ids } = makeDocument(['alert']);
+    const calls = [];
+    const url = 'https://local.test/terminal/?arg=example';
+    const original = {
+      src: url, isConnected: true, contentDocument: { readyState: 'complete' },
+      contentWindow: { location: { href: url }, term: { options: {} } },
+      focus() { calls.push('focus'); }, scrollIntoView() { calls.push('scroll'); }
+    };
+    const target = { frame: original, arg: 'example', reveal: () => calls.push('reveal') };
+    doc.visibilityState = 'visible';
+    doc.documentElement = doc.body;
+    g.URL = URL;
+    g.location = { origin: 'https://local.test' };
+    g.localStorage = { getItem: () => '0' };
+    const host = ids.alert;
+    host.isConnected = true;
+    const now = Date.now();
+    const block = { reason: 'input', since: new Date(now - 90000).toISOString(), observedAt: new Date(now).toISOString() };
+    const paint = (value) => g.tcPaintWakeBlock(doc, host, value, () => target);
+    return { g, doc, target, original, calls, host, block, paint };
+  }
+
+  it('keeps a native button across repeated reads and only reveals the existing terminal on click', () => {
+    const { calls, host, block, paint, original } = page();
+    paint(block);
+    assert.match(host.textContent, /unsent input/);
+    const button = host.childNodes[0];
+    assert.equal(button.type, 'button');
+    assert.equal(button.textContent, 'Inspect CLI');
+    paint({ ...block });
+    assert.equal(host.childNodes[0], button);
+    assert.deepEqual(calls, []);
+    button.dispatch('click');
+    assert.deepEqual(calls, ['reveal', 'scroll']);
+    assert.equal(original.src, 'https://local.test/terminal/?arg=example');
+    paint(null);
+    assert.equal(host.hidden, true);
+    button.dispatch('click');
+    assert.equal(calls.length, 2);
+  });
+
+  for (const [name, change] of [
+    ['privacy switched on', (p) => p.doc.body.classList.add('tc-privacy-blur')],
+    ['unknown privacy', (p) => { p.g.localStorage = null; }],
+    ['session changed', (p) => { p.target.arg = 'another'; }],
+    ['terminal restarted', (p) => { p.original.contentWindow.term = { options: {} }; }],
+    ['terminal absent', (p) => { p.original.contentWindow.term = null; }],
+    ['frame replaced', (p) => { p.target.frame = { ...p.original }; }],
+    ['disconnected', (p) => { p.original.isConnected = false; }],
+    ['reconnecting', (p) => { p.original.contentDocument.readyState = 'loading'; }],
+    ['navigated', (p) => { p.original.contentWindow.location.href = 'https://unrelated.test/terminal/?arg=example'; }]
+  ]) {
+    it('falls back to guidance on click when ' + name, () => {
+      const p = page();
+      p.paint(p.block);
+      change(p);
+      p.host.childNodes[0].dispatch('click');
+      assert.deepEqual(p.calls, []);
+      assert.equal(p.host.hidden, false);
+      assert.match(p.host.textContent, /Save any draft/);
+    });
+  }
+
+  it('withdraws a stale warning even when the surface no longer polls', () => {
+    const p = page();
+    let now = Date.parse(p.block.observedAt);
+    let expire;
+    p.g.Date = { parse: Date.parse, now: () => now };
+    p.g.setTimeout = (fn) => { expire = fn; return 1; };
+    p.g.clearTimeout = () => {};
+    p.paint(p.block);
+    now += 120001;
+    expire();
+    assert.equal(p.host.hidden, true);
+    now -= 130000;
+    p.paint(p.block);
+    assert.equal(p.host.hidden, true);
+  });
+
+  it('only shows known current reasons and never displays supplied text', () => {
+    const p = page();
+    p.g.localStorage = null;
+    for (const reason of ['busy', 'unconfirmed', 'unreadable']) {
+      p.paint({ ...p.block, reason, preview: 'private' });
+      assert.equal(p.host.hidden, false);
+      assert.doesNotMatch(p.host.textContent, /private|unsent input/);
+      assert.equal(p.host.childNodes.length, 0);
+    }
+    p.paint({ ...p.block, reason: 'raw private error' });
+    assert.equal(p.host.hidden, true);
   });
 });

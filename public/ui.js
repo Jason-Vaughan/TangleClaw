@@ -13150,6 +13150,18 @@ masterBar = window.tcCreateMasterControlBar({
   esc,
   isPopout: isMasterPopout,
   onRetry: ensureMasterAttached,
+  wakeTarget() {
+    const frame = document.getElementById('masterFrame');
+    const toggle = document.getElementById('masterUnderHoodToggle');
+    if (!state.masterOpen || state.masterEnsuring || !toggle || !frame || frame.dataset.attached !== 'true') return null;
+    return {
+      frame, arg: 'tangleclaw-master',
+      reveal() {
+        frame.classList.remove('hidden');
+        toggle.setAttribute('aria-expanded', 'true');
+      }
+    };
+  },
   onOpenSettings: () => { masterBar.setError(''); masterSettings.open(); },
   // #3137 — the bar's own Wrap/Upload buttons (newly un-pended) delegate their
   // behaviour here: a capsule capture + relaunch, and an upload's API call +

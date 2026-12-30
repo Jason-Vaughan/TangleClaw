@@ -1426,3 +1426,26 @@ describe('tcCreateMedusaLoops — guardPresets is a real override seam (#1083), 
     assert.equal(w.el[ids.maxMinutes].value, String(L.tcMedusaLoopGuardPresets.supervised.maxMinutes));
   });
 });
+
+  it('wires synthetic attach, focus and reconnect without any terminal input', () => {
+    const g = loadApiHelperGlobals();
+    const calls = [];
+    const frame = new EventTarget();
+    let ready = 0;
+    g.tcWireTerminalFrame(g, frame, () => 'dark', () => { ready++; });
+    for (let load = 0; load < 3; load++) {
+      const term = { options: {} };
+      for (const method of ['paste', 'write', 'input', 'send', 'focus']) term[method] = () => calls.push(method);
+      frame.contentWindow = Object.assign(new EventTarget(), { term });
+      frame.contentDocument = Object.assign(new EventTarget(), {
+        head: { appendChild() {} }, body: { appendChild() {} },
+        createElement: () => ({ style: {}, setAttribute() {}, addEventListener() {} }),
+        querySelector: () => null
+      });
+      frame.dispatchEvent(new Event('load'));
+      frame.contentWindow.dispatchEvent(new Event('focus'));
+      frame.contentWindow.dispatchEvent(new Event('blur'));
+      assert.equal(ready, load + 1);
+    }
+    assert.deepEqual(calls, []);
+  });
