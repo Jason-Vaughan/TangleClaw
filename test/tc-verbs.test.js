@@ -259,6 +259,28 @@ describe('tc verb roster (lib/tc-verbs)', () => {
       );
     });
 
+    it('rules: default keeps every enabled kind in order and counts omitted states once', () => {
+      const rules = [
+        { id: 8, kind: 'wrap', status: 'active', enabled: true, content: 'wrap first\nsecond line' },
+        { id: 2, kind: 'wrap', status: 'proposed', enabled: 1, content: 'maybe Y' },
+        { id: 3, kind: 'startup', status: 'active', enabled: 0, content: 'was Z' },
+        { id: 4, kind: 'startup', status: 'retired', enabled: 0, content: 'old policy' },
+        { id: 5, kind: 'startup', status: 'retired', enabled: 1, content: 'older policy' },
+        { id: 1, kind: 'startup', status: 'active', enabled: 1, content: 'always X' }
+      ];
+      const out = renderRules({ rules });
+      assert.match(out, /2 enabled active session rule/);
+      assert.match(out, /1 proposed, 2 retired, 1 disabled.*tc rules --all/);
+      assert.match(out, /Rule #8 — wrap first\nsecond line.*\n.*Rule #1 — always X/);
+      assert.doesNotMatch(out, /maybe Y|was Z|old policy|older policy/);
+      assert.match(renderRules({ rules: [] }), /NO session rules/);
+      const inactive = renderRules({ rules: rules.slice(1, -1) });
+      assert.match(inactive, /no enabled active rules/);
+      assert.match(inactive, /tc rules --all/);
+      assert.doesNotMatch(inactive, /NO session rules|Rule #/);
+      assert.throws(() => renderRules({ error: 'failed' }), /Invalid session-rules/);
+    });
+
     it('rules: review state is visible — a PROPOSED rule is shown but marked not in force', () => {
       assert.match(renderRules({ rules: [] }), /NO session rules/);
       const out = renderRules({
@@ -267,7 +289,7 @@ describe('tc verb roster (lib/tc-verbs)', () => {
           { id: 2, kind: 'wrap', status: 'proposed', enabled: 1, content: 'maybe Y' },
           { id: 3, kind: 'startup', status: 'active', enabled: 0, content: 'was Z' }
         ]
-      });
+      }, { all: true });
       // #2029: each row is named "Rule #<id>" from the DB id.
       assert.match(out, /\[startup — active\] Rule #1 — always X/);
       assert.match(out, /\[wrap — PROPOSED\] Rule #2 — maybe Y/);
@@ -281,7 +303,7 @@ describe('tc verb roster (lib/tc-verbs)', () => {
           { id: 4, kind: 'startup', status: 'retired', enabled: 0, content: 'old policy', supersededBy: 5 },
           { id: 6, kind: 'startup', status: 'retired', enabled: 0, content: 'orphan retirement', supersededBy: null }
         ]
-      });
+      }, { all: true });
       assert.match(out, /\[startup — RETIRED · replaced by Rule #5\] Rule #4 — old policy/);
       assert.match(out, /\[startup — RETIRED · retired, no replacement recorded\] Rule #6 — orphan retirement/);
       assert.match(out, /RETIRED rows govern nothing and their text is frozen until restored/);
@@ -1603,6 +1625,27 @@ describe('tc verb roster (lib/tc-verbs)', () => {
       assert.equal(res.stderr, undefined, 'a source that already bypassed the shell is never flagged');
     });
   });
+  });
+
+  it('tc rules uses one endpoint for both views and rejects stray arguments before fetching', async () => {
+    const verb = VERB_ROSTER.find((v) => v.id === 'rules');
+    const calls = [];
+    const ctx = {
+      env: { TANGLECLAW_PROJECT_ID: '42' },
+      getJson: async (url) => {
+        calls.push(url);
+        return { rules: [{ id: 7, kind: 'startup', status: 'proposed', enabled: true, content: 'pending' }] };
+      }
+    };
+    assert.match((await verb.run({ ...ctx, argv: [] })).stdout, /no enabled active rules/);
+    assert.match((await verb.run({ ...ctx, argv: ['--all'] })).stdout, /Rule #7 — pending/);
+    for (const argv of [['extra'], ['--all=true'], ['--all', '--all'], ['--all', 'extra']]) {
+      const result = await verb.run({ ...ctx, argv });
+      assert.equal(result.code, 1);
+      assert.match(result.stderr, /usage: tc rules \[--all\]/);
+    }
+    assert.deepEqual(calls, Array(2).fill('/api/session-rules?projectId=42'));
+    await assert.rejects(verb.run({ ...ctx, argv: [], getJson: async () => { throw new Error('offline'); } }), /offline/);
   });
 
   it('project-scoped verbs (rules, learnings) refuse to guess a missing project id', async () => {
