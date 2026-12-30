@@ -108,7 +108,7 @@ How much of each provider's quota is used in its 5-hour, weekly and monthly wind
 
 **Who uses it:** The usage window of the dashboard, coordinators, and `tc usage`.
 
-**How to use it:** The windows are computed from the engines' own logs and are estimates. The probe asks the engine itself, on request or at the chosen interval. Only the operator records a correction, as a percentage.
+**How to use it:** The windows are computed from the engines' own logs and are estimates. The probe asks the engine itself, on request or at the chosen interval. Only the operator records a correction, as a percentage. The windows answer carries an `ETag`. While the same reading of the logs stands, a poll whose `If-None-Match` matches it gets a `304` with no body. A full `200` answer is gzip-compressed when the request accepts gzip and the body is large enough. Within one answer the hours until the weekly reset can be up to 20 seconds old.
 
 **Paths:** `/api/usage/windows`, `/api/usage/probe`, `/api/usage/refresh`, `/api/usage/calibrate`, `/api/usage/sessions`
 

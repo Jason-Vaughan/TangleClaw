@@ -600,3 +600,107 @@ describe('usage windows read by the real process', () => {
     await until(() => !alive(reader), 'the reader is gone');
   });
 });
+
+// #4395: a usage answer is serialised once for as long as one pass's windows
+// stand and nothing else in it reads differently.
+describe('prepareUsageWindows', () => {
+  const { prepareUsageWindows: prepare, USAGE_WINDOWS_PREPARED_MAX_AGE_MS: KEEP_MS, USAGE_WINDOWS_PREPARED_PER_PASS: PER_PASS } = usageWindows;
+
+  /** One pass's windows: the two large objects every read of that pass shares. */
+  const passWindows = () => ({
+    byProviderModel: { claude: { 'claude-opus': { fiveHour: { inputTokens: 1 } } }, codex: {}, antigravity: {}, grok: {} },
+    bySession: { 7: { claude: { 'claude-opus': { fiveHour: { inputTokens: 1 } } } } }
+  });
+
+  /** An answer as readUsageWindows composes it for one read: new object, shared windows. */
+  const composed = (windows, over = {}) => ({
+    generatedAt: '2026-12-23T21:59:40.000Z',
+    resetSchedule: { nextWeeklyResetAt: '2026-12-25T08:00:00.000Z', hoursUntilWeeklyReset: 34 },
+    byProviderModel: windows.byProviderModel,
+    bySession: windows.bySession,
+    calibration: { claude: null, codex: null, antigravity: null, grok: null },
+    recommendedPolicy: { windowKind: 'weekly' },
+    complete: true,
+    ...over
+  });
+
+  it('serialises the answer it was given, and hands the same prepared answer to the next read of the same pass whose hours moved', () => {
+    const w = passWindows();
+    const first = composed(w);
+    const prep = prepare(first, { nowMs: NOW });
+    assert.equal(prep.body, JSON.stringify(first));
+    const later = composed(w, { resetSchedule: { nextWeeklyResetAt: '2026-12-25T08:00:00.000Z', hoursUntilWeeklyReset: 33.99 } });
+    assert.equal(prepare(later, { nowMs: NOW + 5000 }), prep, 'the same bytes, ETag and compression');
+    assert.match(prep.body, /"hoursUntilWeeklyReset":34[,}]/, 'the hours are as of the kept answer');
+  });
+
+  it('keeps it no longer than one refresh pass, and never for a clock that went back', () => {
+    const w = passWindows();
+    const prep = prepare(composed(w), { nowMs: NOW });
+    assert.notEqual(prepare(composed(w), { nowMs: NOW + KEEP_MS }), prep, 'at the bound it is made again');
+    const again = prepare(composed(w), { nowMs: NOW + KEEP_MS });
+    assert.notEqual(prepare(composed(w), { nowMs: NOW + KEEP_MS - 1 }), again, 'a clock before the kept answer does not reuse it');
+  });
+
+  it('makes a new answer when anything but the hours differs: the next reset, calibration, policy, generatedAt or completeness', () => {
+    const w = passWindows();
+    const prep = prepare(composed(w), { nowMs: NOW });
+    const changes = [
+      { resetSchedule: { nextWeeklyResetAt: '2027-01-01T08:00:00.000Z', hoursUntilWeeklyReset: 34 } },
+      { calibration: { claude: { weeklyPct: 40 }, codex: null, antigravity: null, grok: null } },
+      { recommendedPolicy: { windowKind: 'fiveHour' } },
+      { generatedAt: '2026-12-23T22:00:00.000Z' },
+      { complete: false }
+    ];
+    for (const over of changes) {
+      const other = prepare(composed(w, over), { nowMs: NOW + 1 });
+      assert.notEqual(other, prep, JSON.stringify(over));
+      assert.notEqual(other.etag, prep.etag, JSON.stringify(over));
+    }
+  });
+
+  it('makes a new answer for a new pass, and for other sessions beside the same models', () => {
+    const w = passWindows();
+    const prep = prepare(composed(w), { nowMs: NOW });
+    const next = passWindows();
+    assert.notEqual(prepare(composed(next), { nowMs: NOW + 1 }), prep, 'a new pass brings new windows');
+    const otherSessions = { byProviderModel: w.byProviderModel, bySession: { 8: {} } };
+    const mixed = prepare(composed(otherSessions), { nowMs: NOW + 1 });
+    assert.notEqual(mixed, prep);
+    assert.equal(mixed.body, JSON.stringify(composed(otherSessions)));
+  });
+
+  it('never shares an answer between two scopes: another policy provider or sprint start is another answer', () => {
+    const w = passWindows();
+    const byDefault = prepare(composed(w), { nowMs: NOW });
+    const codex = prepare(composed(w), { policyProvider: 'codex', nowMs: NOW });
+    const sprint = prepare(composed(w), { sprintStartMs: NOW - DAY, nowMs: NOW });
+    assert.notEqual(codex, byDefault);
+    assert.notEqual(sprint, byDefault);
+    assert.notEqual(sprint, codex);
+    assert.equal(prepare(composed(w), { policyProvider: 'codex', nowMs: NOW + 1 }), codex, 'each scope keeps its own');
+  });
+
+  it('keeps a bounded number of answers per pass, the oldest going first', () => {
+    const w = passWindows();
+    const policy = (i) => composed(w, { recommendedPolicy: { windowKind: `kind-${i}` } });
+    const first = prepare(policy(0), { nowMs: NOW });
+    for (let i = 1; i <= PER_PASS; i++) prepare(policy(i), { nowMs: NOW });
+    assert.notEqual(prepare(policy(0), { nowMs: NOW }), first, 'the first was let go to keep the bound');
+  });
+
+  it('serialises an answer of another shape as it is, and reuses it only for that same object', () => {
+    const odd = { complete: true, providers: { claude: {} } };
+    const prep = prepare(odd, { nowMs: NOW });
+    assert.equal(prep.body, JSON.stringify(odd));
+    assert.equal(prepare(odd, { nowMs: NOW + 1 }), prep);
+    assert.notEqual(prepare({ ...odd }, { nowMs: NOW + 1 }), prep, 'an equal copy is not the same object');
+  });
+
+  it('is forgotten with the rest of the usage cache', async () => {
+    const w = passWindows();
+    const prep = prepare(composed(w), { nowMs: NOW });
+    await usageWindows._resetUsageWindowsCacheForTests();
+    assert.notEqual(prepare(composed(w), { nowMs: NOW + 1 }), prep);
+  });
+});
