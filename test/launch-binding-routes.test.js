@@ -274,7 +274,7 @@ describe('Modern Raw terminal isolation (#4448)', () => {
   const request = { project: 'Example', projectId: 11, sessionId: 7, mode: 'view' };
   const session = { id: 3, userId: 2, expiresAt: Date.now() + 600000 };
   const exact = { name: 'example', id: '$7', pid: '54', prefix: [], launch: 'one',
-    size: { windowId: '@8', paneId: '%9', width: '100', height: '30', status: 'on', columns: 100, rows: 31 } };
+    windowId: '@8', paneId: '%9', size: { width: '100', height: '30', status: 'on', columns: 100, rows: 31 } };
   let temp, broker, owned, live, time, signedIn, store, options;
 
   beforeEach(() => {
@@ -440,6 +440,7 @@ describe('Modern Raw terminal isolation (#4448)', () => {
     assert.equal(owned.length, 0);
     await mint({ mode: 'input' });
     assert.ok(owned[0].args.includes('--writable'));
+    assert.match(owned[0].args.at(-2), /54\/\$7\/example\/@8\/%9\/1}/);
     assert.equal(owned[0].args.at(-1), "attach-session -E -f ignore-size -t '$7'");
     await mint();
     assert.ok(!owned[1].args.includes('--writable'));
@@ -468,6 +469,7 @@ describe('Modern Raw terminal isolation (#4448)', () => {
   it('rejects stale grants, session replacements and logout before forwarding', async () => {
     for (const change of [() => { time += 16000; }, () => { signedIn = false; },
       () => { live = { ...exact, id: '$8' }; }, () => { live = { ...exact, pid: '72' }; },
+      () => { live = { ...exact, windowId: '@4' }; }, () => { live = { ...exact, paneId: '%10' }; },
       () => { live = { ...exact, launch: 'replacement' }; }]) {
       signedIn = true;
       live = exact;

@@ -120,7 +120,9 @@ describe('Modern Raw target identity (#4448)', () => {
       const exec = async (command, args) => ({ stdout: args.includes('show-environment')
         ? 'TANGLECLAW_PROJECT_ID=11\nTANGLECLAW_LAUNCH_ID=test-only\n'
         : `54,$7,example,${geometry},0,cli` });
-      await assert.rejects(ttydAttach.rawTarget(store, request, exec), /Raw terminal unavailable/, geometry);
+      for (const mode of ['view', 'input']) {
+        await assert.rejects(ttydAttach.rawTarget(store, { ...request, mode }, exec), /Raw terminal unavailable/, geometry);
+      }
     }
   });
 
