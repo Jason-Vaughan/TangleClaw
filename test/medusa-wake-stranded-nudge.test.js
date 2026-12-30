@@ -522,3 +522,17 @@ describe('the periodic medusa_deliveries sweep runs independent of record() (#27
     assert.equal(recorded.some((r) => r.skipReason === 'no-pane'), true, 'and the webui session was still scanned, unaffected');
   });
 });
+
+it('recognises only complete, nonce-bound project templates across the dispatch upgrade (#4460)', () => {
+  const current = strandedNudge();
+  const step = 'tc message send --in-reply-to <id> <from> "<reply>". Start approved work or flag blockers. tc message ack <id>';
+  assert.ok(current.includes(step));
+  const previous = current.replace(step, 'tc message send --in-reply-to <message-id> <sender-workspace-id> "<reply>"; then tc message ack <message-id>');
+  for (const line of [current, previous]) {
+    assert.equal(wake.isOwnNudge(line), true);
+    for (const draft of ['wait ' + line, line + ' wait', line.slice(0, -1), line.replace('a1b2c3d4e5f6', '')]) {
+      assert.equal(wake.isOwnNudge(draft), false);
+    }
+  }
+  assert.equal(wake.isOwnNudge(current.replace(step, 'custom reply instructions')), false);
+});
