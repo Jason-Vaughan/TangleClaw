@@ -64,6 +64,36 @@ describe('the retired names stay out of active copy (#4423)', () => {
     return { root, write };
   }
 
+  it('scans returning website source but skips private files and build residue (#4444)', (t) => {
+    const { root, write } = sourceFixture(t);
+    const absent = readSources(root);
+    assert.deepEqual(scan(absent), []);
+    for (const file of ['.next/cache.js', '.vercel/project.json', '.env.local.json', 'secrets.json',
+      'secrets.dev.json', 'node_modules/pkg/index.js', 'next-env.d.ts', 'build/main.js',
+      'out/index.html', 'output/page.html', 'coverage/report.html']) {
+      write('website/' + file, 'Project Master');
+    }
+    assert.deepEqual(readSources(root), absent);
+
+    write('website/src/app/page.tsx', '<h1>Project Master</h1>');
+    const hits = scan(readSources(root));
+    assert.equal(hits.length, 1);
+    assert.ok(hits[0].startsWith('website/src/app/page.tsx:1: "Project Master"'));
+  });
+
+  it('does not follow links at or within the optional website root', (t) => {
+    const { root, write } = sourceFixture(t);
+    write('outside/page.tsx', 'Project Master');
+    const link = path.join(root, 'website');
+    fs.symlinkSync('outside', link, 'dir');
+    assert.deepEqual(scan(readSources(root)), []);
+    fs.unlinkSync(link);
+    write('website/src/index.js');
+    fs.symlinkSync('../outside', path.join(link, 'linked'), 'dir');
+    fs.symlinkSync('../outside/page.tsx', path.join(link, 'copy.tsx'));
+    assert.deepEqual(scan(readSources(root)), []);
+  });
+
   it('flags retired names in active files, including nested website directories', (t) => {
     const { root, write } = sourceFixture(t);
     const copy = '<h1>Project Master</h1>';

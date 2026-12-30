@@ -192,7 +192,8 @@ const roots = ['public', 'bin', 'lib', 'scripts', 'data', 'docs'];
 const productData = new Set(['engines', 'doc-parity', 'hooks', 'global-rules.md', 'orchestration-profiles.json',
   'porthub-guide.md', 'session-memory-guide.md', 'shared-docs-guide.md']);
 const ignored = new Set(['node_modules', 'dist', 'build', 'coverage', 'vendor', 'logs', 'scratch',
-  'data/certs', 'docs/screenshots', 'docs/methodology-extractions']);
+  'data/certs', 'docs/screenshots', 'docs/methodology-extractions',
+  'website/out', 'website/output', 'website/next-env.d.ts']);
 const sourceFile = /\.(?:[cm]?[jt]sx?|css|html?|mdx?|json|txt|sh|py|ya?ml)$/i;
 
 /** Walk only product source. The release cut removes the last fragment directory. */
@@ -206,6 +207,7 @@ function readSources(root) {
     for (const entry of entries(dir)) {
       const file = dir + '/' + entry.name;
       if (entry.name.startsWith('.') || ignored.has(entry.name) || ignored.has(file)) continue;
+      if (file.startsWith('website/') && /^secrets(?:\..*)?\.json$/.test(entry.name)) continue;
       if (dir === 'data' && !productData.has(entry.name)) continue;
       if (entry.isDirectory()) walk(file);
       if (entry.isFile() && (dir === 'bin' ? file.startsWith('bin/tc') : sourceFile.test(file))) read(file);
@@ -226,7 +228,10 @@ function readSources(root) {
     }
     walk(dir);
   }
-  if (top.some((entry) => entry.name === 'changelog.d' && entry.isDirectory())) walk('changelog.d');
+  // Both roots may be absent. Scan any returning source without following links.
+  for (const dir of ['changelog.d', 'website']) {
+    if (top.some((entry) => entry.name === dir && entry.isDirectory())) walk(dir);
+  }
   if (top.some((entry) => entry.name === 'server.js' && entry.isFile())) read('server.js');
   for (const required of ['server.js', 'bin/tc', 'public/index.html',
     'docs/release-process.md', 'data/global-rules.md', 'CONTRIBUTING.md', 'CHANGELOG.md']) {
