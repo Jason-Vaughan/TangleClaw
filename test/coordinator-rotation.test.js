@@ -25,6 +25,7 @@ setLevel('error');
 const store = require('../lib/store');
 const codex = require('../lib/startup-control-codex');
 const rotation = require('../lib/coordinator-rotation');
+const { sendAs } = require('./_shared-docs-callers');
 const { FakeAppServer } = require('./helpers/ws-test-server');
 
 const PRIOR = '01a0e89b-70d8-7313-a00d-dbd017115385';
@@ -791,12 +792,44 @@ describe('coordinator context rotation (#2032)', () => {
       assert.equal(changed.body.code, 'ROTATION_ALREADY_ACTIVE');
     });
 
-    it('resume() supersedes a granted deferral AND its due decision, and still wakes the session (#3604, PRR-A+PRR-B BLOCKING)', async () => {
-      // This fixture's shared `session` has no registered launch_sequences
-      // row (its `access()`/`deps()` never needed one -- `launchId` is a
-      // bare test literal) but `checkGovernedRefreshDue`/`recordGovernedDeferral`
-      // both require one. Insert the minimal row directly, bound to the
-      // SAME launchId every other call in this file already uses.
+    // Rebuild only the empty fixture table, retaining its real indexes,
+    // transition triggers and both older timestamp constraints.
+    function useLegacyDeferrals(db) {
+      const objects = db.prepare(
+        "SELECT type, sql FROM sqlite_master WHERE tbl_name = 'coordinator_refresh_deferrals' AND sql IS NOT NULL"
+      ).all();
+      const table = objects.find((entry) => entry.type === 'table');
+      const legacy = table.sql
+        .replace(/superseded_at\s+TEXT,/, '')
+        .replace(/,\s*CHECK \(\(status = 'superseded'\) = \(superseded_at IS NOT NULL\)\)/, '');
+      assert.doesNotMatch(legacy, /superseded_at/);
+      db.exec('DROP TABLE coordinator_refresh_deferrals');
+      db.exec(legacy);
+      for (const entry of objects) if (entry !== table) db.exec(entry.sql);
+    }
+
+    // Use distinct handles in the same process so a process-wide shape
+    // cache fails when the next database has the other v88 definition.
+    async function deferredResume(t, legacy) {
+      const saved = { project, session };
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tc-deferred-'));
+      store.close();
+      t.after(() => {
+        store.close();
+        store._setBasePath(tempDir);
+        store.init();
+        ({ project, session } = saved);
+        fs.rmSync(dir, { recursive: true, force: true });
+      });
+      store._setBasePath(dir);
+      store.init();
+      const db = store.getDb();
+      if (legacy) useLegacyDeferrals(db);
+      const columns = db.prepare('PRAGMA table_info(coordinator_refresh_deferrals)').all();
+      assert.equal(columns.some((c) => c.name === 'superseded_at'), !legacy);
+      project = store.projects.create({ name: 'Architect', path: projectPath, engine: 'codex' });
+      session = store.sessions.start({ projectId: project.id, engineId: 'codex', tmuxSession: 'tc-rotation', primePrompt: '' });
+      grant();
       store.getDb().prepare(
         `INSERT INTO launch_sequences (launch_id, session_id, project_id, engine_id, page_budget, applicability, not_applicable_reason, preflight, source_manifest)
          VALUES (?, ?, ?, 'codex', 0, 'not-applicable', 'test fixture', '{}', '{}')`
@@ -821,24 +854,74 @@ describe('coordinator context rotation (#2032)', () => {
       workloadReceipt();
       const woken = [];
       const body = { rotationId: rot.rotationId, attemptKey: rot.attemptKey, generation: rot.generation, resumeNonce: nonce(), receipt: receipt(rot) };
-      const r = await rotation.resume({ access: access(), threadId: NEXT, body }, { ...deps(), wake: (sessionId, reason) => woken.push({ sessionId, reason }) });
-      assert.equal(r.status, 200, JSON.stringify(r.body));
+      const api = require('../server').createServer();
+      await new Promise((resolve) => api.listen(0, '127.0.0.1', resolve));
+      t.after(() => new Promise((resolve) => api.close(resolve)));
+      const fakes = deps();
+      for (const name of ['messages', 'listening', 'medusaEnabled', 'github', 'fingerprint', 'now']) {
+        t.mock.method(rotation._seams, name, fakes[name]);
+      }
+      t.mock.method(rotation._seams, 'wake', (sessionId, reason) => woken.push({ sessionId, reason }));
+      const post = (payload) => sendAs(api, 'POST', '/api/tc/rotation/resume', payload, {
+        'x-tangleclaw-project-id': String(project.id),
+        'x-tangleclaw-launch-id': launchId,
+        'x-tangleclaw-engine-thread': NEXT
+      });
+      const decision = () => require('../lib/decision-routing').getDecisionRequest(due.request.decisionId);
+      assert.equal(decision().state, 'waiting_decision');
+      return { body, post, woken, decision, deferralId };
+    }
 
-      // The bug this regression pins: `transitionIf(..., 'superseded', ...)`
-      // previously wrote `consumed_at` for a 'superseded' row, which the
-      // schema's own CHECK forbids -- the UPDATE threw, so resume() never
-      // reached the wake call below either.
-      const deferralRow = store.coordinatorRefreshDeferrals.get(deferralId);
-      assert.equal(deferralRow.status, 'superseded');
-      assert.ok(deferralRow.supersededAt, 'supersededAt must be set');
-      assert.equal(deferralRow.consumedAt, null, 'consumedAt must stay null for a superseded row');
+    for (const legacy of [true, false]) {
+      it(`POST resume closes a deferred refresh once on the ${legacy ? 'legacy' : 'current'} table (#4467)`, async (t) => {
+        const { body, post, woken, decision, deferralId } = await deferredResume(t, legacy);
+        const response = await post(body);
+        assert.equal(response.status, 200, JSON.stringify(response.data));
+        const completed = store.coordinatorRotations.get(body.rotationId);
+        assert.equal(completed.state, 'active');
+        assert.equal(completed.generation, body.generation);
+        assert.ok(completed.completedAt);
+        assert.equal(completed.resumeNonceHash, null);
+        const row = store.coordinatorRefreshDeferrals.get(deferralId);
+        assert.equal(row.status, 'superseded');
+        assert.equal(row.supersededAt, legacy ? null : completed.completedAt);
+        assert.equal(row.consumedAt, null);
+        assert.equal(row.revokedAt, null);
+        assert.equal(decision().state, 'superseded');
+        assert.equal(rotation.isRefreshFenced(project.id), false);
+        const replay = await post({ ...body, resumeNonce: undefined });
+        assert.equal(replay.status, 200);
+        assert.equal(replay.data.replayed, true);
+        assert.deepEqual(store.coordinatorRotations.get(body.rotationId), completed);
+        assert.deepEqual(woken, [{ sessionId: session.id, reason: 'rotation-closed' }]);
+      });
+    }
 
-      const decisionRouting = require('../lib/decision-routing');
-      assert.equal(decisionRouting.getDecisionRequest(due.request.decisionId).state, decisionRouting.STATES.SUPERSEDED);
-
+    it('a terminal transition wins against a stale granted row without blocking resume (#4467)', async (t) => {
+      const { body, post, woken, decision, deferralId } = await deferredResume(t, true);
+      const ledger = store.coordinatorRefreshDeferrals;
+      const stale = ledger.grantedForDecision(decision().decisionId);
+      const revoked = ledger.transitionIf(deferralId, 'revoked', { at: new Date(clockMs).toISOString() });
+      assert.equal(revoked.written, true);
+      t.mock.method(ledger, 'grantedForDecision', () => stale);
+      assert.equal((await post(body)).status, 200);
+      assert.deepEqual(ledger.get(deferralId), revoked.deferral);
+      assert.equal(decision().state, 'superseded');
       assert.equal(woken.length, 1);
-      assert.equal(woken[0].sessionId, session.id);
-      assert.equal(woken[0].reason, 'rotation-closed');
+    });
+
+    it('an unexpected decision write error rolls back completion and grant together (#4467)', async (t) => {
+      const { body, post, woken, decision, deferralId } = await deferredResume(t, false);
+      store.getDb().exec(`CREATE TEMP TRIGGER fail_lift BEFORE UPDATE OF state ON decision_requests
+        WHEN NEW.state = 'superseded' BEGIN SELECT RAISE(ABORT, 'decision write failed'); END`);
+      assert.equal((await post(body)).status, 500);
+      const pending = store.coordinatorRotations.get(body.rotationId);
+      assert.equal(pending.state, 'reconciling');
+      assert.ok(pending.resumeNonceHash);
+      assert.equal(pending.completedAt, null);
+      assert.equal(store.coordinatorRefreshDeferrals.get(deferralId).status, 'granted');
+      assert.equal(decision().state, 'waiting_decision');
+      assert.deepEqual(woken, []);
     });
 
     it('missing evidence keeps the fence up and names each gap: undrained inbox, no ready workload receipt, wrong checkpoint', async () => {
