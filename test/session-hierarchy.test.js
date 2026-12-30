@@ -282,6 +282,20 @@ describe('#1578 session hierarchy', () => {
       }
     });
 
+    it('both startup forms separate sender confirmation, authorized work and mail recovery (#4460)', () => {
+      sessionHierarchy.setConfig(subordinate, config);
+      const full = sessionHierarchy.generateSubordinateInstructions('Subordinate', config);
+      const short = sessionHierarchy.generateShortInstructions(subordinate);
+      for (const text of [full, short]) {
+        assert.match(text, /authorized.*blocker/);
+        assert.match(text, /idle or re-entry.*tc workload show/);
+        assert.ok(text.includes('reply "ready"'));
+        for (const scope of sessionHierarchy.RESERVED_SCOPES) assert.ok(text.includes(scope));
+      }
+      assert.match(full, /assignment and generation.*without a second GO/);
+      assert.match(short, /mark confirms the sender only/);
+    });
+
     it('superior instructions name the subordinate, the delegated scopes, and the full reserved list', () => {
       const text = sessionHierarchy.generateSuperiorInstructions('Subordinate', config);
       assert.match(text, /Subordinate/);

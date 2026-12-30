@@ -106,3 +106,69 @@ describe('the workload capability (#1912)', () => {
     }
   });
 });
+
+// Exercise the actual CLI verbs against a scripted listener and receipt store.
+// The caller chooses each action. This checks guidance and effects, not a scheduler.
+it('guides recovery after reply and ack, even if a partial or expired receipt hides work (#4460)', async () => {
+  const { VERB_ROSTER } = require('../lib/tc-verbs');
+  let messages = [{ id: 'm1', from: 'manager', fromConfiguredSuperior: true, message: 'Check A', replyRequired: true }];
+  let workload = {};
+  const writes = [];
+  const getJson = async (path) => {
+    if (path.startsWith('/api/tc/whoami')) return { project: { id: 1, name: 'p' } };
+    if (path.endsWith('/messages')) return { messages };
+    if (path.endsWith('/status')) return { state: 'listening' };
+    if (path.includes('/exchanges?')) return { exchanges: [] };
+    if (path === '/api/tc/workload') return workload;
+    assert.fail(path);
+  };
+  const postJson = async (path, body) => {
+    writes.push(path.split('/').pop());
+    if (path.endsWith('/send')) {
+      assert.equal(body.inReplyTo, 'm1');
+      return { status: 'received' };
+    }
+    if (path === '/api/tc/workload') {
+      const { tasks, ...fields } = body;
+      workload = { receipt: { ...fields, seq: 1, refs: { tasks } } };
+      return workload;
+    }
+    if (path.endsWith('/read')) {
+      assert.deepEqual(body.ids, ['m1']);
+      messages = [];
+      return { state: 'listening' };
+    }
+    if (path.endsWith('/close')) return { exchange: { state: 'closed' } };
+    assert.fail(path);
+  };
+  const run = async (id, ...argv) => {
+    const result = await VERB_ROSTER.find((v) => v.id === id).run({ argv, env: {}, getJson, postJson });
+    assert.equal(result.code, 0, result.stderr);
+    return result.stdout;
+  };
+  assert.match(await run('message', 'read'), /start the first authorized step now/);
+  assert.deepEqual(writes, []);
+  await run('message', 'send', '--in-reply-to', 'm1', 'manager', 'Checking A');
+  await run('workload', 'set', 'working', '--clearance', 'do-not-clear', '--summary', 'Check A then B',
+    '--task', 'A', '--task', 'B');
+  for (const args of [['ack', 'm1'], ['read'], ['owed'], ['close', 'outbound']]) {
+    assert.match(await run('message', ...args), /mail only.*tc workload show/);
+  }
+  const active = await run('workload', 'show');
+  assert.match(active, /working, do-not-clear/);
+  assert.match(active, /refs: A, B/);
+  const receipt = workload.receipt;
+  for (workload of [
+    { receipt, workload: { receipt, provenance: 'stale', staleReason: 'expired' },
+      composed: { availability: 'unknown', clearance: 'unknown' } },
+    { receipt: { ...receipt, seq: 2, state: 'complete', refs: { tasks: ['A'] } } },
+    {}
+  ]) {
+    const recovery = await run('workload', 'show');
+    assert.match(recovery, /expire or be overwritten.*every governed task/);
+    assert.match(recovery, /HOLD\/STOP.*exact gap to the owner/);
+    assert.match(recovery, /next unfinished authorized step.*Never replay.*verified terminal evidence/);
+    assert.match(recovery, /all outstanding .*--task/);
+  }
+  assert.deepEqual(writes, ['send', 'workload', 'read', 'close'], 'no automatic reply, replay or workload mutation');
+});
