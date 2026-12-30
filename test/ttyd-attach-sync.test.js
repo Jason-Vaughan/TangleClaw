@@ -112,6 +112,18 @@ describe('Modern Raw target identity (#4448)', () => {
     sessions: { getActive: () => ({ id: 7, tmuxSession: 'example' }) },
     launchSequences: { getBySession: () => ({ launchId: 'test-only' }) }
   };
+  it('declines multi-window views and unknown or unsafe pane dimensions before creating a client', async () => {
+    for (const geometry of [
+      '@8,%11,2,100,30,on', '@8,,1,100,30,on', ',%11,1,100,30,on',
+      '@8,%11,1,0,30,on', '@8,%11,1,100,30,unknown', '@8,%11,1,100,999,2'
+    ]) {
+      const exec = async (command, args) => ({ stdout: args.includes('show-environment')
+        ? 'TANGLECLAW_PROJECT_ID=11\nTANGLECLAW_LAUNCH_ID=test-only\n'
+        : `54,$7,example,${geometry},0,cli` });
+      await assert.rejects(ttydAttach.rawTarget(store, request, exec), /Raw terminal unavailable/, geometry);
+    }
+  });
+
   it('requires a live launch and exact target even through the TCC proxy', async () => {
     const seen = [];
     const exec = async (command, args, opts) => {
