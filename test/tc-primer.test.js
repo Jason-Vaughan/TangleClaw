@@ -157,6 +157,14 @@ describe('SUBVERB_MANIFEST — the structured command/subcommand schema (Archite
     }
   });
 
+  it('advertises the same active default and --all history in the roster and manifest', () => {
+    const entry = VERB_ROSTER.find((v) => v.id === 'rules');
+    const [view] = subverbsFor('rules');
+    assert.equal(entry.usage, 'tc rules [--all]');
+    assert.equal(view.syntax, entry.usage);
+    for (const text of [entry.summary, view.purpose]) assert.match(text, /enabled active.*--all/);
+  });
+
   it('subverbsFor refuses a verb id VERB_ROSTER does not have', () => {
     assert.throws(() => subverbsFor('definitely-not-a-real-verb'), /not in VERB_ROSTER/);
   });
