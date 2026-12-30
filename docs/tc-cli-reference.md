@@ -199,9 +199,9 @@ Background: [check watches](check-watch.md).
 
 | Command | What it does |
 | --- | --- |
-| `tc check watch <pr> --sha <sha> --name <check> --due <minutes>` | Registers a watch, for this session's own project, on a named check of an exact commit of a pull request. `--due` is a whole number of minutes from now. Prints the new watch's id. |
+| `tc check watch <pr> --sha <sha> --name <check> --due <minutes> [--repo <owner/name>]` | Registers a watch, for this session's own project, on a named check of an exact commit of a pull request. `--due` is a whole number of minutes from now. Omit `--repo` for the project's origin or select a server-authorized sibling repository. Prints the new watch's id. |
 | `tc check list [--project <id>]` | Lists this project's watches, or those of a project that shares a group with it. |
-| `tc check show <watch>` | Shows one watch: its state, the last read of GitHub, what became of each message and its history. |
+| `tc check show <watch>` | Shows one watch: its state, the last read of GitHub, what became of each message, the separate host nudge status and its history. |
 | `tc check cancel <watch>` | Cancels a watch of this project. |
 
 The state is `waiting`, `ready`, `failed` or `unknown`, derived from what the server has recorded each time it is read. A refusal exits 2 with the server's code and words; a malformed command exits 1 before any request.

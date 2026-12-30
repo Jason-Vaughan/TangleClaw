@@ -36,6 +36,11 @@ Admin-PM needs a current launch binding, an enabled API bearer token and recorde
 
 ## Fleet coordinators
 
+To watch a check from a planning project, ask the operator to configure a sibling repository
+grant in [checkWatch](../configuration-reference.md). Use `tc check watch` with `--repo owner/name`.
+The watch stays with the planning project. Only the original session can receive its host
+prompt. After a relaunch, use `tc check list` and `tc check show` to recover the result.
+
 The **New Project / Fleet Wizard** creates one project, a whole fleet from a template or a specification, or turns a project into a fleet. **Fleet Settings** changes engine, model, effort, launch mode, folder trust and rules for several seats at once, and names the fleet's Primary Decider and its two backups.
 
 A project with `fleetCoordinator` enabled, and an active `project-manager` coordinator role, may provision and govern its own sibling fleet. Only a signed-in operator grants it, through the Fleet Coordinator toggle in Project Settings or `POST /api/tc/fleet/coordinator`. Coordinator roles (`architect`, `project-manager`) are the operator's durable statements of who decides; a rotation may be prepared only under an active role.

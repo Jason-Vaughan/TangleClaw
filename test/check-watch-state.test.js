@@ -1,5 +1,19 @@
 'use strict';
 
+require('node:test').it('separates a due alarm from a later result and rejects paths and stale wakes', () => {
+  const { canonicalRepo, settlement } = require('../lib/check-watch-state');
+  const check = require('node:assert/strict');
+  for (const value of ['', '../foo', 'a/..', 'a/b/c', 'a/b.git', 'a/b\\c', 'a/b\n', null, {}]) check.equal(canonicalRepo(value), null);
+  const watch = { watchId: 'cw_1', dueAt: new Date(1000).toISOString() };
+  check.equal(settlement(watch, 999), null);
+  check.equal(settlement(watch, 1000).outcome, 'unknown');
+  check.equal(settlement(watch, 1000).requestId, 'check-watch:alarm:cw_1');
+  watch.result = { conclusion: 'failure' };
+  check.equal(settlement(watch, 2000).requestId, 'check-watch:wake:cw_1');
+  check.equal(settlement(watch, 2000).outcome, 'failed');
+  check.equal(settlement({ ...watch, cancelled: {} }, 2000), null);
+});
+
 // #2323: what a check watch can say. The lists are pinned because the stored
 // CHECKs are built from them: changing one without a schema number and a table
 // rebuild leaves a database that refuses what the code writes. `derive` is
