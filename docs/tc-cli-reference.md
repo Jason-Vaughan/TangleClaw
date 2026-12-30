@@ -79,7 +79,7 @@ Who this session is and what is around it: `tc whoami`, `tc capabilities`, `tc s
 | `tc sessions isolation --replaced <session-id,…>` | Checks whether named older sessions were ended and their projects relaunched with isolation. The IDs are comma-separated. |
 | `tc freshness` | Shows the commit of each visible live checkout and its relationship to `origin/main`. |
 | `tc ports` | Shows PortHub leases. Check this before binding a port. |
-| `tc rules` | Lists this project's durable session rules and their review state. |
+| `tc rules [--all]` | Shows every enabled active rule in API order, across all kinds, with full text, ID, digest and counts of omitted rows by state. Use `tc rules --all` to include proposed, retired and disabled rules with their review and replacement notes. Both views read the same project rules. An empty project, a project with no rules in force and a failed read give distinct results. |
 | `tc learnings` | Lists the project's recorded cross-session learnings. |
 
 ## Usage and quota

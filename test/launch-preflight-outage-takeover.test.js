@@ -277,6 +277,18 @@ describe('renderStartStatus — outage-takeover line (#3579)', () => {
 });
 
 describe('renderRules — content digest label (#3579)', () => {
+  it('keeps exactly the same active rule and digest in both CLI views', () => {
+    const data = { rules: [
+      { id: 1, kind: 'startup', status: 'active', enabled: true, content: 'active text' },
+      { id: 2, kind: 'wrap', status: 'retired', enabled: false, content: 'past text' }
+    ] };
+    const active = renderRules(data).split('\n').find((line) => line.includes('Rule #1'));
+    assert.match(active, /active text \(digest [0-9a-f]{12}\)/);
+    const history = renderRules(data, { all: true });
+    assert.ok(history.split('\n').includes(active));
+    assert.match(history, /past text \(digest [0-9a-f]{12}\)/);
+  });
+
   it('appends a stable per-rule digest AFTER the existing bracket and text, never inside or between them', () => {
     const text = renderRules({
       rules: [{ id: 1, kind: 'startup', status: 'active', enabled: true, content: 'always X' }]

@@ -147,7 +147,7 @@ describe('Rule #<id> on every surface (#2029)', () => {
   describe('tc rules (CLI)', () => {
     it('names every rule, in every state, by its id', () => {
       const { renderRules } = require('../lib/tc-verbs')._internals || require('../lib/tc-verbs');
-      const out = renderRules({ rules: Object.values(rules) });
+      const out = renderRules({ rules: Object.values(rules) }, { all: true });
       for (const s of STATES) assert.match(out, new RegExp(`Rule #${rules[s].id}\\b`), s);
       // A same-id authored prefix is stripped, not doubled: the label plus
       // the text with its self-referential "RULE #N — " opening removed.
@@ -158,9 +158,15 @@ describe('Rule #<id> on every surface (#2029)', () => {
       assert.doesNotMatch(out, /text says/);
     });
 
+    it('keeps the mismatch warning on active rules in the default view', () => {
+      const { renderRules } = require('../lib/tc-verbs');
+      const out = renderRules({ rules: [{ id: 117, kind: 'startup', status: 'active', enabled: true, content: 'RULE #94 — x' }] });
+      assert.match(out, /active · text says #94, not this rule\] Rule #117 — RULE #94 — x/);
+    });
+
     it('flags a rule whose text claims another rule\'s number', () => {
       const { renderRules } = require('../lib/tc-verbs');
-      const out = renderRules({ rules: [{ id: 117, kind: 'startup', status: 'proposed', enabled: 1, content: 'RULE #94 — x' }] });
+      const out = renderRules({ rules: [{ id: 117, kind: 'startup', status: 'proposed', enabled: 1, content: 'RULE #94 — x' }] }, { all: true });
       assert.match(out, /\[startup — PROPOSED · text says #94, not this rule\] Rule #117 — RULE #94 — x/);
     });
   });
