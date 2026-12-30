@@ -5357,40 +5357,26 @@ p.v6-history-secret {
 .v6-chat-delegate {
   max-width: 220px;
 }
-/* #3151 added `resize: vertical; min-height: 80px;` here as its own
-   courtesy start on this pane; #3152 (this car) owns the Under the Hood
-   resizer outright, with its height persisted to `tc_v6_chat_uth_height`
-   by `wireComposerResize`'s own ResizeObserver — consolidated into one
-   declaration rather than two competing `resize`/`min-height` lines.
-   `max-height` is a generous cap (never the old fixed 320px, which
-   `resize` could never drag past) rather than a constraint the operator
-   is expected to live inside. */
-.v6-chat-peek {
-  margin: 0;
+.v6-chat-activity-details {
+  flex: none;
+  padding: 4px 8px;
+}
+.v6-chat-activity-details > summary {
+  cursor: pointer;
+}
+.v6-chat-activity-list {
   min-height: 120px;
-  max-height: 70vh;
+  max-height: 40vh;
   resize: vertical;
   overflow: auto;
-  /* #3200: same scroll-containment reasoning as `.v6-chat-stream` — an
-     upward scroll inside the raw CLI pane must not chain into the page
-     body once the pane itself is at its own top. */
   overscroll-behavior-y: contain;
-  /* #3200 (R2, BLOCKING 1): lives inside `.v6-chat-under-hood`, which opts
-     out of scroll-anchoring for the same cross-sibling-jump reason — the
-     peek pane itself is one of the things that reflows the drawer. */
   overflow-anchor: none;
-  padding: 8px;
-  border: 1px solid var(--border-color, #2a2f36);
-  border-radius: 4px;
-  font-size: 0.85em;
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-/* #3699: Interactive CLI Mode — a LIVE bar with its Exit control, then the
-   session's own ttyd terminal, mounted by public/v6-shell.js into
-   `#v6ChatHoodTerminalSlot` (the raw `#v6ChatPeek` pane is hidden while it
-   shows). The slot gives the iframe a real height, since an iframe has
-   no content height of its own; `resize: vertical` matches the raw pane. */
+.v6-chat-hood-terminal-frame[hidden],
+.v6-chat-activity-details[hidden] {
+  display: none !important;
+}
 .v6-chat-hood-live-bar {
   display: flex;
   flex-wrap: wrap;
@@ -5415,6 +5401,8 @@ p.v6-history-secret {
   max-height: 80vh;
   resize: vertical;
   overflow: hidden;
+  overscroll-behavior-y: contain;
+  overflow-anchor: none;
   border: 2px solid var(--tc-venom-green);
   border-radius: 4px;
   background: #000;
@@ -5424,6 +5412,16 @@ p.v6-history-secret {
   width: 100%;
   height: 100%;
   border: 0;
+}
+/* The privacy mask cannot redact individual pixels inside a terminal.
+   Cover the slot and the frame independently, including during a redraw. */
+.tc-privacy-blur .v6-chat-hood-terminal,
+.tc-privacy-blur .v6-chat-hood-terminal-frame,
+html:not([data-tc-raw-allowed="yes"]) .v6-chat-hood-terminal-frame[data-raw-mode] {
+  display: none !important;
+}
+.v6-chat-hood-terminal-frame[data-raw-mode="view"] {
+  pointer-events: none;
 }
 /* #3610: v6 Settings' Medusa Hub readout. Only a healthy Hub reads green and
    only one needing action reads amber; every other state stays neutral. */
@@ -6932,31 +6930,6 @@ p.v6-history-secret {
 .v6-chat-verbosity-fixed {
   opacity: 0.75;
 }
-/* #3192 (styling only — the checkbox's own markup/behavior is a sibling
-   car's v6-shell.js change, #3191): "Hide Medusa & fleet chatter" is a
-   different KIND of control from the three reply-kind filters already in
-   `.v6-chat-verbosity` — it hides whole Under the Hood sections, not just
-   which chat replies show — so it gets its own pill and a left divider,
-   pushed to the far end of the fieldset's flex-wrap row, rather than
-   reading as one more same-kind checkbox in the list. */
-.v6-chat-verbosity-option--traffic {
-  margin-left: auto;
-  padding: 2px 8px;
-  border-left: 1px solid var(--v6-outline, #3d444d);
-  border-radius: 999px;
-  background: rgba(156, 247, 50, 0.08);
-}
-/* #3192: hidden Medusa/fleet traffic must take zero vertical space inside
-   Under the Hood, not just visually disappear — `!important` because
-   `[hidden]` alone is only a UA-stylesheet default and must win over any
-   flex/block display rule these sections or their container carry. Both
-   forms are covered: the class on `#v6ChatUnderHood` (set whenever the
-   default-checked toggle is on) and the plain `[hidden]` attribute these
-   sections carry either way, so a selector that misses one still catches
-   the other. */
-.v6-chat-under-hood.is-traffic-hidden .v6-chat-tucked,
-.v6-chat-under-hood.is-traffic-hidden .v6-chat-switchboard,
-.v6-chat-under-hood.is-traffic-hidden .v6-chat-tucked-count,
 .v6-chat-tucked[hidden],
 .v6-chat-switchboard[hidden] {
   display: none !important;

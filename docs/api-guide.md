@@ -266,15 +266,17 @@ Questions a session cannot go on without, and requests for a permission, kept un
 
 ## Sessions
 
-Start, watch, type into and end a project's session.
+Start, watch, type into and end a session.
 
-**Who uses it:** The operator, on the session page, and coordinators that have authority over the project.
+**Who uses it:** The operator and authorized project coordinators.
 
-**How to use it:** `POST` starts one and `DELETE` ends it. `status` says whether it works or waits, and `peek` returns what the terminal shows. A line that starts with `/` is typed only for the operator or under an authorized clear (`SLASH_COMMAND_OPERATOR_ONLY`). The process lists are for OpenClaw.
+**How to use it:** `POST` starts and `DELETE` ends a session. `status` reports activity. `peek` shows output. Slash commands require the operator or an authorized clear (`SLASH_COMMAND_OPERATOR_ONLY`). Process lists cover OpenClaw.
 
-Active session status shows `wakeBlock` after at least two checks at least 90 seconds apart find the same wake blocked. The UTC timestamps `since`, `reasonSince` and `observedAt` mark the start of the wait, the start of the current reason and the last observation. Null or absent means no current warning.
+Active status shows `wakeBlock` after two checks at least 90 seconds apart find the same wake blocked. UTC `since`, `reasonSince` and `observedAt` mark the wait start, current reason start and last check. Null or absent means no current warning.
 
-**Paths:** `/api/sessions/:project`, `/api/sessions/:project/status`, `/api/sessions/:project/peek`, `/api/sessions/:project/command`
+Signed-in operators with CSRF proof POST `projectId`, `sessionId` and `mode` (`view` or `input`) to `raw-terminal`. Use the in-memory ticket once within 15 seconds. POST `cancel` with the view label to close.
+
+**Paths:** `/api/sessions/:project`, `/api/sessions/:project/status`, `/api/sessions/:project/peek`, `/api/sessions/:project/command`, `/api/sessions/:project/raw-terminal`
 
 ## Release leases and receipts
 

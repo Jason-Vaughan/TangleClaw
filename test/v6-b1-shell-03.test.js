@@ -82,12 +82,11 @@ describe('tcV6ConversationViewMarkup — chat (#3047)', () => {
     assert.match(G.tcV6ConversationViewMarkup(base({ status: 'idle' })), /class="v6-chat-pill is-idle">Idle</);
   });
 
-  it('shows the live output panel, escaped, only for a live session', () => {
+  it('keeps pane snapshots and the terminal out of the initial Chat markup', () => {
     const html = G.tcV6ConversationViewMarkup(base({ peek: { lines: ['$ ok', '<b>bold</b>'] } }));
-    assert.match(html, /<pre id="v6ChatPeek" class="v6-chat-peek"[^>]*>\$ ok\n&lt;b&gt;bold&lt;\/b&gt;<\/pre>/);
-    assert.doesNotMatch(G.tcV6ConversationViewMarkup(base({ status: 'offline' }, { sessionId: null })), /v6ChatPeek/);
-    assert.match(G.tcV6ConversationViewMarkup(base({ peek: { error: 'gone' } })), /v6ChatPeek[^>]*>Could not read live output: gone</);
-    assert.match(G.tcV6ConversationViewMarkup(base()), /v6ChatPeek[^>]*>Waiting for output…</);
+    assert.doesNotMatch(html, /v6ChatPeek|bold|<iframe|raw-terminal/);
+    assert.match(html, /True Raw CLI/);
+    assert.doesNotMatch(G.tcV6ConversationViewMarkup(base({ status: 'offline' }, { sessionId: null })), /v6ChatHoodTerminalSlot/);
   });
 
   it('renders the send outcome line and the remembered draft, escaped', () => {
@@ -124,21 +123,22 @@ describe('tcV6ChatKeyAction (#3047)', () => {
 describe('Under the Hood\'s live terminal markup (#3699, replacing #3135\'s blind key buffer)', () => {
   const G = loadV6Shell();
 
-  it('points at the session\'s own ttyd terminal, the same URL Classic\'s session terminal loads', () => {
-    assert.equal(G.tcV6HoodTerminalUrl('TC-Lane-A'), '/terminal/?arg=TC-Lane-A');
-    assert.equal(G.tcV6HoodTerminalUrl('My Lane & co'), '/terminal/?arg=My%20Lane%20%26%20co');
+  it('has no Classic URL builder for Raw', () => {
+    assert.equal(G.tcV6HoodTerminalUrl, undefined);
   });
 
   it('draws a LIVE bar with an explicit Exit control and an EMPTY slot for the shell to mount the terminal into', () => {
     const html = G.tcV6HoodLiveTerminalMarkup('TC-Lane-A');
-    assert.match(html, /id="v6ChatHoodLiveIndicator"[^>]*>LIVE CLI — typing goes straight to TC-Lane-A's terminal</);
-    assert.match(html, /<button type="button" id="v6ChatHoodExit"[^>]*>✕ Exit Interactive CLI<\/button>/);
+    assert.match(html, /id="v6ChatHoodLiveIndicator"[^>]*>View only · TC-Lane-A</);
+    assert.match(html, /id="v6ChatHoodExit"[^>]*>Back to Chat<\/button>/);
+    assert.match(html, /Enable input/);
+    assert.match(G.tcV6HoodLiveTerminalMarkup('Session', true), /Input enabled · Session[\s\S]*Stop input/);
     assert.match(html, /<div id="v6ChatHoodTerminalSlot" class="v6-chat-hood-terminal"><\/div>/, 'no iframe in the markup itself');
     assert.doesNotMatch(html, /<iframe/);
   });
 
   it('escapes the session name', () => {
-    assert.match(G.tcV6HoodLiveTerminalMarkup('<b>x</b>'), /&lt;b&gt;x&lt;\/b&gt;'s terminal/);
+    assert.match(G.tcV6HoodLiveTerminalMarkup('<b>x</b>'), /&lt;b&gt;x&lt;\/b&gt;/);
   });
 
   it('the old keystroke mapping is gone: nothing buffers keys blind or POSTs raw keys from the page any more', () => {
@@ -588,7 +588,8 @@ describe('Project Delegate Chat, end to end through the shell and live controlle
     assert.equal(m.timers[0].ms, 4000);
     const input = m.doc.getElementById('v6ChatInput');
     await m.timers[0].fn();
-    assert.match(m.doc.getElementById('v6ChatPeek').innerHTML, /tick 1/);
+    assert.equal(n, 2);
+    assert.equal(m.doc.getElementById('v6ChatPeek'), null);
     assert.equal(m.doc.getElementById('v6ChatInput'), input, 'a peek refresh leaves the composer element alone');
     m.win.location.hash = '#/settings/';
     await m.settle();
@@ -745,26 +746,13 @@ describe('Project Delegate Chat, end to end through the shell and live controlle
     assert.equal(pill.hidden, false, 'the jump-to-latest pill reappears once unpinned — 40px from the bottom now, all via sub-threshold ticks');
   });
 
-  // #3328: clicking the new top-header toggle flips the drawer between
-  // completely hidden (zero space in the center stack) and open/visible,
-  // and the choice persists like the drawer's own native toggle already did.
-  it('clicking the top-header Under the Hood toggle hides/shows the drawer and persists the choice (#3328)', async () => {
+  it('fails closed when privacy state is unknown, without saving an open preference', async () => {
     const m = mountChat();
     await m.settle();
-    // The click handler's own direct hidden/open mutation is for the
-    // instant before render() runs — render() immediately follows and
-    // rebuilds the whole subtree FROM `chatHoodOpen`, so the markup string
-    // (not the mini-dom's attribute-blind element, see test/_mini-dom.js's
-    // own doc comment) is what actually proves the real end state here.
-    assert.match(m.root.innerHTML, /<details id="v6ChatUnderHood"[^>]* hidden>/, 'starts hidden');
-    m.doc.getElementById('v6ChatToggleUnderHood').dispatch('click');
-    assert.match(m.root.innerHTML, /<details id="v6ChatUnderHood"[^>]* open>/);
-    assert.doesNotMatch(m.root.innerHTML, /<details id="v6ChatUnderHood"[^>]* hidden/);
-    assert.equal(JSON.parse(m.storage.getItem('tc_v6_chat_under_hood_open')), true);
     m.doc.getElementById('v6ChatToggleUnderHood').dispatch('click');
     assert.match(m.root.innerHTML, /<details id="v6ChatUnderHood"[^>]* hidden>/);
-    assert.doesNotMatch(m.root.innerHTML, /<details id="v6ChatUnderHood"[^>]* open/);
-    assert.equal(JSON.parse(m.storage.getItem('tc_v6_chat_under_hood_open')), false);
+    assert.equal(m.storage.getItem('tc_v6_chat_under_hood_open'), null);
+    assert.ok(!m.calls.some(url => url.includes('raw-terminal')));
   });
 
   // #3760: the toggle lives in the docked header (dockChatHeader), visible
@@ -779,16 +767,15 @@ describe('Project Delegate Chat, end to end through the shell and live controlle
     m.doc.getElementById('v6ChatToggleUnderHood').dispatch('click');
     assert.doesNotMatch(m.root.innerHTML, /id="v6ShellDetail"[^>]* hidden/, 'switched to Chat -- the detail pane is now visible');
     assert.match(m.root.innerHTML, /id="v6WorkspaceMode-chat" class="v6-workspace-mode is-active"/);
-    assert.match(m.root.innerHTML, /<details id="v6ChatUnderHood"[^>]* open>/, 'the drawer the toggle opened is the one now on screen');
+    assert.match(m.root.innerHTML, /<details id="v6ChatUnderHood"[^>]* hidden>/, 'unknown privacy still prevents attachment');
   });
 
-  it('closing Under the Hood from elsewhere never force-switches to Chat -- there was nothing visible to close in the first place', async () => {
+  it('a failed Raw request leaves workspace navigation usable', async () => {
     const m = mountChat({ initialHash: '#/projects/tc-lane?tab=docs' });
     await m.settle();
     m.doc.getElementById('v6ChatToggleUnderHood').dispatch('click'); // opens, switches to Chat (above)
     m.doc.getElementById('v6WorkspaceMode-docs').dispatch('click'); // operator navigates back to Docs
-    m.doc.getElementById('v6ChatToggleUnderHood').dispatch('click'); // closes
-    assert.match(m.root.innerHTML, /id="v6WorkspaceMode-docs" class="v6-workspace-mode is-active"/, 'closing does not steal the tab back to Chat');
+    assert.equal(m.doc.getElementById('v6WorkspaceMode-docs').getAttribute('aria-selected'), 'true');
   });
 
   // #3330: the header toggle's own busy badge and
@@ -801,7 +788,7 @@ describe('Project Delegate Chat, end to end through the shell and live controlle
     const m = mountChat();
     await m.settle();
     const status = m.doc.getElementById('v6ChatToggleUnderHoodStatus');
-    const count = m.doc.getElementById('v6ChatToggleUnderHoodCount');
+    const count = m.doc.getElementById('v6ChatTuckedCount');
     // The mini-DOM's innerHTML parser only extracts ids (test/_mini-dom.js's
     // own doc comment) — it never reflects a markup string's `class` onto
     // the element, so the INITIAL class/text is not asserted here; what

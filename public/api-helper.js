@@ -3475,6 +3475,16 @@
       const term = frame.contentWindow.term || frame.contentWindow.terminal;
       if (!term || !term.options) return null;
       const loaded = new URL(frame.contentWindow.location.href);
+      if ('rawView' in target) {
+        // Only the shell knows the live attachment. A URL alone proves nothing.
+        if (!/^[a-f0-9]{32}$/.test(target.rawView) || !target.binding ||
+          (target.mode !== 'view' && target.mode !== 'input') ||
+          frame.getAttribute('data-raw-mode') !== target.mode || frame.hidden ||
+          doc.documentElement.getAttribute('data-tc-raw-allowed') !== 'yes') return null;
+        const expected = `${global.location.origin}/raw-terminal/${target.rawView}/`;
+        if (frame.src !== expected || loaded.href !== expected || frame.contentWindow.location.href !== expected) return null;
+        return { frame, term, binding: target.binding, mode: target.mode };
+      }
       if (loaded.origin !== global.location.origin || loaded.pathname !== '/terminal/'
         || loaded.href !== frame.src || loaded.searchParams.getAll('arg').length !== 1
         || loaded.searchParams.get('arg') !== target.arg) return null;
@@ -3508,9 +3518,10 @@
     }
     const target = wakeInspection(doc, resolve);
     const key = [block.reason, block.since, target?.url].join('|');
-    const reuse = prior && prior.key === key && prior.frame === target?.frame && prior.term === target?.term;
+    const reuse = prior && prior.key === key && prior.frame === target?.frame && prior.term === target?.term &&
+      prior.binding === target?.binding && prior.mode === target?.mode;
     const notice = reuse ? prior : { key, frame: target?.frame, term: target?.term };
-    Object.assign(notice, { current, resolve, block });
+    Object.assign(notice, { current, resolve, block, binding: target?.binding, mode: target?.mode });
     host._wakeNotice = notice;
     // A drawer may get no further reads. Withdraw stale evidence without polling.
     if (typeof global.setTimeout === 'function' && typeof global.clearTimeout === 'function') {
@@ -3531,7 +3542,8 @@
     button.addEventListener('click', () => {
       if (notice !== host._wakeNotice || !host.isConnected) return;
       const live = notice.current() && wakeInspection(doc, notice.resolve);
-      if (!live || live.frame !== target.frame || live.term !== target.term || live.url !== target.url) {
+      if (!live || live.frame !== target.frame || live.term !== target.term || live.url !== target.url ||
+        live.binding !== target.binding || live.mode !== target.mode) {
         tcPaintWakeBlock(doc, host, notice.current() ? notice.block : null, null);
         return;
       }

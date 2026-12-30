@@ -515,7 +515,7 @@ describe('#3413 D1: Under the Hood upper-pane swap, central full screen, single 
 
   it('hoodFullScreen WITHOUT hoodOpen preserves the legacy position:fixed overlay exactly -- out-of-scope contract (test/v6-b1-ui-shell.test.js)', () => {
     const html = G.tcV6ConversationViewMarkup(view({ hoodOpen: false, hoodFullScreen: true }));
-    assert.match(html, /id="v6ChatUnderHood" class="v6-chat-under-hood is-traffic-hidden" hidden style="position:fixed/);
+    assert.match(html, /id="v6ChatUnderHood" class="v6-chat-under-hood" hidden style="position:fixed/);
   });
 
   it('style.css: the upper-pane override rule comes after the pre-existing drawer rule, both using the identical selector', () => {

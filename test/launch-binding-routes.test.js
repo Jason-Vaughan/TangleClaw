@@ -190,6 +190,7 @@ const SIGNED_IN_OPERATOR = Object.freeze([
   // reviewed the same way the single-rule approval door above is.
   'POST /api/session-rules/bulk-decide',
   'POST /api/session-rules/promote',
+  'POST /api/sessions/:project/raw-terminal',
   // #2956: fast-forwards the local Medusa checkout and/or restarts
   // com.medusa.hub — a mutation against a real git checkout and a real
   // system service, reviewed the same way any other authority-granting
@@ -261,4 +262,360 @@ describe('signed-in operator routes: the reviewed list is the route table (#2378
       assert.ok(!r.options.signedInOperator, `${listed} would refuse every branch if it were marked`);
     }
   });
+});
+
+describe('Modern Raw terminal isolation (#4448)', () => {
+  const { beforeEach, afterEach } = require('node:test');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const os = require('node:os');
+  const ttydAttach = require('../lib/ttyd-attach');
+  const { EventEmitter, once } = require('node:events');
+  const { Duplex } = require('node:stream');
+  const request = { project: 'Example', projectId: 11, sessionId: 7, mode: 'view' };
+  const session = { id: 3, userId: 2, expiresAt: Date.now() + 600000 };
+  const exact = { name: 'example', id: '$7', pid: '54', prefix: [], launch: 'one',
+    windowId: '@8', paneId: '%9', size: { width: '100', height: '30', status: 'on', columns: 100, rows: 31 } };
+  let temp, broker, owned, live, time, signedIn, store, options;
+
+  beforeEach(() => {
+    temp = fs.mkdtempSync(path.join(os.tmpdir(), 'raw-'));
+    owned = [];
+    live = exact;
+    signedIn = true;
+    time = Date.now();
+    store = { _getBasePath: () => temp };
+    options = {
+      temp, store, now: () => time, runtime: () => ({ path: '/fixture/ttyd', managed: true }),
+      target: async () => live,
+      start(file, args, opts) {
+        const socket = args[args.indexOf('--interface') + 1];
+        const child = new EventEmitter();
+        const listener = require('node:http').createServer((req, res) => {
+          res.end('<html><head></head><body>client</body></html>');
+        });
+        const instance = { file, args, opts, socket, child, listener, kills: 0 };
+        owned.push(instance);
+        listener.on('upgrade', (req, connection) => {
+          instance.upgrade = req;
+          instance.connection = connection;
+          connection.on('error', () => connection.destroy());
+          connection.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n');
+        });
+        listener.listen(socket);
+        child.kill = () => {
+          instance.kills++;
+          instance.connection?.destroy();
+          listener.close(() => child.emit('close'));
+        };
+        return child;
+      }
+    };
+    broker = ttydAttach.createRawTerminals(options);
+  });
+
+  afterEach(async () => {
+    const closed = owned.filter(o => !o.kills).map(o => once(o.child, 'close'));
+    broker.shutdown();
+    await Promise.all(closed);
+    for (const o of owned) assert.equal(o.kills, 1);
+    assert.deepEqual(fs.readdirSync(temp), []);
+    fs.rmSync(temp, { recursive: true, force: true });
+  });
+
+  const mint = (changes, signal) => broker.mint({ ...request, ...changes }, session, () => signedIn, signal);
+  const open = async (grant, identity = session, extra = '') => {
+    const browser = new Duplex({ read() {}, write(chunk, enc, done) { done(); } });
+    await broker.upgrade({
+      method: 'GET', url: `/raw-terminal/${grant.view}/ws${extra}`,
+      headers: { cookie: 'private', authorization: 'secret',
+        'sec-websocket-version': '13', 'sec-websocket-key': 'AAAAAAAAAAAAAAAAAAAAAA==',
+        'sec-websocket-protocol': `tty, tc-${grant.ticket}` }
+    }, browser, Buffer.alloc(0), identity);
+    return browser;
+  };
+
+  it('isolates a view from writable ttyd, script args, history, updates and resizing', async () => {
+    const grant = await mint();
+    const { socket, file, args, opts } = owned[0];
+    assert.equal(file, '/fixture/ttyd');
+    assert.equal(fs.statSync(path.dirname(socket)).mode & 0o777, 0o700);
+    assert.equal(fs.statSync(socket).mode & 0o777, 0o600);
+    assert.equal(opts.shell, false);
+    assert.doesNotMatch(JSON.stringify(opts.env), /LAUNCH|SECRET|TOKEN/);
+    assert.ok(args.includes('--once'));
+    assert.doesNotMatch(args.join(' '), /--writable|--url-arg|--port|capture-pane|ttyd-attach\.sh/);
+    assert.equal(args.at(-1), "attach-session -E -r -f ignore-size -t '$7'");
+    assert.match(args.at(-2), /54\/\$7\/example/);
+    const url = `/raw-terminal/${grant.view}/`;
+    await assert.rejects(broker.page(url, { ...session, id: 4 }));
+    const page = await broker.page(url, session);
+    assert.ok(!page.body.includes(grant.ticket));
+    assert.match(page.body, /takeRawTicket/);
+    await assert.rejects(broker.page(url, session));
+    assert.equal((await broker.page(url + 'token', session)).body, '{"token":""}');
+  });
+
+  it('keeps tickets out of the page and refuses a stale frame or automatic reconnect', async () => {
+    const grant = await mint();
+    const url = `https://example.test/raw-terminal/${grant.view}/`;
+    const page = await broker.page(new URL(url).pathname, session);
+    const source = page.body.match(/<script>([\s\S]*?)<\/script>/)[1];
+    const frame = {
+      takeRawTicket() { this.takeRawTicket = null; return grant.ticket; },
+      bindRawSocket(socket) { this.socket = socket; }
+    };
+    const browser = { URL, location: new URL(url), frameElement: frame,
+      queueMicrotask, WebSocket: class {
+        constructor(address, protocols) { this.url = address.href; this.protocols = protocols; this.sent = []; }
+        send(bytes) { this.sent.push([...bytes]); }
+      } };
+    browser.window = browser;
+    require('node:vm').runInNewContext(source, browser);
+    const socket = new browser.WebSocket();
+    assert.equal(socket.url, `wss://example.test/raw-terminal/${grant.view}/ws`);
+    assert.deepEqual([...socket.protocols], ['tty', 'tc-' + grant.ticket]);
+    assert.equal(frame.socket, socket);
+    socket.send(Buffer.from('{"columns":60,"rows":14}'));
+    socket.send(Buffer.from('1{"columns":120,"rows":50}'));
+    socket.send(Buffer.from('0input'));
+    assert.deepEqual(socket.sent, [[4]], 'view sends readiness alone');
+    assert.throws(() => new browser.WebSocket(), /unavailable/);
+    browser.frameElement = null;
+    require('node:vm').runInNewContext(source, browser);
+    assert.throws(() => new browser.WebSocket(), /unavailable/);
+  });
+
+  it('initializes ttyd from trusted dimensions only and blocks input, resize and malformed frames', async () => {
+    const masked = (byte, opcode = 0x82) => Buffer.from([opcode, 0x81, 1, 2, 3, 4, byte ^ 1]);
+    for (const bad of [masked(48), masked(49), masked(4), masked(50, 0x02), masked(50, 0xc2),
+      Buffer.from([0x82, 0xfe]), Buffer.from([0x82, 1, 4])]) {
+      const grant = await mint();
+      const o = owned.at(-1);
+      const upgraded = once(o.listener, 'upgrade');
+      const browser = await open(grant);
+      await upgraded;
+      let data = Buffer.alloc(0);
+      const ready = masked(4);
+      browser.push(ready.subarray(0, 3));
+      const resume = masked(51);
+      browser.push(Buffer.concat([ready.subarray(3), masked(50), resume]));
+      const length = Buffer.byteLength('{"AuthToken":"","columns":100,"rows":31}');
+      const signal = AbortSignal.timeout(3000);
+      while (data.length < 6 + length + 14) {
+        const [bytes] = await once(o.connection, 'data', { signal });
+        data = Buffer.concat([data, bytes]);
+      }
+      assert.equal(data[0], 0x82);
+      assert.equal(data[1], 128 | length);
+      const hello = data.subarray(6, 6 + length).map((b, i) => b ^ data[2 + i % 4]);
+      assert.deepEqual(JSON.parse(hello.toString()), { AuthToken: '', columns: 100, rows: 31 });
+      assert.deepEqual(data.subarray(6 + length), Buffer.concat([masked(50), resume]));
+      const closed = once(o.child, 'close');
+      browser.push(bad);
+      await closed;
+      assert.ok(browser.destroyed);
+      assert.equal(data.length, 6 + length + 14);
+    }
+  });
+
+  it('tears down on disconnect and refuses attachment if the owned socket changed', async () => {
+    const grant = await mint();
+    const closed = once(owned[0].child, 'close');
+    const browser = await open(grant);
+    browser.destroy();
+    await closed;
+    const next = await mint();
+    const again = once(owned[1].child, 'close');
+    fs.chmodSync(owned[1].socket, 0o666);
+    assert.ok((await open(next)).destroyed);
+    await again;
+  });
+
+  it('requires an explicit fresh mode and refuses an unverified runtime or absent proof', async () => {
+    for (const mode of [undefined, null, 'default', 'writable']) await assert.rejects(mint({ mode }));
+    signedIn = false;
+    await assert.rejects(mint());
+    signedIn = true;
+    const unmanaged = ttydAttach.createRawTerminals({ ...options, runtime: () => ({ managed: false }) });
+    await assert.rejects(unmanaged.mint(request, session, () => true));
+    assert.equal(owned.length, 0);
+    await mint({ mode: 'input' });
+    assert.ok(owned[0].args.includes('--writable'));
+    assert.match(owned[0].args.at(-2), /54\/\$7\/example\/@8\/%9\/1}/);
+    assert.equal(owned[0].args.at(-1), "attach-session -E -f ignore-size -t '$7'");
+    await mint();
+    assert.ok(!owned[1].args.includes('--writable'));
+  });
+
+  it('admits a single matching upgrade, strips credentials and closes on logout', async () => {
+    const grant = await mint();
+    assert.ok((await open(grant, { ...session, id: 9 })).destroyed);
+    assert.ok((await open(grant, session, '?arg=bad')).destroyed);
+    assert.ok((await open({ ...grant, ticket: '1'.repeat(64) })).destroyed);
+    const instance = owned[0];
+    const forwarded = once(instance.listener, 'upgrade');
+    const [one, two] = await Promise.all([open(grant), open(grant)]);
+    assert.ok(!one.destroyed && two.destroyed);
+    await forwarded;
+    assert.equal(instance.upgrade.url, '/ws');
+    assert.deepEqual(instance.upgrade.headers['sec-websocket-protocol'], 'tty');
+    assert.doesNotMatch(JSON.stringify(instance.upgrade.headers), /cookie|authorization|tc-/);
+    const closed = once(instance.child, 'close');
+    broker.logout(session.id);
+    await closed;
+    assert.ok(one.destroyed);
+    assert.ok((await open(grant)).destroyed);
+  });
+
+  it('rejects stale grants, session replacements and logout before forwarding', async () => {
+    for (const change of [() => { time += 16000; }, () => { signedIn = false; },
+      () => { live = { ...exact, id: '$8' }; }, () => { live = { ...exact, pid: '72' }; },
+      () => { live = { ...exact, windowId: '@4' }; }, () => { live = { ...exact, paneId: '%10' }; },
+      () => { live = { ...exact, launch: 'replacement' }; }]) {
+      signedIn = true;
+      live = exact;
+      const grant = await mint();
+      const o = owned.at(-1);
+      const closed = once(o.child, 'close');
+      change();
+      assert.ok((await open(grant)).destroyed);
+      await closed;
+      assert.equal(o.upgrade, undefined);
+    }
+  });
+
+  it('bounds pending slots, reaps cancellation once and refuses new work after shutdown', async () => {
+    const grants = await Promise.all([mint(), mint(), mint()]);
+    await assert.rejects(mint());
+    const closed = once(owned[0].child, 'close');
+    broker.cancel(grants[0].view, session);
+    broker.cancel(grants[0].view, session);
+    await closed;
+    await mint();
+    const rest = owned.slice(1).map(o => once(o.child, 'close'));
+    broker.shutdown();
+    await Promise.all(rest);
+    await assert.rejects(mint());
+  });
+
+  it('reclaims failed setup and aborted requests without starting an unrelated service', async () => {
+    const abort = new AbortController();
+    const pending = mint({}, abort.signal);
+    abort.abort();
+    await assert.rejects(pending);
+    const failed = ttydAttach.createRawTerminals({ ...options, start() { throw new Error('spawn failed'); } });
+    for (let i = 0; i < 4; i++) await assert.rejects(failed.mint(request, session, () => true));
+    assert.equal(owned.length, 0);
+  });
+});
+
+it('admits only an unmixed signed-in operator from the dashboard for Raw (#4448)', async (t) => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const store = require('../lib/store');
+  const { signInOperator, sendAs, operatorHeaders } = require('./_shared-docs-callers');
+  const tmp = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'raw-gate-'));
+  const seen = [];
+  const broker = {
+    mint: async (request, who, current) => {
+      assert.ok(who.id && current());
+      seen.push(request);
+      return { view: 'a'.repeat(32), ticket: 'b'.repeat(64) };
+    },
+    cancel: () => {}, shutdown: () => {},
+    upgrade(req, socket, head, session) { seen.push(['upgrade', session.id]); socket.destroy(); },
+    logout(id) { seen.push(['logout', id]); },
+    logoutUser(id) { seen.push(['everywhere', id]); },
+    page: async () => ({ type: 'application/json', body: '{}' })
+  };
+  t.mock.method(require('../lib/ttyd-attach'), 'createRawTerminals', () => broker);
+  t.mock.method(require('../lib/host-inventory')._internal, 'execSync', () => '{}');
+  t.mock.method(require('../lib/tmux'), 'readSessionEnv', () => ({ value: null, answered: true, cause: null }));
+  store._setBasePath(tmp);
+  store.init();
+  const listener = server.createServer();
+  try {
+    await new Promise(resolve => listener.listen(0, '127.0.0.1', resolve));
+    const url = '/api/sessions/example/raw-terminal';
+    const body = { mode: 'view', projectId: 2, sessionId: 8 };
+    const post = (headers, payload = body) => sendAs(listener, 'POST', url, payload, headers);
+    store.config.save({ ...store.config.load(), setupComplete: true, authEnabled: true, basicAuthUser: null, basicAuthHash: null });
+    const signed = await signInOperator(listener);
+    for (const headers of [{}, operatorHeaders(listener), { ...signed, Origin: 'https://bad.example' },
+      { ...signed, Origin: 'http://127.0.0.1:1' }, { ...signed, 'X-CSRF-Token': 'invalid' },
+      { ...signed, Authorization: 'Bearer other' }, { ...signed, 'X-TangleClaw-Project-Id': '2' },
+      { ...signed, 'X-TangleClaw-Engine-Thread': 'mixed' }, { ...signed, 'X-TangleClaw-Workspace-Id': 'other' }]) {
+      assert.ok((await post(headers)).status >= 400);
+    }
+    assert.equal((await post(signed, { ...body, mode: null })).status, 400);
+    assert.equal(seen.length, 0);
+    const reply = await post(signed);
+    assert.equal(reply.status, 200, JSON.stringify(reply.data?.code));
+    assert.match(reply.headers['cache-control'], /no-store/);
+    assert.deepEqual(seen, [{ project: 'example', ...body }]);
+    const page = '/raw-terminal/' + reply.data.view + '/token';
+    assert.equal((await sendAs(listener, 'GET', page, undefined, signed)).status, 200);
+    assert.equal((await sendAs(listener, 'GET', page, undefined, { ...signed, 'Sec-Fetch-Site': 'cross-site' })).status, 403);
+    const upgrade = headers => new Promise((resolve, reject) => {
+      const request = require('node:http').request({
+        host: '127.0.0.1', port: listener.address().port, path: page.replace(/token$/, 'ws'),
+        headers: { ...headers, Connection: 'Upgrade', Upgrade: 'websocket' }
+      }, response => { response.resume(); response.on('end', () => resolve(response.statusCode)); });
+      request.on('error', err => err.code === 'ECONNRESET' ? resolve() : reject(err));
+      request.end();
+    });
+    for (const ws of [false, true]) {
+      await t.test(`Raw ${ws ? 'upgrade' : 'HTTP'} identity failures log no view or ticket`, async sub => {
+        const logger = require('../lib/logger');
+        const level = logger.getLevel();
+        const lines = [];
+        sub.mock.method(store.authSessions, 'resolve', () => { throw new Error('fixture lookup failure'); });
+        logger.setLevel('debug');
+        logger.setConsoleStream({ write: line => lines.push(line) });
+        try {
+          const headers = { ...signed, 'X-Auth-User': 'ignored' };
+          if (ws) {
+            headers['X-Forwarded-For'] = '192.0.2.1';
+            headers['Sec-WebSocket-Protocol'] = `tty, tc-${reply.data.ticket}`;
+            assert.equal(await upgrade(headers), 401);
+          } else {
+            assert.equal((await sendAs(listener, 'GET', page, undefined, headers)).status, 401);
+            assert.equal((await sendAs(listener, 'POST', page, {}, { ...signed, 'Sec-Fetch-Site': 'cross-site' })).status, 403);
+            const foreign = await sendAs(listener, 'POST', page, {}, { ...signed, Host: 'unserved.invalid' });
+            assert.equal(foreign.status, 403);
+            assert.equal(foreign.data.code, 'HOST_NOT_SERVED');
+          }
+        } finally {
+          logger.setConsoleStream(null);
+          logger.setLevel(level);
+        }
+        const logged = lines.join('');
+        assert.match(logged, ws ? /Dropped an X-Auth-User/ : /Refused an X-Auth-User/);
+        assert.match(logged, /Session lookup failed.*path=\/raw-terminal\//);
+        assert.match(logged, ws ? /Unauthenticated WebSocket upgrade refused/ : /Unauthenticated request refused/);
+        assert.ok(!logged.includes(reply.data.view));
+        assert.ok(!logged.includes(reply.data.ticket));
+        assert.equal(seen.length, 1);
+      });
+    }
+    for (const headers of [{}, { Cookie: signed.Cookie }, { ...signed, Origin: 'https://foreign.example' },
+      { ...signed, 'X-TangleClaw-Launch-Id': 'other' }, { ...signed, Authorization: 'Bearer other' }]) {
+      await upgrade(headers);
+    }
+    assert.equal(seen.length, 1);
+    await upgrade(signed);
+    assert.equal(seen[1][0], 'upgrade');
+    assert.equal((await sendAs(listener, 'POST', '/api/auth/logout', {}, signed)).status, 200);
+    assert.deepEqual(seen[2], ['logout', seen[1][1]]);
+    await upgrade(signed);
+    assert.equal(seen.length, 3);
+    const next = await signInOperator(listener);
+    assert.equal((await sendAs(listener, 'POST', '/api/auth/logout-everywhere', {}, next)).status, 200);
+    assert.equal(seen[3][0], 'everywhere');
+  } finally {
+    await new Promise(resolve => listener.close(resolve));
+    store.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
