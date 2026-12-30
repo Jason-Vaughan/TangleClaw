@@ -214,6 +214,7 @@ describe('the recovery-mode control against the real routes (#1937)', () => {
     });
 
     it('confirms changes separately, handles stale saves and disables an ineligible control', async () => {
+      assert.match(UI_SRC, /<label class="isolation-override-switch">\s*<input [^>]*id="settingsMayMergePrs"[^>]*>\s*<span class="toggle-switch" aria-hidden="true"><\/span>/);
       const toggle = {};
       const status = {};
       const decision = { name: 'Widgets', revision: 'r1', enabled: false, canEdit: true, eligible: true, target: 'acme/widgets' };

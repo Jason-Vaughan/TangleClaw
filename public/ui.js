@@ -2562,9 +2562,10 @@ function openSettings(name, options) {
         </div>
         <div id="settingsFleetAuthority">${renderFleetAuthoritySection(project)}</div>
         <div class="form-group" data-tc-setting="mayMergePrs">
-          <label class="gs-toggle-label">
+          <label class="isolation-override-switch">
+            <input type="checkbox" id="settingsMayMergePrs" role="switch" aria-describedby="mergePermissionStatus" disabled>
+            <span class="toggle-switch" aria-hidden="true"></span>
             <span>May merge PRs</span>
-            <input type="checkbox" id="settingsMayMergePrs" aria-describedby="mergePermissionStatus" disabled>
           </label>
           <div class="form-hint" id="mergePermissionStatus" role="status">Checking merge permission…</div>
           <div class="form-hint">Only a signed-in Operator can change this. Confirmation saves and records the decision immediately. Merge methods and review holds still apply.</div>
