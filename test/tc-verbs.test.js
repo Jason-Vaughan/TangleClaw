@@ -56,12 +56,14 @@ const TC_BIN = path.join(__dirname, '..', 'bin', 'tc');
  * in-process test server — same shape as test/tc-cli.test.js).
  * @param {string[]} args
  * @param {object} env
- * @param {{bin?: string, cwd?: string}} [opts] - Run a staged copy from a separate project.
+ * @param {{stagedDir?: string, cwd?: string}} [opts] - Run a staged copy from a separate project.
  * @returns {Promise<{code: number, stdout: string, stderr: string}>}
  */
-function runTc(args, env, { bin = TC_BIN, cwd } = {}) {
+function runTc(args, env, { stagedDir, cwd } = {}) {
   return new Promise((resolve) => {
-    execFile(bin, args, { cwd, env: { TANGLECLAW_HOME: baseDir(), ...env }, encoding: 'utf8' }, (err, stdout, stderr) => {
+    execFile(stagedDir ? path.join(stagedDir, 'bin', 'tc') : TC_BIN, args, {
+      cwd, env: { TANGLECLAW_HOME: baseDir(), ...env }, encoding: 'utf8'
+    }, (err, stdout, stderr) => {
       resolve({ code: err ? err.code : 0, stdout, stderr });
     });
   });
@@ -2965,7 +2967,7 @@ describe('scripts/stage-tc-cli.js', () => {
     const docs = async (...args) => {
       const result = await runTc(['docs', ...args], {
         PATH: process.env.PATH, HOME: tmpDir, TANGLECLAW_HOME: home, TANGLECLAW_API: 'http://127.0.0.1:1'
-      }, { bin: path.join(installed, 'bin', 'tc'), cwd });
+      }, { stagedDir: installed, cwd });
       assert.equal(result.code, 0, result.stderr);
       return JSON.parse(result.stdout);
     };
