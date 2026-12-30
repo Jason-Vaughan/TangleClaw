@@ -136,6 +136,109 @@ describe('the recovery-mode control against the real routes (#1937)', () => {
     }
   };
 
+  describe('May merge PRs (#4446)', () => {
+    function standalone() {
+      const project = makeProject();
+      require('./_temp-repo').initRepo(project.path, ['-q']);
+      require('node:child_process').execFileSync('git', ['-C', project.path, 'remote', 'add', 'origin', 'https://github.com/acme/widgets.git']);
+      return project;
+    }
+
+    it('ignores file grants, requires a separate signed-in decision and atomically records each change', async () => {
+      const project = standalone();
+      const url = '/api/projects/' + project.name;
+      const body = { mayMergePrs: true, mergePermissionRevision: 'unknown' };
+      store.projectConfig.save(project.path, { mayMergePrs: true });
+      assert.equal(require('../lib/project-config').load(project.path).mayMergePrs, false);
+      assert.equal((await send('PATCH', url, { body })).statusCode, 403);
+      const headers = await reach[states.ARMED]();
+      const read = async () => json(await send('GET', url + '?mergePermission=1', { headers }));
+      const patch = (changes, caller = headers) => send('PATCH', url, { headers: caller, body: changes });
+      const initial = await read();
+      assert.equal(initial.eligible, true);
+      assert.equal(initial.enabled, false);
+      body.mergePermissionRevision = initial.revision;
+      assert.equal((await patch(body, { cookie: headers.cookie })).statusCode, 403);
+      assert.equal((await patch({ ...body, engine: 'codex' })).statusCode, 400);
+      assert.equal((await patch({ ...body, mayMergePrs: 'true' })).statusCode, 400);
+      const binding = require('./_shared-docs-callers').bindProject(project);
+      assert.equal((await patch(body, { ...headers, ...binding.headers })).statusCode, 403);
+      assert.equal((await send('PATCH', url, { browser: false, headers: binding.headers, body })).statusCode, 403);
+      const db = store.getDb();
+      const events = () => db.prepare("SELECT actor, action FROM project_authority_policy_events WHERE project_id = ? AND setting_key = 'mayMergePrs' ORDER BY new_version").all(project.id);
+      assert.equal(events().length, 0);
+      const saved = await patch(body);
+      assert.equal(saved.statusCode, 200, saved.body);
+      assert.equal((await read()).effective, true);
+      assert.equal((await patch(body)).statusCode, 409);
+      const revoke = { mayMergePrs: false, mergePermissionRevision: json(saved).revision };
+      db.exec("CREATE TEMP TRIGGER refuse_audit BEFORE INSERT ON project_authority_policy_events BEGIN SELECT RAISE(ABORT, 'audit unavailable'); END");
+      try {
+        assert.equal((await patch(revoke)).statusCode, 500);
+        assert.equal((await read()).effective, true);
+      } finally { db.exec('DROP TRIGGER refuse_audit'); }
+      assert.equal((await patch(revoke)).statusCode, 200);
+      assert.equal((await read()).effective, false);
+      assert.deepEqual(events().map(row => [row.actor, row.action]), [['rosie', 'grant'], ['rosie', 'revoke']]);
+    });
+
+    it('rechecks active launch, project, group and origin and allows revocation after eligibility changes', async () => {
+      const project = standalone();
+      const other = standalone();
+      const session = fixture.launchStubbed(env.sessions, project.name).session;
+      const launch = store.launchSequences.getBySession(session.id);
+      const pane = { browser: false, headers: { 'x-tangleclaw-project-id': String(project.id), 'x-tangleclaw-launch-id': launch.launchId } };
+      const read = id => send('GET', '/api/projects/' + id + '?mergePermission=1', pane);
+      const headers = await reach[states.ARMED]();
+      const url = '/api/projects/' + project.name;
+      const change = (mayMergePrs, permission) => send('PATCH', url, { headers, body: { mayMergePrs, mergePermissionRevision: permission.revision } });
+      const initial = await read(project.id);
+      assert.equal(initial.statusCode, 200, initial.body);
+      const saved = await change(true, json(initial));
+      assert.equal(saved.statusCode, 200, saved.body);
+      assert.equal(json(await read(project.id)).effective, true);
+      assert.equal((await read(other.id)).statusCode, 403);
+      const service = require('../lib/v6/authority-service');
+      assert.equal(service.backfillProject(store.getDb(), project.id).count, 33);
+      assert.deepEqual(service.detectDrift(store.getDb(), project.id), []);
+      require('node:child_process').execFileSync('git', ['-C', project.path, 'remote', 'set-url', 'origin', 'https://github.com/acme/different.git']);
+      assert.equal(json(await read(project.id)).effective, false);
+      assert.equal((await change(true, json(saved))).statusCode, 409);
+      store.projectGroups.addMember(store.projectGroups.create({ name: 'Example fleet' }).id, project.id);
+      const grouped = json(await read(project.id));
+      assert.equal(grouped.eligible, false);
+      assert.equal((await change(true, grouped)).statusCode, 403);
+      assert.equal((await change(false, grouped)).statusCode, 200);
+      store.sessions.wrap(session.id, 'done');
+      assert.equal((await read(project.id)).statusCode, 403);
+    });
+
+    it('confirms changes separately, handles stale saves and disables an ineligible control', async () => {
+      assert.match(UI_SRC, /<label class="isolation-override-switch">\s*<input [^>]*id="settingsMayMergePrs"[^>]*>\s*<span class="toggle-switch" aria-hidden="true"><\/span>/);
+      const toggle = {};
+      const status = {};
+      const decision = { name: 'Widgets', revision: 'r1', enabled: false, canEdit: true, eligible: true, target: 'acme/widgets' };
+      const writes = [];
+      const ctx = { settingsTarget: decision.name, document: { getElementById: id => id === 'settingsMayMergePrs' ? toggle : status },
+        window: { confirm: () => false }, api: async () => decision,
+        fleetGovernanceWrite: async (url, method, body) => { writes.push([url, method, JSON.stringify(body)]); return null; } };
+      vm.runInNewContext(liftDeclaration(UI_SRC, 'async function loadMergePermission'), ctx);
+      await ctx.loadMergePermission(decision.name);
+      toggle.checked = true;
+      await toggle.onchange();
+      assert.equal(toggle.checked, false);
+      assert.deepEqual(writes, []);
+      ctx.window.confirm = () => true;
+      toggle.checked = true;
+      await toggle.onchange();
+      assert.deepEqual(writes, [['/api/projects/Widgets', 'PATCH', '{"mayMergePrs":true,"mergePermissionRevision":"r1"}']]);
+      assert.ok(toggle.disabled && toggle.indeterminate);
+      decision.eligible = false;
+      await ctx.loadMergePermission(decision.name);
+      assert.ok(toggle.disabled && !toggle.indeterminate);
+    });
+  });
+
   describe('whether the control is offered, in every login gate state', () => {
     it('has a row for every login gate state', () => {
       assert.deepEqual(Object.keys(reach).sort(), Object.values(states).sort());

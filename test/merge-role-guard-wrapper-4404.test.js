@@ -113,6 +113,9 @@ function run(binary, args, ctx) {
       PATH: `${WRAPPER_DIR}:${STUB_DIR}:${NODE_DIR}:/usr/bin:/bin`,
       HOME: path.join(ROOT, 'home'),
       TANGLECLAW_HOME: process.env.TANGLECLAW_HOME,
+      TANGLECLAW_PROJECT_ID: '23',
+      TANGLECLAW_LAUNCH_ID: 'launch-23',
+      TANGLECLAW_API: 'http://127.0.0.1:1',
       TMUX: '/tmp/stub,1,0',
       STUB_LANE: ctx.lane,
       STUB_RECORD: RECORD,
@@ -179,6 +182,13 @@ req.on('error', () => process.exit(7));
 req.end(body);
 `);
   api.server = http.createServer((req, res) => {
+    if (req.url === '/api/projects/23?mergePermission=1') {
+      if (req.headers['x-tangleclaw-project-id'] !== '23' || req.headers['x-tangleclaw-launch-id'] !== 'launch-23') {
+        res.writeHead(403);
+        return res.end();
+      }
+      return res.end(JSON.stringify(api.grant || {}));
+    }
     let data = '';
     req.on('data', (c) => { data += c; });
     req.on('end', () => {
@@ -196,7 +206,7 @@ req.end(body);
   });
   await new Promise((resolve) => api.server.listen(0, '127.0.0.1', resolve));
   api.port = api.server.address().port;
-  const written = guard.createRoleGuardWrapperScripts(WRAPPER_DIR);
+  const written = guard.createRoleGuardWrapperScripts(WRAPPER_DIR, `http://127.0.0.1:${api.port}`);
   assert.equal(written.dir, WRAPPER_DIR);
 });
 
@@ -415,11 +425,66 @@ describe('#4404: the generated curl wrapper, against an isolated REST stand-in',
 });
 
 describe('#4404 corrections (A-691-4449-1; PRR-B), run for real: named conventions, URL and environment targets, boundaries, selections', () => {
-  for (const [lane, limit] of [['TiLT v2', ['merge']], ['Monad-1', ['merge', 'squash']]]) {
+  it('refuses standalone merges without a pinned service even if the input claims permission', async () => {
+    const input = { lane: 'Widgets', commandText: 'gh pr merge 7 --merge', mayMergePrs: true,
+      mergePolicy: { kind: 'unrestricted', target: 'github.com/acme/widgets' } };
+    for (const origin of [null, 'https://untrusted.invalid:3000']) {
+      assert.equal((await guard.evaluateWrapper(input, origin)).code, 'MERGE_ROLE_FORBIDDEN');
+    }
+  });
+
+  it('a verified grant requires the same standalone lane, repository and an ordinary merge', () => {
+    const target = 'github.com/acme/widgets';
+    const input = { commandText: 'gh pr merge 7 --merge', lane: 'Widgets', mergePolicy: { kind: 'unrestricted', target } };
+    const grant = { effective: true, lane: input.lane, target };
+    assert.equal(guard.evaluateMergeRoleGuard(input, grant).ok, true);
+    for (const change of [{ role: 'builder' }, { lane: 'Different' }, { mergePolicy: undefined },
+      { commandText: 'gh pr merge 7 --admin' }, { commandText: 'gh pr merge 7 --auto' }]) {
+      assert.equal(guard.evaluateMergeRoleGuard({ ...input, ...change }, grant).code, 'MERGE_ROLE_FORBIDDEN');
+    }
+    for (const lane of ['Fleet-Lane-A', 'Fleet-PRR-A', 'Fleet-Obsr', 'Fleet-Arc', 'Fleet-PM', 'Fleet-Coordinator']) {
+      assert.equal(guard.evaluateMergeRoleGuard({ ...input, lane }, { ...grant, lane }).code, 'MERGE_ROLE_FORBIDDEN');
+    }
+    assert.equal(guard.evaluateMergeRoleGuard(input, { ...grant, target: 'elsewhere/widgets' }).ok, false);
+  });
+
+  function grant(lane, cwd, target = 'github.com/acme/widgets') {
+    api.grant = { projectId: 23, effective: true, rootDigest: guard.checkoutDigest(cwd), lane, target };
+  }
+
+  it('checks the server again after revocation and refuses a stale launch or a different checkout', async () => {
+    const lane = 'Widgets';
+    const cwd = checkout('operator-permission', { raw: '{"mayMergePrs":true}' });
+    const merge = (dir = cwd, env) => run('gh', ['pr', 'merge', '7', '--merge'], { cwd: dir, lane, env });
+    api.grant = null;
+    assert.match((await merge()).stderr, /MERGE_ROLE_FORBIDDEN/);
+    grant(lane, cwd);
+    assert.equal((await merge()).status, 0);
+    assert.match((await merge(cwd, { TANGLECLAW_LAUNCH_ID: 'old' })).stderr, /MERGE_ROLE_FORBIDDEN/);
+    assert.match((await merge(checkout('other-registration'))).stderr, /MERGE_ROLE_FORBIDDEN/);
+    api.grant.effective = false;
+    assert.match((await merge()).stderr, /MERGE_ROLE_FORBIDDEN/);
+  });
+
+  it('curl rechecks a revoked standalone grant before forwarding another PUT', async () => {
+    const origin = `http://127.0.0.1:${api.port}/acme/widgets.git`;
+    const cwd = checkout('curl-revocation', { origin });
+    const lane = 'Widgets';
+    const args = ['-X', 'PUT', `http://127.0.0.1:${api.port}/repos/acme/widgets/pulls/7/merge`, '-d', '{"merge_method":"merge"}'];
+    const before = api.puts.length;
+    grant(lane, cwd, guard.repoFromOriginUrl(origin));
+    assert.equal((await run('curl', args, { lane, cwd })).status, 0);
+    api.grant.effective = false;
+    assert.match((await run('curl', args, { lane, cwd })).stderr, /MERGE_ROLE_FORBIDDEN/);
+    assert.equal(api.puts.length, before + 1);
+  });
+
+  for (const [lane, limit] of [['TiLT-v2', ['merge']], ['Monad-1', ['merge', 'squash']]]) {
     it(`\u00a71 ${lane} over gh: absent, broader, narrower and disjoint lists intersect with its convention, and the log says so`, async () => {
       const lists = { absent: undefined, broader: ['merge', 'squash', 'rebase'], narrower: ['merge'], disjoint: limit.includes('squash') ? ['rebase'] : ['squash'] };
       for (const [name, list] of Object.entries(lists)) {
         const cwd = checkout(`named-${lane.replace(/\W/g, '-')}-${name}`, list === undefined ? {} : { mergeMethods: list });
+        grant(lane, cwd);
         const expected = list === undefined ? limit : limit.filter((m) => list.includes(m));
         for (const method of guard.MERGE_METHODS) {
           const before = ghCalls().length;
@@ -453,6 +518,7 @@ describe('#4404 corrections (A-691-4449-1; PRR-B), run for real: named conventio
     const origin = `http://127.0.0.1:${api.port}/acme/widgets.git`;
     const url = `http://127.0.0.1:${api.port}/repos/acme/widgets/pulls/7/merge`;
     const cwd = checkout(`curl-${row.lane.replace(/\W/g, '-')}-${row.name}`, row.list === undefined ? { origin } : { origin, mergeMethods: row.list });
+    grant(row.lane, cwd, guard.repoFromOriginUrl(origin));
     const before = api.puts.length;
     let reached = 0;
     for (const method of guard.MERGE_METHODS) {
