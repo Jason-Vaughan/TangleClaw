@@ -256,8 +256,8 @@
     <div class="nav-links" style="align-items:center;gap:0.75rem;">
       <label for="topnav-report-picker" style="color:var(--text-muted);font-size:0.82rem;font-weight:700;">Jump to Report (90):</label>
       <select id="topnav-report-picker" aria-label="Select a Sprint Report" onchange="if(this.value)window.location.href=this.value" style="background:var(--bg-card-alt);color:var(--text);border:1px solid var(--cyan);border-radius:8px;padding:0.38rem 0.65rem;font-size:0.84rem;font-weight:600;max-width:390px;cursor:pointer;">
-          <option value="./v6.9.1/">📡 [Live Sprint] v6.9.1 — Live Wave &amp; Gate Tracker</option>
-          <option value="./v6.9.0/" selected>🟢 [Latest Release] v6.9.0 — Help Inside the App, and the Right Name for the Admin Fleet (Gate 4 passed in the second try, the first one stopped and kept)</option>
+          <option value="./v6.9.1/" selected>🟢 [Latest Release] v6.9.1 — Background Pane Reads, Calmer Pages, and Governance Hardening (Gate 4 complete: 1 miss #4395, 1 unmet clearance #4403; stays live)</option>
+          <option value="./v6.9.0/">📄 [Shipped] v6.9.0 — Help Inside the App, and the Right Name for the Admin Fleet (Gate 4 passed in the second try, the first one stopped and kept)</option>
           <option value="./v6.8.29/">📄 [Shipped] v6.8.29 — TangleLens Has Reports to Read, and &quot;Verified&quot; Is Hard to Get (Gate 4 closed, 2 limits missed, 1 partly met)</option>
           <option value="./v6.8.28/">📄 [Shipped] v6.8.28 — Boards That Show the Right Fleet, and Shorter Pauses When a Session Starts (Gate 4 closed, 1 limit missed)</option>
           <option value="./v6.8.27/">📄 [Shipped] v6.8.27 — A Faster First Project List, and a First Step for Codex (Gate 4 closed, 2 limits missed)</option>
@@ -385,7 +385,7 @@
           <option value="./v5.35.0/">📄 v5.35.0  Autonomous Multi-Agent Sprint Report</option>
           <option value="./v5.34.0/">📄 v5.34.0  Autonomous Multi-Agent Sprint Report</option>
       </select>
-      <a class="btn btn-primary" style="padding:0.36rem 0.75rem;font-size:0.82rem;" href="./v6.8.26/">v6.8.26 (Latest) →</a>
+      <a class="btn btn-primary" style="padding:0.36rem 0.75rem;font-size:0.82rem;" href="./v6.9.1/">v6.9.1 (Latest) →</a>
       <a class="btn" style="padding:0.36rem 0.75rem;font-size:0.82rem;" href="./v6.5.8-v6.6.0-retrospective/">v6.5.8–v6.6.0 Train Retro</a>
       <a href="https://jason-vaughan.github.io/TangleClaw/">Public Roadmap</a>
       <a href="https://github.com/Jason-Vaughan/TangleClaw/releases" target="_blank" rel="noopener">GitHub Releases</a>
@@ -417,20 +417,20 @@
         </div>
         <div class="kpi-card">
           <div class="kpi-label">Latest Release Report</div>
-          <div class="kpi-val" style="color:var(--green);">v6.8.29</div>
-          <div class="kpi-sub">Tag <code>v6.8.29 @ 8510f14f</code> (<code>PR #4386</code>, autonomous Rule #541 Release Lease cut <code>5/5</code>) · 7 merged changes (<code>#4353</code>, <code>#4369</code>, <code>#4347</code>, <code>#4348</code>, <code>#4370</code>, <code>#4379</code>, <code>#4378</code>) + <code>W-REC</code> + <code>W-REL</code> · Gate 4 closed, stays live, 2 limits missed (<code>#4302</code>, <code>#4393</code>), 1 partly met (<code>#4395</code>).</div>
+          <div class="kpi-val" style="color:var(--green);">v6.9.1</div>
+          <div class="kpi-sub">Tag <code>v6.9.1 @ 40ccc115</code> (<code>PR #4462</code>) · 14 feature pull requests + records (<code>#4461</code>) + release (<code>#4462</code>) · Milestone <code>#179</code>: all <code>16</code> issues closed (<code>0</code> open); automated GitHub milestone closure is distinct from sprint exit sign-off (gated on Exit Records <code>#4466</code> merge and approved publication) · Gate 4 complete, stays live: <code>0</code> <code>5xx</code>, <code>0</code> pauses &ge; <code>1 s</code>, <code>1</code> proxy latency miss (<code>#4395</code>), <code>1</code> unmet clearance (<code>#4403</code>); heavy load unproven.</div>
         </div>
       </div>
       <!-- Quick Report Picker Bar Inside Hero -->
       <div style="margin-top:1.25rem;padding:0.95rem 1.15rem;background:rgba(15,23,42,0.92);border:1px solid var(--cyan);border-radius:12px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.85rem;">
         <div>
           <div style="font-size:0.78rem;text-transform:uppercase;letter-spacing:0.05em;color:var(--cyan);font-weight:700;">Interactive Report Picker (90 Releases &amp; Train Retrospectives)</div>
-          <div style="font-size:0.86rem;color:#cbd5e1;">Select any release or multi-version train retrospective from <code>v6.9.0</code> back to <code>v5.34.0</code>:</div>
+          <div style="font-size:0.86rem;color:#cbd5e1;">Select any release or multi-version train retrospective from <code>v6.9.1</code> back to <code>v5.34.0</code>:</div>
         </div>
         <div style="display:flex;align-items:center;gap:0.6rem;flex-wrap:wrap;flex:1;max-width:560px;justify-content:flex-end;">
           <select id="hero-report-picker" aria-label="Quick Report Picker" onchange="if(this.value)window.location.href=this.value" style="flex:1;min-width:260px;background:var(--bg-card);color:var(--text);border:1px solid var(--border-hi);border-radius:10px;padding:0.55rem 0.8rem;font-size:0.9rem;font-weight:600;cursor:pointer;">
-          <option value="./v6.9.1/">📡 [Live Sprint] v6.9.1 — Live Wave &amp; Gate Tracker</option>
-          <option value="./v6.9.0/" selected>🟢 [Latest Release] v6.9.0 — Help Inside the App, and the Right Name for the Admin Fleet (Gate 4 passed in the second try, the first one stopped and kept)</option>
+          <option value="./v6.9.1/" selected>🟢 [Latest Release] v6.9.1 — Background Pane Reads, Calmer Pages, and Governance Hardening (Gate 4 complete: 1 miss #4395, 1 unmet clearance #4403; stays live)</option>
+          <option value="./v6.9.0/">📄 [Shipped] v6.9.0 — Help Inside the App, and the Right Name for the Admin Fleet (Gate 4 passed in the second try, the first one stopped and kept)</option>
           <option value="./v6.8.29/">📄 [Shipped] v6.8.29 — TangleLens Has Reports to Read, and &quot;Verified&quot; Is Hard to Get (Gate 4 closed, 2 limits missed, 1 partly met)</option>
           <option value="./v6.8.28/">📄 [Shipped] v6.8.28 — Boards That Show the Right Fleet, and Shorter Pauses When a Session Starts (Gate 4 closed, 1 limit missed)</option>
           <option value="./v6.8.27/">📄 [Shipped] v6.8.27 — A Faster First Project List, and a First Step for Codex (Gate 4 closed, 2 limits missed)</option>
@@ -564,35 +564,27 @@
     </section>
 
     <div class="report-list">
-      <!-- LIVE_SPRINT_CARD_START -->
-      <article class="report-card" style="border-color:rgba(56,189,248,0.65);background:linear-gradient(135deg,rgba(15,23,42,0.96),rgba(14,116,144,0.18));">
+      <!-- v6.9.1 Card -->
+      <article class="report-card">
         <div class="report-header">
           <div>
-            <span class="badge badge-cyan">● Live Sprint In Progress · Updated 2026-12-29 05:23 UTC</span>
-            <h2 class="report-title"><a href="./v6.9.1/">TangleClaw <code>v6.9.1</code> — Live Wave &amp; Gate Tracker</a></h2>
+            <span class="badge badge-green">● Latest Release · Dec 29, 2026 (Gate 4 complete: 1 miss #4395, 1 unmet clearance #4403; stays live)</span>
+            <h2 class="report-title"><a href="./v6.9.1/">TangleClaw <code>v6.9.1</code>: “Background Pane Reads, Calmer Pages, and Governance Hardening”</a></h2>
           </div>
-          <span class="badge badge-purple">13/17 Cars Merged · 0 In Review</span>
+          <span class="badge badge-cyan">Tag v6.9.1 → 40ccc115 · #179: 16/16 Issues Closed (Exit Sign-Off Gated on #4466) · Gate 4 Complete (Stays Live)</span>
         </div>
         <p style="color:#cbd5e1; margin:0;">
-          <strong>Live Sprint Telemetry (Measured by the Sprint Observer from GitHub):</strong> Sprint v6.9.1 is in progress. v6.9.0 is live. Pauses on busy systems remain under investigation.
-          Current wave status: <code>13 of 13 opened pull requests are merged and 14 of 20 issues are closed. The next changes are being built.</code>.
-          Open the live interactive report below to inspect real-time car progress, Builder/PRR lane assignments, and gate statuses as waves progress.
+          Merged all <strong>14 feature pull requests</strong> across 2 waves (background tmux reads for routine session peeks and status checks <code>#4417</code>/<code>#4431</code>, five-second unanswered-request outage threshold <code>#4418</code>/<code>#4430</code>, skipped sender role lookups in the wake monitor and operator bridge with 60-round timing logs <code>#4419</code>/<code>#4439</code>, nine <code>tc chunk-boundary</code> workflow commands <code>#4406</code>/<code>#4440</code>, stale refresh-fence recovery <code>#4403</code>/<code>#4445</code>, per-repository merge policies keeping TangleClaw true-merge only <code>#4404</code>/<code>#4449</code>, explicit <code>--cross-fleet</code> messaging policy <code>#4420</code>/<code>#4272</code>/<code>#4450</code>, manual/CLI/API/dashboard parity CI <code>#4409</code>/<code>#4451</code>, deterministic Grok grey-suggestion test harness <code>#4422</code>/<code>#4452</code>, Claude silent-prime on-disk rule-file comparison with no automated re-read or attestation <code>#4424</code>/<code>#4453</code>, preserved Report Friction refusals <code>#4405</code>/<code>#4455</code>, whole-line retired-model detection <code>#4421</code>/<code>#4458</code>, retired-name guard excluding legacy directory <code>#4423</code>/<code>#4459</code>, and timing-independent model-switch test <code>#4305</code>/<code>#4432</code>) plus records (<code>PR #4461</code>) and release (<code>PR #4462</code>, <code>40ccc115</code>, schema <code>90</code> unchanged in source and offline pre-update backup; live DB schema/integrity/counts not directly inspected). All <code>16</code> Milestone <code>#179</code> issues are closed (<code>0</code> open; <code>6</code> deferred/gated issues rolled to <code>#180</code>); automated GitHub milestone closure occurred after tag publication with <code>0</code> open issues and is distinct from sprint exit sign-off, which remains gated on Exit Records <code>#4466</code> merge and approved publication. All <code>30/30</code> pull-request CI runs and <code>16/16</code> <code>main</code> CI runs passed. Live Gate 4 verification (baseline 1 passed <code>21/21</code>; scored hour <code>22:05</code>–<code>23:05Z</code> + separate unscored 15-minute diagnostic <code>23:15</code>–<code>23:30Z</code>): <strong>complete with one performance miss and one unmet clearance condition; v6.9.1 stays live</strong> — <code>0</code> <code>5xx</code> across <code>19,390</code> server and <code>12,528</code> proxy responses, <code>0</code> pauses &ge; <code>1 s</code>, <code>0</code> project lists &gt; <code>4 s</code> (max <code>607 ms</code> server / <code>644 ms</code> proxy; first list after restart <code>3,504 ms</code>), saved Codex hands-free start + wake passed (<code>33.5 s</code>), <code>0</code> false alarms on host-Mac Chrome (real stall/recovery unobserved live; laptop certificate error unresolved), <code>78.1%</code> paired Builders (<code>78.8%</code> Q4), and <code>0</code> external DB holders seen across <code>3,199</code> samples (gaps up to <code>1.16 s</code>). Open after Gate 4: compressed usage totals (<code>#4395</code>) passed at server (<code>42 ms</code> scored / <code>32 ms</code> diagnostic) but missed the &lt; <code>50 ms</code> proxy limit (<code>51.12 ms</code> scored / <code>50.70 ms</code> diagnostic; gzip on <code>75/75</code> responses) and rolled to <code>v6.9.2</code>; Architect live refresh clearance (<code>#4403</code>) was NOT MET and reply-only continues; heavy-load improvement for <code>#4417</code> (pane reads <code>77.5 / 452 ms</code>, session status <code>83 / 358 ms</code>) and <code>#4419</code> (inbox <code>7 / 30 ms</code>) remains unproven after a mostly calm hour and light diagnostic (<code>37.2%</code> paired Builders).
         </p>
-        <div class="meta-pills">
-          <span class="badge badge-cyan">17 Chartered Wave Rows</span>
-          <span class="badge badge-green">13 Merged · 0 In Review</span>
-          <span class="badge badge-purple">State: IN PROGRESS</span>
-        </div>
         <div class="actions">
-          <a class="btn btn-primary" href="./v6.9.1/">📡 Open v6.9.1 Live Sprint Tracker →</a>
+          <a class="btn btn-primary" href="./v6.9.1/">📄 Open v6.9.1 Sprint Report →</a>
         </div>
       </article>
-      <!-- LIVE_SPRINT_CARD_END -->
       <!-- v6.9.0 Card -->
       <article class="report-card">
         <div class="report-header">
           <div>
-            <span class="badge badge-green">● Latest Release · Dec 27, 2026 (Gate 4 passed in the second try, the first one stopped and kept)</span>
+            <span class="badge badge-cyan">● Shipped · Dec 27, 2026 (Gate 4 passed in the second try, the first one stopped and kept)</span>
             <h2 class="report-title"><a href="./v6.9.0/">TangleClaw <code>v6.9.0</code>: “Help Inside the App, and the Right Name for the Admin Fleet”</a></h2>
           </div>
           <span class="badge badge-cyan">Tag v6.9.0 → 7963b6d4 · Milestone #142 Closed · Gate 4 Passed (2nd Try)</span>
