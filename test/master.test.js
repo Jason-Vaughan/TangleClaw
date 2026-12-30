@@ -2056,11 +2056,13 @@ describe('masterSettings normalization', () => {
       medusaEnabled: false, medusaWake: false,
       // #3441 added Admin-PM's own model/effort pin, same defaulting reasoning.
       model: null, effort: null,
-      // #3496: same opt-in-default-off shape as medusaEnabled/medusaWake.
-      suppressNonActionableWakes: false
+      suppressNonActionableWakes: true
     });
     const partial = master.masterSettings({ master: { autoStart: true } });
     assert.equal(partial.autoStart, true);
+    assert.equal(partial.suppressNonActionableWakes, true);
+    assert.equal(store.DEFAULT_CONFIG.master.suppressNonActionableWakes, partial.suppressNonActionableWakes);
+    assert.equal(master.masterSettings({ master: { suppressNonActionableWakes: false } }).suppressNonActionableWakes, false);
     assert.equal(partial.accessLevel, 'read-only');
     assert.equal(partial.engine, null);
     // #756: a hand-edited partial block must not surface launchMode as

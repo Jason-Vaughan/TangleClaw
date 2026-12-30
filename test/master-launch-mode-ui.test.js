@@ -142,6 +142,10 @@ function openForm(settings, options = {}) {
     set innerHTML(v) {
       bodyHtml = v;
       groupHtml = null;
+      if (v.includes('id="masterSkipRoutineDocs"')) {
+        els.masterSkipRoutineDocs = { disabled: true, checked: false, defaultChecked: false };
+        els.masterSkipRoutineDocsHelp = { textContent: '' };
+      }
       els.masterEngineSelect = selectIn(v, 'masterEngineSelect');
       els.masterLaunchModeSelect = selectIn(v, 'masterLaunchModeSelect');
     },
@@ -221,6 +225,8 @@ function openForm(settings, options = {}) {
       await component.save();
       return sent[sent.length - 1];
     },
+    skipDocs: () => els.masterSkipRoutineDocs,
+    skipDocsHelp: () => els.masterSkipRoutineDocsHelp.textContent,
     mode: () => els.masterLaunchModeSelect,
     group: () => els.masterLaunchModeGroup.innerHTML,
     statusLine: () => els.masterRulesStatus
@@ -309,6 +315,57 @@ describe('#2197 — the Master settings modal and an engine change', () => {
    * @returns {string[]}
    */
   const ids = (modes) => Array.from(modes, (m) => m.id);
+
+  describe('Admin-PM routine document updates (#4456)', () => {
+    const settings = () => settingsOn('claude', 'default', { suppressNonActionableWakes: true });
+
+    it('only saves a change and adopts the server answer after each save', async () => {
+      const form = openForm(settings(), {
+        patch({ master }, live) {
+          Object.assign(live.status, master);
+          return { ok: true };
+        }
+      });
+      await form.open();
+      assert.equal(form.skipDocs().checked, true);
+      assert.equal(form.skipDocs().disabled, false);
+      assert.match(form.skipDocsHelp(), /Direct messages/);
+      form.live.status.suppressNonActionableWakes = false;
+      assert.equal(Object.hasOwn(await form.save(), 'suppressNonActionableWakes'), false);
+      assert.equal(form.skipDocs().checked, false, 'untouched save picks up a change from another tab');
+      for (const value of [true, false]) {
+        form.skipDocs().checked = value;
+        assert.equal((await form.save()).suppressNonActionableWakes, value);
+        assert.equal(form.skipDocs().defaultChecked, value);
+        assert.equal(Object.hasOwn(await form.save(), 'suppressNonActionableWakes'), false);
+      }
+      await form.open();
+      assert.equal(form.skipDocs().checked, false);
+    });
+
+    it('keeps an unanswered setting disabled on an older server', async () => {
+      const form = openForm(settingsOn('claude', 'default'));
+      await form.open();
+      assert.equal(form.skipDocs().disabled, true);
+      assert.match(form.skipDocsHelp(), /could not be read/);
+      assert.equal(Object.hasOwn(await form.save(), 'suppressNonActionableWakes'), false);
+    });
+
+    it('allows retry after a refused save but disables the switch after failed readback', async () => {
+      let refuse = true;
+      const form = openForm(settings(), { patch: () => refuse ? null : { ok: true } });
+      await form.open();
+      form.skipDocs().checked = false;
+      assert.equal((await form.save()).suppressNonActionableWakes, false);
+      assert.equal(form.skipDocs().defaultChecked, true);
+      refuse = false;
+      form.live.statusFails = true;
+      assert.equal((await form.save()).suppressNonActionableWakes, false);
+      assert.equal(form.skipDocs().disabled, true);
+      assert.match(form.skipDocsHelp(), /Reopen/);
+      assert.equal(Object.hasOwn(await form.save(), 'suppressNonActionableWakes'), false);
+    });
+  });
 
   describe('tcMasterEngineModes — an engine\'s modes from the roster', () => {
     it('lists each bundled engine\'s honored modes with their labels and warnings', () => {
