@@ -6,6 +6,10 @@ How a set of projects becomes a fleet, who coordinates it, and which roles carry
 
 **Admin Fleet** in the header opens Admin-PM's chat and, under the hood, its terminal. The gear there opens **Admin Fleet Settings**.
 
+Open **Under the Hood** to inspect Admin-PM or Advisor. Both terminals start read-only, including in session drawers. To type or paste, choose **Enable input** and confirm. Closing or hiding the terminal ends that permission. Choose **Open read-only** to reconnect.
+
+Sending Admin-PM chat can open the read-only terminal so the chat can follow the reply. If the terminal closes during a send, check delivery before resending.
+
 Admin-PM leads the Admin Fleet across all projects. In Admin Fleet Settings, choose its access level (`read-only`, `suggest` or `write`), an optional pinned engine, model and effort, its launch mode, its scope and whether it starts at boot. Choose `write` carefully. It gives a persistent agent write access across the fleet.
 
 **Skip routine shared document updates** is on by default for Admin-PM. With it on, routine document changes stay out of the Admin-PM inbox. Older notices stay in the inbox but no longer wake Admin-PM on their own. Direct messages, escalations and requests for your decision still get through. Project inboxes keep their own settings.

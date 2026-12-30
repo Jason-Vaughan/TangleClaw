@@ -266,19 +266,15 @@ Questions a session cannot go on without, and requests for a permission, kept un
 
 ## Sessions
 
-Start, watch, type into and end a session.
+Start, inspect, command or end a session.
 
-**Who uses it:** The operator and authorized project coordinators.
+**Who uses it:** Operators and authorized project coordinators.
 
-**How to use it:** `POST` starts and `DELETE` ends a session. `status` reports activity. `peek` shows output. Slash commands require the operator or an authorized clear (`SLASH_COMMAND_OPERATOR_ONLY`). Process lists cover OpenClaw.
+**How to use it:** POST starts, DELETE ends. Read `status` or `peek`. Slash commands require operator or clear authority (`SLASH_COMMAND_OPERATOR_ONLY`). Process lists cover OpenClaw.
 
-Active status shows `wakeBlock` after two checks at least 90 seconds apart find the same wake blocked. UTC `since`, `reasonSince` and `observedAt` mark the wait start, current reason start and last check. Null or absent means no current warning.
+Two blocked checks ≥90 seconds apart set `wakeBlock` in active status. UTC `since`, `reasonSince`, `observedAt` mark wait, reason and observation. Null or absent means no warning.
 
-Signed-in operators with CSRF proof POST `projectId`, `sessionId` and `mode` (`view` or `input`) to `raw-terminal`. Use the in-memory ticket once within 15 seconds. POST `cancel` with the view label to close.
-
-Admin-PM and Advisor use `POST /api/admin-fleet/raw-terminal` with only `seat` (`master` or `advisor`) and `mode`. Close with only `cancel` and the view label from the same browser session. The same sign-in, origin, CSRF and ticket rules apply. This route cannot start a session. Admin-Claude, Admin-Codex, Admin-AGY and Admin-Grok use the project route.
-
-Admin terminals open read-only. Choose **Enable input** and confirm to type or paste. Closing, collapsing or leaving the view revokes access. Sending Admin-PM chat can open a visible read-only view to follow the reply. If Switchboard reports a draft, inspect and save it before clearing it yourself.
+Raw requires a signed-in operator, same origin and CSRF. POST `mode` (`view` or `input`) with projectId and sessionId for projects or `seat` (master or advisor) for Admin Fleet. Use the ticket once within 15 seconds. POST only `cancel` with the view label to close.
 
 **Paths:** `/api/admin-fleet/raw-terminal`, `/api/sessions/:project`, `/api/sessions/:project/status`, `/api/sessions/:project/peek`, `/api/sessions/:project/command`, `/api/sessions/:project/raw-terminal`
 

@@ -2121,6 +2121,9 @@ function rawHeaders(res) {
 }
 
 route('POST', '/api/admin-fleet/raw-terminal', (req, res, _params, body) => {
+  // Fixed seats have no project id. Fence a rotating caller before the
+  // independent browser-only refusal, just like other caller-keyed writes.
+  if (coordinatorGateRefused(req, res, _callerProjectId(req), 'session-command')) return;
   return serveRawGrant(req, res, null, body);
 }, { maxBodySize: 1024, signedInOperator: { action: 'open an Admin Fleet terminal' }, gatedAction: 'session-command' });
 

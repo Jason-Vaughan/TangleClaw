@@ -638,7 +638,6 @@ async function loadProject() {
   const data = await api(`/api/projects/${encodeURIComponent(projectName)}`);
   if (!data) return;
   sessionState.project = data;
-  bindUtilityTerminal(data);
   _lastCheckoutAt = Date.now();
   renderCheckoutChip(data.checkout);
 
@@ -9171,6 +9170,8 @@ async function initSession() {
     document.getElementById('bannerName').textContent = 'Not Found';
     return;
   }
+
+  bindUtilityTerminal(sessionState.project);
 
   // Capability-gate UI elements based on engine
   applyCapabilityGates();

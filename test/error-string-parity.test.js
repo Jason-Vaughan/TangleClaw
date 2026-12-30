@@ -198,7 +198,7 @@ describe('#83 — form handlers render the server reason, not a guess', () => {
       const { api, apiMutate } = refusingApi('Session "demo" is not running');
       const { document, el } = fakeDocument({});
       const ctx = lift(SRC.session, ['async function injectUpdatePrompt('], {
-        api, apiMutate, document, projectName: 'demo',
+        api, apiMutate, document, projectName: 'demo', sessionState: {},
         buildUpdatePrompt: () => 'update please',
         // The reason is read through the shared helper (#1514), which renders
         // a 413 with its sizes and every other refusal as the server's words.
