@@ -164,6 +164,23 @@ The wrap picks the bump level from what is in `[Unreleased]`:
 | Any `### Added`, `### Changed`, `### Removed`, `### Deprecated` | minor |
 | Only `### Fixed`, `### Security`, `### Internal` | patch |
 
+## Update evidence at Gate 0
+
+Before requesting release approval, record the expected version, full commit, schema and count comparison criteria. Map each required proof to an authorized source and verify access, including the operator handoff below. Stop if a source is missing or requires opening the live database or its sidecars outside the server.
+
+| Proof | Source and timing |
+|---|---|
+| Reviewer qualifications and acceptance | Confirm access to each required reviewer's current qualification receipt and approval record. Match approvals to the exact proposed head, base and tree. |
+| Pre-restart baseline | Use only the updater's offline backup (mode 0600) for the backup time, integrity, schema and seven counts. Keep these facts separate from live results. |
+| Restart and release identity | Observe the new server answering. Compare `/api/health` and `/api/server-info` with the expected release and commit. Record the new start time independently and require it to follow the backup. |
+| Live database | Use the fresh [verification report](api-guide.md#server-status-version-and-updates) from that same server. Only its existing database connection reads the live snapshot. |
+
+The signed-in operator opens `/api/update/verification` on the intended dashboard origin after restart and passes only the JSON response to the external verifier on standard input. Never share cookies or request headers. The verifier trusts the operator's handoff. A saved JSON file alone cannot authenticate its source.
+
+Require the exact `runningVersion`, full boot `startupSha` and matching `startedAt`. Compare UTC timestamps with milliseconds. Require `startedAt ≤ checkedAt ≤ receipt time` and receipt within five minutes of the new server answering. Require `quickCheck` to be `ok` and `schemaVersion` to match the release. Compare all seven integer counts in `counts` with the baseline for `projects`, `sessions`, `kaizen_items`, `release_leases`, `session_rules`, `shared_documents` and `decision_requests`.
+
+Stop on a missing, stale or mismatched report, an unexplained count change or a refused check. A quick check scans the database and can delay other requests, so avoid polling. An isolated rehearsal can prove the route's access and output behavior. Only the fresh post-restart check verifies the deployed database.
+
 ## PR fragment gate
 
 A pull request whose diff touches `lib/`, `server.js`, `public/` or `scripts/` must add a changelog

@@ -261,7 +261,8 @@ describe('a reader gets one shared-doc notice per quiet period (#1108)', () => {
    */
   const setMasterScope = (scope) => {
     const config = store.config.load();
-    config.master = { ...(config.master || {}), scope };
+    // These cases exercise delivery after the Operator chose to receive updates.
+    config.master = { ...(config.master || {}), scope, suppressNonActionableWakes: false };
     store.config.save(config);
   };
 
@@ -643,6 +644,7 @@ describe('a reader gets one shared-doc notice per quiet period (#1108)', () => {
     masterListens();
     setMasterScope('all');
     await change(docId);
+    assert.ok(sent.some((m) => m.to === 'ws-master'));
     sent.length = 0;
     await change(docId);
 
@@ -681,10 +683,10 @@ describe('a reader gets one shared-doc notice per quiet period (#1108)', () => {
     }
   });
 
-  it('control: with the opt-out off (the default), the Master still receives the broadcast as before', async () => {
+  it('Admin-PM receives the broadcast when suppression is explicitly disabled', async () => {
     masterListens();
     setMasterScope('all');
     await change(docId);
-    assert.ok(sent.some((m) => m.to === 'ws-master'), 'default-off must not change existing behavior');
+    assert.ok(sent.some((m) => m.to === 'ws-master'));
   });
 });

@@ -21,6 +21,7 @@
         "POST /api/update/apply",
         "POST /api/update/check",
         "POST /api/update/pull",
+        "GET /api/update/verification",
         "GET /api/version"
       ]
     },

@@ -1858,21 +1858,47 @@ describe('medusa-wake — #2402 reply-guidance override and non-actionable-notic
     assert.equal(world.injected.length, 1, 'notice-shaped JSON from a non-system sender still wakes the session');
   });
 
-  it('#3496: does not suppress for the Master by default — same opt-in-off shape as a project with no setting', () => {
+  // Exercise the actual partial-config default rather than guessing it from
+  // a synthetic session record. No real listener, engine or pane is needed.
+  function adminRecord(settings = {}) {
+    return require('../lib/master').masterWakeRecord({
+      config: { master: { medusaEnabled: true, medusaWake: true, ...settings } },
+      tmuxLib: { probeSession: () => ({ answered: true, live: true }) },
+      enginesLib: { resolveDefaultEngine: () => 'claude', reconcileLaunchMode: () => 'default' }
+    });
+  }
+
+  it('skips existing routine notices by default, then wakes once for new peer mail (#4456)', () => {
+    const world = installWorld({ sessions: [], masterRecord: adminRecord(), inbox: [systemNotice()] });
+    tickThroughDebounce();
+    assert.equal(world.masterInjected.length, 0);
+    assert.ok(world.recorded.some((r) => r.skipReason === 'non-actionable-notice-only'));
+    world.inbox.push({ id: 'peer-1', from: 'peer', message: 'Please review', replyRequired: false });
+    tickThroughDebounce();
+    tickThroughDebounce();
+    assert.equal(world.masterInjected.length, 1);
+  });
+
+  it('honors an explicit false for routine Admin-PM notices (#4456)', () => {
     const world = installWorld({
-      sessions: [],
-      masterRecord: {
-        id: 'master', isMaster: true, name: 'Project Master', tmuxSession: 'tangleclaw-master',
-        engineId: 'claude', sessionMode: 'tmux', status: 'active', medusaWake: true,
-        // suppressNonActionableWakes NOT set — an existing install's Master
-        // behaves exactly as it did before #3496.
-        apiBase: '/api/master/medusa'
-      },
-      inbox: [systemNotice()]
+      sessions: [], masterRecord: adminRecord({ suppressNonActionableWakes: false }), inbox: [systemNotice()]
     });
     tickThroughDebounce();
-    assert.equal(world.masterInjected.length, 1, 'default preserves today\'s behavior — opt-in only, same as a project');
+    assert.equal(world.masterInjected.length, 1);
   });
+
+  for (const [label, entry] of [
+    ['peer escalation', { id: 'hold', from: 'peer', message: 'HOLD', priority: 'blocking', replyRequired: true }],
+    ['Operator bridge candidate', systemNotice({ event: 'bridge_candidates_waiting', ids: ['c1'] })],
+    ['Operator bridge route', systemNotice({ event: 'bridge_route_waiting', routeId: 'r1' })],
+    ['peer copying a routine notice', { ...systemNotice(), from: 'peer' }]
+  ]) {
+    it(`wakes Admin-PM for a ${label} even with a newer routine notice (#4456)`, () => {
+      const world = installWorld({ sessions: [], masterRecord: adminRecord(), inbox: [entry, systemNotice()] });
+      tickThroughDebounce();
+      assert.equal(world.masterInjected.length, 1);
+    });
+  }
 
   it('#3496: suppresses for the Master once its own suppressNonActionableWakes is set, same as a project opting in', () => {
     const world = installWorld({
@@ -4191,6 +4217,18 @@ describe('medusa-wake — a Codex pane left Ready by /clear is woken again (#383
     wake.stop();
     await w.run(10);
     assert.equal(w.injected.length, 1, 'a restart does not replay it');
+  });
+
+  it('a suppressed document notice does not hide a due project decision (#4456)', async () => {
+    const w = codexWorld({
+      threads: [root(OLD)],
+      config: { medusaWake: true, suppressNonActionableWakes: true },
+      inbox: [{ id: 'doc', from: 'system', message: JSON.stringify({ type: 'system', event: 'shared_doc_updated' }) }]
+    });
+    const id = answeredDecision(w);
+    await w.run(12);
+    assert.equal(w.injected.length, 1);
+    assert.match(w.injected[0].command, new RegExp(`tc decision show ${id}`));
   });
 
   it('fresh mail goes first and the decision after it', async () => {

@@ -14,10 +14,8 @@
  *    withdraw-before-resend contract), cited here rather than duplicated.
  *
  * 2. lib/medusa-wake.js (the wake-nudge gate) + lib/master.js
- *    (masterWakeRecord/masterSettings): the Master now has its own opt-in
- *    suppressNonActionableWakes setting, same name and same default-off
- *    semantics as a project's, so routine shared_doc_updated-only inbox
- *    content need not wake the Master at all once the operator opts in.
+ *    (masterWakeRecord/masterSettings): Admin-PM skips routine notices
+ *    by default. Projects still opt in separately.
  *    Unit-level coverage (a hand-built masterRecord fixture) already lives
  *    in test/medusa-wake.test.js's "#2402 reply-guidance override and
  *    non-actionable-notice suppression" describe block; this file adds the
@@ -55,21 +53,24 @@ describe('lib/master — masterWakeRecord carries suppressNonActionableWakes end
   /** A tmux stub reporting the Master's pane as live, for masterWakeRecord's own probe. */
   const LIVE_TMUX = { probeSession: () => ({ answered: true, live: true }) };
 
-  it('defaults to false through the real config -> masterSettings -> masterWakeRecord chain', () => {
+  it('defaults to true through the real config -> masterSettings -> masterWakeRecord chain', () => {
     const config = store.config.load();
     delete config.master;
     store.config.save(config);
     const record = master.masterWakeRecord({ tmuxLib: LIVE_TMUX, config: store.config.load() });
-    assert.equal(record.suppressNonActionableWakes, false, 'an existing install with no master.* block is unaffected by #3496');
+    assert.equal(record.suppressNonActionableWakes, true);
+    assert.equal(record.medusaWake, false, 'a quiet default must not enable wakes');
   });
 
-  it('carries the operator\'s explicit opt-in through the same real chain', () => {
-    const config = store.config.load();
-    config.master = { ...(config.master || {}), suppressNonActionableWakes: true };
-    store.config.save(config);
-    const record = master.masterWakeRecord({ tmuxLib: LIVE_TMUX, config: store.config.load() });
-    assert.equal(record.suppressNonActionableWakes, true);
-  });
+  for (const value of [false, true]) {
+    it(`carries a saved preference of ${value} through the real wake record`, () => {
+      const config = store.config.load();
+      config.master = { ...(config.master || {}), suppressNonActionableWakes: value };
+      store.config.save(config);
+      const record = master.masterWakeRecord({ tmuxLib: LIVE_TMUX, config: store.config.load() });
+      assert.equal(record.suppressNonActionableWakes, value);
+    });
+  }
 
   it('a non-boolean stored value defaults safely to false, same as every other masterSettings boolean', () => {
     const config = store.config.load();

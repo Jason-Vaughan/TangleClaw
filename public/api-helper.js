@@ -3578,6 +3578,7 @@
     function showMasterSettings(s, groups) {
       shown = s;
       renderMasterSettingsBody(s, groups);
+      showRoutineNoticePreference(s);
       // #3441: a SEPARATE call, not appended inside `renderMasterSettingsBody`
       // itself -- that function is lifted and run in isolation by several
       // existing test files (master-launch-mode.test.js and siblings), and
@@ -3590,6 +3591,20 @@
       // the model/effort picker is: `renderMasterSettingsBody` is lifted and run
       // alone by several tests.
       bindFleetProvisioningSwitch();
+    }
+
+    /** Reflect the last server answer and keep an unknown preference out of Save. */
+    function showRoutineNoticePreference(settings) {
+      const input = document.getElementById('masterSkipRoutineDocs');
+      if (!input) return;
+      const value = settings && settings.suppressNonActionableWakes;
+      input.disabled = typeof value !== 'boolean';
+      input.checked = value === true;
+      input.defaultChecked = input.checked;
+      const help = document.getElementById('masterSkipRoutineDocsHelp');
+      if (help) help.textContent = input.disabled
+        ? 'This setting could not be read. Reopen Admin Fleet Settings to check it.'
+        : 'Keep routine shared document updates out of the Admin-PM inbox. Direct messages, escalations and requests for your decision still get through. Project inboxes stay the same.';
     }
 
     /**
@@ -3755,6 +3770,7 @@
      */
     async function adoptSavedMasterSettings(warnings) {
       const status = await api('/api/master/status');
+      showRoutineNoticePreference(status && status.settings);
       if (status && status.settings) {
         shown = status.settings;
         renderMasterLaunchMode(warnings);
@@ -3900,6 +3916,13 @@
         <span class="toggle-switch"></span>
       </label>
       <div class="form-hint">Launch the Admin-PM session at TangleClaw boot instead of on first open.</div>
+    </div>
+    <div class="form-group">
+      <label class="master-access-option" for="masterSkipRoutineDocs">
+        <input type="checkbox" id="masterSkipRoutineDocs" aria-describedby="masterSkipRoutineDocsHelp" disabled>
+        <span>Skip routine shared document updates</span>
+      </label>
+      <div class="form-hint" id="masterSkipRoutineDocsHelp"></div>
     </div>
     <div class="form-group master-rules-section">
       <div class="form-label">Hard rules</div>
@@ -4340,6 +4363,11 @@
         scope: scopeSel && scopeSel.value ? { type: 'group', groupId: scopeSel.value } : 'all',
         autoStart: !!(autoStartEl && autoStartEl.checked)
       };
+      // An untouched form must not overwrite a preference changed elsewhere.
+      const skipDocs = document.getElementById('masterSkipRoutineDocs');
+      if (skipDocs && !skipDocs.disabled && skipDocs.checked !== skipDocs.defaultChecked) {
+        masterPatch.suppressNonActionableWakes = skipDocs.checked;
+      }
       const data = await apiMutate('/api/config', 'PATCH', { master: masterPatch });
       if (data) {
         // `warnings` says what the save did to a setting the operator did not

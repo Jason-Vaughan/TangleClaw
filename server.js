@@ -4820,6 +4820,65 @@ route('GET', '/api/update-status', (_req, res) => {
   jsonResponse(res, 200, updateChecker.getCachedStatus());
 });
 
+// Fixed identifiers only. Never open a second handle or initialize a missing
+// table to make verification succeed.
+const UPDATE_VERIFICATION_SQL = `
+  SELECT (SELECT max(version) FROM main.schema_version) AS schemaVersion,
+         (SELECT count(*) FROM main.projects) AS projects,
+         (SELECT count(*) FROM main.sessions) AS sessions,
+         (SELECT count(*) FROM main.kaizen_items) AS kaizen_items,
+         (SELECT count(*) FROM main.release_leases) AS release_leases,
+         (SELECT count(*) FROM main.session_rules) AS session_rules,
+         (SELECT count(*) FROM main.shared_documents) AS shared_documents,
+         (SELECT count(*) FROM main.decision_requests) AS decision_requests`;
+
+/** Return only evidence bound to this boot. A late SHA baseline cannot prove what started. */
+function _updateVerification() {
+  const { runningVersion, startupSha, shaBaselineSource, startedAt } = serverInfo.getServerInfo();
+  if (shaBaselineSource !== 'startup' || typeof startupSha !== 'string' || !/^[0-9a-f]{40}$/.test(startupSha)
+    || typeof runningVersion !== 'string' || !/^\d+\.\d+\.\d+$/.test(runningVersion)
+    || typeof startedAt !== 'string' || !Number.isFinite(Date.parse(startedAt))
+    || new Date(startedAt).toISOString() !== startedAt || Date.parse(startedAt) > Date.now()) return null;
+  const db = store.getDb();
+  if (!db) return null;
+  // Pin the snapshot before checking it. A single failure is sufficient and
+  // the diagnostic must never travel with the result.
+  return require('./lib/store/_db')._withSavepoint(() => {
+    const { schemaVersion, ...counts } = db.prepare(UPDATE_VERIFICATION_SQL).get();
+    if (schemaVersion !== store.CURRENT_SCHEMA_VERSION
+      || Object.keys(counts).length !== 7
+      || !Object.values(counts).every((n) => Number.isSafeInteger(n) && n >= 0)) return null;
+    const check = db.prepare('PRAGMA main.quick_check(1)').all();
+    if (check.length !== 1 || check[0].quick_check !== 'ok') return null;
+    const checkedAt = new Date().toISOString();
+    if (checkedAt < startedAt) return null;
+    return { runningVersion, startupSha, startedAt, checkedAt, quickCheck: 'ok', schemaVersion, counts };
+  });
+}
+
+route('GET', '/api/update/verification', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  // GET bypasses the launch binding guard, including its signedInOperator option.
+  if (!_requireSignedInOperator(req, res, { action: 'verify the database after an update' })) return;
+  if ([sharedDocsAccess.LAUNCH_HEADER, sharedDocsAccess.PROJECT_HEADER, sharedDocsAccess.ROLE_HEADER,
+    sharedDocsAccess.AUTHORITY_GENERATION_HEADER, 'x-tangleclaw-engine-thread', 'x-tangleclaw-workspace-id']
+    .some((key) => Object.hasOwn(req.headers, key))) {
+    return errorResponse(res, 403, 'Use the signed-in dashboard without launch headers.', 'MIXED_CALLER');
+  }
+  if (reqUrl(req).search) {
+    return errorResponse(res, 400, 'The verification report takes no parameters.', 'INVALID_PARAMETERS');
+  }
+  let report;
+  try {
+    report = _updateVerification();
+  } catch {
+    // SQLite errors can include file paths and row content. Fail without echoing them.
+    report = null;
+  }
+  if (!report) return errorResponse(res, 503, 'Post-update verification failed or is unavailable.', 'VERIFICATION_UNAVAILABLE');
+  jsonResponse(res, 200, report);
+});
+
 // POST /api/update/check — measure now, rather than reporting whatever the
 // periodic timer last saw.
 //
