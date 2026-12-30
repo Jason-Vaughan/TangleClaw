@@ -12,13 +12,15 @@ A request that changes something has to say who asks: a signed-in person, or a s
 
 ## Server status, version and updates
 
-Whether the server runs, which version it is, whether the machine is healthy, and the steps to update or restart it.
+Check server health, inspect the running version and apply an update.
 
-**Who uses it:** The dashboard and its health panel; `tc freshness` and scripts that wait for the server.
+**Who uses it:** The dashboard, `tc freshness` and release verifiers.
 
-**How to use it:** The reads answer everybody the login lets in. Restart, update and pull are for the operator or an authorized session: a restart is refused with `WRAP_RESTART_BLOCKED` while a wrap runs, an update while the checkout is not clean. An update does not restart the server; the caller asks for that next.
+**How to use it:** The operator or an authorized session can update and restart. Only the operator can pull. A dirty checkout blocks updates. Request restart separately. A wrap blocks restart with `WRAP_RESTART_BLOCKED`.
 
-**Paths:** `/api/health`, `/api/version`, `/api/server-info`, `/api/system`, `/api/update-status`, `/api/update/apply`, `/api/server/restart`
+After restart, open `GET /api/update/verification` as the signed-in operator without launch headers. Pass only fresh JSON to the verifier on standard input. Match `runningVersion`, `startupSha` and `startedAt` to the new instance. Check `checkedAt`, `quickCheck` (`ok`), `schemaVersion` and seven table `counts`. Stop on refusal. Never open the live database externally.
+
+**Paths:** `/api/health`, `/api/version`, `/api/server-info`, `/api/system`, `/api/update-status`, `/api/update/apply`, `/api/server/restart`, `/api/update/verification`
 
 ## Activity, scorecard and awareness
 
