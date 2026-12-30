@@ -236,6 +236,7 @@ describe('Inspect CLI on a live Modern attachment (#4457, #4448)', () => {
     mode: m => { m.target.mode = 'input'; },
     label: m => { m.target.rawView = 'c'.repeat(32); },
     query: m => { m.frame.contentWindow.location.href += '?extra'; },
+    'cross-origin': m => { m.frame.contentWindow.location.href = 'https://other.test/raw-terminal/' + m.target.rawView + '/'; },
     switched: m => { m.target.binding = {}; },
     expired: m => { m.frame.isConnected = false; }
   })) {

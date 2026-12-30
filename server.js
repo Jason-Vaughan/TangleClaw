@@ -8959,7 +8959,7 @@ function _gateIdentity(req, socket, pathname) {
       session = store.authSessions.resolve(sessionToken);
     } catch (err) {
       log.error('Session lookup failed — treating the request as unauthenticated', {
-        method: req.method, path: pathname, error: err.message
+        method: req.method, path: logPath(pathname), error: err.message
       });
       session = null;
     }
@@ -9015,7 +9015,7 @@ function _gateIdentity(req, socket, pathname) {
       && _gateConfigCache.value.machineClientRequiresServiceToken === true);
     serviceTokenValid = false;
     log.error('Config read failed while resolving machine-client identity — using the last known requirement for the #1973 carve-out', {
-      method: req.method, path: pathname, error: err.message, requireServiceToken
+      method: req.method, path: logPath(pathname), error: err.message, requireServiceToken
     });
   }
   const machineClient = authGate.isMachineClient({
@@ -9068,10 +9068,10 @@ function _refuseInboundIdentity(req, where) {
   const refused = authIdentity.refuseInboundIdentity(req.headers);
   if (!refused.present) return;
   if (refused.proxied) {
-    log.debug('Dropped an X-Auth-User header forwarded by a proxy; identity comes from the session', { path: where });
+    log.debug('Dropped an X-Auth-User header forwarded by a proxy; identity comes from the session', { path: logPath(where) });
   } else {
     log.warn('Refused an X-Auth-User header that did not come through a proxy — identity comes from the session', {
-      path: where
+      path: logPath(where)
     });
   }
 }
@@ -9591,7 +9591,7 @@ async function _answerViewRequest(req, res, { method, pathname, startTime }) {
       return;
     }
   }
-  log.info(`${method} ${pathname}`, {
+  log.info(`${method} ${logPath(pathname)}`, {
     status: res.statusCode, duration: `${Date.now() - startTime}ms`, viewSession: verdict.session.requestId
   });
 }
@@ -10028,7 +10028,7 @@ async function _dispatchRequest(req, res, urlObj) {
   // re-cited: CSRF is now in scope, with all three guards and their residuals
   // recorded there.
   if (CSRF_UNSAFE_METHODS.has(method) && req.headers['sec-fetch-site'] === 'cross-site') {
-    log.warn('Refused cross-site state-changing request', { method, path: pathname });
+    log.warn('Refused cross-site state-changing request', { method, path: logPath(pathname) });
     return errorResponse(res, 403,
       'Cross-site requests may not change server state.', 'CROSS_SITE_FORBIDDEN');
   }
@@ -10123,7 +10123,7 @@ async function _dispatchRequest(req, res, urlObj) {
     if (!_setupRouteNeedingHostExemption(pathname, cfg)
         && !_hostIsAllowed(req.headers.host, allowlist)) {
       log.warn('Refused state-changing request for an unserved Host', {
-        method, path: pathname, host: req.headers.host
+        method, path: logPath(pathname), host: req.headers.host
       });
       return errorResponse(res, 403,
         'This server does not answer to that host name.', 'HOST_NOT_SERVED');

@@ -561,10 +561,44 @@ it('admits only an unmixed signed-in operator from the dashboard for Raw (#4448)
       const request = require('node:http').request({
         host: '127.0.0.1', port: listener.address().port, path: page.replace(/token$/, 'ws'),
         headers: { ...headers, Connection: 'Upgrade', Upgrade: 'websocket' }
-      }, response => { response.resume(); response.on('end', resolve); });
+      }, response => { response.resume(); response.on('end', () => resolve(response.statusCode)); });
       request.on('error', err => err.code === 'ECONNRESET' ? resolve() : reject(err));
       request.end();
     });
+    for (const ws of [false, true]) {
+      await t.test(`Raw ${ws ? 'upgrade' : 'HTTP'} identity failures log no view or ticket`, async sub => {
+        const logger = require('../lib/logger');
+        const level = logger.getLevel();
+        const lines = [];
+        sub.mock.method(store.authSessions, 'resolve', () => { throw new Error('fixture lookup failure'); });
+        logger.setLevel('debug');
+        logger.setConsoleStream({ write: line => lines.push(line) });
+        try {
+          const headers = { ...signed, 'X-Auth-User': 'ignored' };
+          if (ws) {
+            headers['X-Forwarded-For'] = '192.0.2.1';
+            headers['Sec-WebSocket-Protocol'] = `tty, tc-${reply.data.ticket}`;
+            assert.equal(await upgrade(headers), 401);
+          } else {
+            assert.equal((await sendAs(listener, 'GET', page, undefined, headers)).status, 401);
+            assert.equal((await sendAs(listener, 'POST', page, {}, { ...signed, 'Sec-Fetch-Site': 'cross-site' })).status, 403);
+            const foreign = await sendAs(listener, 'POST', page, {}, { ...signed, Host: 'unserved.invalid' });
+            assert.equal(foreign.status, 403);
+            assert.equal(foreign.data.code, 'HOST_NOT_SERVED');
+          }
+        } finally {
+          logger.setConsoleStream(null);
+          logger.setLevel(level);
+        }
+        const logged = lines.join('');
+        assert.match(logged, ws ? /Dropped an X-Auth-User/ : /Refused an X-Auth-User/);
+        assert.match(logged, /Session lookup failed.*path=\/raw-terminal\//);
+        assert.match(logged, ws ? /Unauthenticated WebSocket upgrade refused/ : /Unauthenticated request refused/);
+        assert.ok(!logged.includes(reply.data.view));
+        assert.ok(!logged.includes(reply.data.ticket));
+        assert.equal(seen.length, 1);
+      });
+    }
     for (const headers of [{}, { Cookie: signed.Cookie }, { ...signed, Origin: 'https://foreign.example' },
       { ...signed, 'X-TangleClaw-Launch-Id': 'other' }, { ...signed, Authorization: 'Bearer other' }]) {
       await upgrade(headers);
