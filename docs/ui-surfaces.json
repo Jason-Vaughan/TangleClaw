@@ -1153,6 +1153,7 @@
           "input:checkbox #settingsEvalAudit Eval Audit",
           "input:checkbox #settingsEvalAudit Eval Audit",
           "input:checkbox #settingsEvalAuditNotApplicable Eval Audit",
+          "input:checkbox #settingsMayMergePrs May merge PRs",
           "input:checkbox #settingsMedusa Enable Medusa session comms",
           "input:checkbox #settingsMedusaWake Auto-wake on inbound messages",
           "input:checkbox #settingsMedusaWakeNotApplicable Auto-wake on inbound messages",

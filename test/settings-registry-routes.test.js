@@ -165,6 +165,14 @@ describe('what an entry says about a route, tried on the real routes (A690-LA-R1
       const value = sample !== undefined ? sample : other(e);
       const res = await sendAs(server, 'PATCH', url[e.scope], { [e.key]: value }, operatorHeaders(server));
       const saved = (await read()) !== was;
+      if (e.scope === 'project' && e.key === 'mayMergePrs') {
+        // Signed-in, revision-checked persistence is covered by project-recovery-mode-control.
+        assert.equal(says, true);
+        assert.equal(res.status, 403);
+        assert.equal(saved, false);
+        assert.equal(store.getDb().prepare('SELECT COUNT(*) n FROM project_authority_policies WHERE project_id = ? AND setting_key = ?').get(alphaId, e.key).n, 0);
+        continue;
+      }
       // What the route says about a restart is what the reader has to be told (review of #3865).
       const needsRestart = res.data.requiresRestart === true;
       if (says && needsRestart !== Boolean(e.restart)) wrong.push(`${e.scope}.${e.key}: the route answers requiresRestart ${needsRestart}, and the entry ${e.restart ? 'says a restart is needed' : 'does not say so'}`);

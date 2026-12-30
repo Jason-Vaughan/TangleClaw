@@ -24,11 +24,12 @@ const PINNED = { pinnedMode: 'operator', pinnedAt: '2026-10-06 00:00:00', pinned
 const CHOSEN_ADVISORY = { pinnedMode: null, pinnedAt: '2026-10-06 00:00:00', pinnedBy: 'operator' };
 
 describe('lib/project-authority-settings — AUTHORITY_TIERS and OPERATOR_AUTHORITY_SETTINGS (#1982)', () => {
-  it('classifies launchSequence.recoveryMode, and only it, as operator-pinned', () => {
+  it('classifies recovery and merge permission as operator-pinned', () => {
     const pinnedKeys = Object.entries(pas.OPERATOR_AUTHORITY_SETTINGS)
       .filter(([, entry]) => entry.tier === pas.AUTHORITY_TIERS.OPERATOR_PINNED)
       .map(([key]) => key);
-    assert.deepEqual(pinnedKeys, ['launchSequence.recoveryMode']);
+    assert.deepEqual(pinnedKeys, ['launchSequence.recoveryMode', 'mayMergePrs']);
+    assert.equal(pas.resolveProjectAuthoritySettings({ mayMergePrs: true }).mayMergePrs.value, false);
   });
 
   it('classifies acceptFolderTrust, and only it, as operator-decided (#4267): the Operator decides folder trust', () => {
@@ -38,9 +39,9 @@ describe('lib/project-authority-settings — AUTHORITY_TIERS and OPERATOR_AUTHOR
     assert.deepEqual(keys, ['acceptFolderTrust']);
   });
 
-  it('classifies every other DEFAULT_PROJECT_CONFIG top-level setting as project-owned — verified against server.js, which gates only a rename, recoveryMode and acceptFolderTrust to the operator', () => {
+  it('classifies every other DEFAULT_PROJECT_CONFIG top-level setting as project-owned', () => {
     const topLevelKeys = Object.keys(projectConfig.DEFAULT_PROJECT_CONFIG)
-      .filter((k) => k !== 'rules' && k !== 'launchSequence' && k !== 'acceptFolderTrust');
+      .filter((k) => k !== 'rules' && k !== 'launchSequence' && k !== 'acceptFolderTrust' && k !== 'mayMergePrs');
     for (const key of topLevelKeys) {
       assert.equal(pas.authorityTierOf(key), pas.AUTHORITY_TIERS.PROJECT_OWNED, `${key} must be classified project-owned`);
     }

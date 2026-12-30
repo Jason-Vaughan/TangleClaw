@@ -879,6 +879,22 @@
       "default": false
     },
     {
+      "key": "mayMergePrs",
+      "scope": "project",
+      "title": "May merge PRs",
+      "summary": "A signed-in Operator can let a standalone project merge pull requests for its registered checkout. Off by default. The server records each change. Method limits and review holds still apply.",
+      "type": "boolean",
+      "exposure": "ui",
+      "secret": false,
+      "riskLevel": "sensitive",
+      "routes": [
+        "PATCH /api/projects/:name"
+      ],
+      "help": "help-settings#project-settings",
+      "uiSurface": "public/ui.js",
+      "default": false
+    },
+    {
       "key": "acceptFolderTrust",
       "scope": "project",
       "title": "Accept folder trust",
