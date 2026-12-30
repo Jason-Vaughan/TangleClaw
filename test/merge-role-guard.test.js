@@ -257,21 +257,6 @@ describe('merge-role-guard: multi-fleet Integrators & standalone merge methods (
     }
   });
 
-  it('a verified grant requires the same standalone lane, repository and an ordinary merge', () => {
-    const target = 'github.com/acme/widgets';
-    const input = { commandText: 'gh pr merge 7 --merge', lane: 'Widgets', mergePolicy: { kind: 'unrestricted', target } };
-    const grant = { effective: true, lane: input.lane, target };
-    assert.equal(guard.evaluateMergeRoleGuard(input, grant).ok, true);
-    for (const change of [{ role: 'builder' }, { lane: 'Different' }, { mergePolicy: undefined },
-      { commandText: 'gh pr merge 7 --admin' }, { commandText: 'gh pr merge 7 --auto' }]) {
-      assert.equal(guard.evaluateMergeRoleGuard({ ...input, ...change }, grant).code, 'MERGE_ROLE_FORBIDDEN');
-    }
-    for (const lane of ['Fleet-Lane-A', 'Fleet-PRR-A', 'Fleet-Obsr', 'Fleet-Arc', 'Fleet-PM', 'Fleet-Coordinator']) {
-      assert.equal(guard.evaluateMergeRoleGuard({ ...input, lane }, { ...grant, lane }).code, 'MERGE_ROLE_FORBIDDEN');
-    }
-    assert.equal(guard.evaluateMergeRoleGuard(input, { ...grant, target: 'elsewhere/widgets' }).ok, false);
-  });
-
   for (const [lane, category] of [
     ['Medusa-PM', 'pm'], ['TV-PM', 'pm'], ['Zig-PM', 'pm'],
     ['Medusa-Arc', 'architect'],

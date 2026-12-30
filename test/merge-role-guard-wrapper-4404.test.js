@@ -425,6 +425,29 @@ describe('#4404: the generated curl wrapper, against an isolated REST stand-in',
 });
 
 describe('#4404 corrections (A-691-4449-1; PRR-B), run for real: named conventions, URL and environment targets, boundaries, selections', () => {
+  it('refuses standalone merges without a pinned service even if the input claims permission', async () => {
+    const input = { lane: 'Widgets', commandText: 'gh pr merge 7 --merge', mayMergePrs: true,
+      mergePolicy: { kind: 'unrestricted', target: 'github.com/acme/widgets' } };
+    for (const origin of [null, 'https://untrusted.invalid:3000']) {
+      assert.equal((await guard.evaluateWrapper(input, origin)).code, 'MERGE_ROLE_FORBIDDEN');
+    }
+  });
+
+  it('a verified grant requires the same standalone lane, repository and an ordinary merge', () => {
+    const target = 'github.com/acme/widgets';
+    const input = { commandText: 'gh pr merge 7 --merge', lane: 'Widgets', mergePolicy: { kind: 'unrestricted', target } };
+    const grant = { effective: true, lane: input.lane, target };
+    assert.equal(guard.evaluateMergeRoleGuard(input, grant).ok, true);
+    for (const change of [{ role: 'builder' }, { lane: 'Different' }, { mergePolicy: undefined },
+      { commandText: 'gh pr merge 7 --admin' }, { commandText: 'gh pr merge 7 --auto' }]) {
+      assert.equal(guard.evaluateMergeRoleGuard({ ...input, ...change }, grant).code, 'MERGE_ROLE_FORBIDDEN');
+    }
+    for (const lane of ['Fleet-Lane-A', 'Fleet-PRR-A', 'Fleet-Obsr', 'Fleet-Arc', 'Fleet-PM', 'Fleet-Coordinator']) {
+      assert.equal(guard.evaluateMergeRoleGuard({ ...input, lane }, { ...grant, lane }).code, 'MERGE_ROLE_FORBIDDEN');
+    }
+    assert.equal(guard.evaluateMergeRoleGuard(input, { ...grant, target: 'elsewhere/widgets' }).ok, false);
+  });
+
   function grant(lane, cwd, target = 'github.com/acme/widgets') {
     api.grant = { projectId: 23, effective: true, rootDigest: guard.checkoutDigest(cwd), lane, target };
   }
@@ -441,6 +464,19 @@ describe('#4404 corrections (A-691-4449-1; PRR-B), run for real: named conventio
     assert.match((await merge(checkout('other-registration'))).stderr, /MERGE_ROLE_FORBIDDEN/);
     api.grant.effective = false;
     assert.match((await merge()).stderr, /MERGE_ROLE_FORBIDDEN/);
+  });
+
+  it('curl rechecks a revoked standalone grant before forwarding another PUT', async () => {
+    const origin = `http://127.0.0.1:${api.port}/acme/widgets.git`;
+    const cwd = checkout('curl-revocation', { origin });
+    const lane = 'Widgets';
+    const args = ['-X', 'PUT', `http://127.0.0.1:${api.port}/repos/acme/widgets/pulls/7/merge`, '-d', '{"merge_method":"merge"}'];
+    const before = api.puts.length;
+    grant(lane, cwd, guard.repoFromOriginUrl(origin));
+    assert.equal((await run('curl', args, { lane, cwd })).status, 0);
+    api.grant.effective = false;
+    assert.match((await run('curl', args, { lane, cwd })).stderr, /MERGE_ROLE_FORBIDDEN/);
+    assert.equal(api.puts.length, before + 1);
   });
 
   for (const [lane, limit] of [['TiLT-v2', ['merge']], ['Monad-1', ['merge', 'squash']]]) {
