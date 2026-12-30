@@ -177,6 +177,28 @@ describe('api-sessions', () => {
     return { sequence: store.launchSequences.getBySession(session.id), session };
   }
 
+  it('shows the wake warning for the live session and keeps the status poll read-only (#4457)', async (t) => {
+    const project = store.projects.getByName('api-sess-test');
+    const session = store.sessions.start({ projectId: project.id, engineId: 'claude', tmuxSession: 'test-wake' });
+    const terminal = require('../lib/tmux');
+    t.mock.method(terminal, 'probeSessionAsync', async () => ({ live: true, answered: true, cause: null }));
+    const pane = t.mock.method(terminal, 'readPaneAsync', async () => ({ cap: { lines: [] }, cursor: null }));
+    const block = { reason: 'busy', since: '2026-12-30T01:00:00.000Z',
+      reasonSince: '2026-12-30T01:01:00.000Z', observedAt: '2026-12-30T01:01:30.000Z' };
+    t.mock.method(require('../lib/medusa-wake'), 'wakeBlockFor', (active) => {
+      assert.equal(active.id, session.id);
+      return block;
+    });
+    try {
+      const r = await request(server, 'GET', '/api/sessions/api-sess-test/status');
+      assert.equal(r.status, 200);
+      assert.deepEqual(r.body.wakeBlock, block);
+      assert.equal(pane.mock.callCount(), 1, 'only the existing status read');
+    } finally {
+      store.sessions.kill(session.id, 'test cleanup');
+    }
+  });
+
   describe('GET /api/sessions/:project/status — startupReadiness (#1633)', () => {
     it('reads "starting", with the step cursor, fresh off a launch', async () => {
       const project = store.projects.getByName('api-sess-test');

@@ -22,6 +22,12 @@ An engine that asks whether to trust the project folder blocks the launch until 
 
 A session reads Ready but does not pick up a message when its pane is not at a prompt, when its composer holds an operator's draft, or when its engine thread cannot be identified. The peer route and `tc message status` report the exact reason; the wake monitor retries by itself once the pane is at rest.
 
+**Switchboard message waiting** appears after at least two checks at least 90 seconds apart find the same actionable message waiting for a nudge. The listener can still be working. A busy CLI may need time. If the monitor cannot read the CLI or confirm an empty prompt, check it yourself before assuming there is a draft.
+
+1. In the project session or Admin-PM, choose **Inspect CLI** if available. It brings the connected terminal into view without typing or moving focus into it. If privacy masking is on or the terminal cannot be verified, review the session manually when safe.
+2. Let any work finish. Save any text you want to keep before clearing the line yourself.
+3. Wait for the next wake check. The warning clears after a successful nudge even if the message still needs a reply. It also disappears when the monitor loses current evidence, so check the inbox if you need to confirm delivery.
+
 ## The dashboard says the checkout is not main
 
 **Dashboard notices** appear when something needs you, each with its own button: a newer version, a server that runs old code, a checkout that is behind, a missing login, old hooks, a changed Caddyfile.

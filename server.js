@@ -1296,6 +1296,8 @@ route('GET', '/api/server-info', async (_req, res) => {
     log.warn('Could not summarize Medusa escalations', { error: err.message });
     info.medusaEscalations = null;
   }
+  // #4457: reuse the dashboard poll and the monitor's liveness reading.
+  info.masterWakeBlock = master.masterWakeBlock(medusaWake.masterIsLive(), master.masterSettings(cfg));
   // #1978: sessions whose wakes have been held for want of an engine answer,
   // with mail waiting — read-only evidence; no dashboard UI renders it.
   try {
@@ -6950,7 +6952,20 @@ function registerMedusaRoutes(prefix, resolve) {
     const enabled = r.enabled === true;
     // The message body cap rides the same fetch, so a compose box can count
     // against the limit the send will actually meet (#1514).
-    const base = { ...status, loops, outbound, enabled, messageLimitBytes: MESSAGE_BODY_LIMIT_BYTES };
+    // Only the current target may expose a wait. A fallback sessionId is
+    // historical, and the project can turn over while the loop read is in flight.
+    let wakeBlock = null;
+    if (enabled && r.target && status.state === 'listening') {
+      if (sessionId === master.MASTER_MEDUSA_KEY) {
+        wakeBlock = master.masterWakeBlock(true, master.masterSettings(store.config.load()));
+      } else {
+        const active = store.sessions.get(sessionId);
+        if (active && active.status === 'active' && store.sessions.getActive(active.projectId)?.id === sessionId) {
+          wakeBlock = medusaWake.wakeBlockFor(active);
+        }
+      }
+    }
+    const base = { ...status, loops, outbound, enabled, wakeBlock, messageLimitBytes: MESSAGE_BODY_LIMIT_BYTES };
     jsonResponse(res, 200, loopsError ? { ...base, loopsError } : base);
   });
 

@@ -52,6 +52,10 @@ const flush = async () => { for (let i = 0; i < 10; i++) await new Promise((r) =
 function mountChat(sessionActive, opts) {
   const o = opts || {};
   const G = loadV6Shell();
+  if (o.notice) {
+    G.tcWakeNoticeAfter = () => null;
+    G.tcPaintWakeBlock = (_doc, _host, block, resolve) => o.notice(block, resolve);
+  }
   const { doc } = makeDocument([]);
   const root = doc.createElement('div');
   withIdParsingInnerHTML(root, doc);
@@ -163,5 +167,27 @@ describe('Under the Hood on an offline session (#3792, live runtime path)', () =
     await m.settle();
     assert.doesNotMatch(m.root.innerHTML, /is offline/);
     assert.ok(!m.calls.includes('/api/sessions/TA-B1/peek?lines=2000&composer=1'), 'skipped on the stale hint, as designed');
+  });
+});
+
+describe('wake warning in a conversation (#4457)', () => {
+  it('passes a live warning to the shared notice without opening or attaching a terminal', async () => {
+    const block = { reason: 'input', since: '2026-12-30T04:00:00Z', observedAt: '2026-12-30T04:02:00Z' };
+    const notices = [];
+    const m = mountChat(true, {
+      map: {
+        '/api/sessions/TA-B1/status': { active: true, sessionId: 900, wakeBlock: block },
+        '/api/sessions/TA-B1/medusa/status': { enabled: true, state: 'listening', unread: 2 }
+      },
+      notice: (value, resolve) => { if (value) notices.push({ value, resolve }); }
+    });
+    await m.settle();
+    assert.ok(notices.length > 0);
+    for (const notice of notices) {
+      assert.equal(notice.value.reason, 'input');
+      assert.equal(notice.resolve(), null);
+    }
+    assert.equal(m.doc.getElementById('v6ChatHoodTerminal'), null);
+    assert.ok(!m.calls.some((url) => /ensure|input|terminal|command|acknowledge/.test(url)));
   });
 });

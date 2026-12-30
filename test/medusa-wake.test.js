@@ -4857,3 +4857,161 @@ describe('medusa-wake — what a round reads, and what the log says of it (#4419
     assert.match(reports()[0], /rounds=60 intervalMs=5000 .* latestMs=250\b/);
   });
 });
+
+describe('sustained wake blockage (#4457)', () => {
+  let saved;
+  let now;
+  beforeEach(() => {
+    wake.stop();
+    saved = { ...wake._internal };
+    now = 1_700_000_000_000;
+    wake._internal.now = () => now;
+    wake._internal.masterKey = () => 'master';
+  });
+  afterEach(() => { Object.assign(wake._internal, saved); wake.stop(); });
+
+  function scan(ms = 0) {
+    now += ms;
+    wake._internal.tick();
+  }
+
+  it('counts completed refusals, never polls, and keeps the wait across newer mail', () => {
+    const w = installWorld({ pane: PANE_WITH_PROMPT_TEXT, cursor: TYPED_CURSOR });
+    const session = w.sessions[0];
+    const since = new Date(now).toISOString();
+    scan();
+    scan(89999);
+    now++;
+    for (let i = 0; i < 5; i++) assert.equal(wake.wakeBlockFor(session), null);
+    w.inbox.push({ id: 'next', from: 'peer', message: 'private' });
+    scan();
+    assert.deepEqual(wake.wakeBlockFor(session), {
+      reason: 'input', since, reasonSince: since, observedAt: new Date(now).toISOString()
+    });
+    assert.equal(w.injected.length, 0);
+    w.pane = BUSY_PANE;
+    w.cursor = null;
+    scan(5000);
+    const later = wake.wakeBlockFor(session);
+    assert.equal(later.reason, 'busy');
+    assert.equal(later.since, since);
+    assert.equal(later.reasonSince, new Date(now).toISOString());
+    w.inbox.shift();
+    assert.equal(wake.wakeBlockFor(session), null, 'different outstanding delivery');
+    scan(5000);
+    assert.equal(wake.wakeBlockFor(session), null);
+  });
+
+  it('distinguishes uncertain readiness from failed capture and expires stale evidence', () => {
+    const w = installWorld({ pane: TYPING_PANE });
+    scan();
+    scan(90000);
+    assert.equal(wake.wakeBlockFor(w.sessions[0]).reason, 'unconfirmed');
+    wake._internal.capturePane = () => { throw new Error('private'); };
+    scan(5000);
+    assert.equal(wake.wakeBlockFor(w.sessions[0]).reason, 'unreadable');
+    now += 120001;
+    assert.equal(wake.wakeBlockFor(w.sessions[0]), null);
+    scan();
+    assert.equal(wake.wakeBlockFor(w.sessions[0]), null);
+  });
+
+  it('drops the warning on delivery even if the item remains unread', () => {
+    const w = installWorld({ pane: BUSY_PANE });
+    scan();
+    scan(90000);
+    assert.ok(wake.wakeBlockFor(w.sessions[0]));
+    w.pane = IDLE_PANE;
+    tickThroughDebounce();
+    assert.equal(w.injected.length, 1);
+    assert.equal(w.status.unread, 1);
+    assert.equal(wake.wakeBlockFor(w.sessions[0]), null);
+  });
+
+  it('ignores noWake, routine notices and unrelated holds and resets on drain, suppression or replacement', () => {
+    const w = installWorld({ pane: BUSY_PANE, inbox: [
+      { id: 'quiet', noWake: true }, { id: 'doc', from: 'system', message: { event: 'shared_doc_updated' } }
+    ] });
+    const session = w.sessions[0];
+    scan();
+    scan(90000);
+    assert.equal(wake.wakeBlockFor(session), null);
+    w.inbox.push({ id: 'real', from: 'peer' });
+    w.wrapRunning = true;
+    scan(90000);
+    assert.equal(wake.wakeBlockFor(session), null);
+    w.wrapRunning = false;
+    scan();
+    scan(90000);
+    assert.ok(wake.wakeBlockFor(session));
+    assert.equal(wake.wakeBlockFor({ ...session, startedAt: 'later' }), null);
+    w.launchSequence.launchId = 'new';
+    assert.equal(wake.wakeBlockFor(session), null);
+    scan(5000);
+    assert.equal(wake.wakeBlockFor(session), null);
+    scan(90000);
+    assert.ok(wake.wakeBlockFor(session));
+    assert.equal(wake.wakeBlockFor({ ...session, engineId: 'changed' }), null);
+    w.config.medusaWake = false;
+    assert.equal(wake.wakeBlockFor(session), null, 'disabled between scans');
+    scan(5000);
+    assert.equal(wake.wakeBlockFor(session), null);
+    w.config.medusaWake = true;
+    scan();
+    scan(90000);
+    assert.ok(wake.wakeBlockFor(session));
+    w.status.unread = 0;
+    assert.equal(wake.wakeBlockFor(session), null);
+    scan();
+    w.status.unread = 1;
+    assert.equal(wake.wakeBlockFor(session), null);
+  });
+
+  for (const text of ['..', 's.']) {
+    it('protects short Antigravity punctuation as input with positive cursor evidence ' + text, () => {
+      const masterRecord = { ...antigravitySession(), id: 'master', isMaster: true, medusaWake: true };
+      const w = installWorld({ sessions: [], masterRecord, pane: AG_TYPING_PANE,
+        cursor: { x: 4, line: AG_TYPED_LINE.replace('Hello there', text) } });
+      scan();
+      scan(90000);
+      assert.equal(wake.wakeBlockFor(masterRecord).reason, 'input');
+      assert.deepEqual(w.masterInjected, []);
+    });
+  }
+
+  it('keeps final Admin-PM guard refusals across debounce without inferring text', () => {
+    const masterRecord = { ...claudeSession(1), id: 'master', isMaster: true, medusaWake: true };
+    const w = installWorld({ sessions: [], masterRecord,
+      injectResult: { ok: false, code: 'MASTER_COMPOSER_OCCUPIED', error: 'private' } });
+    tickThroughDebounce();
+    assert.equal(wake.wakeBlockFor(masterRecord), null);
+    now += 90000;
+    tickThroughDebounce();
+    const warning = wake.wakeBlockFor(masterRecord);
+    assert.equal(warning.reason, 'unconfirmed');
+    assert.doesNotMatch(JSON.stringify(warning), /private|MASTER_/);
+    now += 5000;
+    w.injectResult = { ok: false, code: 'MASTER_PANE_UNREADABLE' };
+    tickThroughDebounce();
+    assert.equal(wake.wakeBlockFor(masterRecord).reason, 'unreadable');
+    w.injectResult = { ok: true };
+    tickThroughDebounce();
+    assert.equal(wake.wakeBlockFor(masterRecord), null);
+  });
+
+  it('binds Admin-PM to the current launch even when the tmux name is reused', () => {
+    const masterRecord = { ...antigravitySession(), id: 'master', isMaster: true, medusaWake: true, wakeIncarnation: 3 };
+    installWorld({ sessions: [], masterRecord, pane: AG_BUSY_PANE });
+    scan();
+    scan(90000);
+    assert.equal(wake.wakeBlockFor(masterRecord).reason, 'busy');
+    masterRecord.wakeIncarnation++;
+    assert.equal(wake.wakeBlockFor(masterRecord), null);
+    scan(5000);
+    assert.equal(wake.wakeBlockFor(masterRecord), null);
+    scan(90000);
+    assert.ok(wake.wakeBlockFor(masterRecord));
+    wake.stop();
+    assert.equal(wake.wakeBlockFor(masterRecord), null);
+  });
+});

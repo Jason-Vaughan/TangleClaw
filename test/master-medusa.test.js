@@ -1082,6 +1082,22 @@ describe('API — /api/master/medusa/* is the project route family, mounted for 
     assert.equal(master.getMasterMedusaStatus().state, 'off');
   });
 
+  it('keeps the current wake warning separate from listener state (#4457)', () => {
+    setMaster({ medusaEnabled: true, medusaWake: true });
+    startListening();
+    const wake = require('../lib/medusa-wake');
+    const read = wake.wakeBlockFor;
+    try {
+      wake.wakeBlockFor = (s) => s.isMaster && { reason: 'busy' };
+      const status = (alive) => master.getMasterStatus({ home,
+        tmuxLib: { ...fakeTmux({ alive }), sessionCreatedAt: () => ({ answered: true, createdAt: 100 }) }
+      }).medusa;
+      assert.equal(status(true).state, 'listening');
+      assert.deepEqual(status(true).wakeBlock, { reason: 'busy' });
+      assert.equal(status(false).wakeBlock, null);
+    } finally { wake.wakeBlockFor = read; }
+  });
+
   it('GET /api/master/status carries the Medusa status, the outbound verdict, and both settings', async () => {
     setMaster({ medusaEnabled: true, medusaWake: true });
     startListening();

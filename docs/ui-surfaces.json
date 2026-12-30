@@ -670,6 +670,16 @@
       }
     },
     {
+      "title": "Switchboard message waiting",
+      "help": "help-troubleshooting#a-session-that-will-not-wake",
+      "checked": "86ba0b6b3e76: the wake warning explains when Inspect CLI can reveal an existing terminal and how to protect a draft",
+      "controls": {
+        "public/api-helper.js": [
+          "button Inspect CLI"
+        ]
+      }
+    },
+    {
       "title": "Medusa inbox",
       "help": "help-advisor-and-discord#switchboard-messages",
       "checked": "ac881e16dc6c: reading, writing by nickname and the switch beside the badge are explained with the switchboard",

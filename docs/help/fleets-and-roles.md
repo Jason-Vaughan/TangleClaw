@@ -12,6 +12,8 @@ Admin-PM leads the Admin Fleet across all projects. In Admin Fleet Settings, cho
 
 Upgrading keeps a saved choice, including an older off setting. To silence those updates, turn on the switch in **Admin Fleet Settings** and choose **Save**. Turn it off and save to receive future notices again.
 
+**Switchboard message waiting** means Admin-PM has a message that the monitor repeatedly could not nudge it to read. If **Inspect CLI** is available, use it to see the connected terminal. Otherwise check Admin-PM manually when safe. Let work finish and save unsent input before you clear it. The warning never sends or clears a draft.
+
 **May set up projects and fleets** is off by default. Only the Operator can turn it on after reviewing the list of actions. It requires `write` access and an active API token. Save leaves the switch alone. The Operator can turn it off at any time, and lowering access below `write` turns it off automatically.
 
 The switch grants API permission only. Stricter Hard rules can still prevent Admin-PM from using it. For example, the shipped “Read-only” rule limits changes to session lifecycle actions.

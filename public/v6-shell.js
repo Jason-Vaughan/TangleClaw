@@ -10972,8 +10972,8 @@
      * @param {object|null} prev - The reading before this one.
      * @returns {object|null} `null` until a status answers; a failed read keeps the last one, still.
      */
-    function medusaView(status, live, prev) {
-      if (!status || typeof status !== 'object') return prev ? Object.assign({}, prev, { flowIn: false, flowOut: false }) : null;
+    function medusaView(status, live, prev, session, sessionId) {
+      if (!status || typeof status !== 'object') return prev ? Object.assign({}, prev, { flowIn: false, flowOut: false, wakeBlock: null }) : null;
       const traffic = live && Array.isArray(live.switchboard) ? live.switchboard : [];
       const inbound = traffic.filter((x) => x && x.dir === 'in').length;
       const outbound = traffic.filter((x) => x && x.dir === 'out').length;
@@ -10981,6 +10981,8 @@
       return {
         state: typeof status.state === 'string' ? status.state : 'off',
         unread,
+        wakeBlock: status.state === 'listening' && session?.active && sessionId != null && session.sessionId === sessionId
+          ? session.wakeBlock || null : null,
         enabled: status.enabled,
         lastError: status.lastError || null,
         inbound,
@@ -11354,7 +11356,7 @@
       chat.lastSent = lastSentFor(project);
       releaseThumbs(String(project.id));
       chat.thumbs = thumbsFor(project, events && events.events, chat.live);
-      chat.medusa = medusaView(medusaEarly, chat.live, null);
+      chat.medusa = medusaView(medusaEarly, chat.live, null, status, sessionId);
       current.view = events
         ? { project, sessionId, events: events.events, chat }
         : { project, sessionId, error: 'Could not load this session’s conversation events.', chat };
@@ -11415,7 +11417,7 @@
             if (mine !== seq || !current || !current.view) return;
             const next = peekView(res);
             const nextLive = liveView(res, current.project, current.view.events);
-            const nextMedusa = medusaView(nextMedusaStatus, nextLive, current.view.chat && current.view.chat.medusa);
+            const nextMedusa = medusaView(nextMedusaStatus, nextLive, current.view.chat && current.view.chat.medusa, nextSessionStatus, sessionId);
             const lastSent = lastSentFor(current.project);
             const thumbs = thumbsFor(current.project, current.view.events, nextLive);
             const statusBusy = isSessionStatusBusy(nextSessionStatus);
@@ -16544,6 +16546,20 @@
       moveNodeInto(doc.body, hoodTerminal.frame);
     }
 
+    /** Inspect only an already-mounted CLI for this exact conversation. */
+    function paintWakeBlock(medusa) {
+      if (typeof global.tcPaintWakeBlock !== 'function') return;
+      const row = doc.getElementById('v6ChatMedusaSlot')?.closest?.('header');
+      const host = global.tcWakeNoticeAfter(doc, row, 'v6ChatWakeBlock');
+      const id = detail?.view?.sessionId;
+      global.tcPaintWakeBlock(doc, host, medusa && medusa.wakeBlock, () => {
+        if (!hoodInteractive || !chatHoodOpen || !hoodTerminal || id == null
+          || hoodTerminal.sessionId !== id || detail?.view?.sessionId !== id
+          || hoodTerminal.session !== hoodSessionName()) return null;
+        return { frame: hoodTerminal.frame, arg: hoodTerminal.session };
+      });
+    }
+
     /**
      * Keep the live terminal in step with Interactive Mode (#3699): mount a
      * real ttyd iframe for the open session into `#v6ChatHoodTerminalSlot`,
@@ -16574,7 +16590,7 @@
             return theme || 'dark';
           });
         }
-        hoodTerminal = { frame, session };
+        hoodTerminal = { frame, session, sessionId: detail.view.sessionId };
         slot.appendChild(frame);
         frame.src = hoodTerminalUrl(session);
         return frame;
@@ -18401,6 +18417,7 @@
      * @param {object|null|undefined} medusa
      */
     function paintMedusa(medusa) {
+      paintWakeBlock(medusa);
       const slot = doc.getElementById('v6ChatMedusaSlot');
       if (!slot) return;
       const html = medusaIndicatorMarkup(medusa);
@@ -19280,6 +19297,7 @@
       wireControls();
       panelKeptThisRender = false;
       syncHoodTerminal();
+      paintWakeBlock(detail?.view?.chat?.medusa);
       restoreViewState(saved);
       if (typeof options.onRender === 'function') options.onRender(currentRoute);
       syncDockedHeader();
