@@ -6952,6 +6952,7 @@ function registerMedusaRoutes(prefix, resolve) {
     const enabled = r.enabled === true;
     // The message body cap rides the same fetch, so a compose box can count
     // against the limit the send will actually meet (#1514).
+    const base = { ...status, loops, outbound, enabled, messageLimitBytes: MESSAGE_BODY_LIMIT_BYTES };
     // Only the current target may expose a wait. A fallback sessionId is
     // historical, and the project can turn over while the loop read is in flight.
     let wakeBlock = null;
@@ -6965,7 +6966,7 @@ function registerMedusaRoutes(prefix, resolve) {
         }
       }
     }
-    const base = { ...status, loops, outbound, enabled, wakeBlock, messageLimitBytes: MESSAGE_BODY_LIMIT_BYTES };
+    if (r.target) base.wakeBlock = wakeBlock;
     jsonResponse(res, 200, loopsError ? { ...base, loopsError } : base);
   });
 

@@ -143,6 +143,12 @@ describe('API — Medusa Chunk 02 routes (toggle / messages / read)', () => {
     assert.equal(result.data.state, 'listening');
     assert.deepEqual(result.data.wakeBlock, block);
     assert.equal(read.mock.calls[0].arguments[0].id, active.id);
+    // Historical fallback ids cannot qualify for the active-session field.
+    const other = store.projects.create({ name: 'offline', path: tempDir, engine: 'claude' });
+    const prior = await req('/api/sessions/' + other.name + '/medusa/status?sessionId=' + active.id, 'GET', null, dashboard());
+    assert.equal(prior.status, 200);
+    assert.equal(Object.hasOwn(prior.data, 'wakeBlock'), false);
+    assert.equal(read.mock.callCount(), 1);
   });
 
   it('toggle returns 404 for an unknown project', async () => {
