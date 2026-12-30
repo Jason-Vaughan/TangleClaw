@@ -207,11 +207,53 @@ describe('/api/tc/check-watches (#2323)', () => {
       assert.equal(kept.registeredBy.launchId, bOwner.launchId, 'the record keeps the launch');
     });
 
-    it('takes neither a project nor a repository from the body', async () => {
+    it('rejects a caller-provided grant or unconfigured repository without falling back', async () => {
       const res = await sendAs(server, 'POST', ROOT, watchBody({ projectId: neighbour.id, repo: 'someone/else' }), bOwner.headers);
-      assert.equal(res.status, 201, JSON.stringify(res.data));
-      assert.equal(res.data.watch.projectId, owner.id);
-      assert.equal(res.data.watch.repo, REPO);
+      assert.equal(res.status, 403);
+      assert.equal(res.data.code, 'CHECK_WATCH_REPO_DENIED');
+      assert.deepEqual(originCalls, []);
+    });
+
+    it('checks a unique server grant, both memberships and the live sibling origin, and hides provenance', async (t) => {
+      const policy = require('../lib/check-watch-policy')._internal;
+      const groupId = store.projectGroups.getByProject(owner.id)[0].id;
+      const grant = { ownerProjectId: owner.id, groupId, siblingProjectId: neighbour.id, repo: 'Fleet/Code' };
+      let entries = [grant];
+      let originUrl = 'git@github.com:Fleet/Code.git';
+      t.mock.method(policy, 'grants', () => entries);
+      t.mock.method(policy, 'origin', async (cwd) => {
+        assert.equal(cwd, neighbour.path);
+        return gitAnswer({ stdout: originUrl });
+      });
+      const w = await registered({ repo: 'fleet/code', projectId: outsider.id, path: outsider.path });
+      assert.equal(w.repo, 'fleet/code');
+      assert.equal(w.projectId, owner.id);
+      assert.deepEqual(originCalls, []);
+      const shown = await sendAs(server, 'GET', ROOT + '/' + w.watchId, undefined, bNeighbour.headers);
+      assert.equal(shown.status, 200);
+      assert.doesNotMatch(JSON.stringify(shown.data), /siblingProjectId|groupId|binding|launchId|threadId/);
+      const refused = async (repo = grant.repo) => {
+        const res = await sendAs(server, 'POST', ROOT, watchBody({ repo }), bOwner.headers);
+        assert.equal(res.status, 403, JSON.stringify(res.data));
+      };
+      await refused(null);
+      await refused('../repo');
+      entries = [grant, grant];
+      await refused();
+      entries = [{ ...grant, siblingProjectId: outsider.id }];
+      await refused();
+      entries = [{ ...grant, ownerProjectId: neighbour.id }];
+      await refused();
+      entries = [grant];
+      originUrl = 'https://github.com/Fleet/other.git';
+      await refused();
+      originUrl = 'https://github.com/Fleet/Code.git';
+      t.mock.method(policy, 'origin', async () => {
+        entries = [];
+        return gitAnswer({ stdout: originUrl });
+      });
+      await refused();
+      assert.ok(watchStore.bindingOf(watchStore.getWatch(w.watchId)).grant);
     });
 
     it('says in every answer that the watch is monitored: the server wakes the project itself', async () => {

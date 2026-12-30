@@ -490,6 +490,7 @@
     "test/bridge-slice2-wiring.test.js",
     "test/bridge-store.test.js",
     "test/check-watch-monitor.test.js",
+    "test/check-watch-settlement.test.js",
     "test/check-watch-store.test.js",
     "test/checkout-fleet.test.js",
     "test/checkout-freshness.test.js",

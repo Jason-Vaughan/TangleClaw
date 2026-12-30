@@ -161,6 +161,7 @@ describe('check-watch-store: registering a watch (#2323)', () => {
       headSha: sha('a'), checkName: 'test', dueAt: at(HOUR), registeredAt: at(), result: null, lastRead: null, cancelled: null, expired: null
     });
     assert.deepEqual(watches.getWatch(w.watchId), w);
+    assert.deepEqual(watches.bindingOf(w), { grant: null, target: null });
     const facts = watches.listFacts(w.watchId);
     assert.equal(facts.length, 1);
     assert.equal(facts[0].kind, 'registered');

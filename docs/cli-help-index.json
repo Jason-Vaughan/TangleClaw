@@ -303,7 +303,7 @@
       "runCheck list": [
         "check list"
       ],
-      "runCheck": [
+      "runCheck watch": [
         "check watch"
       ],
       "runBridge nickname": {

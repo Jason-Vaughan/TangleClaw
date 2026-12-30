@@ -18,11 +18,31 @@ pull request. It records:
 The watch belongs to the **project**, not to the launch that registered it, so it is still there
 after the session is cleared or relaunched, and after the server restarts.
 
-The repository is not taken from the request. It is the `origin` remote of the project's own
-folder, read by the server with `git`, and it must be on github.com. A project whose folder has no
-such remote cannot register a watch (`CHECK_WATCH_REPO_UNKNOWN`). This is not a boundary against
-the project's own session: a session can write its folder's git config, so it can change which
-repository its next watch records.
+Omitting `--repo` uses the GitHub `origin` remote of the project's own folder. Without one,
+that form returns `CHECK_WATCH_REPO_UNKNOWN`. A session can edit its own Git configuration
+and change which repository its next own-origin watch records.
+
+A planning project can select a sibling with `--repo owner/name`. The operator must first
+configure exactly one matching entry in `checkWatch.siblingRepositories` in server
+`config.json`. The list defaults to empty. Both project IDs must belong to the configured
+group and the sibling must have exactly one matching GitHub origin. A request cannot grant
+access. A refused selection never falls back to the planning repository.
+
+The server records the grant privately and rechecks it before polling, recording a result,
+delivering mail or reconciling a send. Removing membership, changing the binding or moving
+the origin stops access. A read failure is visible in `tc check show`. Older watches retain
+their original repository. The same project and group read rules and owner cancellation apply.
+
+**Host notifications.** The original registering session can receive a short prompt with a
+watch ID and outcome even with no unread peer mail. It requires the original launch, workspace,
+verified channel and thread, wake opt-in and an idle pane with no draft. A replacement can still
+read project mail and recover the result. It never inherits that prompt. An overdue alarm says
+`unknown`. A later result has its own notification.
+
+`hostNudge` reports host evidence separately from mail acknowledgments. A missing or pruned
+exchange makes a prompt unavailable. An interrupted or uncertain attempt stays unconfirmed.
+Only a proven refusal before typing is eligible for bounded retry. Use `tc check show` to
+recover the check result regardless of prompt delivery.
 
 ## The four states
 
@@ -73,9 +93,9 @@ reads. Nobody has to ask.
 - **Then it tells the project.** The same pass that records a result sends the wake, so a session
   is woken up to a minute after the check ends. See The two messages.
 
-The read is one `gh api` call made under **the server's own GitHub identity**, for whatever
-repository the project folder's `origin` named when the watch was registered. Nothing limits which
-repository that is. What is limited is how much the server reads with nobody asking: see Limits.
+The read uses one `gh api` call under **the server's own GitHub identity** for the
+recorded repository. An explicit sibling selection requires a current grant on each read.
+The limits below bound how much the server reads in the background.
 
 ## The two messages
 
@@ -200,7 +220,7 @@ No answer carries a launch id.
 ## The routes
 
 ```
-POST /api/tc/check-watches               {prNumber, headSha, checkName, dueInMinutes}   a launch, for its own project
+POST /api/tc/check-watches               {prNumber, headSha, checkName, dueInMinutes, repo?}   a launch, for its own project
 GET  /api/tc/check-watches[?projectId=]  a project's watches, newest first, each with its state
 GET  /api/tc/check-watches/:id           one watch, its state and its history
 POST /api/tc/check-watches/:id/cancel    {}                                             a launch of the watch's project
@@ -216,7 +236,7 @@ by the caller is not taken.
 ## From a pane: `tc check`
 
 ```
-tc check watch <pr> --sha <sha> --name <check> --due <minutes>
+tc check watch <pr> --sha <sha> --name <check> --due <minutes> [--repo <owner/name>]
 tc check list [--project <id>]
 tc check show <watch>
 tc check cancel <watch>
@@ -269,7 +289,7 @@ it.
   moment after a reconnect).
 - **At most 30 first sends in one pass**; the rest are sent by the next. A pass waits 15 seconds
   for the Hub to answer a send and then goes on; the answer, if it comes, is still recorded.
-- **Exchanges are not pruned either**, and one whose send was never confirmed is never closed.
+- **Closed exchanges can be pruned.** Recovery then uses the watch record. An exchange whose send was never confirmed stays open.
 - **Registering reads the project folder's `origin` with `git`**, bounded at four seconds. A read
   that does not finish refuses the registration (`503 CHECK_WATCH_REPO_UNREADABLE`); nothing was
   registered, and it can be repeated. The same code answers when the folder or `git` itself is
@@ -287,6 +307,7 @@ it.
 | `CHECK_WATCH_LAUNCH_ONLY` | 403 | The Operator tried to register or cancel |
 | `CHECK_WATCH_MALFORMED` | 400 | A pull request number, commit, check name, project id or watch id that is not one |
 | `CHECK_WATCH_DUE_OUT_OF_RANGE` | 400 | `dueInMinutes` missing, not a whole number, under 1 or over 1440 |
+| `CHECK_WATCH_REPO_DENIED` | 403 | No unique active grant matching the sibling origin |
 | `CHECK_WATCH_REPO_UNKNOWN` | 409 | The project's folder has no `origin` remote on github.com |
 | `CHECK_WATCH_REPO_UNREADABLE` | 503 | The folder's `origin` could not be read in time, or the folder or `git` is missing |
 | `CHECK_WATCH_DUPLICATE` | 409 | The project already has an open watch on that check of that commit; `watchId` names it |

@@ -800,8 +800,8 @@
     {
       "key": "checkWatch",
       "scope": "global",
-      "title": "CI result recipients",
-      "summary": "Which projects' sessions are told when a watched pull request's checks pass or fail: coordinatorProject and architectProject, each a project name. Nobody is told while it is absent.",
+      "title": "CI result recipients and sibling repositories",
+      "summary": "Which projects' sessions are told when a watched pull request's checks pass or fail: coordinatorProject and architectProject, each a project name. When absent, there are no extra recipients or grants. siblingRepositories defaults to an empty list of server grants binding ownerProjectId, groupId, siblingProjectId and repo.",
       "type": "object",
       "exposure": "file",
       "configFile": "config.json",
