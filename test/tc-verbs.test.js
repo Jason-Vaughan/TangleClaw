@@ -2461,6 +2461,98 @@ describe('tc verb surface against a live server (ambient-awareness Chunk 03)', (
   });
 
   describe('bin/tc (spawned for real)', () => {
+    it('passes encoded help reads through the normal launch and thread headers (#4447)', async (t) => {
+      const caller = bindProject(project);
+      t.after(() => store.sessions.kill(caller.sessionId, 'test teardown'));
+      const env = { ...paneEnv, TANGLECLAW_LAUNCH_ID: caller.launchId, CODEX_THREAD_ID: 'help-thread' };
+      const calls = [];
+      const record = (req) => {
+        if (req.url.startsWith('/api/v6/help/')) calls.push({ url: req.url, method: req.method, headers: req.headers });
+      };
+      server.on('request', record);
+      t.after(() => server.off('request', record));
+      const query = 'default engine + &?#/=% café';
+      const res = await runTc(['help', 'search', query, '--audience', 'nhe', '--topic', 'help-engines'], env);
+      assert.equal(res.code, 0, res.stderr);
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0].method, 'GET');
+      assert.equal(calls[0].url, '/api/v6/help/search?q=default%20engine%20%2B%20%26%3F%23%2F%3D%25%20caf%C3%A9&audience=nhe&topic=help-engines');
+      assert.equal(calls[0].headers['x-tangleclaw-launch-id'], caller.launchId);
+      assert.equal(calls[0].headers['x-tangleclaw-project-id'], String(project.id));
+      assert.equal(calls[0].headers['x-tangleclaw-engine-thread'], 'help-thread');
+      assert.equal(JSON.parse(res.stdout).query, query);
+      for (const [args, route] of [
+        [['topics'], 'topics'], [['topic', 'help-engines'], 'topic/help-engines'],
+        [['search', 'default engine'], 'search?q=default%20engine']
+      ]) {
+        const answer = await runTc(['help', ...args], env);
+        assert.equal(answer.code, 0, answer.stderr);
+        const expected = await request(server, 'GET', '/api/v6/help/' + route, caller.headers);
+        assert.equal(expected.status, 200);
+        assert.deepEqual(JSON.parse(answer.stdout), expected.body);
+      }
+    });
+
+    it('leaves setting scope, redaction and omissions to the Help server (#4447)', async (t) => {
+      const caller = bindProject(project);
+      t.after(() => store.sessions.kill(caller.sessionId, 'test teardown'));
+      const env = { ...paneEnv, TANGLECLAW_LAUNCH_ID: caller.launchId };
+      const read = async (key, ...args) => {
+        const r = await runTc(['help', 'setting', key, ...args], env);
+        assert.equal(r.code, 0, r.stderr);
+        return JSON.parse(r.stdout);
+      };
+      const bare = await read('tags');
+      assert.equal(bare.projectId, null);
+      const meta = bare.entries.find((e) => e.scope === 'project');
+      assert.ok(!('value' in meta) && !('provenance' in meta));
+      const own = await read('tags', '--project', String(project.id));
+      assert.equal(own.projectId, project.id);
+      assert.ok(own.entries.some((e) => e.scope === 'project' && e.provenance && 'value' in e));
+      const secret = (await read('deletePassword')).entries[0];
+      assert.equal(secret.redacted, true);
+      assert.equal(typeof secret.configured, 'boolean');
+      assert.ok(!('value' in secret) && !('default' in secret));
+      const internal = (await read('serviceToken')).entries[0];
+      assert.equal(internal.disclosure, 'metadata-only');
+      assert.ok(!('value' in internal) && !('default' in internal) && !('configured' in internal));
+      for (const [args, binding, code] of [
+        [['setting', 'tags', '--project', '999999'], env, 'PROJECT_SCOPE_FORBIDDEN'],
+        [['setting', 'MissingKey', '--project', '999999'], env, 'PROJECT_SCOPE_FORBIDDEN'],
+        [['setting', 'MissingKey'], env, 'SETTING_NOT_FOUND'],
+        [['topic', 'no-such-topic'], env, 'TOPIC_NOT_FOUND'],
+        [['topics'], { ...env, TANGLECLAW_LAUNCH_ID: 'invalid' }, 'PROJECT_BINDING_INVALID'],
+        [['setting', 'tags', '--project', String(project.id)], { PATH: paneEnv.PATH, TANGLECLAW_API: apiOrigin }, 'PROJECT_BINDING_REQUIRED']
+      ]) {
+        const r = await runTc(['help', ...args], binding);
+        assert.equal(r.code, 2, r.stderr);
+        assert.equal(r.stdout, '');
+        assert.ok(r.stderr.includes(`[${code}]`), r.stderr);
+      }
+    });
+
+    it('rejects malformed help locally even with a reachable API (#4447)', async (t) => {
+      const calls = [];
+      const record = (req) => calls.push(req.url);
+      server.on('request', record);
+      t.after(() => server.off('request', record));
+      for (const args of [
+        [], ['unknown'], ['topics', 'extra'], ['topic'], ['topic', 'A'], ['topic', 'x', 'extra'],
+        ['setting', 'a.b'], ['setting', '_x'], ['setting', 'x', '--project', '1', '--project', '2'],
+        ['search'], ['search', '   '], ['search', 'a'.repeat(257)], ['search', '--topic', 'a'],
+        ['search', 'x', '--topic'], ['search', 'x', '--topic', '../x'], ['search', 'x', '--audience', 'master'],
+        ['search', 'x', '--unknown', 'y'], ['search', 'x', '--topic', 'a', '--topic', 'b'],
+        ['search', 'x', '--audience', 'human', '--audience', 'nhe'],
+        ...['0', '-1', '+1', '1.5', '1e2', '0x2', '9007199254740992'].map((id) => ['setting', 'tags', '--project', id])
+      ]) {
+        const r = await runTc(['help', ...args], paneEnv);
+        assert.equal(r.code, 1, args.join(' '));
+        assert.match(r.stderr, /HELP_USAGE/);
+        assert.equal(r.stdout, '');
+      }
+      assert.deepEqual(calls, []);
+    });
+
     it('tc capabilities renders the roster alone, absence included — and records as capabilities, not whoami', async () => {
       const beforeCaps = receiptCount('capabilities');
       const res = await runTc(['capabilities'], paneEnv);

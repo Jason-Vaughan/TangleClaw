@@ -11,6 +11,12 @@
 | Command | What it does |
 | --- | --- |
 | `tc help --json` | Prints the whole verb roster as a stable, machine-readable manifest: id, usage and summary per verb, and syntax, purpose, authority and exit codes per subcommand. For an agent to read instead of the prose. |
+| `tc help search <query> [--topic <slug>] [--audience human\|nhe]` | Search live help. Quote a multiword query (up to 256 characters). The default audience is `human`. Use `nhe` for agent documentation. Cite the returned sections. |
+| `tc help topics` | List available topics with their slugs. |
+| `tc help topic <slug>` | Read one topic as Markdown and cited sections. Use a slug from the list. |
+| `tc help setting <key> [--project <id>]` | Read registry metadata and any permitted values and provenance. Supply a positive decimal project ID for project values. A project session can name only its own project. Admin-PM can name any project. |
+
+The four live reads use the current launch and print the server's JSON, including version and fallback information when provided. For example, try `tc help search "session rules"` or `tc help setting theme`. Omitting the project ID leaves project entries at metadata and any published defaults. The server redacts secrets and omits internal values. For a refusal, check the code on stderr and the nonzero exit status.
 
 The forms of help:
 
@@ -27,7 +33,7 @@ This page lists every top-level verb `tc --help` shows, including the restricted
 
 | Family | Purpose |
 | --- | --- |
-| `help` | Print the verb roster, as text or JSON. |
+| `help` | Print the offline roster or query live help and settings. |
 | `whoami`, `capabilities` | Identify this session and its permitted capabilities. |
 | `sessions`, `freshness` | Inspect the fleet and its checkout or launch-isolation state. |
 | `message` | Exchange and account for switchboard messages. |

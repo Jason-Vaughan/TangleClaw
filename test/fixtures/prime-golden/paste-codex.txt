@@ -53,7 +53,7 @@ No interactive menu (incl. AskUserQuestion) in autonomous lanes. Scope/sequencin
 
 ## Verbs
 
-- `tc help --json` -- the whole verb roster as a stable, machine-readable manifest -- id, usage and summary per verb, for an agent to retrieve rather than parse prose
+- `tc help --json | search <query> | topics | topic <slug> | setting <key>` -- offline roster, or live docs via tc help search and tc help setting
 - `tc whoami` -- who am I, where is TangleClaw, and what can I do through it
 - `tc capabilities` -- the capability roster alone — enabled and disabled, each with its reason
 - `tc start next [--ack <step>:<revision>:<digest>] [--page <n>] | tc start ready --verdict <v> --first-action <text> | tc start status | tc start review [--step <n|id>] [--page <n>]` -- this session's launch sequence: pull each step of your context, acknowledge it, and attest it READY; after /clear or compaction, re-read it read-only with review
