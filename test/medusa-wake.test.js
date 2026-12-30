@@ -1069,7 +1069,9 @@ describe('medusa-wake — _assessPane: a row that starts with the prompt glyph b
     describe('Antigravity: a wrap that starts a continuation row with the glyph', () => {
       // The nudge text holds `>`. Cut there, a continuation row starts with the
       // glyph. The composer's border, not the nearest glyph, marks its first row.
-      const held = composerHolding('>', ' ', NUDGE, NUDGE.indexOf('>'));
+      const width = NUDGE.indexOf('>');
+      assert.ok(width > 0, 'need a wrap point inside the nudge');
+      const held = composerHolding('>', ' ', NUDGE, width);
       const live = ['  DONE', RULE, ...held.rows, RULE, AG_FOOTER];
       /** The text as the reader returns it: one row per line, glyph, indent and trailing blanks removed. */
       const asRead = (rows) => rows.map((row) => row.slice(2).trimEnd()).join('\n');
@@ -1670,7 +1672,7 @@ describe('medusa-wake — nudge injection', () => {
     // (#1976): every further mention of the base costs the encoded project
     // name again against the composer's verbatim-paste limit.
     assert.match(cmd, /tc message read/);
-    assert.match(cmd, /tc message ack <message-id>/);
+    assert.match(cmd, /tc message ack <id>/);
     assert.match(cmd, /API at \S+\/api\/sessions\/proj-a\/medusa: GET \/messages; POST \/send \(inReplyTo\) and \/read need launch headers\./);
   });
 
@@ -1788,13 +1790,13 @@ describe('medusa-wake — #2402 reply-guidance override and non-actionable-notic
   it('keeps the default instruction when replyGuidance is unset', () => {
     const world = installWorld();
     tickThroughDebounce();
-    assert.match(world.injected[0].command, /tc message send --in-reply-to <message-id>/);
+    assert.match(world.injected[0].command, /tc message send --in-reply-to <id>/);
   });
 
   it('keeps the default instruction when replyGuidance is invalid (e.g. multi-line), rather than injecting something unvalidated', () => {
     const world = installWorld({ config: { medusaWake: true, replyGuidance: 'two\nlines' } });
     tickThroughDebounce();
-    assert.match(world.injected[0].command, /tc message send --in-reply-to <message-id>/);
+    assert.match(world.injected[0].command, /tc message send --in-reply-to <id>/);
   });
 
   /**
@@ -2758,7 +2760,7 @@ describe('medusa-wake — the Project Master is scanned like any session (#996)'
     // carries its launch headers (#1976). The raw reply route stays, named once
     // relative to the one API base, with what a raw reply must carry.
     const line = wake._nudgeLineFor('/api/sessions/p/medusa', 1, 'http://localhost:3102');
-    assert.match(line, /tc message send --in-reply-to <message-id> <sender-workspace-id> "<reply>"/);
+    assert.match(line, /tc message send --in-reply-to <id> <from> "<reply>"/);
     assert.match(line, /API at http:\/\/localhost:3102\/api\/sessions\/p\/medusa: GET \/messages; POST \/send \(inReplyTo\) and \/read need launch headers\./);
     assert.equal(line.split('/api/sessions/p/medusa').length - 1, 1, 'the base is named once');
     assert.match(line, /initiator closes the exchange/);
@@ -2771,9 +2773,9 @@ describe('medusa-wake — the Project Master is scanned like any session (#996)'
     // (EXCHANGE_BINDING_REQUIRED), and one sent without inReplyTo records no
     // reply, so following the nudge left the initiator blocked either way.
     const line = wake._nudgeLineFor('/api/sessions/p/medusa', 1, 'http://localhost:3102');
-    assert.match(line, /tc message send --in-reply-to <message-id>/);
+    assert.match(line, /tc message send --in-reply-to <id>/);
     assert.match(line, /launch headers/, 'the raw path names what it needs');
-    assert.match(line, /tc message ack <message-id>/);
+    assert.match(line, /Start approved work or flag blockers\. tc message ack <id>/);
     assert.ok(line.indexOf('--in-reply-to') < line.indexOf('tc message ack'), 'reply comes before the ack');
     assert.match(line, /tc message owed/);
     assert.match(line, /Never use \/clear as an acknowledgement/);

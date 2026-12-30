@@ -287,3 +287,11 @@ describe('family help -- tc <verb> --help', () => {
     }
   });
 });
+
+it('documents the separate mail and task checks in help (#4460)', () => {
+  const purpose = (verb, id) => subverbsFor(verb).find((s) => s.id === id).purpose;
+  assert.match(purpose('message', 'read'), /sender only.*authorized assignments or report blockers/);
+  assert.match(purpose('message', 'ack'), /required replies.*unfinished tasks/);
+  assert.match(purpose('message', 'owed'), /tc workload show separately/);
+  assert.match(purpose('workload', 'show'), /reconcile governed tasks, grants and results/);
+});
