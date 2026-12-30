@@ -104,3 +104,33 @@ describe('lib/ttyd-attach', () => {
     });
   });
 });
+
+describe('Modern Raw target identity (#4448)', () => {
+  const request = { project: 'Example', projectId: 11, sessionId: 7, mode: 'view' };
+  const store = {
+    projects: { get: () => ({ name: request.project }) },
+    sessions: { getActive: () => ({ id: 7, tmuxSession: 'example' }) },
+    launchSequences: { getBySession: () => ({ launchId: 'test-only' }) }
+  };
+  it('requires a live launch and exact target even through the TCC proxy', async () => {
+    const seen = [];
+    const exec = async (command, args, opts) => {
+      assert.equal(command, 'tmux');
+      assert.ok(!opts.env.TMUX && !opts.env.TANGLECLAW_LAUNCH_ID);
+      seen.push(args);
+      if (args.includes('show-environment')) return { stdout: 'TANGLECLAW_PROJECT_ID=11\nTANGLECLAW_LAUNCH_ID=test-only\n' };
+      return { stdout: args.includes('-L') ? '54,$7,example,@8,%11,1,100,30,on,0,cli' : '8,$2,example,@4,%7,1,80,25,off,1,tmux' };
+    };
+    const result = await ttydAttach.rawTarget(store, request, exec);
+    assert.equal(result.pid, '54');
+    assert.equal(result.id, '$7');
+    assert.ok(seen[0].includes('=example:'));
+    assert.ok(seen[2].includes('$7'));
+    assert.ok(!JSON.stringify(result).includes('test-only'));
+    await assert.rejects(ttydAttach.rawTarget(store, { ...request, sessionId: 8 }, exec));
+    store.launchSequences.getBySession = () => ({ launchId: 'replacement' });
+    await assert.rejects(ttydAttach.rawTarget(store, request, exec));
+    store.sessions.getActive = () => null;
+    await assert.rejects(ttydAttach.rawTarget(store, request, exec));
+  });
+});

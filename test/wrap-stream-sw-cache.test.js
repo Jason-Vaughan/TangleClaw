@@ -84,7 +84,7 @@ function loadSw(cfg) {
     fetch: cfg.fetchImpl,
     caches: {
       open: () => Promise.resolve(cache),
-      match: () => Promise.resolve(undefined),
+      match: cfg.match || (() => Promise.resolve(undefined)),
       keys: () => Promise.resolve([]),
       delete: () => Promise.resolve(true)
     },
@@ -226,4 +226,29 @@ describe('the service worker and the wrap progress stream (#185)', () => {
 
     assert.deepEqual(sw.puts, []);
   });
+});
+
+it('never reads, writes or falls back to a cached Raw attachment (#4448)', async () => {
+  for (const req of [
+    { url: 'https://tc.test/api/sessions/demo/raw-terminal', method: 'POST' },
+    { url: 'https://tc.test/raw-terminal/view/', mode: 'navigate' },
+    { url: 'https://tc.test/raw-terminal/view/token' }
+  ]) {
+    let offline = false;
+    const response = makeResponse({});
+    const { handlers, puts } = loadSw({
+      match: () => assert.fail('no cached attachment may be used'),
+      fetchImpl: async (request, options) => {
+        assert.equal(request.url, req.url);
+        assert.equal(options.cache, 'no-store');
+        if (offline) throw new Error('offline');
+        return response;
+      }
+    });
+    assert.equal(await fetchEvent(handlers, req), response);
+    offline = true;
+    await assert.rejects(fetchEvent(handlers, req), /offline/);
+    assert.equal(response.cloned, 0);
+    assert.equal(puts.length, 0);
+  }
 });

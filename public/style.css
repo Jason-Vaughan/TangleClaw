@@ -5415,6 +5415,8 @@ p.v6-history-secret {
   max-height: 80vh;
   resize: vertical;
   overflow: hidden;
+  overscroll-behavior-y: contain;
+  overflow-anchor: none;
   border: 2px solid var(--tc-venom-green);
   border-radius: 4px;
   background: #000;
@@ -5424,6 +5426,16 @@ p.v6-history-secret {
   width: 100%;
   height: 100%;
   border: 0;
+}
+/* The privacy mask cannot redact individual pixels inside a terminal.
+   Cover the slot and the frame independently, including during a redraw. */
+.tc-privacy-blur .v6-chat-hood-terminal,
+.tc-privacy-blur .v6-chat-hood-terminal-frame,
+html:not([data-tc-raw-allowed="yes"]) .v6-chat-hood-terminal-frame[data-raw-mode] {
+  display: none !important;
+}
+.v6-chat-hood-terminal-frame[data-raw-mode="view"] {
+  pointer-events: none;
 }
 /* #3610: v6 Settings' Medusa Hub readout. Only a healthy Hub reads green and
    only one needing action reads amber; every other state stays neutral. */

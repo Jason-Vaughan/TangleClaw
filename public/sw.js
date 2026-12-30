@@ -176,10 +176,6 @@ const NETWORK_FIRST_PATHS = new Set([
   // medusa-loops-ui.js and below for remote-ca-assist.js.
   '/secure-clipboard-ui.js',
   '/session.js',
-  // v6-uth-filter.js (#3261) mirrors v6-shell.js's live traffic-filter
-  // primitives verbatim for its own test parity -- network-first avoids a
-  // CACHE_NAME bump every time either side's logic moves.
-  '/v6-uth-filter.js',
   // wrap-drawer.js is the pure-helper sibling of session.js: session.js
   // (network-first) calls its helpers directly, so a stale wrap-drawer.js
   // served from cache against a fresh session.js is a version skew that
@@ -461,6 +457,14 @@ function _cachePut(request, response) {
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   const isGet = event.request.method === 'GET';
+
+  // A Raw attachment belongs to one browser view. Never consult CacheStorage,
+  // even offline. A response's no-store header alone cannot prevent cache.put.
+  if (url.pathname.startsWith('/raw-terminal/') ||
+      /^\/api\/sessions\/[^/]+\/raw-terminal\/?$/.test(url.pathname)) {
+    event.respondWith(fetch(event.request, { cache: 'no-store' }));
+    return;
+  }
 
   // Network-first for API calls, HTML pages, and cache-bust-critical
   // scripts (#246). The script-level carve-out is what prevents the

@@ -133,7 +133,7 @@ function page(o = {}) {
   };
   doc.flush = () => { for (let i = 0; i < 9; i++) watchers.forEach((w) => { const r = w.records.splice(0); if (r.length) w.fn(r); }); };
   const highlights = new Map();
-  const win = { on: [], innerWidth: 375, innerHeight: 700, location: { hostname: o.host || 'localhost' }, addEventListener: Node.prototype.addEventListener,
+  const win = { Event, on: [], innerWidth: 375, innerHeight: 700, location: { hostname: o.host || 'localhost' }, addEventListener: Node.prototype.addEventListener,
     MutationObserver: class { constructor(fn) { this.w = { fn, records: [] }; } observe(root, how) { this.w.root = root; this.w.how = how; watchers.push(this.w); } disconnect() { watchers.splice(watchers.indexOf(this.w), 1); } },
     ...(o.highlights === false ? {} : { CSS: { highlights }, Highlight: Set, StaticRange: class { constructor(i) { Object.assign(this, i); } } }) };
   doc.body.innerHTML = `<button id="helpBtn" data-tc-panel="help">?</button><button id="portsToggle" data-tc-panel="ports" aria-controls="portsGrid" aria-expanded="false">Ports</button><button id="masterToggle" data-tc-panel="master" aria-expanded="false">Master</button><span id="authUser">${o.user ? `👤 <span data-tc-private="name">${o.user}</span>` : ''}</span><div id="portsGrid" hidden>grid</div>
@@ -153,7 +153,7 @@ function page(o = {}) {
   const waiting = [];
   const fetch = async (url) => { asked.push(url); if (o.hold) await new Promise((go) => waiting.push(go)); const { status = 200, body = {} } = (o.answer && o.answer(url)) || { status: 404, body: { error: 'Not found' } }; return { ok: status < 300, status, json: async () => { if (body === 'broken') throw new Error('not JSON'); return body; } }; };
   const saved = o.saved || {};
-  const storage = { getItem: (k) => (k in saved ? saved[k] : null), setItem: (k, v) => { saved[k] = v; } };
+  const storage = o.storage || { getItem: (k) => (k in saved ? saved[k] : null), setItem: (k, v) => { saved[k] = v; } };
   $('#portsToggle').addEventListener('click', () => { $('#portsToggle').setAttribute('aria-expanded', 'true'); delete $('#portsGrid').attrs.hidden; });
   $('#masterToggle').addEventListener('click', () => log.push('master started'));
   const ui = help.mountHelp({ document: doc, window: win, fetch, page: dash, storage, wait: async () => { doc.flush(); } });
@@ -586,6 +586,33 @@ describe('#3486 the privacy mask', () => {
     const words = { letters: 'a'.repeat(n), digits: '1'.repeat(n), dashes: 'a-'.repeat(n / 2), labels: 'a.'.repeat(n / 2), 'a path and dots': `/Users/x${'.'.repeat(n)}y`, ssh: 'ssh '.repeat(n / 4), 'ssh and words': `ssh ${'a '.repeat(n / 2)}` };
     const slow = Object.entries(words).filter(([, t]) => { const at = performance.now(); help.findPrivate(t, ['pat']); help.learnNames(t); return performance.now() - at > 250; }).map(([k]) => k);
     assert.deepEqual(slow, []);
+  });
+
+  it('permits Raw only after a known unmasked state and closes it synchronously on masking', () => {
+    const p = page();
+    const html = p.doc.documentElement;
+    const allowed = () => html.getAttribute('data-tc-raw-allowed');
+    assert.equal(allowed(), 'yes');
+    let stopped = 0;
+    html.addEventListener('tc:raw-stop', () => {
+      assert.equal(allowed(), 'no');
+      assert.ok(html.classList.contains('tc-privacy-blur'));
+      stopped++;
+    });
+    p.ui.privacy.set(true);
+    assert.equal(stopped, 1);
+    p.ui.privacy.set(false);
+    assert.equal(allowed(), 'yes');
+    p.saved.tc_privacyBlur = '1';
+    p.doc.send(p.win, 'storage', { key: 'tc_privacyBlur' });
+    assert.equal(stopped, 2);
+    assert.match(CSS, /\.tc-privacy-blur \.v6-chat-hood-terminal-frame,[^{]+\{\s*display: none !important;/);
+    for (const value of ['1', 'unknown']) {
+      const masked = page({ saved: { tc_privacyBlur: value } });
+      assert.equal(masked.doc.documentElement.getAttribute('data-tc-raw-allowed'), 'no');
+    }
+    const blocked = page({ storage: { getItem() { throw new Error('blocked'); } } });
+    assert.equal(blocked.doc.documentElement.getAttribute('data-tc-raw-allowed'), 'no');
   });
 
   it('shows a dropdown again when its private options are gone', () => {

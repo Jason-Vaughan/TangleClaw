@@ -32,6 +32,100 @@ const fileSandbox = createTmuxSandbox();
 before(() => fileSandbox.start());
 after(() => fileSandbox.stop());
 
+describe('Modern Raw on a private tmux server (#4448)', () => {
+  for (const status of ['off', 'on', '2', '3', '4', '5']) {
+    it(`pins view size with status ${status}, even when the last sizing client leaves`, async () => {
+      const { rawTarget, rawArgs } = require('../lib/ttyd-attach');
+      const name = uniqueSessionName('raw-target');
+      const viewer = uniqueSessionName('raw-viewer');
+      const sizing = uniqueSessionName('raw-sizing');
+      const { run } = fileSandbox;
+      const store = {
+        projects: { get: () => ({ name }) },
+        sessions: { getActive: () => ({ id: 47, tmuxSession: name }) },
+        launchSequences: { getBySession: () => ({ launchId: 'sandbox' }) }
+      };
+      const create = () => run(['new-session', '-d', '-s', name, '-x', '100', '-y', '30',
+        '-e', 'TANGLECLAW_PROJECT_ID=41', '-e', 'TANGLECLAW_LAUNCH_ID=sandbox', 'cat']);
+      const wait = async (check, message) => {
+        for (let i = 0; i < 80; i++) {
+          if (check()) return;
+          await new Promise(resolve => setTimeout(resolve, 25));
+        }
+        assert.fail(message);
+      };
+      const clients = () => run(['list-clients', '-t', `=${name}`, '-F', '#{client_flags}']).trim();
+      const capture = () => run(['capture-pane', '-p', '-t', `=${name}:`]);
+      const size = () => run(['display-message', '-p', '-t', `=${name}:`,
+        '#{window_width}x#{window_height}/#{window_layout}/#{status}/#{window_size}/#{@raw_resized}']);
+      const exists = () => run(['list-sessions', '-F', '#{session_name}']).split('\n').includes(viewer);
+      const remove = (which) => run(['kill-session', '-t', `=${which}`]);
+      create();
+      try {
+        run(['set-option', '-t', `=${name}:`, 'status', status]);
+        if (status !== 'on') run(['split-window', '-h', '-d', '-t', `=${name}:`, 'cat']);
+        const target = await rawTarget(store, { project: name, projectId: 41, sessionId: 47, mode: 'view' });
+        // A second sandbox pane supplies a real pty. Only the terminal emulator
+        // is replaced, the command is exactly what the private ttyd would run.
+        const attach = (mode) => {
+          const args = rawArgs('/unused.sock', target, mode);
+          const { columns, rows } = target.size;
+          run(['new-session', '-d', '-s', viewer, '-x', String(columns), '-y', String(rows), 'env', '-u', 'TMUX',
+            `TMUX_TMPDIR=${process.env.TMUX_TMPDIR}`, 'TERM=xterm-256color',
+            'sh', '-c', 'stty cols "$1" rows "$2" && shift 2 && exec "$@"', 'pty',
+            String(columns), String(rows), ...args.slice(args.indexOf('--') + 1)]);
+        };
+        assert.equal(target.size.rows, 30 + (status === 'off' ? 0 : status === 'on' ? 1 : Number(status)));
+        run(['set-hook', '-t', target.id, 'window-resized', 'set-option @raw_resized 1']);
+        const clientGeometry = () => run(['list-clients', '-t', `=${name}`, '-F', '#{client_flags} #{client_width}x#{client_height}']);
+        const original = size();
+        run(['set-option', '-t', `${target.id}:`, 'update-environment', 'DISPLAY']);
+        run(['set-environment', '-t', target.id, 'DISPLAY', 'keep-me']);
+        attach('view');
+        await wait(() => clients().includes('read-only'), 'view client was not read-only');
+        assert.match(clients(), /ignore-size/);
+        run(['send-keys', '-t', `=${viewer}:`, 'blocked-input', 'Enter']);
+        await new Promise(resolve => setTimeout(resolve, 100));
+        assert.doesNotMatch(capture(), /blocked-input/);
+        assert.equal(size(), original, 'a view must not resize the live pane');
+        assert.equal(run(['show-environment', '-t', target.id, 'DISPLAY']).trim(), 'DISPLAY=keep-me');
+        remove(viewer);
+        await wait(() => !clients(), 'view did not disconnect');
+        assert.equal(size(), original, 'detaching must not resize the live pane');
+        run(['new-session', '-d', '-s', sizing, '-x', '100', '-y', String(target.size.rows),
+          'env', '-u', 'TMUX', `TMUX_TMPDIR=${process.env.TMUX_TMPDIR}`, 'TERM=xterm-256color',
+          'tmux', '-N', 'attach-session', '-E', '-t', target.id]);
+        await wait(() => clients().length > 0, 'sizing client was not attached');
+        attach('view');
+        await wait(() => clients().includes('read-only'), 'view did not join');
+        assert.equal(size(), original);
+        remove(sizing);
+        await wait(() => clients().split('\n').length === 1, 'sizing client did not leave');
+        assert.match(clients(), /read-only/);
+        assert.equal(size(), original, 'losing the sizing client must not resize the live pane ' + clientGeometry());
+        remove(viewer);
+        await wait(() => !clients(), 'view did not disconnect');
+        assert.equal(size(), original);
+        attach('input');
+        await wait(() => clients().includes('ignore-size'), 'input client did not attach');
+        assert.doesNotMatch(clients(), /read-only/);
+        run(['send-keys', '-t', `=${viewer}:`, 'explicit-input', 'Enter']);
+        await wait(() => capture().includes('explicit-input'), 'explicit input did not reach target');
+        remove(viewer);
+        remove(name);
+        create();
+        attach('input');
+        await wait(() => !exists(), 'stale attachment remained active');
+        assert.equal(clients(), '');
+      } finally {
+        if (exists()) remove(viewer);
+        if (run(['list-sessions', '-F', '#{session_name}']).split('\n').includes(sizing)) remove(sizing);
+        if (run(['list-sessions', '-F', '#{session_name}']).split('\n').includes(name)) remove(name);
+      }
+    });
+  }
+});
+
 describe('tmux — a timed-out command says so (#894)', () => {
   it('raises the timeout error instead of the raw exec failure', () => {
     // `lib/tmux.js` tested `err.killed` to spot its own timeout. `execSync` never
