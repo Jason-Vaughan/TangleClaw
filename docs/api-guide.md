@@ -276,7 +276,11 @@ Active status shows `wakeBlock` after two checks at least 90 seconds apart find 
 
 Signed-in operators with CSRF proof POST `projectId`, `sessionId` and `mode` (`view` or `input`) to `raw-terminal`. Use the in-memory ticket once within 15 seconds. POST `cancel` with the view label to close.
 
-**Paths:** `/api/sessions/:project`, `/api/sessions/:project/status`, `/api/sessions/:project/peek`, `/api/sessions/:project/command`, `/api/sessions/:project/raw-terminal`
+Admin-PM and Advisor use `POST /api/admin-fleet/raw-terminal` with only `seat` (`master` or `advisor`) and `mode`. Close with only `cancel` and the view label from the same browser session. The same sign-in, origin, CSRF and ticket rules apply. This route cannot start a session. Admin-Claude, Admin-Codex, Admin-AGY and Admin-Grok use the project route.
+
+Admin terminals open read-only. Choose **Enable input** and confirm to type or paste. Closing, collapsing or leaving the view revokes access. Sending Admin-PM chat can open a visible read-only view to follow the reply. If Switchboard reports a draft, inspect and save it before clearing it yourself.
+
+**Paths:** `/api/admin-fleet/raw-terminal`, `/api/sessions/:project`, `/api/sessions/:project/status`, `/api/sessions/:project/peek`, `/api/sessions/:project/command`, `/api/sessions/:project/raw-terminal`
 
 ## Release leases and receipts
 

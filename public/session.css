@@ -3170,3 +3170,18 @@ html[data-theme="light"] .tc-session-watermark img {
 .gs-toggle-label.gs-toggle-locked input:disabled + .toggle-switch {
   background: var(--border, #333);
 }
+
+/* Admin terminals never participate in focus or layout while closed. */
+.master-drawer:not(.open) { display: none !important; }
+.admin-raw-controls[hidden], iframe[hidden][inert] { display: none !important; }
+.admin-raw-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px;
+  font-size: 13px;
+}
+iframe[data-raw-mode="view"] { pointer-events: none; }
+html:not([data-tc-raw-allowed="yes"]) iframe[data-raw-mode],
+.tc-privacy-blur iframe[data-raw-mode] { visibility: hidden; }

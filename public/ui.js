@@ -10869,6 +10869,11 @@ function toggleMaster() {
   state.masterOpen = !state.masterOpen;
   const panel = document.getElementById('masterPanel');
   const toggle = document.getElementById('masterToggle');
+  panel.inert = !state.masterOpen;
+  if (!state.masterOpen) {
+    state.masterRaw?.stop();
+    if (toggle.getClientRects?.().length) toggle.focus();
+  } else state.advisorRaw?.stop();
   panel.classList.toggle('open', state.masterOpen);
   toggle.classList.toggle('active', state.masterOpen);
   toggle.setAttribute('aria-expanded', state.masterOpen);
@@ -10990,6 +10995,7 @@ async function relaunchMaster() {
     + 'Its durable notes under memory/ survive; the conversation it is holding does not.'
   )) return;
   state.masterEnsuring = true;
+  state.masterRaw?.stop();
   setMasterStatus('pending', 'Relaunching the Admin-PM session…');
   try {
     await api('/api/master/kill', { method: 'POST' });
@@ -11041,7 +11047,7 @@ function addMasterRelaunchButton(prefix) {
 }
 
 /**
- * Point the master iframe at the ttyd attach URL (once per page load). The
+ * Prepare the Admin-PM viewer without opening a terminal. The
  * shared readiness-retry pipeline (api-helper.js tcWireTerminalFrame) pushes
  * the operator theme + the ⌥+drag local-selection override (#431) + the
  * mobile touch-scroll shim (#443) + plain-drag/long-press copy (#445) into
@@ -11049,35 +11055,20 @@ function addMasterRelaunchButton(prefix) {
  */
 function attachMasterFrame() {
   const frame = document.getElementById('masterFrame');
-  if (frame.dataset.attached === 'true') return;
-  frame.dataset.attached = 'true';
-  window.tcWireTerminalFrame(window, frame,
-    () => (state.config && state.config.theme) || 'dark');
-  frame.src = '/terminal/?arg=tangleclaw-master';
+  if (frame._adminRaw) return frame._adminRaw;
+  const theme = () => (state.config && state.config.theme) || 'dark';
+  window.tcWireTerminalFrame(window, frame, theme);
+  state.masterRaw = window.tcAdminRaw?.('masterFrame', {
+    theme, target: () => ({ seat: 'master' }),
+    current: () => state.masterOpen && !state.masterEnsuring,
+    onStop: cancelMasterReadback
+  });
+  return state.masterRaw;
 }
 
-/**
- * Force a fresh ttyd connection into `#masterFrame` after the server has
- * just killed and recreated the Admin-PM tmux session underneath it
- * (#3696) — `relaunchMaster()` and `wrapAndRelaunchMaster()` both call
- * this once their API call reports the new session live. Unlike {@link
- * attachMasterFrame}, which is a once-per-page-load no-op past its first
- * call, this always re-navigates: the old iframe's websocket died with
- * the session it was attached to and is stuck on ttyd's own "Hit return
- * to reconnect", and re-assigning `frame.src` to the SAME URL string does
- * not make a browser reload an iframe, so a cache-busting query param
- * forces the real navigation. The new document gets its own fresh
- * `contentWindow`, so the theme/selection/touch-scroll/copy wiring is
- * pushed in again exactly as the first attach did.
- * @returns {void}
- */
+// Relaunch invalidates both the visible grant and the old chat generation.
 function reattachMasterFrame() {
-  const frame = document.getElementById('masterFrame');
-  if (!frame) return;
-  frame.dataset.attached = 'true';
-  window.tcWireTerminalFrame(window, frame,
-    () => (state.config && state.config.theme) || 'dark');
-  frame.src = `/terminal/?arg=tangleclaw-master&r=${Date.now()}`;
+  state.masterRaw?.stop();
 }
 
 // ── Admin Fleet / Admin-PM: governed Wrap & Relaunch, attachments (#3137) ──
@@ -11133,6 +11124,7 @@ async function wrapAndRelaunchMaster() {
     + 'in its place. Its durable notes under memory/ survive; the conversation it is holding does not.'
   )) return;
   state.masterEnsuring = true;
+  state.masterRaw?.stop();
   setMasterStatus('pending', 'Wrapping and relaunching Admin-PM…');
   try {
     const result = await api('/api/master/wrap', { method: 'POST' });
@@ -12179,6 +12171,7 @@ async function _dispatchNextQueuedMasterSend(term) {
       delivered = false;
     }
   }
+  if (_masterActiveTurns[0] !== turn) return;
   if (!delivered) {
     _masterActiveTurns.pop();
     const reason = api.lastError ? ` (${api.lastError})` : '';
@@ -12192,8 +12185,12 @@ async function _dispatchNextQueuedMasterSend(term) {
     const hook = term && typeof term.onWriteParsed === 'function' ? term.onWriteParsed.bind(term)
       : term && typeof term.onRender === 'function' ? term.onRender.bind(term) : null;
     if (hook) {
-      const disposable = hook(() => syncMasterAssistantTurnsFromTerminal(term));
-      _masterActiveDispose = disposable && typeof disposable.dispose === 'function' ? disposable.dispose.bind(disposable) : null;
+      let disposable;
+      const dispose = () => disposable?.dispose?.();
+      _masterActiveDispose = dispose;
+      disposable = hook(() => {
+        if (_masterActiveDispose === dispose) syncMasterAssistantTurnsFromTerminal(term);
+      });
     }
   }
 }
@@ -12222,26 +12219,47 @@ async function _dispatchNextQueuedMasterSend(term) {
  */
 async function sendMasterChatMessage() {
   const input = document.getElementById('masterChatInput');
-  if (!input) return;
+  if (!input || input.readOnly) return;
   const text = input.value.trim();
   if (!text) return;
+  const frame = document.getElementById('masterFrame');
+  const raw = frame?._adminRaw;
+  if (raw && !raw.inspect()) {
+    input.readOnly = true;
+    try {
+      const viewer = await raw.view();
+      if (!viewer || !raw.inspect() || input.value.trim() !== text) {
+        appendMasterChatTurn('assistant', 'Message not sent. Reopen the terminal and check your draft.');
+        return;
+      }
+    } finally {
+      input.readOnly = false;
+    }
+  }
+  const win = document.getElementById('masterFrame')?.contentWindow;
+  const term = win && (win.term || win.terminal);
   appendMasterChatTurn('user', text);
   input.value = '';
-
-  const frame = document.getElementById('masterFrame');
-  const win = frame && frame.contentWindow;
-  const term = win && (win.term || win.terminal);
-
   _masterSendQueue.push(text);
   await _dispatchNextQueuedMasterSend(term);
 }
 
+function cancelMasterReadback() {
+  _clearMasterTurnTimers();
+  if (_masterActiveDispose) _masterActiveDispose();
+  _masterActiveDispose = null;
+  if (_masterActiveTurns.length || _masterSendQueue.length) {
+    appendMasterChatTurn('assistant', 'Terminal closed. Check delivery before resending. Queued messages were cancelled.');
+  }
+  _masterActiveTurns.length = 0;
+  _masterSendQueue.length = 0;
+  _masterActiveBaseline = [];
+}
+
 /**
  * Mount the Admin Fleet V6 Chat workspace (#3218 Req 1): a conversation
- * stream, a collapsible "Under the Hood" bar hiding/showing the already-
- * attached `#masterFrame` ttyd terminal (never re-pointing its `src` —
- * {@link attachMasterFrame} owns that, untouched, idempotent via
- * `dataset.attached`), and a composer. Plain DOM injection into
+ * stream, a collapsible "Under the Hood" bar for a visible read-only viewer,
+ * and a composer. Plain DOM injection into
  * `#masterPanel`, the same technique {@link addMasterRelaunchButton},
  * {@link addMasterFleetRow} and {@link addMasterAttachmentStrip} already
  * use — no new file, no `public/style.css` dependency beyond the real V6
@@ -12300,7 +12318,10 @@ function addMasterChatWorkspace() {
       const next = !expanded;
       toggle.setAttribute('aria-expanded', String(next));
       const frame = document.getElementById('masterFrame');
-      if (frame) frame.classList.toggle('hidden', !next);
+      if (state.masterRaw) {
+        if (next) state.masterRaw.view();
+        else { state.masterRaw.stop(); toggle.focus(); }
+      } else if (frame) frame.classList.toggle('hidden', !next);
     });
   }
 
@@ -12345,6 +12366,11 @@ function toggleAdvisor() {
   state.advisorOpen = !state.advisorOpen;
   const panel = document.getElementById('advisorPanel');
   const toggle = document.getElementById('advisorToggle');
+  panel.inert = !state.advisorOpen;
+  if (!state.advisorOpen) {
+    state.advisorRaw?.stop();
+    if (toggle.getClientRects?.().length) toggle.focus();
+  } else state.masterRaw?.stop();
   panel.classList.toggle('open', state.advisorOpen);
   toggle.classList.toggle('active', state.advisorOpen);
   toggle.setAttribute('aria-expanded', state.advisorOpen);
@@ -12455,19 +12481,19 @@ async function ensureAdvisorAttached() {
 }
 
 /**
- * Point the Advisor iframe at the ttyd attach URL (once per page load).
+ * Prepare the Advisor viewer without opening a terminal.
  * Same shared readiness-retry pipeline every terminal surface gets.
  */
 function attachAdvisorFrame() {
   const frame = document.getElementById('advisorFrame');
-  if (frame.dataset.attached === 'true') return;
-  frame.dataset.attached = 'true';
-  window.tcWireTerminalFrame(window, frame,
-    () => (state.config && state.config.theme) || 'dark');
-  // Hardcoded the same way `attachMasterFrame` hardcodes 'tangleclaw-master':
-  // the reserved tmux session name is a stable constant
-  // (`lib/advisor.js`'s `ADVISOR_TMUX_SESSION`), not a per-install value.
-  frame.src = '/terminal/?arg=tangleclaw-advisor';
+  if (frame._adminRaw) return frame._adminRaw;
+  const theme = () => (state.config && state.config.theme) || 'dark';
+  window.tcWireTerminalFrame(window, frame, theme);
+  state.advisorRaw = window.tcAdminRaw?.('advisorFrame', {
+    theme, target: () => ({ seat: 'advisor' }),
+    current: () => state.advisorOpen && !state.advisorEnsuring
+  });
+  return state.advisorRaw;
 }
 
 /**
@@ -12585,10 +12611,8 @@ async function sendAdvisorChatMessage() {
 
 /**
  * Mount the Advisor's own V6 Chat workspace (#3445): a conversation stream,
- * a collapsible "Under the Hood" bar hiding/showing the already-attached
- * `#advisorFrame` ttyd terminal (never re-pointing its `src` —
- * {@link attachAdvisorFrame} owns that, untouched, idempotent via
- * `dataset.attached`), and a composer. Plain DOM injection into
+ * a collapsible "Under the Hood" bar for a visible read-only viewer,
+ * and a composer. Plain DOM injection into
  * `#advisorPanel`, the same technique {@link addMasterChatWorkspace} uses —
  * reuses its `.master-chat-workspace`/`.master-chat-stream`/
  * `.master-chat-composer` classes directly (already theme-safe, not
@@ -12647,7 +12671,10 @@ function addAdvisorChatWorkspace() {
       const next = !expanded;
       toggle.setAttribute('aria-expanded', String(next));
       const hoodFrame = document.getElementById('advisorFrame');
-      if (hoodFrame) hoodFrame.classList.toggle('hidden', !next);
+      if (state.advisorRaw) {
+        if (next) state.advisorRaw.view();
+        else { state.advisorRaw.stop(); toggle.focus(); }
+      } else if (hoodFrame) hoodFrame.classList.toggle('hidden', !next);
     });
   }
 
@@ -12776,6 +12803,8 @@ async function refreshMasterDot() {
       if (chip.disabled) return;
       const originalTitle = chip.title;
       chip.disabled = true;
+      state.masterRaw?.stop();
+      state.advisorRaw?.stop();
       chip.title = 'Starting…';
       let succeeded = false;
       try {
@@ -13151,16 +13180,7 @@ masterBar = window.tcCreateMasterControlBar({
   isPopout: isMasterPopout,
   onRetry: ensureMasterAttached,
   wakeTarget() {
-    const frame = document.getElementById('masterFrame');
-    const toggle = document.getElementById('masterUnderHoodToggle');
-    if (!state.masterOpen || state.masterEnsuring || !toggle || !frame || frame.dataset.attached !== 'true') return null;
-    return {
-      frame, arg: 'tangleclaw-master',
-      reveal() {
-        frame.classList.remove('hidden');
-        toggle.setAttribute('aria-expanded', 'true');
-      }
-    };
+    return state.masterRaw?.inspect() || null;
   },
   onOpenSettings: () => { masterBar.setError(''); masterSettings.open(); },
   // #3137 — the bar's own Wrap/Upload buttons (newly un-pended) delegate their
@@ -13350,6 +13370,8 @@ $('filterClear').addEventListener('click', () => {
   renderProjects();
 });
 
+attachMasterFrame();
+attachAdvisorFrame();
 if (isMasterPopout) enterMasterPopoutMode(document, toggleMaster);
 
 // ── Medusa upstream & local Hub drift (#2956) ──

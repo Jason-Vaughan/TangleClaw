@@ -302,6 +302,10 @@
   </div>
 
   <!-- Terminal Viewport -->
+    <div class="admin-raw-controls" id="terminalFrameControls" hidden>
+      <span role="status"></span>
+      <button type="button" class="banner-btn" aria-controls="terminalFrame">Open read-only</button>
+    </div>
   <div class="terminal-viewport" id="terminalViewport">
     <iframe id="terminalFrame" class="terminal-frame" title="Terminal session"></iframe>
     <div class="tc-session-watermark" aria-hidden="true"><img src="/tangleclaw-logo.png" onerror="this.onerror=null;this.src='/logo-icon.png'" alt=""></div>
@@ -355,7 +359,7 @@
        session `tangleclaw-master`. The iframe src is set by session.js ONLY
        after POST /api/master/ensure succeeds (ttyd cannot create sessions). -->
   <div class="drawer-backdrop" id="masterBackdrop"></div>
-  <aside class="master-drawer" id="masterDrawer" role="dialog" aria-label="Admin Fleet" aria-modal="true">
+  <aside class="master-drawer" id="masterDrawer" role="dialog" aria-label="Admin Fleet" aria-modal="true" inert>
     <div class="drawer-handle" aria-hidden="true"></div>
     <div class="master-drawer-header">
       <span class="master-drawer-title">&#129504; Admin Fleet</span>
@@ -366,8 +370,12 @@
          sourced in `tcCreateMasterControlBar` so a change reaches both
          surfaces, rather than two hand-written rows that drift. -->
     <div class="master-status-row" id="masterDrawerBar"></div>
+    <div class="admin-raw-controls" id="masterDrawerFrameControls" hidden>
+      <span role="status"></span>
+      <button type="button" class="banner-btn" aria-controls="masterDrawerFrame">Open read-only</button>
+    </div>
     <div class="master-drawer-frame-wrap">
-      <iframe id="masterDrawerFrame" class="master-drawer-frame" title="Admin-PM terminal"></iframe>
+      <iframe id="masterDrawerFrame" hidden inert tabindex="-1" class="master-drawer-frame" title="Admin-PM terminal"></iframe>
     </div>
   </aside>
 
@@ -377,7 +385,7 @@
        duplicating them; only the ids differ. The iframe src is set by
        session.js ONLY after POST /api/advisor/launch succeeds. -->
   <div class="drawer-backdrop" id="advisorBackdrop"></div>
-  <aside class="master-drawer" id="advisorDrawer" role="dialog" aria-label="Advisor" aria-modal="true">
+  <aside class="master-drawer" id="advisorDrawer" role="dialog" aria-label="Advisor" aria-modal="true" inert>
     <div class="drawer-handle" aria-hidden="true"></div>
     <div class="master-drawer-header">
       <span class="master-drawer-title">Advisor</span>
@@ -387,8 +395,12 @@
          component the dashboard panel uses — single-sourced in
          `tcCreateAdvisorControlBar` so a change reaches both surfaces. -->
     <div class="master-status-row" id="advisorDrawerBar"></div>
+    <div class="admin-raw-controls" id="advisorDrawerFrameControls" hidden>
+      <span role="status"></span>
+      <button type="button" class="banner-btn" aria-controls="advisorDrawerFrame">Open read-only</button>
+    </div>
     <div class="master-drawer-frame-wrap">
-      <iframe id="advisorDrawerFrame" class="master-drawer-frame" title="Advisor terminal"></iframe>
+      <iframe id="advisorDrawerFrame" hidden inert tabindex="-1" class="master-drawer-frame" title="Advisor terminal"></iframe>
     </div>
   </aside>
 

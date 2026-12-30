@@ -8847,3 +8847,18 @@ html:not([data-tc-raw-allowed="yes"]) .v6-chat-hood-terminal-frame[data-raw-mode
 .v6-charter-section-body { overflow-wrap: anywhere; }
 .v6-charter-runtime-links { margin: 6px 0; padding-left: 20px; }
 .v6-charter-kaizen-dispositions { margin: 6px 0; padding-left: 20px; }
+
+/* Admin terminals never participate in focus or layout while closed. */
+.master-panel:not(.open) { display: none !important; }
+.admin-raw-controls[hidden], iframe[hidden][inert] { display: none !important; }
+.admin-raw-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px;
+  font-size: 13px;
+}
+iframe[data-raw-mode="view"] { pointer-events: none; }
+html:not([data-tc-raw-allowed="yes"]) iframe[data-raw-mode],
+.tc-privacy-blur iframe[data-raw-mode] { visibility: hidden; }

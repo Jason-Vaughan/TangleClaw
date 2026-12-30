@@ -93,7 +93,13 @@ describe('Project Master drawer — session page (chunk G slice 3, #331)', () =>
         loadModel(...a) { barCalls.push(['loadModel', ...a]); },
         loadAccess(...a) { barCalls.push(['loadAccess', ...a]); }
       };
-      const win = { tcWireTerminalFrame: (...a) => { wireCalls.push(a); } };
+      const win = {
+        tcWireTerminalFrame: (...a) => { wireCalls.push(a); },
+        tcAdminRaw(id, opts) {
+          assert.equal(opts.target().seat, 'master');
+          return ids[id]._adminRaw = { view: () => { ids[id].viewRequested = true; }, stop() {} };
+        }
+      };
       const sandbox = { document: doc, sessionState, api, masterBar, window: win };
       const names = Object.keys(sandbox);
       const src = ['function setMasterDrawerStatus(', 'function openMasterDrawer(', 'function closeMasterDrawer(',
@@ -119,7 +125,17 @@ describe('Project Master drawer — session page (chunk G slice 3, #331)', () =>
       const { fns, ids, wireCalls } = harness({ apiResult: { created: true, engine: { name: 'claude' } } });
       await fns.ensureMasterDrawerAttached();
       assert.equal(wireCalls.length, 1, 'a successful ensure must wire the terminal frame');
-      assert.equal(ids.masterDrawerFrame.src, '/terminal/?arg=tangleclaw-master');
+      assert.equal(ids.masterDrawerFrame.src, undefined);
+      assert.equal(ids.masterDrawerFrame.viewRequested, true);
+    });
+
+    it('invalidates a successful but late ensure on close (#4482)', async () => {
+      const { fns, ids, wireCalls } = harness();
+      fns.openMasterDrawer();
+      fns.closeMasterDrawer();
+      await Promise.resolve();
+      assert.equal(ids.masterDrawer.inert, true);
+      assert.equal(wireCalls.length, 0);
     });
 
     it('does not attach when ensure fails, and reports the server message with a retry affordance', async () => {
@@ -232,5 +248,83 @@ describe('Project Master drawer — session page (chunk G slice 3, #331)', () =>
       assert.match(css, /\.master-dot\.pending \{/);
       assert.match(css, /\.master-dot\.down \{/);
     });
+  });
+});
+
+describe('Admin attachment retirement (#4482)', () => {
+  for (const id of ['masterFrame', 'advisorFrame', 'masterDrawerFrame', 'advisorDrawerFrame']) {
+    it(id + ' cancels a late mint without installing a ticket or moving focus', async () => {
+      const win = require('./_api-helper-globals')();
+      const requests = [];
+      let complete;
+      let blurred = 0;
+      const action = new EventTarget();
+      const root = Object.assign(new EventTarget(), {
+        classList: { contains: () => false }, getAttribute: () => 'yes'
+      });
+      const bar = { querySelector: selector => selector === 'button' ? action : {} };
+      let frame = {
+        isConnected: true, closest: () => null, classList: { add() {} }, removeAttribute() {},
+        blur() { blurred++; }, contentDocument: { activeElement: { blur() { blurred++; } } },
+        cloneNode() { return { ...this }; }, replaceWith(next) { frame = next; }
+      };
+      Object.assign(win, {
+        AbortController, MutationObserver: class { observe() {} }, addEventListener() {},
+        localStorage: { getItem: () => '0' },
+        document: { documentElement: root, visibilityState: 'visible', addEventListener() {},
+          getElementById(key) { return key === id ? frame : key === id + 'Controls' ? bar : null; } },
+        tcFetch(url, opts) {
+          assert.equal(url, '/api/admin-fleet/raw-terminal');
+          requests.push(JSON.parse(opts.body));
+          if (requests.length > 1) return Promise.resolve({});
+          return new Promise(resolve => { complete = resolve; });
+        }
+      });
+      const seat = id.startsWith('master') ? 'master' : 'advisor';
+      const raw = win.tcAdminRaw(id, { target: () => ({ seat }), current: () => true });
+      const pending = raw.view();
+      assert.deepEqual(requests, [{ seat, mode: 'view' }]);
+      const before = blurred;
+      root.dispatchEvent(new Event('tc:raw-stop'));
+      assert.equal(blurred, before + 2);
+      const view = 'd'.repeat(32);
+      complete({ ok: true, json: async () => ({ seat, view, mode: 'view', ticket: 'a'.repeat(64) }) });
+      assert.equal(await pending, null);
+      await new Promise(resolve => setImmediate(resolve));
+      assert.deepEqual(requests[1], { cancel: view });
+      assert.equal(frame.inert, true);
+      assert.equal(frame.tabIndex, -1);
+      assert.equal(frame.takeRawTicket, null);
+      assert.equal(raw.inspect(), null);
+      assert.ok(!frame.src);
+    });
+  }
+
+  it('selects only verified utility projects and fails closed on stale status and collisions', () => {
+    const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'session.js'), 'utf8');
+    for (const name of ['Admin-Claude', 'Admin-Codex', 'Admin-AGY', 'Admin-Grok', 'Admin-Other']) {
+      const project = { name, id: 10 };
+      const state = { project, session: { project: name, active: true, sessionId: 41 } };
+      const win = { tcAdminRaw: (id, options) => ({ ...options, stop() {} }) };
+      const bind = new Function('projectName', 'sessionState', 'window',
+        liftDeclaration(source, 'function bindUtilityTerminal(') + '\nreturn bindUtilityTerminal;')(name, state, win);
+      bind(project);
+      if (name === 'Admin-Other') {
+        assert.equal(state.utilityRaw, undefined);
+        continue;
+      }
+      const raw = state.utilityRaw;
+      const target = raw.target();
+      assert.equal(raw.current(target), false);
+      project.adminUtilitySeat = 'collision';
+      assert.equal(raw.current(target), false);
+      project.adminUtilitySeat = name.toLowerCase();
+      assert.ok(raw.current(target));
+      assert.equal(raw.url, '/api/sessions/' + name + '/raw-terminal');
+      state.session.sessionId++;
+      assert.equal(raw.current(target), false);
+      state.session.active = false;
+      assert.equal(raw.current(raw.target()), false);
+    }
   });
 });

@@ -138,9 +138,10 @@ describe('Project Master pane — landing page (chunk G slice 2, #331)', () => {
       assert.match(js, /onRetry: ensureMasterAttached/);
     });
 
-    it('the iframe attaches to the reserved tmux session, once per page load', () => {
-      assert.match(masterSection, /frame\.src = '\/terminal\/\?arg=tangleclaw-master';/);
-      assert.match(masterSection, /if \(frame\.dataset\.attached === 'true'\) return;/);
+    it('reserves the master seat and never constructs a writable ttyd URL', () => {
+      assert.doesNotMatch(masterSection, /terminal\/\?arg=tangleclaw-master/);
+      assert.match(masterSection, /target: \(\) => \(\{ seat: 'master' \}\)/);
+      assert.match(masterSection, /state\.masterRaw\.view\(\)/);
     });
 
     it('re-ensure is re-entrant-guarded', () => {
@@ -775,11 +776,51 @@ describe('Project Master pane — landing page (chunk G slice 2, #331)', () => {
           ${liftDeclaration(js, 'async function _dispatchNextQueuedMasterSend(')}
           ${liftDeclaration(js, 'async function sendMasterChatMessage(')}
           ${liftDeclaration(js, 'function addMasterChatWorkspace(')}
-          return { addMasterChatWorkspace, sendMasterChatMessage };
+          ${liftDeclaration(js, 'function cancelMasterReadback(')}
+          return { addMasterChatWorkspace, sendMasterChatMessage, cancelMasterReadback };
         `)(doc, api);
         sandbox.addMasterChatWorkspace();
         return { doc, ids, sandbox };
       }
+
+      it('waits for visible readback once and keeps the draft if the attachment is lost (#4482)', async () => {
+        const term = makeFakeTerm([]);
+        const { doc, ids, sandbox } = mountChatWorkspace(term);
+        let finish;
+        let calls = 0;
+        ids.masterFrame._adminRaw = {
+          inspect: () => null,
+          view: () => { calls++; return new Promise(resolve => { finish = resolve; }); }
+        };
+        const input = doc.getElementById('masterChatInput');
+        input.value = 'keep this draft';
+        const sending = sandbox.sendMasterChatMessage();
+        await sandbox.sendMasterChatMessage();
+        assert.equal(calls, 1);
+        finish(null);
+        await sending;
+        assert.equal(input.value, 'keep this draft');
+        assert.equal(input.readOnly, false);
+        assert.deepEqual(term.pasted, []);
+      });
+
+      it('cancels queued sends and ignores a late command answer after close (#4482)', async () => {
+        const sent = [];
+        let finish;
+        const { doc, sandbox } = mountChatWorkspace(makeFakeTerm([]), (url, opts) => {
+          sent.push(JSON.parse(opts.body).command);
+          return new Promise(resolve => { finish = resolve; });
+        });
+        const input = doc.getElementById('masterChatInput');
+        input.value = 'first';
+        const pending = sandbox.sendMasterChatMessage();
+        input.value = 'second';
+        await sandbox.sendMasterChatMessage();
+        sandbox.cancelMasterReadback();
+        finish({ ok: true });
+        await pending;
+        assert.deepEqual(sent, ['first']);
+      });
 
       it('a) sends text + "\\r" to term.paste and renders a .is-user bubble', async () => {
         const term = makeFakeTerm([]);

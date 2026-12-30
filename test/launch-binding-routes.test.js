@@ -191,6 +191,7 @@ const SIGNED_IN_OPERATOR = Object.freeze([
   'POST /api/session-rules/bulk-decide',
   'POST /api/session-rules/promote',
   'POST /api/sessions/:project/raw-terminal',
+  'POST /api/admin-fleet/raw-terminal',
   // #2956: fast-forwards the local Medusa checkout and/or restarts
   // com.medusa.hub — a mutation against a real git checkout and a real
   // system service, reviewed the same way any other authority-granting
@@ -334,6 +335,26 @@ describe('Modern Raw terminal isolation (#4448)', () => {
     }, browser, Buffer.alloc(0), identity);
     return browser;
   };
+
+  it('binds fixed grants to their owner and rejects replacement before attach (#4482)', async () => {
+    const fixed = (seat, mode) => broker.mint({ seat, mode }, session, () => signedIn);
+    await assert.rejects(mint({ seat: 'master' }));
+    await assert.rejects(fixed('other', 'input'));
+    const grant = await fixed('master', 'view');
+    assert.equal(grant.seat, 'master');
+    assert.ok(!('projectId' in grant) && !('sessionId' in grant));
+    assert.throws(() => broker.cancel(grant.view, session));
+    assert.throws(() => broker.cancel(grant.view, { ...session, id: 999 }, true));
+    live = { ...exact, launch: 'replaced' };
+    const closed = once(owned[0].child, 'close');
+    assert.ok((await open(grant)).destroyed);
+    await closed;
+    const second = await fixed('advisor', 'input');
+    assert.ok(owned[1].args.includes('--writable'));
+    const done = once(owned[1].child, 'close');
+    broker.cancel(second.view, session, true);
+    await done;
+  });
 
   it('isolates a view from writable ttyd, script args, history, updates and resizing', async () => {
     const grant = await mint();
@@ -539,6 +560,8 @@ it('admits only an unmixed signed-in operator from the dashboard for Raw (#4448)
     await new Promise(resolve => listener.listen(0, '127.0.0.1', resolve));
     const url = '/api/sessions/example/raw-terminal';
     const body = { mode: 'view', projectId: 2, sessionId: 8 };
+    const adminBody = { seat: 'advisor', mode: 'view' };
+    const admin = (headers, payload = adminBody) => sendAs(listener, 'POST', '/api/admin-fleet/raw-terminal', payload, headers);
     const post = (headers, payload = body) => sendAs(listener, 'POST', url, payload, headers);
     store.config.save({ ...store.config.load(), setupComplete: true, authEnabled: true, basicAuthUser: null, basicAuthHash: null });
     const signed = await signInOperator(listener);
@@ -547,9 +570,17 @@ it('admits only an unmixed signed-in operator from the dashboard for Raw (#4448)
       { ...signed, Authorization: 'Bearer other' }, { ...signed, 'X-TangleClaw-Project-Id': '2' },
       { ...signed, 'X-TangleClaw-Engine-Thread': 'mixed' }, { ...signed, 'X-TangleClaw-Workspace-Id': 'other' }]) {
       assert.ok((await post(headers)).status >= 400);
+      assert.ok((await admin(headers)).status >= 400);
     }
     assert.equal((await post(signed, { ...body, mode: null })).status, 400);
     assert.equal(seen.length, 0);
+    for (const bad of [body, { ...adminBody, seat: 'admin-agy' }, { ...adminBody, mode: 'write' },
+      { ...adminBody, tmux: 'other' }, { ...adminBody, projectId: 3 }, { ...adminBody, cancel: 'a'.repeat(32) }]) {
+      assert.equal((await admin(signed, bad)).status, 400);
+    }
+    assert.equal((await admin(signed)).status, 200);
+    assert.deepEqual(seen.pop(), adminBody);
+    assert.equal((await admin(signed, { cancel: 'a'.repeat(32) })).status, 200);
     const reply = await post(signed);
     assert.equal(reply.status, 200, JSON.stringify(reply.data?.code));
     assert.match(reply.headers['cache-control'], /no-store/);

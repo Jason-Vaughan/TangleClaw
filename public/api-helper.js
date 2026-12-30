@@ -2102,6 +2102,7 @@
   function tcRunTerminalReadiness(win, frame, getTheme, onReady) {
     let attempts = 0;
     const tryApply = () => {
+      if (frame._adminRaw && !frame.isConnected) return;
       let iframeWin;
       try {
         iframeWin = frame.contentWindow;
@@ -3463,12 +3464,210 @@
     ['unreadable', 'The CLI could not be read.']
   ]);
 
+  // One attachment per visible surface. A replacement gets a new browsing
+  // context so a late ttyd page cannot claim the next grant's ticket.
+  function tcAdminRaw(id, options) {
+    const doc = global.document;
+    let frame = doc.getElementById(id);
+    if (frame._adminRaw) return frame._adminRaw;
+    const bar = doc.getElementById(id + 'Controls');
+    const action = bar.querySelector('button');
+    const status = bar.querySelector('[role="status"]');
+    const panel = frame.closest('.master-panel, .master-drawer');
+    const toggle = doc.getElementById(id.replace('Frame', 'UnderHoodToggle'));
+    const root = doc.documentElement;
+    let generation = 0;
+    let active = null;
+    let wanted = false;
+
+    function permitted() {
+      try {
+        const saved = global.localStorage.getItem('tc_privacyBlur');
+        return (saved === null || saved === '0') && doc.visibilityState === 'visible' &&
+          root.getAttribute('data-tc-raw-allowed') === 'yes' && !root.classList.contains('tc-privacy-blur') &&
+          frame.isConnected && !frame.closest('[inert]:not(iframe), [hidden]:not(iframe)') &&
+          (!panel || panel.classList.contains('open')) &&
+          (!doc.fullscreenElement || doc.fullscreenElement.contains(frame));
+      } catch { return false; }
+    }
+
+    function current(item) {
+      return item && item === active && wanted && permitted() && options.current(item.target);
+    }
+
+    function post(item, body, signal) {
+      return global.tcFetch(item.url, { method: 'POST', cache: 'no-store', signal, keepalive: !signal,
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    }
+
+    function cancel(item) {
+      if (item.view) post(item, { cancel: item.view }).catch(() => {});
+    }
+
+    function stop(collapse = true, message = '') {
+      generation++;
+      const old = active;
+      active = null;
+      wanted = !collapse;
+      bar.hidden = collapse;
+      if (toggle) toggle.setAttribute('aria-expanded', String(wanted));
+      action.disabled = false;
+      action.textContent = 'Open read-only';
+      status.textContent = message;
+      frame.inert = true;
+      frame.tabIndex = -1;
+      try { frame.contentDocument?.activeElement?.blur(); } catch { /* disposing a navigating frame */ }
+      frame.blur();
+      frame.hidden = true;
+      frame.classList.add('hidden');
+      frame.removeAttribute('data-raw-mode');
+      frame.takeRawTicket = frame.bindRawSocket = null;
+      if (!old) return;
+      old.abort.abort();
+      old.socket?.close();
+      global.clearTimeout(old.timer);
+      old.resolve(null);
+      cancel(old);
+      const blank = frame.cloneNode(false);
+      blank.removeAttribute('src');
+      blank._adminRaw = controller;
+      frame.replaceWith(blank);
+      frame = blank;
+      options.onStop?.();
+    }
+
+    function fail(item) {
+      if (active === item) stop(false, 'Terminal unavailable. Check the session and privacy settings.');
+    }
+
+    async function mint(item) {
+      try {
+        const response = await post(item, { ...item.target, mode: item.mode }, item.abort.signal);
+        if (!response.ok) return fail(item);
+        const grant = await response.json();
+        if (!/^[a-f0-9]{32}$/.test(grant.view)) return fail(item);
+        item.view = grant.view;
+        if (active !== item) return cancel(item);
+        if (!current(item) || grant.mode !== item.mode || !/^[a-f0-9]{64}$/.test(grant.ticket) ||
+            Object.keys(item.target).some(key => item.target[key] !== grant[key])) return fail(item);
+        let ticket = grant.ticket;
+        frame.referrerPolicy = 'no-referrer';
+        frame.takeRawTicket = () => {
+          if (!current(item) || frame.contentWindow.location.href !== frame.src) return null;
+          const proof = ticket;
+          ticket = null;
+          return proof;
+        };
+        frame.bindRawSocket = socket => {
+          if (!current(item) || item.socket) return socket.close();
+          item.socket = socket;
+          socket.addEventListener('close', () => fail(item), { once: true });
+          socket.addEventListener('error', () => fail(item), { once: true });
+          // ttyd sends title/preferences before any terminal data. Wait for
+          // an actual output frame and let xterm parse it before chat reads.
+          const output = event => {
+            const bytes = new Uint8Array(event.data);
+            if (bytes[0] !== 48 || bytes.length < 2) return;
+            socket.removeEventListener('message', output);
+            global.requestAnimationFrame(() => {
+              item.received = true;
+              ready(item);
+            });
+          };
+          socket.addEventListener('message', output);
+        };
+        tcWireTerminalFrame(global, frame, options.theme, () => {
+          if (!current(item)) return;
+          item.wired = true;
+          ready(item);
+        });
+        frame.hidden = false;
+        frame.classList.remove('hidden');
+        frame.dataset.rawMode = item.mode;
+        frame.src = '/raw-terminal/' + item.view + '/';
+      } catch { fail(item); }
+    }
+
+    function ready(item) {
+      if (!current(item) || item.ready || !item.wired || !item.received) return;
+      const term = frame.contentWindow.term || frame.contentWindow.terminal;
+      if (!term || item.socket.readyState !== 1) return fail(item);
+      global.clearTimeout(item.timer);
+      item.ready = true;
+      const input = item.mode === 'input';
+      frame.inert = !input;
+      frame.tabIndex = input ? 0 : -1;
+      status.textContent = input ? 'Input enabled' : 'Read only';
+      action.disabled = false;
+      action.textContent = input ? 'Return to read-only' : 'Enable input';
+      options.onReady?.();
+      item.resolve(term);
+    }
+
+    function open(mode = 'view') {
+      if (current(active) && active.mode === mode) return active.promise;
+      stop(false);
+      const target = options.target();
+      if (!permitted() || !target || !options.current(target)) {
+        status.textContent = 'Terminal unavailable. Check the session and privacy settings.';
+        return Promise.resolve(null);
+      }
+      const item = { target, mode, abort: new AbortController(),
+        url: target.seat ? '/api/admin-fleet/raw-terminal' : options.url };
+      item.promise = new Promise(resolve => { item.resolve = resolve; });
+      active = item;
+      action.disabled = true;
+      status.textContent = 'Connecting…';
+      item.timer = global.setTimeout(() => fail(item), 15000);
+      mint(item);
+      return item.promise;
+    }
+
+    function inspect() {
+      if (!current(active) || !active.ready || active.socket.readyState !== 1) return null;
+      return { arg: id, frame, binding: active, rawView: active.view, mode: active.mode };
+    }
+
+    action.addEventListener('click', () => {
+      const target = inspect();
+      if (target?.mode === 'view') {
+        if (global.confirm('Enable keyboard and paste input for this visible terminal?') &&
+            inspect()?.binding === target.binding) open('input');
+      } else open();
+    });
+    function revoke() {
+      if (active || wanted) stop(Boolean(toggle), 'Reopen to view the terminal.');
+      else generation++;
+    }
+    root.addEventListener('tc:raw-stop', revoke);
+    global.addEventListener('pagehide', revoke);
+    global.addEventListener('popstate', revoke);
+    global.addEventListener('hashchange', revoke);
+    doc.addEventListener('visibilitychange', () => { if (doc.hidden) revoke(); });
+    doc.addEventListener('fullscreenchange', revoke);
+    global.addEventListener('storage', event => {
+      if (event.key === 'tc_privacyBlur' || event.key === null) revoke();
+    });
+    const observer = new global.MutationObserver(() => {
+      if (active && (!current(active) || (!frame.hidden &&
+          (!frame.getClientRects().length || global.getComputedStyle(frame).visibility === 'hidden')))) revoke();
+    });
+    for (let el = frame.parentElement; el; el = el.parentElement) {
+      observer.observe(el, { attributes: true, attributeFilter: ['class', 'hidden', 'inert', 'data-tc-raw-allowed'] });
+    }
+    const controller = { stop, inspect, view: () => open(), get generation() { return generation; } };
+    frame._adminRaw = controller;
+    return controller;
+  }
+
   function wakeInspection(doc, resolve) {
     try {
       if (!resolve || doc.visibilityState !== 'visible' || doc.documentElement.classList.contains('tc-privacy-blur')) return null;
       const saved = global.localStorage.getItem('tc_privacyBlur');
-      if (saved !== '0' && !(saved === null && typeof global.tcOpenHelp === 'function')) return null;
+      if (saved !== '0' && !(saved === null && (typeof global.tcOpenHelp === 'function' ||
+        doc.documentElement.getAttribute('data-tc-raw-allowed') === 'yes'))) return null;
       const target = resolve();
+      if (saved === null && typeof global.tcOpenHelp !== 'function' && !target?.rawView) return null;
       if (!target || !target.frame || !target.frame.isConnected || !target.arg) return null;
       const frame = target.frame;
       if (!frame.contentDocument || frame.contentDocument.readyState !== 'complete') return null;
@@ -7076,6 +7275,7 @@
           + 'which is what restarting it is for. Reopening the drawer starts it again.')) return;
 
         setWakeBlock(null);
+        surfaceEl()?.querySelector?.('iframe')?._adminRaw?.stop();
         const result = await deps.apiMutate('/api/master/kill', 'POST', {});
         if (!result) {
           setError((deps.api && deps.api.lastError) || 'Admin-PM could not be stopped.');
@@ -7176,6 +7376,7 @@
     function getMasterTerm() {
       const frameId = deps.frameId || (p === 'masterPanel' ? 'masterFrame' : 'masterDrawerFrame');
       const frame = doc.getElementById(frameId);
+      if (frame?._adminRaw && frame._adminRaw.inspect()?.mode !== 'input') return null;
       try {
         const win = frame && frame.contentWindow;
         return (win && (win.term || win.terminal)) || null;
@@ -7206,6 +7407,7 @@
       if (nav && nav.clipboard && typeof nav.clipboard.readText === 'function') {
         try {
           const text = await nav.clipboard.readText();
+          if (getMasterTerm() !== term) return;
           if (text) {
             term.paste(text);
             if (typeof term.focus === 'function') term.focus();
@@ -7218,6 +7420,7 @@
         setError('Could not paste: this page cannot show the prompt it needs.');
         return;
       }
+      if (getMasterTerm() !== term) return;
       const entered = ask('Paste text into the Admin-PM terminal:');
       if (entered) {
         term.paste(entered);
@@ -7550,6 +7753,7 @@
           + 'the dashboard.\n\n'
           + 'Its sandbox under advisor-sandbox/ survives. The conversation it is holding does not — '
           + 'which is what restarting it is for. Launch starts it again.')) return;
+        surfaceEl()?.querySelector?.('iframe')?._adminRaw?.stop();
         const result = await deps.apiMutate('/api/advisor/kill', 'POST', {});
         if (!result) {
           setError((deps.api && deps.api.lastError) || 'The Advisor could not be stopped.');
@@ -8666,6 +8870,7 @@
   global.tcMasterGuardDegradedLabels = TC_MASTER_GUARD_DEGRADED;
   global.tcMasterControlBarMarkup = tcMasterControlBarMarkup;
   global.tcWakeNoticeAfter = tcWakeNoticeAfter;
+  global.tcAdminRaw = tcAdminRaw;
   global.tcPaintWakeBlock = tcPaintWakeBlock;
   global.tcCreateMasterControlBar = tcCreateMasterControlBar;
   global.tcSanitizeMasterAttachmentFilename = tcSanitizeMasterAttachmentFilename;

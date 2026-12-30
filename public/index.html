@@ -140,13 +140,17 @@
        surface IS the terminal: an attach-only ttyd iframe onto the reserved
        tmux session. The iframe src is set by ui.js ONLY after
        POST /api/master/ensure succeeds (ttyd cannot create sessions). -->
-  <div id="masterPanel" class="master-panel" aria-label="Admin Fleet">
+  <div id="masterPanel" class="master-panel" aria-label="Admin Fleet" inert>
     <!-- The Master control bar (#768 chunk 2) renders here, from the same
          component the session drawer uses. Empty on purpose — see the drawer's
          twin in session.html. -->
     <div class="master-status-row" id="masterPanelBar"></div>
+    <div class="admin-raw-controls" id="masterFrameControls" hidden>
+      <span role="status"></span>
+      <button type="button" class="banner-btn" aria-controls="masterFrame">Open read-only</button>
+    </div>
     <div class="master-frame-wrap">
-      <iframe id="masterFrame" class="master-frame" title="Admin-PM terminal"></iframe>
+      <iframe id="masterFrame" hidden inert tabindex="-1" class="master-frame" title="Admin-PM terminal"></iframe>
     </div>
   </div>
 
@@ -155,10 +159,14 @@
        name) rather than duplicating them; only the ids differ, and the
        #advisorPanel/#advisorFrame fullscreen override lives beside Master's
        own in shared-controls.css. -->
-  <div id="advisorPanel" class="master-panel" aria-label="Advisor">
+  <div id="advisorPanel" class="master-panel" aria-label="Advisor" inert>
     <div class="master-status-row" id="advisorPanelBar"></div>
+    <div class="admin-raw-controls" id="advisorFrameControls" hidden>
+      <span role="status"></span>
+      <button type="button" class="banner-btn" aria-controls="advisorFrame">Open read-only</button>
+    </div>
     <div class="master-frame-wrap">
-      <iframe id="advisorFrame" class="master-frame" title="Advisor terminal"></iframe>
+      <iframe id="advisorFrame" hidden inert tabindex="-1" class="master-frame" title="Advisor terminal"></iframe>
     </div>
   </div>
 

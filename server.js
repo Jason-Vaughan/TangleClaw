@@ -2120,9 +2120,18 @@ function rawHeaders(res) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
 }
 
+route('POST', '/api/admin-fleet/raw-terminal', (req, res, _params, body) => {
+  return serveRawGrant(req, res, null, body);
+}, { maxBodySize: 1024, signedInOperator: { action: 'open an Admin Fleet terminal' }, gatedAction: 'session-command' });
+
 route('POST', '/api/sessions/:project/raw-terminal', async (req, res, params, body) => {
+  return serveRawGrant(req, res, params.project, body);
+}, { maxBodySize: 1024, signedInOperator: { action: 'open a Raw terminal' }, gatedAction: 'session-command' });
+
+async function serveRawGrant(req, res, project, body) {
   rawHeaders(res);
-  const target = store.projects.getByName(params.project);
+  const fixed = project === null;
+  const target = fixed ? null : store.projects.getByName(project);
   if (target && coordinatorGateRefused(req, res, target.id, 'session-command')) return;
   const session = req.tcSession;
   if (!rawBrowser(req, req.tcGateState, session) || _operatorProofOf(req).clearance !== 'operator-verified') {
@@ -2130,14 +2139,16 @@ route('POST', '/api/sessions/:project/raw-terminal', async (req, res, params, bo
   }
   const broker = rawBrokers.get(req.socket.server);
   const keys = Object.keys(body || {}).sort().join(',');
-  const cancelling = keys === 'cancel' && /^[a-f0-9]{32}$/.test(body.cancel);
-  if (!cancelling && (keys !== 'mode,projectId,sessionId' || !['view', 'input'].includes(body.mode) ||
-    !Number.isSafeInteger(body.projectId) || !Number.isSafeInteger(body.sessionId))) {
+  const cancelling = keys === 'cancel' && typeof body.cancel === 'string' && /^[a-f0-9]{32}$/.test(body.cancel);
+  const validTarget = fixed
+    ? keys === 'mode,seat' && ['master', 'advisor'].includes(body.seat)
+    : keys === 'mode,projectId,sessionId' && Number.isSafeInteger(body.projectId) && Number.isSafeInteger(body.sessionId);
+  if (!cancelling && (!validTarget || !['view', 'input'].includes(body.mode))) {
     return errorResponse(res, 400, 'Choose a live session and a terminal mode.', 'BAD_REQUEST');
   }
   try {
     if (cancelling) {
-      broker.cancel(body.cancel, session);
+      broker.cancel(body.cancel, session, fixed);
       return jsonResponse(res, 200, { ok: true });
     }
     const token = authSession.tokenFromRequest(req);
@@ -2146,13 +2157,13 @@ route('POST', '/api/sessions/:project/raw-terminal', async (req, res, params, bo
     const abort = new AbortController();
     res.once('close', () => { if (!res.writableFinished) abort.abort(); });
     if (res.destroyed) return;
-    const grant = await broker.mint({ project: params.project, ...body }, session, authenticated, abort.signal);
-    if (res.destroyed) return broker.cancel(grant.view, session);
+    const grant = await broker.mint(fixed ? body : { project, ...body }, session, authenticated, abort.signal);
+    if (res.destroyed) return broker.cancel(grant.view, session, fixed);
     return jsonResponse(res, 200, grant);
   } catch {
     if (!res.destroyed) return errorResponse(res, 409, 'Raw terminal unavailable for this session.', 'RAW_UNAVAILABLE');
   }
-}, { maxBodySize: 1024, signedInOperator: { action: 'open a Raw terminal' }, gatedAction: 'session-command' });
+}
 
 // POST /api/auth/logout — end this session.
 //
@@ -5678,6 +5689,8 @@ route('GET', '/api/projects/:name', async (req, res, params) => {
   // them — and only then is the clone measured at all. Cached; never waits.
   if (projectView.seesWhole(reader, project)) {
     project.checkout = checkoutFreshness.projectCheckout(project, { config: store.config.load() });
+    const seat = ttydAttach.utilityIdentity(project);
+    if (seat) project.adminUtilitySeat = seat;
   }
   jsonResponse(res, 200, projectView.shapeProject(reader, project));
 });
