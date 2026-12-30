@@ -4,10 +4,9 @@
 # The decision itself lives in lib/roadmap-vercel-guard.js, which this just
 # calls into so the logic stays unit-testable without a shell harness.
 #
-# Root-level vercel.json wires this script for repository-root evaluation. The
-# website-root config carries the equivalent branch check in-place. Because
-# gh-pages has no website directory or config file, the Operator must also set
-# the project-level branch exclusion described in the #2258 cutover runbook.
+# The root vercel.json retains this guard after the site moved out (#4444).
+# Skip gh-pages and any checkout lacking website/package.json, including
+# checkouts with generated files left in the old directory.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 

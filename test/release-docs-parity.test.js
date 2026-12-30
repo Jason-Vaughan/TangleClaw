@@ -64,22 +64,11 @@ describe('the retired names stay out of active copy (#4423)', () => {
     return { root, write };
   }
 
-  const card = 'website/src/app/page.tsx';
-  const copy = '<h1>Project Master</h1>';
-
-  it('accepts the retired root website both absent and present without reading its copy', (t) => {
+  it('flags retired names in active files, including nested website directories', (t) => {
     const { root, write } = sourceFixture(t);
-    const active = readSources(root);
-    assert.deepEqual(scan(active), []);
-    write(card, copy);
-    write('website/src/other.tsx', copy);
-    assert.deepEqual(readSources(root), active);
-  });
-
-  it('flags the same copy in active files and nested website directories', (t) => {
-    const { root, write } = sourceFixture(t);
-    write(card, copy);
-    const paths = ['docs/website/guide.md', 'lib/website/src/app/page.tsx', 'public/index.html', 'public/' + card];
+    const copy = '<h1>Project Master</h1>';
+    const paths = ['docs/website/guide.md', 'lib/website/src/app/page.tsx', 'public/index.html',
+      'public/website/src/app/page.tsx'];
     for (const file of paths) write(file, copy);
     assert.deepEqual(scan(readSources(root)).map((hit) => hit.split('. Use ')[0]),
       paths.map((file) => `${file}:1: "Project Master"`));

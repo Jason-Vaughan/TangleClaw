@@ -187,9 +187,6 @@ function scan(files, allowed = []) {
   return findings;
 }
 
-// The live site moved to Jason-Vaughan/TangleClaw-Website. Until #4444 in
-// milestone #180 deletes the retired root website/, omit it from discovery
-// and required inputs. Keep nested website/ directories in active roots.
 const roots = ['public', 'bin', 'lib', 'scripts', 'data', 'docs'];
 // data/ also holds ignored runtime state. Only enter the product's source directories.
 const productData = new Set(['engines', 'doc-parity', 'hooks', 'global-rules.md', 'orchestration-profiles.json',

@@ -1,13 +1,7 @@
 'use strict';
 
-// Cross-checks the two public-facing surfaces this repo documents its
-// supported engines on -- docs/engine-guide.md and the marketing website
-// (website/src/app/page.tsx) -- so adding (or removing) a Built-in Engine
-// on one and forgetting the other is a failing test, not a silent drift
-// discovered later by a reader (#3375, xAI Grok Build).
-//
-// No subprocess, no node:sqlite, no socket: plain fs reads against two
-// tracked files, matching the `small` tier's own contract.
+// Compare the guide and public README with the profiles shipped by this repo.
+// Live site parity is checked at release exit (docs/release-process.md).
 
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
@@ -15,16 +9,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const ENGINE_GUIDE_PATH = path.join(__dirname, '..', 'docs', 'engine-guide.md');
-const WEBSITE_PAGE_PATH = path.join(__dirname, '..', 'website', 'src', 'app', 'page.tsx');
+const ENGINE_DIR = path.join(__dirname, '..', 'data', 'engines');
 
 /** @returns {string} */
 function readEngineGuide() {
   return fs.readFileSync(ENGINE_GUIDE_PATH, 'utf8');
-}
-
-/** @returns {string} */
-function readWebsitePage() {
-  return fs.readFileSync(WEBSITE_PAGE_PATH, 'utf8');
 }
 
 /**
@@ -72,34 +61,18 @@ describe('docs/engine-guide.md documents Grok Build (#3375)', () => {
   });
 });
 
-describe('the public marketing website mentions Grok Build alongside the other engines (#3375)', () => {
-  it('includes Grok Build in the hero engine badge list', () => {
-    assert.match(readWebsitePage(), /<span>Grok Build<\/span>/);
+describe('public engine documentation matches the shipped profiles (#3375, #4444)', () => {
+  it('documents every shipped engine exactly once and lists no retired engines', () => {
+    const shipped = fs.readdirSync(ENGINE_DIR)
+      .filter((file) => file.endsWith('.json'))
+      .map((file) => JSON.parse(fs.readFileSync(path.join(ENGINE_DIR, file), 'utf8')).name);
+    assert.deepEqual(builtInEngineNames(readEngineGuide()).sort(), shipped.sort());
   });
 
-  it('includes Grok Build in the cross-engine orchestration feature description', () => {
-    const page = readWebsitePage();
-    const marker = '"Coordinate across AI engines"';
-    const idx = page.indexOf(marker);
-    assert.notEqual(idx, -1, 'expected the "Coordinate across AI engines" feature entry to still exist');
-    assert.match(page.slice(idx, idx + 300), /Grok Build/);
-  });
-
-  it('includes Grok Build in the V6 cross-engine orchestration capability description', () => {
-    const page = readWebsitePage();
-    const marker = '"Cross-engine orchestration"';
-    const idx = page.indexOf(marker);
-    assert.notEqual(idx, -1, 'expected the "Cross-engine orchestration" capability entry to still exist');
-    assert.match(page.slice(idx, idx + 300), /Grok Build/);
-  });
-});
-
-describe('every docs/engine-guide.md Built-in Engine name also appears somewhere on the public website (#3375 parity)', () => {
-  it('cross-references each engine name, so a future addition to one surface cannot silently skip the other', () => {
-    const guide = readEngineGuide();
-    const page = readWebsitePage();
-    for (const name of builtInEngineNames(guide)) {
-      assert.ok(page.includes(name), `"${name}" is documented in docs/engine-guide.md but never appears on the public website`);
+  it('names every built-in engine in the public README', () => {
+    const readme = fs.readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8');
+    for (const name of builtInEngineNames(readEngineGuide())) {
+      assert.ok(readme.includes(name), `Missing built-in engine in README.md: ${name}`);
     }
   });
 });
