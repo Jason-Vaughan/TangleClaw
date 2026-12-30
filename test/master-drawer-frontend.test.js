@@ -314,7 +314,7 @@ describe('Admin attachment retirement (#4482)', () => {
       const ctx = {
         projectName: name, sessionState: state, window: win,
         document: { getElementById: id => id === 'commandInput' ? input : {} },
-        buildUpdatePrompt: () => 'update', showBannerActionToast() {}, addToHistory() {}, setTimeout() {},
+        buildUpdatePrompt: () => 'update', showBannerActionToast() {}, addToHistory() {}, setTimeout: () => {},
         apiMutate: async (_url, method, body) => { posts.push([method, body.command]); return { ok: true }; }
       };
       const actions = new Function(...Object.keys(ctx), [
