@@ -56,11 +56,12 @@ const TC_BIN = path.join(__dirname, '..', 'bin', 'tc');
  * in-process test server — same shape as test/tc-cli.test.js).
  * @param {string[]} args
  * @param {object} env
+ * @param {{bin?: string, cwd?: string}} [opts] - Run a staged copy from a separate project.
  * @returns {Promise<{code: number, stdout: string, stderr: string}>}
  */
-function runTc(args, env) {
+function runTc(args, env, { bin = TC_BIN, cwd } = {}) {
   return new Promise((resolve) => {
-    execFile(TC_BIN, args, { env: { TANGLECLAW_HOME: baseDir(), ...env }, encoding: 'utf8' }, (err, stdout, stderr) => {
+    execFile(bin, args, { cwd, env: { TANGLECLAW_HOME: baseDir(), ...env }, encoding: 'utf8' }, (err, stdout, stderr) => {
       resolve({ code: err ? err.code : 0, stdout, stderr });
     });
   });
@@ -2915,6 +2916,7 @@ describe('tc usage windows — percentages are labelled as remaining, and the pr
 // need no new entry -- these tests live here instead.
 describe('scripts/stage-tc-cli.js', () => {
   const stageTcCli = require('../scripts/stage-tc-cli');
+  const names = ['manual-manifest.json', 'ai-doc-manifest.json'];
   let tmpDir, repoRoot, stagedDir;
 
   function writeVersion(version) {
@@ -2931,6 +2933,8 @@ describe('scripts/stage-tc-cli.js', () => {
     repoRoot = path.join(tmpDir, 'repo');
     stagedDir = path.join(tmpDir, 'staged');
     fs.mkdirSync(repoRoot, { recursive: true });
+    fs.mkdirSync(path.join(repoRoot, 'docs'));
+    for (const name of names) fs.writeFileSync(path.join(repoRoot, 'docs', name), JSON.stringify({ name }));
     writeVersion('1.0.0');
     writeBinTc('#!/usr/bin/env node\nconsole.log("v1");\n');
     fs.mkdirSync(path.join(repoRoot, 'lib', 'sub'), { recursive: true });
@@ -2949,6 +2953,81 @@ describe('scripts/stage-tc-cli.js', () => {
     assert.equal(fs.readFileSync(path.join(stagedDir, 'bin', 'tc'), 'utf8'), '#!/usr/bin/env node\nconsole.log("v1");\n');
     assert.equal(fs.readFileSync(path.join(stagedDir, 'lib', 'tc-verbs.js'), 'utf8'), 'module.exports = {};\n');
     assert.equal(fs.readFileSync(path.join(stagedDir, 'lib', 'sub', 'deep.js'), 'utf8'), 'module.exports = 1;\n');
+  });
+
+  it('runs the staged docs commands from an unrelated project and honors relative --file overrides (#4464)', async () => {
+    const cwd = path.join(tmpDir, 'unrelated-project');
+    fs.mkdirSync(cwd);
+    const home = path.join(tmpDir, 'home');
+    const installed = path.join(home, 'tc-cli-staged');
+    stageTcCli.stageTcCli({ stagedDir: installed });
+    assert.deepEqual(fs.readdirSync(path.join(installed, 'docs')).sort(), [...names].sort());
+    const docs = async (...args) => {
+      const result = await runTc(['docs', ...args], {
+        PATH: process.env.PATH, HOME: tmpDir, TANGLECLAW_HOME: home, TANGLECLAW_API: 'http://127.0.0.1:1'
+      }, { bin: path.join(installed, 'bin', 'tc'), cwd });
+      assert.equal(result.code, 0, result.stderr);
+      return JSON.parse(result.stdout);
+    };
+    const manual = await docs('manual', 'list');
+    assert.ok(manual.some((page) => page.id === 'release-notes'));
+    const routed = await docs('router', 'role', 'worker');
+    assert.equal(routed.found, true);
+    assert.ok(routed.entries.some((topic) => topic.id === 'tc-command-reference'));
+
+    fs.writeFileSync(path.join(cwd, 'custom.json'), JSON.stringify({
+      schema: 'tc.manual-manifest/v1',
+      pages: [{ id: 'custom', path: 'docs/custom.md', title: 'Custom', audience: ['human'], surfaces: ['docs/custom.md'], sections: [] }]
+    }));
+    fs.writeFileSync(path.join(cwd, 'router.json'), JSON.stringify({ schema: 'tc.ai-doc-manifest/v1', topics: [] }));
+    assert.deepEqual((await docs('manual', 'list', '--file', 'custom.json')).map((p) => p.id), ['custom']);
+    assert.deepEqual(await docs('router', 'role', 'worker', '--file', 'router.json'), { found: true, entries: [] });
+  });
+
+  it('upgrades an old marker once and leaves unrelated staged docs alone', () => {
+    const first = stageTcCli.stageTcCli({ repoRoot, stagedDir });
+    const marker = path.join(stagedDir, '.stage-manifest.json');
+    const old = { ...first.fingerprint };
+    delete old.docsSha256;
+    fs.writeFileSync(marker, JSON.stringify(old));
+    const extra = path.join(stagedDir, 'docs', 'extra.md');
+    fs.writeFileSync(extra, 'keep');
+    assert.equal(stageTcCli.stageTcCli({ repoRoot, stagedDir }).reason, 'changed');
+    assert.equal(fs.readFileSync(extra, 'utf8'), 'keep');
+    assert.equal(stageTcCli.stageTcCli({ repoRoot, stagedDir }).reason, 'up-to-date');
+  });
+
+  for (const name of names) {
+    it(`refreshes a docs-only change and repairs a stale or missing ${name}`, () => {
+      const first = stageTcCli.stageTcCli({ repoRoot, stagedDir });
+      const file = path.join(stagedDir, 'docs', name);
+      const updated = JSON.stringify({ name, updated: true });
+      fs.writeFileSync(path.join(repoRoot, 'docs', name), updated);
+      const next = stageTcCli.stageTcCli({ repoRoot, stagedDir });
+      assert.equal(next.reason, 'changed');
+      assert.notEqual(next.fingerprint.docsSha256[name], first.fingerprint.docsSha256[name]);
+      assert.equal(fs.readFileSync(file, 'utf8'), updated);
+      fs.writeFileSync(file, 'stale');
+      assert.equal(stageTcCli.stageTcCli({ repoRoot, stagedDir }).reason, 'changed');
+      assert.equal(fs.readFileSync(file, 'utf8'), updated);
+      fs.unlinkSync(file);
+      assert.equal(stageTcCli.stageTcCli({ repoRoot, stagedDir }).reason, 'changed');
+      assert.equal(fs.readFileSync(file, 'utf8'), updated);
+      assert.equal(stageTcCli.stageTcCli({ repoRoot, stagedDir }).staged, false);
+    });
+  }
+
+  it('leaves the prior installation and marker intact if a source manifest is missing', () => {
+    stageTcCli.stageTcCli({ repoRoot, stagedDir });
+    const marker = path.join(stagedDir, '.stage-manifest.json');
+    const before = fs.readFileSync(marker);
+    fs.writeFileSync(path.join(repoRoot, 'docs', names[0]), '{}');
+    fs.unlinkSync(path.join(repoRoot, 'docs', names[1]));
+    assert.throws(() => stageTcCli.stageTcCli({ repoRoot, stagedDir }), /ai-doc-manifest\.json/);
+    assert.deepEqual(fs.readFileSync(marker), before);
+    for (const name of names) {
+      assert.equal(fs.readFileSync(path.join(stagedDir, 'docs', name), 'utf8'), JSON.stringify({ name }));
+    }
   });
 
   it('sets bin/tc executable in the staged location', () => {

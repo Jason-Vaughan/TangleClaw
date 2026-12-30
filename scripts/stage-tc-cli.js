@@ -2,8 +2,8 @@
 'use strict';
 
 /**
- * Idempotently mirror `bin/tc` and `lib/` into `~/.tangleclaw/tc-cli-staged/`
- * (#3347, KZ-v667-07).
+ * Stage `bin/tc`, `lib/` and the two manifests used by `tc docs` under
+ * `~/.tangleclaw/tc-cli-staged/` (#3347, #4464).
  *
  * A TCC-staged pane (or any lane-local invocation that runs the staged copy
  * rather than the live checkout) can lag behind a newly merged `tc` verb
@@ -19,7 +19,7 @@
  * dependencies ride along automatically, never a hand-maintained file list
  * that drifts behind a new `require('./something-new')`.
  *
- * Whether a restage is NEEDED is answered by a composite fingerprint:
+ * The fingerprint includes both documentation manifests, along with
  * `version.json`'s own version string, `bin/tc`'s own SHA-256, and a single
  * combined digest of every `lib/**\/*.js` file's own path and content (PRR-B
  * R-Gate Round 1 BLOCKING on PR #3348) — an earlier version of this module
@@ -43,6 +43,45 @@ const tangleclawHome = require('../lib/tangleclaw-home');
 
 /** The marker file recording what is currently staged, inside the staged directory itself. */
 const MANIFEST_FILENAME = '.stage-manifest.json';
+const DOC_MANIFESTS = ['manual-manifest.json', 'ai-doc-manifest.json'];
+
+// tc-verbs resolves these relative to the installed lib/ directory. Read
+// both before replacing anything and install the exact bytes we hash.
+function readDocManifests(root) {
+  const dir = path.join(root, 'docs');
+  if (!fs.lstatSync(dir).isDirectory()) throw new Error(`Expected a directory at ${dir}`);
+  return DOC_MANIFESTS.map((name) => {
+    const file = path.join(dir, name);
+    if (!fs.lstatSync(file).isFile()) throw new Error(`Expected a regular file at ${file}`);
+    const bytes = fs.readFileSync(file);
+    return { name, bytes, digest: crypto.createHash('sha256').update(bytes).digest('hex') };
+  });
+}
+
+// A matching marker alone cannot tell us that the staged copies survived.
+function stagedDocsMatch(dir, staged, manifests) {
+  if (!fs.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return false;
+  return manifests.every(({ name, bytes, digest }) => {
+    const file = path.join(dir, name);
+    return staged.docsSha256?.[name] === digest
+      && fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()
+      && fs.readFileSync(file).equals(bytes);
+  });
+}
+
+// Replace only the two owned files. Renaming within docs/ avoids writing
+// through an old link or exposing a partially written manifest.
+function installDocManifests(dir, manifests) {
+  fs.mkdirSync(dir, { recursive: true });
+  if (!fs.lstatSync(dir).isDirectory()) throw new Error(`Expected a directory at ${dir}`);
+  const tmp = fs.mkdtempSync(path.join(dir, '.stage-'));
+  try {
+    for (const { name, bytes } of manifests) fs.writeFileSync(path.join(tmp, name), bytes);
+    for (const { name } of manifests) fs.renameSync(path.join(tmp, name), path.join(dir, name));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
 
 /**
  * @returns {string} This repo's own root (one level up from `scripts/`).
@@ -106,14 +145,13 @@ function _libTreeDigest(repoRoot) {
 /**
  * The signals that decide whether a restage is needed: the live
  * `version.json`'s version string, the live `bin/tc`'s own SHA-256, and
- * {@link _libTreeDigest} over the live `lib/` tree. Each reads as `null`
- * when its own source is missing or unreadable, which always compares
- * unequal to a staged manifest's own non-null value — so a broken/missing
- * source is a `changed` signal, not a silent no-op.
+ * {@link _libTreeDigest} over the live `lib/` tree, plus both required
+ * documentation manifests. A missing source manifest stops staging.
  * @param {string} repoRoot
- * @returns {{version: (string|null), binTcSha256: (string|null), libTreeSha256: (string|null)}}
+ * @param {ReturnType<typeof readDocManifests>} [manifests]
+ * @returns {{version: (string|null), binTcSha256: (string|null), libTreeSha256: (string|null), docsSha256: Object}}
  */
-function _fingerprint(repoRoot) {
+function _fingerprint(repoRoot, manifests = readDocManifests(repoRoot)) {
   let version = null;
   try {
     const parsed = JSON.parse(fs.readFileSync(path.join(repoRoot, 'version.json'), 'utf8'));
@@ -133,12 +171,13 @@ function _fingerprint(repoRoot) {
   } catch {
     libTreeSha256 = null;
   }
-  return { version, binTcSha256, libTreeSha256 };
+  const docsSha256 = Object.fromEntries(manifests.map(({ name, digest }) => [name, digest]));
+  return { version, binTcSha256, libTreeSha256, docsSha256 };
 }
 
 /**
  * @param {string} stagedDir
- * @returns {{version: (string|null), binTcSha256: (string|null)}|null} `null`
+ * @returns {object|null} `null`
  *   if nothing has been staged yet, or the manifest is unreadable/malformed.
  */
 function _readStagedFingerprint(stagedDir) {
@@ -151,8 +190,8 @@ function _readStagedFingerprint(stagedDir) {
 }
 
 /**
- * Stage `bin/tc` and `lib/` into `stagedDir`, idempotently: a no-op when
- * the live fingerprint already matches what is staged, otherwise a full,
+ * Stage the CLI and its docs manifests. A matching fingerprint and both
+ * intact manifests allow a no-op. Otherwise bin/ and lib/ get a full,
  * clean mirror (stale staged files that no longer exist in the live source
  * are removed first, via `rm -rf` on each staged subtree before copying —
  * never a partial overlay that could leave a deleted verb's old file
@@ -162,27 +201,28 @@ function _readStagedFingerprint(stagedDir) {
  * @param {string} [opts.stagedDir] - Defaults to {@link defaultStagedDir}.
  * @param {boolean} [opts.force] - Restage even when the fingerprint already matches.
  * @returns {{staged: boolean, reason: string, stagedDir: string,
- *   fingerprint: {version: (string|null), binTcSha256: (string|null)}}}
- * @throws {Error} if `repoRoot`'s own `bin/tc` or `lib/` cannot be read when
- *   a restage is actually needed (a fingerprint-only call with nothing to
- *   restage never touches either).
+ *   fingerprint: ReturnType<typeof _fingerprint>}}
+ * @throws {Error} if either manifest is unavailable or the copy fails.
  */
 function stageTcCli(opts = {}) {
   const repoRoot = opts.repoRoot || defaultRepoRoot();
   const stagedDir = opts.stagedDir || defaultStagedDir();
   const force = opts.force === true;
-  const current = _fingerprint(repoRoot);
+  const manifests = readDocManifests(repoRoot);
+  const stagedDocsDir = path.join(stagedDir, 'docs');
+  const current = _fingerprint(repoRoot, manifests);
   const staged = _readStagedFingerprint(stagedDir);
   const upToDate = !force && staged !== null
     && staged.version === current.version && staged.binTcSha256 === current.binTcSha256
-    && staged.libTreeSha256 === current.libTreeSha256;
+    && staged.libTreeSha256 === current.libTreeSha256
+    && stagedDocsMatch(stagedDocsDir, staged, manifests);
   if (upToDate) {
     return { staged: false, reason: 'up-to-date', stagedDir, fingerprint: current };
   }
 
   const stagedBinDir = path.join(stagedDir, 'bin');
   const stagedLibDir = path.join(stagedDir, 'lib');
-  fs.mkdirSync(stagedDir, { recursive: true });
+  installDocManifests(stagedDocsDir, manifests);
   fs.rmSync(stagedBinDir, { recursive: true, force: true });
   fs.rmSync(stagedLibDir, { recursive: true, force: true });
   fs.mkdirSync(stagedBinDir, { recursive: true });
