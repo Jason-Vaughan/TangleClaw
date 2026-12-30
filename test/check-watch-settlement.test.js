@@ -66,7 +66,16 @@ function conclude() {
   watch = result.watch;
 }
 
-function settle(kind = 'wake', to = workspaceId) {
+function anotherWatch(number, sibling = false) {
+  const { target } = policy.registration(owner.id, launchId);
+  const result = watches.registerWatch({ projectId: owner.id, launchId, sessionId: session.id,
+    repo: sibling ? grant.repo : 'planning/home', checkName: 'CI', headSha: 'b'.repeat(40),
+    prNumber: number, dueAt: clock + 60000, binding: { version: 1, target, grant: sibling ? grant : null } });
+  assert.ok(result.ok, result.message);
+  return result.watch;
+}
+
+function settle(kind = 'wake', to = workspaceId, hub = 'hub-' + kind) {
   if (kind === 'wake') conclude();
   else clock += 61000;
   const requestId = state.requestIdFor(watch.watchId, kind);
@@ -74,7 +83,7 @@ function settle(kind = 'wake', to = workspaceId) {
   const { exchange_id: exchangeId } = exchanges.createSendIntent({ meta,
     sender: { sessionId: monitor.LISTENER_KEY, projectId: null, workspaceId: 'check-service' },
     recipient: { workspaceId: to, projectId: owner.id, sessionId: session.id } });
-  exchanges.bindHubId(exchangeId, 'hub-' + kind, { hubStatus: 'received' });
+  exchanges.bindHubId(exchangeId, hub, { hubStatus: 'received' });
   assert.ok(watches.recordSent(watch.watchId, kind, { exchangeId, workspaceId: to }).ok);
   return { ...state.settlement(watch, clock), exchangeId, workspaceId, watch };
 }
@@ -116,6 +125,32 @@ it('a closed project message survives compaction with a private, once-only host 
   store.getDb().prepare("DELETE FROM medusa_exchange_facts WHERE exchange_id = ? AND code = 'claim'").run(id);
   assert.equal(exchanges.checkHostState(id, clock), 'unconfirmed');
   assert.equal(claim(item, nextNonce), false);
+});
+
+for (const stage of ['claim', 'attempt', 'accepted']) {
+  it('never replays after losing all host wake facts following ' + stage, () => {
+    const item = settle();
+    ack();
+    assert.ok(claim(item));
+    if (stage !== 'claim') assert.ok(exchanges.recordCheckHost(item.exchangeId, nonce, 'attempt'));
+    if (stage === 'accepted') assert.ok(exchanges.recordCheckHost(item.exchangeId, nonce, 'accepted'));
+    store.getDb().prepare("DELETE FROM medusa_exchange_facts WHERE exchange_id = ? AND proof = 'check-watch-host-v1'").run(item.exchangeId);
+    exchanges.pruneExchangeHistory(owner.id, item.exchangeId);
+    store.close();
+    store.init();
+    assert.equal(exchanges.replay(item.exchangeId).state, 'closed');
+    assert.equal(exchanges.checkHostState(item.exchangeId, clock), 'unconfirmed');
+    assert.equal(claim(item, nextNonce), false);
+    assert.equal(next(), null);
+  });
+}
+
+it('requires positive independent permission even before the first attempt', () => {
+  const item = settle();
+  ack();
+  store.getDb().prepare("DELETE FROM medusa_exchange_facts WHERE exchange_id = ? AND code = 'unused'").run(item.exchangeId);
+  assert.equal(next(), null);
+  assert.equal(claim(item), false);
 });
 
 it('a normal ACK allows the original host only, without reopening or changing timestamps', () => {
@@ -183,11 +218,7 @@ it('rejects changed or missing grants and origin drift, including revocation dur
   assert.match(latest.lastRead.detail, /authorization unavailable/);
 });
 
-it('no-unread Codex settles once when idle, never on a busy channel or over a draft', async () => {
-  const item = settle();
-  assert.equal(wake._internal.hostMail({ id: 'hub-wake' }, session, workspaceId), true);
-  assert.equal(wake._internal.hostMail({ id: 'peer' }, session, workspaceId), false);
-  ack();
+function codexPane() {
   const lines = fixtures.idle.lines;
   let pane = lines;
   let busy = true;
@@ -218,12 +249,44 @@ it('no-unread Codex settles once when idle, never on a busy channel or over a dr
       clock += wake.ENGINE_SETTLING_MS;
     }
   };
+  return { ticks, sent, verdicts, idle() { busy = false; pane = lines; }, draft() { busy = false; pane = fixtures.typing.lines; } };
+}
+
+it('skips a drifted origin and revisits it after restoration without duplicating either prompt', async () => {
+  const first = settle();
+  ack();
+  watch = anotherWatch(2);
+  const second = settle('wake', workspaceId, 'hub-second');
+  exchanges.recordAcknowledged(['hub-second'], workspaceId, { kind: 'project', projectId: owner.id });
+  const origin = policy._internal.origin;
+  policy._internal.origin = async () => ({ exitCode: 0, stdout: 'git@github.com:elsewhere/code.git' });
+  const ui = codexPane();
+  ui.idle();
+  await ui.ticks();
+  await ui.ticks();
+  assert.equal(watches.authorizationHold(first.watchId), 'host-nudge');
+  assert.equal(exchanges.checkHostState(first.exchangeId, clock), 'pending');
+  assert.equal(ui.sent.length, 1);
+  assert.ok(ui.sent[0].includes(second.watchId));
+  policy._internal.origin = origin;
+  await ui.ticks();
+  await ui.ticks();
+  assert.equal(ui.sent.length, 2);
+  assert.ok(ui.sent[1].includes(first.watchId));
+  assert.equal(watches.authorizationHold(first.watchId), null);
+});
+
+it('no-unread Codex settles once when idle, never on a busy channel or over a draft', async () => {
+  const item = settle();
+  assert.equal(wake._internal.hostMail({ id: 'hub-wake' }, session, workspaceId), true);
+  assert.equal(wake._internal.hostMail({ id: 'peer' }, session, workspaceId), false);
+  ack();
+  const { ticks, sent, verdicts, draft, idle } = codexPane();
   await ticks();
-  busy = false;
-  pane = fixtures.typing.lines;
+  draft();
   await ticks();
   assert.deepEqual(sent, []);
-  pane = lines;
+  idle();
   await ticks();
   assert.equal(sent.length, 1, JSON.stringify(verdicts));
   assert.ok(sent[0].startsWith('[TangleClaw Check] ready. tc check show ' + watch.watchId));
@@ -294,7 +357,45 @@ it('revocation while the Hub checks an uncertain delivery suppresses the reconci
   const out = await monitor.tick(clock + 240000);
   assert.equal(out.errors, 0);
   assert.equal(reads, 1);
+  assert.equal(watches.authorizationHold(watch.watchId), 'reconciliation');
   assert.equal(sends, 0);
   assert.equal(store.medusaExchanges.get(x.exchange_id).state, 'send_unknown');
   assert.equal(watches.getWatch(watch.watchId).result.conclusion, 'success');
+});
+
+it('advances past a full denied page and serves both a later result and an alarm', async () => {
+  const denied = watch.watchId;
+  conclude();
+  for (let n = 2; n <= 30; n++) {
+    watch = anotherWatch(n, true);
+    conclude();
+  }
+  watch = anotherWatch(31);
+  conclude();
+  const result = state.requestIdFor(watch.watchId, 'wake');
+  const alarm = state.requestIdFor(anotherWatch(32).watchId, 'alarm');
+  entries = [];
+  const sent = [];
+  const listening = { workspaceId, state: 'listening', listeningSince: new Date(clock).toISOString() };
+  monitor._internal.medusa = () => ({
+    getStatus: () => listening, startSession: () => listening, getMessages: () => [], stopSession: () => {}
+  });
+  monitor._internal.readCheck = async () => ({ status: 'pending' });
+  monitor._internal.sendTracked = async ({ body }) => {
+    sent.push(body.requestId);
+    const meta = exchanges.validateSendMeta({ requestId: body.requestId }, { kind: 'system' }, null);
+    const x = exchanges.createSendIntent({ meta,
+      sender: { sessionId: monitor.LISTENER_KEY, projectId: null, workspaceId: 'check-service' },
+      recipient: { workspaceId, projectId: owner.id, sessionId: session.id } });
+    exchanges.bindHubId(x.exchange_id, 'hub-' + sent.length, { hubStatus: 'received' });
+    return { status: 200, body: {} };
+  };
+  for (let pass = 1; pass <= 3; pass++) {
+    clock += 61000;
+    assert.equal((await monitor.tick(clock)).errors, 0);
+    assert.equal(watches.authorizationHold(denied), 'delivery');
+  }
+  assert.deepEqual(sent.sort(), [alarm, result].sort());
+  assert.equal(watches.authorizationHold(watch.watchId), null);
+  monitor.stop();
 });

@@ -42,7 +42,16 @@ read project mail and recover the result. It never inherits that prompt. An over
 `hostNudge` reports host evidence separately from mail acknowledgments. A missing or pruned
 exchange makes a prompt unavailable. An interrupted or uncertain attempt stays unconfirmed.
 Only a proven refusal before typing is eligible for bounded retry. Use `tc check show` to
-recover the check result regardless of prompt delivery.
+recover the check result regardless of prompt delivery. Each eligible exchange starts with
+a separate first-use record. The server advances it when reserving a prompt. If the wake
+history disappears or disagrees with that record, the server withholds the prompt.
+
+The monitor rotates through owed messages and interleaves results and alarms. A refused
+repository does not block later watches or spend a host attempt. The `authorizationHold`
+field in `tc check show` names the last unresolved repository check for delivery,
+reconciliation or a host prompt. This diagnostic keeps at most 512 watches in memory,
+clears when that check succeeds and resets on restart. The server always checks the
+repository again before acting.
 
 ## The four states
 

@@ -199,6 +199,8 @@ describe('tc check (#2323)', () => {
     assert.match(out.stdout, /^Check watch of project builder-a \(7\), registered 2026-10-12T12:00:00\.000Z:\n/);
     assert.match(out.stdout, /last read of GitHub: failed at 2026-10-12T12:02:00\.000Z \(gh api exited 1\)/);
     assert.match(out.stdout, /History:\n {4}2026-10-12T12:00:00\.000Z {2}registered\n {4}2026-10-12T12:02:00\.000Z {2}read-failed\n {4}2026-10-12T12:11:00\.000Z {2}resolved \[success\]\n/);
+    const held = renderCheckWatch({ watch: watch({ authorizationHold: 'reconciliation' }), projectName: null, facts: [], monitored: true });
+    assert.match(held, /repository authorization held: reconciliation/);
     const unread = renderCheckWatch({ watch: watch(), projectName: null, facts: [], monitored: false });
     assert.match(unread, /GitHub has not been read for it\./);
     assert.match(unread, /project unknown \(7\)/);

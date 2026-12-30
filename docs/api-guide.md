@@ -334,7 +334,7 @@ A queue that lands pull requests in order, one step at a time, and watches that 
 
 **Who uses it:** The session of the queue's owner submits and advances with `tc queue`; the operator makes a queue and records its own gate. A session watches with `tc check`.
 
-**How to use it:** The server reads the pull request and its checks from GitHub itself. Nothing lands without `advance`. A queue that stopped has to be cleared by the operator. A watch belongs to the project that made it. On `POST /api/tc/check-watches`, omit `repo` for its own origin or send an allowlisted sibling as `owner/name`. An unauthorized selector returns 403 (`CHECK_WATCH_REPO_DENIED`). The response separates `hostNudge` from project mail delivery. See [check watches](check-watch.md).
+**How to use it:** The server reads PRs and checks from GitHub. Only `advance` lands work. The operator clears a stopped queue. On `POST /api/tc/check-watches`, omit `repo` for the project's origin or specify an approved sibling as `owner/name`. Other selectors return 403 (`CHECK_WATCH_REPO_DENIED`). The project owns the watch. `hostNudge` reports prompts separately from mail. `authorizationHold` names the blocked step. See [check watches](check-watch.md).
 
 **Paths:** `/api/merge-queue`, `/api/merge-queue/entries`, `/api/merge-queue/advance`, `/api/tc/check-watches`
 

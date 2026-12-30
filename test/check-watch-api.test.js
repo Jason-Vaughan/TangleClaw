@@ -247,7 +247,13 @@ describe('/api/tc/check-watches (#2323)', () => {
       entries = [grant];
       originUrl = 'https://github.com/Fleet/other.git';
       await refused();
+      assert.equal(await watchStore.authorizedWatch(w.watchId, 'delivery'), null);
+      const held = await sendAs(server, 'GET', ROOT + '/' + w.watchId, undefined, bOwner.headers);
+      assert.equal(held.data.watch.authorizationHold, 'delivery');
+      assert.doesNotMatch(JSON.stringify(held.data), /Fleet\/other|siblingProjectId|groupId|threadId/);
       originUrl = 'https://github.com/Fleet/Code.git';
+      assert.ok(await watchStore.authorizedWatch(w.watchId, 'delivery'));
+      assert.equal(watchStore.authorizationHold(w.watchId), null);
       t.mock.method(policy, 'origin', async () => {
         entries = [];
         return gitAnswer({ stdout: originUrl });
