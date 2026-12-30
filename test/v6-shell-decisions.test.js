@@ -412,8 +412,8 @@ describe('the real poll cycle fetches and renders decisions (#3781, live runtime
     // ...)` renders literally "Waiting for output…" — silently replacing
     // the real conversation the operator was just looking at.
     assert.match(m.doc.getElementById('v6ChatLive').innerHTML, /Got it/, 'the real conversation turn is still shown, not wiped');
-    assert.doesNotMatch(m.doc.getElementById('v6ChatPeek').innerHTML, /Waiting for output…/, 'raw Under the Hood output is preserved, not replaced with the "nothing yet" fallback');
-    assert.match(m.doc.getElementById('v6ChatPeek').innerHTML, /Got it/, 'and shows the real preserved peek content');
+    assert.ok(!m.doc.getElementById('v6ChatPeek'), 'a decision refresh never creates a terminal snapshot');
+    assert.ok(!m.doc.getElementById('v6ChatHoodTerminal'), 'a Chat refresh never attaches a terminal');
     assert.equal(m.doc.getElementById('v6ChatDecisionsWrap').innerHTML, '', 'the decision card itself DID update — this is a targeted repaint, not a no-op');
     assert.equal(m.doc.getElementById('v6ChatWaitingOnYouCount').innerHTML, '0');
   });

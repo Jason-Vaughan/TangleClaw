@@ -958,7 +958,7 @@
     {
       "title": "Waiting on",
       "help": "help-advisor-and-discord#waiting-on-you-decisions",
-      "checked": "af7083538c60: items for the operator, an AI or a member, with answering, dismissing and clearing, are explained here",
+      "checked": "38d3ffbfae2a: items for the operator, an AI or a member, with answering, dismissing and clearing, are explained here",
       "controls": {
         "public/v6-interactive-choices.js": [
           "button [data-choice-key=other] …",
@@ -984,7 +984,7 @@
           "button [data-key] ✕ | aria-label: Dismiss this item",
           "button [data-text] ✕ | aria-label: Dismiss this ToDo item",
           "button [data-waiting-section] … ▸… ▾…",
-          "button 🔧 Under the Hood",
+          "button True Raw CLI",
           "choice [1] 1 / Allow",
           "choice [1] 1 / Allow",
           "choice [2] 2 / Always Allow",
@@ -1485,7 +1485,7 @@
     {
       "title": "Chat",
       "help": "user-guide#sessions",
-      "checked": "dff70378c392: talking to a session and the terminal under the hood are introduced here, and the buttons carry their own words",
+      "checked": "79866ffcb8c4: Sessions covers Chat activity, opening True Raw CLI view only, enabling and stopping input, privacy and returning to Chat",
       "controls": {
         "public/api-helper.js": [
           "button Copy",
@@ -1503,9 +1503,9 @@
           "button #v6ChatEditPropertiesHero ⚙ Edit Session Properties",
           "button #v6ChatEditPropertiesHero ⚙ Edit Session Properties",
           "button #v6ChatForceSend ⚡ Force | aria-label: Force send: send now, even while a reply or another send is in flight",
-          "button #v6ChatHoodExit ✕ Exit Interactive CLI | aria-label: Exit Interactive CLI and return to Under the Hood",
+          "button #v6ChatHoodExit Back to Chat",
           "button #v6ChatHoodFullScreen … ⤡ Exit Full Screen… ⤢ Full Screen… | aria-label: … Exit Full Screen… Full Screen…",
-          "button #v6ChatHoodInteractive ⌨ Interactive | aria-label: Interactive CLI: type directly into this drawer's own live pane",
+          "button #v6ChatHoodInteractive … Stop input… Enable input…",
           "button #v6ChatJumpLatest ↓ Newest | aria-label: Jump to newest messages",
           "button #v6ChatMedusa … | aria-label: …",
           "button #v6ChatOfflineHistoryEdit… ⚙ Edit Session Properties",
@@ -1526,7 +1526,7 @@
           "button #v6ChatStart ▶ Start …",
           "button #v6ChatStartFleet …",
           "button #v6ChatStartHero ▶ Start Session",
-          "button #v6ChatToggleUnderHood 🔧 Under the Hood … Working… | aria-label: … Hide Under the Hood… Show Under the Hood…",
+          "button #v6ChatToggleUnderHood … Back to Chat… True Raw CLI… Working… | aria-label: … Back to Chat… True Raw CLI…",
           "button #v6ChatViewHistoryHero 🕓 View Previous Conversation",
           "button [data-copy-path] 📋 Copy path | aria-label: Copy path",
           "button [data-id] ⚡ | aria-label: Force send now",
@@ -1537,7 +1537,7 @@
           "iconButton(v6ChatHistory, History and recents for …, 🕓)",
           "iconButton(v6ChatRefresh, Refresh conversation, ↻)",
           "input #v6ChatRenameInput New name for …",
-          "input:checkbox #v6ChatHideHoodTraffic Hide Medusa &amp; fleet chatter",
+          "input",
           "input:checkbox #v6FolderTrust-… …",
           "input:checkbox [data-verbosity] …",
           "input:file #v6ChatFileInput",

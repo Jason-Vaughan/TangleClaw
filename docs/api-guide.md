@@ -276,6 +276,16 @@ Active session status shows `wakeBlock` after at least two checks at least 90 se
 
 **Paths:** `/api/sessions/:project`, `/api/sessions/:project/status`, `/api/sessions/:project/peek`, `/api/sessions/:project/command`
 
+## Modern live terminal
+
+Open a single-use live terminal for the current launch. Requires managed ttyd and one tmux window.
+
+**Who uses it:** A signed-in dashboard operator with same-origin and CSRF proof. Launch headers, bearer credentials and mixed identities are refused.
+
+**How to use it:** POST numeric `projectId` and `sessionId` with `mode` set to `view` or `input`. View blocks typing and resizing. Input needs a separate attachment. The no-store reply contains a `view` label and one-use `ticket`. Load `GET /raw-terminal/:view/` and its `token` endpoint, then upgrade `/raw-terminal/:view/ws` with subprotocols `tty` and `tc-<ticket>` within 15 seconds. Keep tickets in memory only. POST `{"cancel":"<view>"}` to close. Disconnect, logout, stale launch, session expiry or one hour also end access.
+
+**Paths:** `/api/sessions/:project/raw-terminal`
+
 ## Release leases and receipts
 
 The permission to release: a limited lease from the operator, the reviewers who may sign, and their signed verdicts on a pull request.

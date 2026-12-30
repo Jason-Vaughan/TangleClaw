@@ -411,7 +411,7 @@ describe('v6 Stage 2 E2E: browser shell and conversation, against the live serve
       // Restated by #3059: the lead-in and the mode are screen-reader text in the compact toolbar.
       assert.match(root.innerHTML, /Talking to: <\/span><strong>e2echat-PM<\/strong> \(#\d+\)<span class="sr-only"> · Designated Project Delegate<\/span>/);
       assert.match(root.innerHTML, /<option value="\d+" selected>e2echat-PM<\/option>/);
-      assert.match(root.innerHTML, /Could not read live output/, 'a Web UI session has no pane to peek');
+      assert.doesNotMatch(root.innerHTML, /Could not read live output|v6ChatPeek|<iframe/, 'Web UI has no terminal snapshot');
 
       const input = doc.getElementById('v6ChatInput');
       input.value = 'status please';
@@ -787,10 +787,10 @@ describe('v6 Stage 2 E2E: browser shell and conversation, against the live serve
       await settle();
       assert.ok(calls.includes('GET /api/sessions/e2e-medusa-on/medusa/status'), JSON.stringify(calls));
       const html = root.innerHTML;
-      const stream = html.slice(html.indexOf('id="v6ChatStream"'), html.indexOf('id="v6ChatUnderHood"'));
+      const stream = html.slice(html.indexOf('id="v6ChatStream"'), html.indexOf('id="v6ChatActivityDetails"'));
       assert.match(stream, /what is next\?/);
       assert.doesNotMatch(stream, /TangleClaw Switchboard/);
-      const hood = html.slice(html.indexOf('id="v6ChatSwitchboard"'), html.indexOf('id="v6ChatPeek"'));
+      const hood = html.slice(html.indexOf('id="v6ChatSwitchboard"'), html.indexOf('id="v6ChatUnderHood"'));
       assert.match(hood, /<li class="v6-chat-switchboard-item is-in">[\s\S]*\[TangleClaw Switchboard\] You have 1 unread Medusa message\(s\)/);
       // No listener runs in the test server: the real status is off with nothing unread, so the badge is @.
       assert.match(html, new RegExp(`<button type="button" id="v6ChatMedusa" class="v6-chat-medusa is-${status.state}"`));
@@ -1061,7 +1061,7 @@ describe('v6 Stage 2 E2E: browser shell and conversation, against the live serve
     // close state transition (hood.open mutated before each dispatch, not
     // a bare synthetic event with no state behind it), asserting the
     // listener that IS wired (rearmPeekPin, firing on every toggle
-    // regardless of direction) actually re-arms #v6ChatPeek's own bottom
+    // regardless of direction) actually re-arms #v6ChatActivityList's own bottom
     // pin on each transition, while #v6ChatStream's own pin state and
     // exact scrollTop -- genuinely untouched by either of Under the
     // Hood's two toggle listeners (confirmed by reading both directly) --
@@ -1070,7 +1070,7 @@ describe('v6 Stage 2 E2E: browser shell and conversation, against the live serve
     // Car V658-W1-B's own ResizeObserver-driven re-pin reacts to (this
     // mini-DOM harness has no layout engine), which needs that car's own
     // test suite once merged.
-    it('Under the Hood open<->close re-arms #v6ChatPeek\'s bottom pin on each transition, without disturbing #v6ChatStream', async () => {
+    it('Under the Hood open<->close re-arms #v6ChatActivityList\'s bottom pin on each transition, without disturbing #v6ChatStream', async () => {
       const projectId = seedProject('e2e-3200-uth-toggle');
       const sessionId = seedLiveSession(projectId);
       const base = `/api/v6/projects/${projectId}/sessions/${sessionId}/conversation/events`;
@@ -1078,7 +1078,7 @@ describe('v6 Stage 2 E2E: browser shell and conversation, against the live serve
       await send('POST', base, { body: event(2, 'hi there') });
       const { doc, settle } = mountShell(`#/resources/${projectId}/conversation`);
       await settle();
-      const hood = doc.getElementById('v6ChatUnderHood');
+      const hood = doc.getElementById('v6ChatActivityDetails');
       assert.ok(hood, 'Under the Hood must be mounted');
 
       // Unpin the stream with a specific reading position, so the toggle
@@ -1092,20 +1092,20 @@ describe('v6 Stage 2 E2E: browser shell and conversation, against the live serve
 
       // Scroll the peek pane away from its own bottom too, so re-arming is
       // a real, visible state change rather than a no-op.
-      const peek = doc.getElementById('v6ChatPeek');
+      const peek = doc.getElementById('v6ChatActivityList');
       peek.scrollHeight = 900;
       peek.scrollTop = 200;
 
       hood.open = true;
       hood.dispatch('toggle'); // closed -> open
-      assert.equal(peek.scrollTop, 900, 'opening re-arms #v6ChatPeek to its own bottom (rearmPeekPin) -- a real, wired effect');
+      assert.equal(peek.scrollTop, 900, 'opening re-arms #v6ChatActivityList to its own bottom (rearmPeekPin) -- a real, wired effect');
       assert.equal(doc.getElementById('v6ChatJumpLatest').hidden, false, 'the stream itself is untouched by the open transition');
       assert.equal(doc.getElementById('v6ChatStream').scrollTop, 77, 'and its exact reading position survives it');
 
       peek.scrollTop = 300; // scroll peek away again before the other direction
       hood.open = false;
       hood.dispatch('toggle'); // open -> closed
-      assert.equal(peek.scrollTop, 900, 'closing re-arms #v6ChatPeek to its own bottom too, the same listener firing either direction');
+      assert.equal(peek.scrollTop, 900, 'closing re-arms #v6ChatActivityList to its own bottom too, the same listener firing either direction');
       assert.equal(doc.getElementById('v6ChatJumpLatest').hidden, false, 'the stream is still untouched by the close transition');
       assert.equal(doc.getElementById('v6ChatStream').scrollTop, 77, 'and its reading position still survives it');
     });
@@ -1128,13 +1128,13 @@ describe('v6 Stage 2 E2E: browser shell and conversation, against the live serve
       assert.match(rule, /max-height: none;/);
     });
 
-    it('declares overscroll-behavior-y: contain on .v6-chat-peek, preserving its existing resize/overflow invariants', () => {
-      const rule = body('.v6-chat-peek');
+    it('declares overscroll-behavior-y: contain on .v6-chat-activity-list, preserving its existing resize/overflow invariants', () => {
+      const rule = body('.v6-chat-activity-list');
       assert.match(rule, /overscroll-behavior-y: contain;/);
       assert.match(rule, /resize: vertical;/);
       assert.match(rule, /overflow: auto;/);
       assert.match(rule, /min-height: 120px;/);
-      assert.match(rule, /max-height: 70vh;/);
+      assert.match(rule, /max-height: 40vh;/);
     });
 
     it('declares overscroll-behavior-y: contain on both .v6-chat-switchboard/.v6-chat-tucked and their own scrolling lists', () => {
@@ -1148,10 +1148,10 @@ describe('v6 Stage 2 E2E: browser shell and conversation, against the live serve
       assert.match(body('.v6-conversation-event'), /overflow-anchor: auto;/);
     });
 
-    it('preserves the sticky Under the Hood summary bar and the prior sprint\'s pane-resizer/traffic-toggle rules this sprint must not disturb', () => {
+    it('preserves the sticky Under the Hood summary bar and the prior sprint\'s pane-resizer and Chat activity rules this sprint must not disturb', () => {
       assert.match(body('.v6-chat-under-hood > summary'), /position: sticky;\s*top: 0;/);
       assert.notEqual(css.indexOf('.v6-chat-pane-resizer'), -1);
-      assert.notEqual(css.indexOf('.v6-chat-verbosity-option--traffic'), -1);
+      assert.notEqual(css.indexOf('.v6-chat-activity-list'), -1);
     });
 
     // R2 (PRRA-R1-V658-W1C-PR3220-4C2BB46F-REVISE BLOCKING 1): the drawer
@@ -1159,10 +1159,10 @@ describe('v6 Stage 2 E2E: browser shell and conversation, against the live serve
     // the opposite of .v6-chat-stream/.v6-conversation-event above, since
     // the drawer's own reflow is what could make the browser pick an
     // anchor inside it that then jumps the stream sibling.
-    it('opts .v6-chat-under-hood (and .v6-chat-peek inside it) OUT of scroll-anchoring, and contains their own overscroll', () => {
+    it('opts .v6-chat-under-hood (and .v6-chat-activity-list inside it) OUT of scroll-anchoring, and contains their own overscroll', () => {
       assert.match(body('.v6-chat-under-hood'), /overflow-anchor: none;/);
       assert.match(body('.v6-chat-under-hood[open]'), /overscroll-behavior: contain;/);
-      assert.match(body('.v6-chat-peek'), /overflow-anchor: none;/);
+      assert.match(body('.v6-chat-activity-list'), /overflow-anchor: none;/);
     });
 
     it('.v6-chat-under-hood[open] still carries its pre-existing resize/floor/cap rules, unchanged by the new overscroll-behavior', () => {
@@ -1621,14 +1621,14 @@ describe('Car V656-W1-B: sticky Under the Hood toggle bar and two-way pane resiz
 
   it('preserves the pre-existing stream/peek/input/under-hood rules this sprint must not disturb', () => {
     assert.match(body('.v6-chat-stream'), /flex: 1 1 0%;\s*min-height: 120px;\s*max-height: none;/);
-    assert.match(body('.v6-chat-peek'), /min-height: 120px;[\s\S]*max-height: 70vh;[\s\S]*resize: vertical;/);
+    assert.match(body('.v6-chat-activity-list'), /min-height: 120px;[\s\S]*max-height: 40vh;[\s\S]*resize: vertical;/);
     assert.match(body('.v6-chat-input'), /border: 2px solid var\(--v6-outline, #3d444d\);/);
     assert.match(body('.v6-chat-under-hood'), /border: 1\.5px solid var\(--v6-outline, #3d444d\);/);
     assert.match(body('.v6-chat-under-hood'), /background: var\(--v6-surface, #0d0d0d\);/);
   });
 });
 
-describe('Car V657-W1-B: "Hide Medusa & fleet chatter" toggle styling and hidden-traffic layout (#3192)', () => {
+describe('Chat activity and Raw visibility (#4448)', () => {
   const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'style.css'), 'utf8');
   /** @param {string} selector @returns {string} the selector's own `{ ... }` body, or '' if not found. */
   const body = (selector) => {
@@ -1636,27 +1636,8 @@ describe('Car V657-W1-B: "Hide Medusa & fleet chatter" toggle styling and hidden
     return m ? m[2] : '';
   };
 
-  it('sets the "Hide Medusa & fleet chatter" option visually apart from the other verbosity checkboxes, not just one more item in the list', () => {
-    const rule = body('.v6-chat-verbosity-option--traffic');
-    assert.notEqual(rule, '', '.v6-chat-verbosity-option--traffic must be declared');
-    assert.match(rule, /border-radius: 999px;/, 'a pill, matching the "pill highlight" the dispatch asked for');
-    assert.match(rule, /border-left: 1px solid var\(--v6-outline, #3d444d\);/, 'a divider line separating it from the reply-kind checkboxes');
-    assert.match(rule, /background: rgba\(156, 247, 50, 0\.08\);/, 'a brand-accent tint, distinguishing it from the plain checkboxes');
-  });
-
-  it('suppresses .v6-chat-tucked/.v6-chat-switchboard/.v6-chat-tucked-count entirely when Under the Hood carries is-traffic-hidden', () => {
-    assert.match(css,
-      /\.v6-chat-under-hood\.is-traffic-hidden \.v6-chat-tucked,\s*\.v6-chat-under-hood\.is-traffic-hidden \.v6-chat-switchboard,\s*\.v6-chat-under-hood\.is-traffic-hidden \.v6-chat-tucked-count,\s*\.v6-chat-tucked\[hidden\],\s*\.v6-chat-switchboard\[hidden\] \{\s*display: none !important;\s*\}/,
-      'all five selectors must share one display:none!important rule, exactly as dispatched');
-  });
-
-  it('also catches the plain [hidden] attribute form directly, not only the is-traffic-hidden class on the drawer', () => {
-    // The two forms are independent triggers for the same zero-space rule:
-    // is-traffic-hidden is set on #v6ChatUnderHood by the default-checked
-    // toggle, while [hidden] is the attribute each section itself carries
-    // either way — a future caller that sets one without the other (or a
-    // browser applying its own UA default against a competing flex/block
-    // rule) must still get display:none, not a layout-breaking gap.
+  it('conceals hidden frames even if a display rule would ordinarily win', () => {
+    assert.match(css, /\.v6-chat-hood-terminal-frame\[hidden\],[\s\S]{0,120}display: none !important;/);
     assert.match(css, /\.v6-chat-tucked\[hidden\][\s\S]{0,400}display: none !important;/);
     assert.match(css, /\.v6-chat-switchboard\[hidden\][\s\S]{0,400}display: none !important;/);
   });
@@ -1666,7 +1647,7 @@ describe('Car V657-W1-B: "Hide Medusa & fleet chatter" toggle styling and hidden
     // regardless of flex/block display rules") is the !important; a
     // regression here would silently let .v6-chat-tucked/.v6-chat-switchboard
     // reserve space again once hidden.
-    const ruleStart = css.indexOf('.v6-chat-under-hood.is-traffic-hidden .v6-chat-tucked,');
+    const ruleStart = css.indexOf('.v6-chat-tucked[hidden],');
     assert.notEqual(ruleStart, -1);
     const ruleBody = css.slice(ruleStart, css.indexOf('}', ruleStart) + 1);
     assert.match(ruleBody, /display: none !important;/);

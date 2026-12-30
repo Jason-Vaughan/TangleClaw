@@ -191,3 +191,62 @@ describe('wake warning in a conversation (#4457)', () => {
     assert.ok(!m.calls.some((url) => /ensure|input|terminal|command|acknowledge/.test(url)));
   });
 });
+
+describe('Inspect CLI on a live Modern attachment (#4457, #4448)', () => {
+  function fixture() {
+    const g = require('./_api-helper-globals')();
+    const { doc, ids } = makeDocument(['alert']);
+    const host = ids.alert;
+    host.isConnected = true;
+    doc.visibilityState = 'visible';
+    doc.documentElement = doc.body;
+    doc.body.setAttribute('data-tc-raw-allowed', 'yes');
+    g.URL = URL;
+    g.location = { origin: 'https://local.test' };
+    g.localStorage = { getItem: () => '0' };
+    const calls = [];
+    const rawView = 'a'.repeat(32);
+    const url = g.location.origin + '/raw-terminal/' + rawView + '/';
+    const frame = Object.assign(doc.createElement('iframe'), {
+      src: url, isConnected: true, contentDocument: { readyState: 'complete' },
+      contentWindow: { location: { href: url }, term: { options: {} } },
+      scrollIntoView() { calls.push('scroll'); }, focus() { calls.push('focus'); }
+    });
+    frame.setAttribute('data-raw-mode', 'view');
+    const target = { frame, rawView, arg: 'example', binding: {}, mode: 'view', reveal: () => calls.push('reveal') };
+    const block = { reason: 'input', since: new Date(Date.now() - 90000).toISOString(), observedAt: new Date().toISOString() };
+    const paint = () => g.tcPaintWakeBlock(doc, host, block, () => target);
+    return { doc, host, target, frame, calls, paint };
+  }
+
+  it('only scrolls and keeps the view label out of text and the notice key', () => {
+    const m = fixture();
+    m.paint();
+    const button = m.host.childNodes[0];
+    m.paint();
+    assert.equal(m.host.childNodes[0], button);
+    assert.ok(!(m.host.textContent + button.textContent + m.host._wakeNotice.key).includes(m.target.rawView));
+    button.dispatch('click');
+    assert.deepEqual(m.calls, ['scroll']);
+  });
+
+  for (const [reason, change] of Object.entries({
+    mask: m => m.doc.body.setAttribute('data-tc-raw-allowed', 'no'),
+    hidden: m => { m.frame.hidden = true; },
+    mode: m => { m.target.mode = 'input'; },
+    label: m => { m.target.rawView = 'c'.repeat(32); },
+    query: m => { m.frame.contentWindow.location.href += '?extra'; },
+    switched: m => { m.target.binding = {}; },
+    expired: m => { m.frame.isConnected = false; }
+  })) {
+    it('withdraws Inspect when evidence changes before click — ' + reason, () => {
+      const m = fixture();
+      m.paint();
+      const button = m.host.childNodes[0];
+      change(m);
+      button.dispatch('click');
+      assert.deepEqual(m.calls, []);
+      assert.ok(!m.host._wakeNotice?.frame);
+    });
+  }
+});

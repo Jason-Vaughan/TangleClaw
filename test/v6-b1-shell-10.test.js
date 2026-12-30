@@ -78,7 +78,7 @@ describe('Car V651-W2-B R1 (PRR-B REVISE PR #3145): composer/stream height write
 
   it('#3152: restores a saved Under the Hood height on mount too', () => {
     const { doc } = mountChatWithLayout({ tc_v6_chat_uth_height: '260' });
-    assert.equal(doc.getElementById('v6ChatPeek').style.height, '260px');
+    assert.equal(doc.getElementById('v6ChatHoodTerminalSlot').style.height, '260px');
   });
 
   it('BLOCKING 1a: a fresh mount with nothing saved and no real layout persists nothing at all (not even null)', () => {
@@ -829,51 +829,6 @@ describe('the charter panel never shows a project the operator has left (#3088, 
 describe('Car V657-W1-A: UTH traffic filter, scroll pinning, multi-tab fleet sync (#3191)', () => {
   const G = loadV6Shell();
 
-  describe('tcV6FilterPeekTrafficLines', () => {
-    it('passes every line through unchanged when hideTraffic is false', () => {
-      const lines = ['[TangleClaw Switchboard] wake', 'tc message read', 'hello'];
-      assert.deepEqual(G.tcV6FilterPeekTrafficLines(lines, false), lines);
-    });
-
-    it('drops a switchboard wake notice and its wrapped continuation lines, keeping a genuine reply after it', () => {
-      const lines = [
-        '[TangleClaw Switchboard] You have 1 unread Medusa message(s): tc message read. Reply where an answer is needed, BEFORE marking it handled: tc message send --in-reply-to <message-id> <sender-workspace-id> "<reply>".',
-        '  The initiator closes the exchange, so no answer leaves them blocked; tc message owed lists what you owe. Never use /clear as an acknowledgement.',
-        'a genuine reply line'
-      ];
-      assert.deepEqual(plain(G.tcV6FilterPeekTrafficLines(lines, true)), ['a genuine reply line']);
-    });
-
-    it('drops tc message read/send/ack/owed commands, with or without a leading $', () => {
-      for (const cmd of ['tc message read', '$ tc message send tc-lane-pm "hi"', 'tc message ack abc123', 'tc message owed']) {
-        assert.deepEqual(plain(G.tcV6FilterPeekTrafficLines([cmd, 'kept'], true)), ['kept'], cmd);
-      }
-    });
-
-    it('drops every Medusa switchboard receipt line', () => {
-      const receipts = [
-        'Message to tc-lane-pm-80246dee: received. Exchange mx_abc123 (normal, delivered).',
-        'Reported 1 message id(s) handled — they leave your inbox (ids it does not contain are ignored).',
-        'Your switchboard inbox is empty.',
-        '1 message(s) in your inbox:',
-        'Reading does NOT mark these handled. Reply first where an answer is needed.'
-      ];
-      for (const line of receipts) {
-        assert.deepEqual(plain(G.tcV6FilterPeekTrafficLines([line, 'kept'], true)), ['kept'], line);
-      }
-    });
-
-    it('keeps ordinary prose that merely mentions these words mid-sentence, rather than starting the line with them', () => {
-      const lines = ['I ran tc message read earlier, but this whole line is my own reply.'];
-      assert.deepEqual(plain(G.tcV6FilterPeekTrafficLines(lines, true)), lines);
-    });
-
-    it('is a no-op on null/non-array input', () => {
-      assert.deepEqual(plain(G.tcV6FilterPeekTrafficLines(null, true)), []);
-      assert.deepEqual(plain(G.tcV6FilterPeekTrafficLines(undefined, false)), []);
-    });
-  });
-
   describe('LIVE_TOOL / antigravity noise tightening', () => {
     it('filters an Antigravity collapsed-actions line that names what it collapsed as tool chrome, not a reply', () => {
       const out = plain(G.tcV6ExtractLiveTurns(['> go', '… 2 more actions (1 read, 1 command) …', 'A real reply.'], 'antigravity', []));
@@ -891,38 +846,14 @@ describe('Car V657-W1-A: UTH traffic filter, scroll pinning, multi-tab fleet syn
     });
   });
 
-  describe('verbosityMarkup / Hide Medusa & fleet chatter checkbox', () => {
-    const view = (chat, extra) => Object.assign({
-      project: { id: 1, name: 'P' }, sessionId: 2, events: [],
-      chat: Object.assign({ status: 'active', members: [], hoodOpen: true }, chat || {})
-    }, extra || {});
-
-    it('renders #v6ChatHideHoodTraffic checked by default', () => {
-      const html = G.tcV6ConversationViewMarkup(view());
-      assert.match(html, /<label class="v6-chat-verbosity-option v6-chat-verbosity-option--traffic"><input type="checkbox" id="v6ChatHideHoodTraffic" checked> Hide Medusa &amp; fleet chatter<\/label>/);
-    });
-
-    it('renders it unchecked, and both fleet-chatter sections unhidden, when hideHoodTraffic is explicitly false', () => {
-      const html = G.tcV6ConversationViewMarkup(view({ hideHoodTraffic: false }));
-      assert.match(html, /<input type="checkbox" id="v6ChatHideHoodTraffic"> Hide Medusa &amp; fleet chatter/);
-      assert.match(html, /<section class="v6-chat-tucked" aria-label="Replies tucked away">/);
-      assert.match(html, /<section class="v6-chat-switchboard" aria-label="Switchboard and Medusa traffic">/);
-      assert.doesNotMatch(html, /is-traffic-hidden/);
-    });
-
-    it('filters switchboard traffic out of #v6ChatPeek by default, but not when hideHoodTraffic is false', () => {
-      const chat = { peek: { lines: ['[TangleClaw Switchboard] wake', 'a real reply line'] } };
-      const hidden = G.tcV6ConversationViewMarkup(view(chat));
-      const hiddenPeek = hidden.slice(hidden.indexOf('id="v6ChatPeek"'), hidden.indexOf('</pre>'));
-      assert.doesNotMatch(hiddenPeek, /TangleClaw Switchboard/);
-      assert.match(hiddenPeek, /a real reply line/);
-      const shown = G.tcV6ConversationViewMarkup(view(Object.assign({}, chat, { hideHoodTraffic: false })));
-      const shownPeek = shown.slice(shown.indexOf('id="v6ChatPeek"'), shown.indexOf('</pre>'));
-      assert.match(shownPeek, /TangleClaw Switchboard/);
-    });
+  it('retires the snapshot filter and retains reply-kind controls in Chat activity', () => {
+    assert.equal(G.tcV6FilterPeekTrafficLines, undefined);
+    const html = G.tcV6ConversationViewMarkup({ project: { id: 12, name: 'Session' }, sessionId: 1,
+      events: [], chat: { status: 'active', members: [] } });
+    assert.match(html, /v6ChatActivityDetails[\s\S]*v6ChatShowChatter/);
+    assert.doesNotMatch(html, /v6ChatHideHoodTraffic|is-traffic-hidden/);
   });
-
-  describe('the Under the Hood group stays pinned to its newest line', () => {
+  describe('Chat activity stays pinned to its newest line', () => {
     function mountWithPeek() {
       const { doc } = makeDocument([]);
       const root = doc.createElement('div');
@@ -931,7 +862,7 @@ describe('Car V657-W1-A: UTH traffic filter, scroll pinning, multi-tab fleet syn
       const realGet = doc.getElementById;
       doc.getElementById = (id) => {
         const el = realGet(id);
-        if (el && id === 'v6ChatPeek' && el.scrollHeight === undefined) {
+        if (el && id === 'v6ChatActivityList' && el.scrollHeight === undefined) {
           el.scrollHeight = 900; el.clientHeight = 300; el.scrollTop = 0;
         }
         return el;
@@ -944,37 +875,37 @@ describe('Car V657-W1-A: UTH traffic filter, scroll pinning, multi-tab fleet syn
 
     it('starts pinned to the bottom on mount', () => {
       const { doc } = mountWithPeek();
-      assert.equal(doc.getElementById('v6ChatPeek').scrollTop, 900);
+      assert.equal(doc.getElementById('v6ChatActivityList').scrollTop, 900);
     });
 
     it('scrolling up by hand stops a later targeted redraw from re-pinning it', () => {
       const { doc, shell } = mountWithPeek();
-      const peek = doc.getElementById('v6ChatPeek');
+      const peek = doc.getElementById('v6ChatActivityList');
       peek.dispatch('wheel'); // #3327: proves this 'scroll' is the operator's own
       peek.scrollTop = 500; // 900 - 500 - 300 = 100 > 24, and below lastPeekScrollTop(900) - 4
       peek.dispatch('scroll');
       shell.setLive({ peek: { lines: ['x', 'y', 'z'] }, live: null });
-      assert.notEqual(doc.getElementById('v6ChatPeek').scrollTop, 900, 'still where the operator left it, not snapped back');
+      assert.notEqual(doc.getElementById('v6ChatActivityList').scrollTop, 900, 'still where the operator left it, not snapped back');
     });
 
     it('scrolling back within 24px of the bottom by hand re-pins it, so the next redraw snaps back to newest', () => {
       const { doc, shell } = mountWithPeek();
-      const peek = doc.getElementById('v6ChatPeek');
+      const peek = doc.getElementById('v6ChatActivityList');
       peek.scrollTop = 500;
       peek.dispatch('scroll');
       peek.scrollTop = 890; // 900 - 890 - 300 is negative: within the 24px band
       peek.dispatch('scroll');
       shell.setLive({ peek: { lines: ['x'] }, live: null });
-      assert.equal(doc.getElementById('v6ChatPeek').scrollTop, 900);
+      assert.equal(doc.getElementById('v6ChatActivityList').scrollTop, 900);
     });
 
     it('the drawer\'s own toggle re-arms the pin even after the operator scrolled away', () => {
       const { doc } = mountWithPeek();
-      const peek = doc.getElementById('v6ChatPeek');
+      const peek = doc.getElementById('v6ChatActivityList');
       peek.scrollTop = 500;
       peek.dispatch('scroll');
-      doc.getElementById('v6ChatUnderHood').dispatch('toggle');
-      assert.equal(doc.getElementById('v6ChatPeek').scrollTop, 900, 're-armed and pinned back to the bottom');
+      doc.getElementById('v6ChatActivityDetails').dispatch('toggle');
+      assert.equal(doc.getElementById('v6ChatActivityList').scrollTop, 900, 're-armed and pinned back to the bottom');
     });
   });
 

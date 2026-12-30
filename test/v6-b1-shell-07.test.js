@@ -475,7 +475,7 @@ describe('the Medusa indicator, live through the controller (#3076)', () => {
     assert.equal(btn.className, 'v6-chat-medusa is-listening is-flow-in');
     assert.equal(m.doc.getElementById('v6ChatMedusaBadge').textContent, '1');
     assert.equal(m.doc.getElementById('v6ChatMedusaBadge').className, 'v6-chat-medusa-badge has-unread');
-    assert.equal(btn.getAttribute('aria-label'), 'Medusa: listening · 1 unread · on screen: 0 in, 0 out — open Under the Hood for the traffic');
+    assert.equal(btn.getAttribute('aria-label'), 'Medusa: listening · 1 unread · on screen: 0 in, 0 out — open Chat activity for the traffic');
     await m.timers[0]();
     btn = m.doc.getElementById('v6ChatMedusa');
     assert.equal(btn.className, 'v6-chat-medusa is-listening is-flow-out');
@@ -519,17 +519,15 @@ describe('the Medusa indicator, live through the controller (#3076)', () => {
     assert.match(m.root.innerHTML, /<span id="v6ChatMedusaBadge" class="v6-chat-medusa-badge has-unread" aria-hidden="true">1<\/span>/);
   });
 
-  it('clicking it opens Under the Hood at the switchboard traffic, and remembers the drawer open', async () => {
+  it('opens Chat activity at switchboard traffic without opening Raw', async () => {
     const m = mountMedusa([['> go']], [{ state: 'listening', unread: 0 }]);
     await m.settle();
     m.doc.getElementById('v6ChatMedusa').dispatch('click');
-    assert.equal(m.doc.getElementById('v6ChatUnderHood').open, true);
+    assert.equal(m.doc.getElementById('v6ChatActivityDetails').open, true);
     assert.equal(m.doc.activeElement, m.doc.getElementById('v6ChatSwitchboard'));
-    // #3191: clicking the indicator also reveals the traffic it exists to
-    // show — `is-traffic-hidden` must be gone by the next render, not just
-    // the drawer open.
     m.shell.setTelemetry(null);
-    assert.match(m.root.innerHTML, /<details id="v6ChatUnderHood" class="v6-chat-under-hood" open>/);
+    assert.match(m.root.innerHTML, /id="v6ChatUnderHood"[^>]* hidden>/);
+    assert.equal(m.doc.getElementById('v6ChatHoodTerminal'), null);
   });
 });
 

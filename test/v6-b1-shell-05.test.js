@@ -848,7 +848,7 @@ describe('composer tightening and two-way resize (#3106)', () => {
   });
 
   it('#3152: Under the Hood is drag-resizable too, with a floor and a generous (not the old fixed 320px) cap', () => {
-    assert.match(css, /\.v6-chat-peek \{[\s\S]*?min-height: 120px;[\s\S]*?max-height: 70vh;[\s\S]*?resize: vertical;/);
+    assert.match(css, /\.v6-chat-activity-list \{[\s\S]*?min-height: 120px;[\s\S]*?max-height: 40vh;[\s\S]*?resize: vertical;/);
   });
 
   it('#3151 (shipped) already bounds `.v6-shell-view`, `#v6ShellDetail` and `.v6-chat` to a full-height flex column — #3152 builds on it rather than duplicating it', () => {
@@ -1115,8 +1115,14 @@ describe('Under the Hood: Full Screen and Interactive CLI Mode (#3135)', () => {
    * by id as it is wired, since the mini-dom's `dispatch` carries no key —
    * the same trick the chat-header rename tests above use.
    */
-  function mountLiveHood(opts) {
-    const m = mountShell(Object.assign({ tree: TWO_GROUP_TREE, storage: null, detail: { kind: 'conversation', view: liveChatView } }, opts || {}));
+  function mountLiveHood() {
+    const { doc } = makeDocument([]);
+    doc.documentElement = doc.createElement('html');
+    const root = withIdParsingInnerHTML(doc.createElement('div'), doc);
+    doc.body.appendChild(root);
+    const win = makeFakeWindow('#/projects/tc-lane');
+    const shell = loadV6Shell().tcCreateV6Shell(doc, { root, window: win, tree: TWO_GROUP_TREE, storage: null });
+    const m = { doc, root, win, shell };
     const keydowns = new Map();
     const register = m.doc._register.bind(m.doc);
     m.doc._register = (el) => {
@@ -1130,120 +1136,146 @@ describe('Under the Hood: Full Screen and Interactive CLI Mode (#3135)', () => {
     return Object.assign(m, { keydowns });
   }
 
-  it('the Full Screen button toggles the dark overlay, never the <details> open state, and Escape closes it', () => {
-    const { doc, root, keydowns } = mountLiveHood();
-    assert.doesNotMatch(root.innerHTML, /id="v6ChatUnderHood" class="v6-chat-under-hood is-traffic-hidden" style="position:fixed/);
-    doc.getElementById('v6ChatHoodFullScreen').dispatch('click');
-    // #3328: closed (chat.hoodOpen stays false here — this click never
-    // touches it) now also carries `hidden`, between the class and the
-    // Full Screen inline style.
-    assert.match(root.innerHTML, /id="v6ChatUnderHood" class="v6-chat-under-hood is-traffic-hidden" hidden style="position:fixed[^"]*"/);
-    assert.doesNotMatch(root.innerHTML, /<details id="v6ChatUnderHood"[^>]* open/, 'the click never also opened/closed the drawer');
-    assert.match(root.innerHTML, /id="v6ChatHoodFullScreen"[^>]*title="Exit Full Screen"/);
-    keydowns.get('v6ChatUnderHood')({ key: 'Escape' });
-    assert.doesNotMatch(root.innerHTML, /style="position:fixed/);
+  function mountRaw() {
+    const m = mountLiveHood();
+    const { doc, win } = m;
+    const requests = [];
+    const prompts = [];
+    const create = doc.createElement.bind(doc);
+    doc.visibilityState = 'visible';
+    doc.documentElement.setAttribute('data-tc-raw-allowed', 'yes');
+    const movable = el => {
+      el.moveBefore = child => { child.remove(); el.appendChild(child); };
+      return el;
+    };
+    movable(doc.body);
+    const register = doc._register.bind(doc);
+    doc._register = el => register(movable(el));
+    doc.createElement = tag => {
+      const el = movable(create(tag));
+      if (tag === 'iframe') {
+        Object.defineProperty(el, 'isConnected', { get: () => Boolean(el.parentNode) });
+        el.contentWindow = { location: { get href() { return el.src; } } };
+      }
+      return el;
+    };
+    Object.assign(win, { AbortController, localStorage: makeStorage(), setTimeout: () => 1, clearTimeout() {},
+      confirm(text) { prompts.push(text); return true; },
+      async tcFetch(url, opts) {
+        const body = JSON.parse(opts.body);
+        requests.push({ url, body, signal: opts.signal });
+        return { ok: true, json: async () => ({ ...body, view: 'a'.repeat(32), ticket: 'b'.repeat(64) }) };
+      }
+    });
+    const click = id => doc.getElementById(id).dispatch('click');
+    const frame = () => doc.getElementById('v6ChatHoodTerminalSlot')?.childNodes[0];
+    const settle = () => new Promise(resolve => setImmediate(resolve));
+    const connect = async (id = 'v6ChatToggleUnderHood') => {
+      click(id);
+      await settle();
+      const element = frame();
+      assert.ok(element);
+      assert.equal(element.takeRawTicket(), 'b'.repeat(64));
+      assert.equal(element.takeRawTicket(), null);
+      const socket = create('socket');
+      socket.readyState = 1;
+      socket.close = () => { socket.readyState = 3; socket.dispatch('close'); };
+      element.bindRawSocket(socket);
+      socket.dispatch('open');
+      return { element, socket };
+    };
+    return { ...m, click, connect, frame, requests, prompts, settle };
+  }
+
+  it('discloses secrets before connecting and defaults to a non-focusable view', async () => {
+    const m = mountRaw();
+    assert.equal(m.requests.length, 0);
+    const { element } = await m.connect();
+    assert.match(m.prompts[0], /secrets.*view-only/);
+    assert.equal(m.requests[0].url, '/api/sessions/TC-Lane-A/raw-terminal');
+    assert.deepEqual(m.requests[0].body, { projectId: 12, sessionId: 1, mode: 'view' });
+    assert.equal(element.src, '/raw-terminal/' + 'a'.repeat(32) + '/');
+    assert.equal(element.inert, true);
+    assert.equal(element.tabIndex, -1);
+    assert.notEqual(m.doc.activeElement, element);
+    assert.doesNotMatch(m.root.innerHTML, /bbbbbbbb|<pre id="v6ChatPeek"/);
   });
 
-  it('a click, or a double-click on the pane, activates Interactive Mode — the LIVE bar, its Exit, the terminal slot (#3699)', () => {
-    const { doc, root } = mountLiveHood();
-    assert.doesNotMatch(root.innerHTML, /v6ChatHoodLiveIndicator/);
-    doc.getElementById('v6ChatHoodInteractive').dispatch('click');
-    assert.match(root.innerHTML, /id="v6ChatHoodLiveIndicator"[^>]*>LIVE CLI — typing goes straight to TC-Lane-A's terminal/);
-    assert.match(root.innerHTML, /id="v6ChatHoodExit"[^>]*>✕ Exit Interactive CLI</);
-    assert.match(root.innerHTML, /<div id="v6ChatHoodTerminalSlot" class="v6-chat-hood-terminal"><\/div>/);
-    assert.match(root.innerHTML, /<pre id="v6ChatPeek" class="v6-chat-peek" tabindex="0" hidden>/, 'the blind raw pane steps aside');
-    doc.getElementById('v6ChatHoodInteractive').dispatch('click');
-    assert.doesNotMatch(root.innerHTML, /v6ChatHoodLiveIndicator|v6ChatHoodTerminalSlot/);
-    assert.match(root.innerHTML, /<pre id="v6ChatPeek" class="v6-chat-peek" tabindex="0">/);
-    doc.getElementById('v6ChatPeek').dispatch('dblclick');
-    assert.match(root.innerHTML, /v6ChatHoodTerminalSlot/);
+  it('refusal, a mask and unreadable privacy state each prevent the POST', () => {
+    const m = mountRaw();
+    m.win.confirm = () => false;
+    m.click('v6ChatToggleUnderHood');
+    m.win.confirm = () => true;
+    m.doc.documentElement.classList.add('tc-privacy-blur');
+    m.click('v6ChatToggleUnderHood');
+    m.doc.documentElement.classList.remove('tc-privacy-blur');
+    m.win.localStorage.getItem = () => { throw new Error('blocked'); };
+    m.click('v6ChatToggleUnderHood');
+    assert.deepEqual(m.requests, []);
   });
 
-  it('mounts a real ttyd terminal for the session into the slot, wired through the shared terminal pipeline (#3699/#3729)', () => {
-    const { doc, G } = mountLiveHood();
-    const wired = [];
-    G.tcWireTerminalFrame = (w, frame, getTheme) => { wired.push({ frame, theme: getTheme() }); return true; };
-    doc.getElementById('v6ChatHoodInteractive').dispatch('click');
-    const slot = doc.getElementById('v6ChatHoodTerminalSlot');
-    const frame = slot.childNodes.find((n) => n.tagName === 'IFRAME' || n.id === 'v6ChatHoodTerminal');
-    assert.ok(frame, 'an iframe in the slot');
-    assert.equal(frame.src, '/terminal/?arg=TC-Lane-A');
-    assert.equal(frame.title, 'Live terminal for TC-Lane-A');
-    assert.equal(wired.length, 1);
-    assert.equal(wired[0].frame, frame, 'wired BEFORE its src loads, through tcWireTerminalFrame (theme, copy, leave-alert guard)');
-    assert.equal(wired[0].theme, 'dark');
-    assert.equal(doc.activeElement, frame, 'focus goes straight into the terminal');
+  it('requires separate confirmation and a new connection for input, then drops write access', async () => {
+    const m = mountRaw();
+    const view = await m.connect();
+    const allow = m.win.confirm;
+    m.win.confirm = () => false;
+    m.click('v6ChatHoodInteractive');
+    assert.equal(view.socket.readyState, 1);
+    assert.equal(m.requests.length, 1);
+    m.win.confirm = allow;
+    const input = await m.connect('v6ChatHoodInteractive');
+    assert.match(m.prompts[1], /Keystrokes/);
+    assert.equal(view.socket.readyState, 3);
+    assert.equal(input.element.inert, false);
+    assert.equal(m.doc.activeElement, input.element);
+    await m.connect('v6ChatHoodInteractive');
+    assert.equal(input.socket.readyState, 3);
+    assert.deepEqual(m.requests.map(r => r.body.mode || 'cancel'), ['view', 'cancel', 'input', 'cancel', 'view']);
+    m.click('v6ChatHoodExit');
+    assert.equal(m.frame(), undefined);
   });
 
-  it('a full redraw carries the SAME live terminal into the fresh slot — never a reload or a second one', () => {
-    const { doc, shell, G } = mountLiveHood();
-    let wiredCount = 0;
-    G.tcWireTerminalFrame = () => { wiredCount += 1; return true; };
-    doc.getElementById('v6ChatHoodInteractive').dispatch('click');
-    const frame = doc.getElementById('v6ChatHoodTerminalSlot').childNodes[0];
-    shell.setDetail({ kind: 'conversation', view: liveChatView }); // a full render()
-    const freshSlot = doc.getElementById('v6ChatHoodTerminalSlot');
-    assert.equal(frame.parentNode, freshSlot, 'moved into the new slot');
-    assert.equal(frame.src, '/terminal/?arg=TC-Lane-A', 'never re-navigated');
-    assert.equal(wiredCount, 1, 'never rebuilt');
+  it('preserves the same frame through polling, full screen and Escape without a second grant', async () => {
+    const m = mountRaw();
+    const { element } = await m.connect();
+    m.shell.setLive({ peek: { lines: ['private snapshot'] }, live: { turns: [] } });
+    m.click('v6ChatHoodFullScreen');
+    assert.match(m.root.innerHTML, /Exit Full Screen/);
+    assert.equal(m.frame(), element);
+    m.keydowns.get('v6ChatUnderHood')({ key: 'Escape' });
+    assert.doesNotMatch(m.root.innerHTML, /Exit Full Screen|private snapshot/);
+    assert.equal(m.frame(), element);
+    assert.equal(m.requests.length, 1);
   });
 
-  it('the 4s poll repaints only the raw pane: the LIVE bar and the terminal are untouched', () => {
-    const { doc, root, shell } = mountLiveHood();
-    doc.getElementById('v6ChatHoodInteractive').dispatch('click');
-    const frame = doc.getElementById('v6ChatHoodTerminalSlot').childNodes[0];
-    const slot = doc.getElementById('v6ChatHoodTerminalSlot');
-    shell.setLive({ peek: { lines: ['new output'] }, live: null });
-    assert.match(doc.getElementById('v6ChatPeek').innerHTML, /new output/);
-    assert.doesNotMatch(doc.getElementById('v6ChatPeek').innerHTML, /v6ChatHoodLiveIndicator/, 'the indicator lives in the bar, not the pane');
-    assert.match(root.innerHTML, /v6ChatHoodLiveIndicator/);
-    assert.equal(frame.parentNode, slot);
-  });
+  for (const [event, stop] of Object.entries({
+    privacy: m => m.doc.documentElement.dispatch('tc:raw-stop'),
+    switch: m => m.shell.setDetail({ kind: 'conversation', view: { ...liveChatView, sessionId: 2 } }),
+    reload: m => m.win.dispatch('pagehide'),
+    disconnect: (m, socket) => socket.close(),
+    teardown: m => m.shell.destroy()
+  })) {
+    it(event + ' destroys the writable frame and never reconnects', async () => {
+      const m = mountRaw();
+      await m.connect();
+      const { element, socket } = await m.connect('v6ChatHoodInteractive');
+      stop(m, socket);
+      assert.equal(element.parentNode, null);
+      assert.equal(element.takeRawTicket, null);
+      assert.equal(socket.readyState, 3);
+      assert.deepEqual(m.requests.map(r => r.body.mode || 'cancel'), ['view', 'cancel', 'input', 'cancel']);
+    });
+  }
 
-  it('✕ Exit Interactive CLI unmounts the terminal, closes its socket, and returns to the raw pane', () => {
-    const { doc, root } = mountLiveHood();
-    doc.getElementById('v6ChatHoodInteractive').dispatch('click');
-    const slot = doc.getElementById('v6ChatHoodTerminalSlot');
-    const frame = slot.childNodes[0];
-    doc.getElementById('v6ChatHoodExit').dispatch('click');
-    assert.equal(frame.src, 'about:blank', 'navigated away first, so ttyd\'s websocket closes cleanly');
-    assert.equal(frame.parentNode, null, 'removed from the page');
-    assert.doesNotMatch(root.innerHTML, /v6ChatHoodTerminalSlot|v6ChatHoodLiveIndicator/);
-    assert.match(root.innerHTML, /<pre id="v6ChatPeek" class="v6-chat-peek" tabindex="0">/);
+  it('cancels late grants after a privacy change without mounting', async () => {
+    const m = mountRaw();
+    m.click('v6ChatToggleUnderHood');
+    m.doc.documentElement.dispatch('tc:raw-stop');
+    await m.settle();
+    assert.equal(m.requests[0].signal.aborted, true);
+    assert.deepEqual(m.requests[1].body, { cancel: 'a'.repeat(32) });
+    assert.equal(m.frame(), undefined);
   });
-
-  it('a conversation that moves to another session remounts the terminal on that session', () => {
-    const { doc, shell } = mountLiveHood();
-    doc.getElementById('v6ChatHoodInteractive').dispatch('click');
-    const first = doc.getElementById('v6ChatHoodTerminalSlot').childNodes[0];
-    shell.setDetail({ kind: 'conversation', view: Object.assign({}, liveChatView, { project: { id: 13, name: 'TC-Lane-B' } }) });
-    const second = doc.getElementById('v6ChatHoodTerminalSlot').childNodes.find((n) => n !== first);
-    assert.equal(first.src, 'about:blank');
-    assert.ok(second, 'a fresh terminal');
-    assert.equal(second.src, '/terminal/?arg=TC-Lane-B');
-  });
-
-  it('shell teardown disposes a live terminal, even one parked on <body> mid-redraw, so neither it nor its socket outlives the shell', () => {
-    const { doc, shell } = mountLiveHood();
-    doc.getElementById('v6ChatHoodInteractive').dispatch('click');
-    const frame = doc.getElementById('v6ChatHoodTerminalSlot').childNodes[0];
-    doc.body.appendChild(frame); // as parkHoodTerminal leaves it mid-render
-    frame.parentNode = doc.body;
-    shell.destroy();
-    assert.equal(frame.src, 'about:blank', 'socket closed');
-    assert.equal(frame.parentNode, null, 'removed from the page');
-  });
-
-  it('the page itself sends no keystrokes: no blind key buffer, no raw-key POST, no chat send (#3699 root causes 1 and 3)', () => {
-    const sent = [];
-    const fetchCalls = [];
-    const { doc, keydowns } = mountLiveHood({ onSendChat: (t) => sent.push(t), fetch: (u, i) => { fetchCalls.push([u, i]); return Promise.resolve({ ok: true }); } });
-    doc.getElementById('v6ChatHoodInteractive').dispatch('click');
-    assert.equal(keydowns.has('v6ChatPeek'), false, 'the raw pane listens for no keys');
-    assert.deepEqual(sent, []);
-    assert.deepEqual(fetchCalls, []);
-  });
-
   it('a poll keeps the stream pinned via the live streamPinned state, not a one-shot isAtBottom read (PRR-B R1 blocking 2b)', () => {
     const { doc, shell } = mountLiveHood();
     const stream = doc.getElementById('v6ChatStream');

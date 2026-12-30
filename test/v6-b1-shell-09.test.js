@@ -1260,7 +1260,7 @@ describe('Car V654-W1-C: composer/Under the Hood pane height clamping (#3173)', 
     // #3186: 120/160 individually, then joint-budget trimmed the same way
     // as the pure-function case above (same 400 viewport, same inputs).
     assert.equal(doc.getElementById('v6ChatInput').style.height, '107px', 'floor(400*0.30)=120, below the saved 240, then joint-trimmed');
-    assert.equal(doc.getElementById('v6ChatPeek').style.height, '141px', 'floor(400*0.40)=160, below the saved 300, then joint-trimmed');
+    assert.equal(doc.getElementById('v6ChatHoodTerminalSlot').style.height, '141px', 'floor(400*0.40)=160, below the saved 300, then joint-trimmed');
   });
 });
 
@@ -1367,10 +1367,10 @@ describe('Car V656-W1-A: Gobble & Fill chat pane resizers (#3186)', () => {
       assert.ok(streamEnd > 0 && streamEnd < hoodStart, 'the resizer sits between the two');
     });
 
-    it('places hood-top right after </summary> and hood-bottom right after #v6ChatPeek, both inside the drawer', () => {
+    it('places hood-top right after </summary> and hood-bottom right after #v6ChatHoodTerminalSlot, both inside the drawer', () => {
       const html = G.tcV6ConversationViewMarkup(view());
       assert.match(html, /<\/summary>\s*<div id="v6ChatHoodResizeTop"[^>]*data-chat-resizer="hood-top"/);
-      assert.match(html, /<\/pre>\s*<div id="v6ChatHoodResizeBottom"[^>]*data-chat-resizer="hood-bottom"[\s\S]*?<\/details>/);
+      assert.match(html, /id="v6ChatHoodTerminalSlot"[^>]*><\/div>\s*<div id="v6ChatHoodResizeBottom"[^>]*data-chat-resizer="hood-bottom"[\s\S]*?<\/details>/);
     });
 
     it('places composer-top right before <form id="v6ChatForm">, outside the drawer', () => {

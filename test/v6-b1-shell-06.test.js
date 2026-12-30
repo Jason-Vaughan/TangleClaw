@@ -789,10 +789,10 @@ describe('switchboard traffic leaves the conversation (#3076)', () => {
       events: [{ seq: 1, role: 'user', content: 'real ask' }, { seq: 2, role: 'user', content: '[TangleClaw Switchboard] <b>1</b> unread' }],
       chat: { status: 'active', members: [], live: { turns: [], switchboard: [
         { dir: 'in', text: '[TangleClaw Switchboard] <b>1</b> unread' }, { dir: 'out', text: 'tc message send x "<i>hi</i>"' }] } } });
-    const stream = html.slice(html.indexOf('id="v6ChatStream"'), html.indexOf('id="v6ChatUnderHood"'));
+    const stream = html.slice(html.indexOf('id="v6ChatStream"'), html.indexOf('id="v6ChatActivityDetails"'));
     assert.match(stream, /real ask/);
     assert.doesNotMatch(stream, /TangleClaw Switchboard/);
-    const hood = html.slice(html.indexOf('id="v6ChatSwitchboard"'), html.indexOf('id="v6ChatPeek"'));
+    const hood = html.slice(html.indexOf('id="v6ChatSwitchboard"'), html.indexOf('id="v6ChatUnderHood"'));
     assert.equal((hood.match(/is-in/g) || []).length, 1, 'the pane copy of a recorded wake is not repeated');
     assert.match(hood, /<li class="v6-chat-switchboard-item is-in"><span class="v6-chat-switchboard-dir">← in<\/span> <span class="v6-chat-switchboard-text">\[TangleClaw Switchboard\] &lt;b&gt;1&lt;\/b&gt; unread<\/span><\/li>/);
     assert.match(hood, /is-out[\s\S]*tc message send x &quot;&lt;i&gt;hi&lt;\/i&gt;&quot;/);
@@ -816,9 +816,9 @@ describe('the Medusa indicator in the chat header (#3076)', () => {
 
   it('shows both heads around an @ badge, which becomes the unread count', () => {
     const idle = G.tcV6MedusaIndicatorMarkup({ state: 'listening', unread: 0, enabled: true, inbound: 1, outbound: 0 });
-    assert.match(idle, /<button type="button" id="v6ChatMedusa" class="v6-chat-medusa is-listening" aria-controls="v6ChatUnderHood"/);
+    assert.match(idle, /<button type="button" id="v6ChatMedusa" class="v6-chat-medusa is-listening" aria-controls="v6ChatActivityDetails"/);
     assert.match(idle, /<img class="v6-medusa-head v6-medusa-head--in" src="\/medusa-head-left\.webp" alt=""[\s\S]*<span id="v6ChatMedusaBadge" class="v6-chat-medusa-badge" aria-hidden="true">@<\/span>[\s\S]*<img class="v6-medusa-head v6-medusa-head--out" src="\/medusa-head-right\.webp" alt=""/);
-    assert.match(idle, /title="Medusa: listening · 0 unread · on screen: 1 in, 0 out — open Under the Hood for the traffic"/);
+    assert.match(idle, /title="Medusa: listening · 0 unread · on screen: 1 in, 0 out — open Chat activity for the traffic"/);
     const mail = G.tcV6MedusaIndicatorMarkup({ state: 'listening', unread: 3 });
     assert.match(mail, /<span id="v6ChatMedusaBadge" class="v6-chat-medusa-badge has-unread" aria-hidden="true">3<\/span>/);
   });

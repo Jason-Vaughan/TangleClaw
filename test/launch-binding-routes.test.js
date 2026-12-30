@@ -190,6 +190,7 @@ const SIGNED_IN_OPERATOR = Object.freeze([
   // reviewed the same way the single-rule approval door above is.
   'POST /api/session-rules/bulk-decide',
   'POST /api/session-rules/promote',
+  'POST /api/sessions/:project/raw-terminal',
   // #2956: fast-forwards the local Medusa checkout and/or restarts
   // com.medusa.hub — a mutation against a real git checkout and a real
   // system service, reviewed the same way any other authority-granting
@@ -506,4 +507,80 @@ describe('Modern Raw terminal isolation (#4448)', () => {
     for (let i = 0; i < 4; i++) await assert.rejects(failed.mint(request, session, () => true));
     assert.equal(owned.length, 0);
   });
+});
+
+it('admits only an unmixed signed-in operator from the dashboard for Raw (#4448)', async (t) => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const store = require('../lib/store');
+  const { signInOperator, sendAs, operatorHeaders } = require('./_shared-docs-callers');
+  const tmp = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'raw-gate-'));
+  const seen = [];
+  const broker = {
+    mint: async (request, who, current) => {
+      assert.ok(who.id && current());
+      seen.push(request);
+      return { view: 'a'.repeat(32), ticket: 'b'.repeat(64) };
+    },
+    cancel: () => {}, shutdown: () => {},
+    upgrade(req, socket, head, session) { seen.push(['upgrade', session.id]); socket.destroy(); },
+    logout(id) { seen.push(['logout', id]); },
+    logoutUser(id) { seen.push(['everywhere', id]); },
+    page: async () => ({ type: 'application/json', body: '{}' })
+  };
+  t.mock.method(require('../lib/ttyd-attach'), 'createRawTerminals', () => broker);
+  t.mock.method(require('../lib/host-inventory')._internal, 'execSync', () => '{}');
+  t.mock.method(require('../lib/tmux'), 'readSessionEnv', () => ({ value: null, answered: true, cause: null }));
+  store._setBasePath(tmp);
+  store.init();
+  const listener = server.createServer();
+  try {
+    await new Promise(resolve => listener.listen(0, '127.0.0.1', resolve));
+    const url = '/api/sessions/example/raw-terminal';
+    const body = { mode: 'view', projectId: 2, sessionId: 8 };
+    const post = (headers, payload = body) => sendAs(listener, 'POST', url, payload, headers);
+    store.config.save({ ...store.config.load(), setupComplete: true, authEnabled: true, basicAuthUser: null, basicAuthHash: null });
+    const signed = await signInOperator(listener);
+    for (const headers of [{}, operatorHeaders(listener), { ...signed, Origin: 'https://bad.example' },
+      { ...signed, Origin: 'http://127.0.0.1:1' }, { ...signed, 'X-CSRF-Token': 'invalid' },
+      { ...signed, Authorization: 'Bearer other' }, { ...signed, 'X-TangleClaw-Project-Id': '2' },
+      { ...signed, 'X-TangleClaw-Engine-Thread': 'mixed' }, { ...signed, 'X-TangleClaw-Workspace-Id': 'other' }]) {
+      assert.ok((await post(headers)).status >= 400);
+    }
+    assert.equal((await post(signed, { ...body, mode: null })).status, 400);
+    assert.equal(seen.length, 0);
+    const reply = await post(signed);
+    assert.equal(reply.status, 200, JSON.stringify(reply.data?.code));
+    assert.match(reply.headers['cache-control'], /no-store/);
+    assert.deepEqual(seen, [{ project: 'example', ...body }]);
+    const page = '/raw-terminal/' + reply.data.view + '/token';
+    assert.equal((await sendAs(listener, 'GET', page, undefined, signed)).status, 200);
+    assert.equal((await sendAs(listener, 'GET', page, undefined, { ...signed, 'Sec-Fetch-Site': 'cross-site' })).status, 403);
+    const upgrade = headers => new Promise((resolve, reject) => {
+      const request = require('node:http').request({
+        host: '127.0.0.1', port: listener.address().port, path: page.replace(/token$/, 'ws'),
+        headers: { ...headers, Connection: 'Upgrade', Upgrade: 'websocket' }
+      }, response => { response.resume(); response.on('end', resolve); });
+      request.on('error', err => err.code === 'ECONNRESET' ? resolve() : reject(err));
+      request.end();
+    });
+    for (const headers of [{}, { Cookie: signed.Cookie }, { ...signed, Origin: 'https://foreign.example' },
+      { ...signed, 'X-TangleClaw-Launch-Id': 'other' }, { ...signed, Authorization: 'Bearer other' }]) {
+      await upgrade(headers);
+    }
+    assert.equal(seen.length, 1);
+    await upgrade(signed);
+    assert.equal(seen[1][0], 'upgrade');
+    assert.equal((await sendAs(listener, 'POST', '/api/auth/logout', {}, signed)).status, 200);
+    assert.deepEqual(seen[2], ['logout', seen[1][1]]);
+    await upgrade(signed);
+    assert.equal(seen.length, 3);
+    const next = await signInOperator(listener);
+    assert.equal((await sendAs(listener, 'POST', '/api/auth/logout-everywhere', {}, next)).status, 200);
+    assert.equal(seen[3][0], 'everywhere');
+  } finally {
+    await new Promise(resolve => listener.close(resolve));
+    store.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });

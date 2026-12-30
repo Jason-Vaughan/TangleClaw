@@ -2699,7 +2699,7 @@
   /**
    * This chat frame's single scroll-position coordinator (#3200), unifying
    * `#v6ChatStream` and the Under the Hood group's
-   * (`#v6ChatPeek`/`#v6ChatSwitchboard`/`#v6ChatTucked`/`#v6ChatUnderHood`)
+   * (`#v6ChatActivityList`/`#v6ChatSwitchboard`/`#v6ChatTucked`/`#v6ChatUnderHood`)
    * own follow-bottom wiring with two behaviors neither one covered on its
    * own:
    *  - Toggling `#v6ChatUnderHood` open or closed resizes `#v6ChatStream`'s
@@ -2732,7 +2732,7 @@
    * @param {(el: *) => void} opts.pinStream - Pins `#v6ChatStream` AND records its own last scroll position (closure-owned by the caller).
    * @param {() => number} opts.lastStreamScrollTop
    * @param {() => void} opts.wireStreamPin - Attaches `#v6ChatStream`'s own 'scroll'/jump-to-latest-pill listeners.
-   * @param {() => void} opts.wirePeekPin - Attaches `#v6ChatPeek`'s own 'scroll' listener and the drawer's `rearmPeekPin` on 'toggle'.
+   * @param {() => void} opts.wirePeekPin - Attaches `#v6ChatActivityList`'s own 'scroll' listener and the drawer's `rearmPeekPin` on 'toggle'.
    * @returns {{disconnect: function(): void}}
    */
   function createChatScrollCoordinator(opts) {
@@ -4026,7 +4026,7 @@
    */
   function offlineUnderHoodMarkup(chat) {
     return `<details id="v6ChatUnderHood" class="v6-chat-under-hood is-offline"${chat.hoodOpen ? ' open' : ' hidden'}>
-        <summary>🔧 Under the Hood (Raw CLI &amp; Tool Activity)</summary>
+        <summary>True Raw CLI</summary>
         <p class="v6-chat-under-hood-offline-empty">This session is not running, so there is nothing to show here yet. Start it to see its raw CLI and tool activity.</p>
       </details>`;
   }
@@ -4327,9 +4327,9 @@
           ${startButton}${startFleetButton}${delegatePicker}${toDelegate}
           <button type="button" id="v6ChatToggleUnderHood" class="btn btn-secondary btn-small v6-chat-icon-btn v6-chat-toggle-under-hood"
             aria-pressed="${chat.hoodOpen ? 'true' : 'false'}" aria-controls="v6ChatUnderHood"
-            title="${chat.hoodOpen ? 'Hide Under the Hood' : 'Show Under the Hood (Raw CLI & Tool Activity)'}"
-            aria-label="${chat.hoodOpen ? 'Hide Under the Hood' : 'Show Under the Hood'}">
-            <span aria-hidden="true">🔧 Under the Hood</span><span id="v6ChatToggleUnderHoodCount" class="v6-chat-tucked-count"${chat.hideHoodTraffic !== false || !chat.hoodOpen ? ' hidden' : ''}>${tuckedCountText(tuckedTurns(liveTurns, chat.verbosity).length)}</span><span id="v6ChatToggleUnderHoodStatus" class="v6-uth-status${chatBusyLabel(chat) ? ' v6-uth-status--busy' : ''}" aria-hidden="true">${chatBusyLabel(chat) ? 'Working' : ''}</span>
+            title="${chat.hoodOpen ? 'Back to Chat' : 'True Raw CLI'}"
+            aria-label="${chat.hoodOpen ? 'Back to Chat' : 'True Raw CLI'}">
+            <span aria-hidden="true">${chat.hoodOpen ? 'Back to Chat' : 'True Raw CLI'}</span><span id="v6ChatToggleUnderHoodStatus" class="v6-uth-status${chatBusyLabel(chat) ? ' v6-uth-status--busy' : ''}" aria-hidden="true">${chatBusyLabel(chat) ? 'Working' : ''}</span>
           </button>
           <a class="btn btn-secondary btn-small v6-chat-icon-btn v6-open-hood" href="${escapeHtml(hoodHref)}" title="Open Hood (Live Terminal)" aria-label="Open Hood (Live Terminal)"><span aria-hidden="true">&gt;_</span></a>
           ${iconButton('v6ChatHistory', escapeHtml(`History and recents for ${name}`), '🕓')}
@@ -4344,69 +4344,39 @@
         </div>
       </header>
       ${(() => {
-        // #3413 D1: chatHoodOpen swaps Under the Hood into the ENTIRE upper
-        // reply area instead of a cramped middle drawer -- #v6ChatStream
-        // (and its own bottom resizer) hides entirely rather than sharing
-        // space with it. Deliberately no new class/markup on #v6ChatUnderHood
-        // itself for this -- test/v6-b1-ui-shell.test.js (out of this car's
-        // scope) pins its exact class list for BOTH the open and closed
-        // states. style.css instead adds a SECOND `.v6-chat-under-hood[open]`
-        // rule, later in the file, that overrides just `flex`/`max-height`
-        // via source-order (same selector, same specificity) -- the
-        // pre-existing rule's own resize/floor/cap properties stay byte-for-
-        // byte unchanged, which is also what test/v6-browser-shell-and-
-        // conversation-e2e.test.js and test/theme-contrast.test.js (both
-        // out of scope too) pin verbatim.
         const upperPaneSwap = Boolean(chat.hoodOpen);
-        // The OLD position:fixed full-window overlay is preserved exactly
-        // for hoodFullScreen without hoodOpen (test/v6-b1-ui-shell.test.js,
-        // out of scope, exercises exactly this combination and pins the
-        // literal style string) -- the new central-pane-only behavior only
-        // ever applies to the real, reachable combination the operator can
-        // actually produce: Full Screen clicked WHILE the drawer is open.
         const centralFullScreen = Boolean(chat.hoodFullScreen && upperPaneSwap);
         const legacyFullScreenOverlay = Boolean(chat.hoodFullScreen && !upperPaneSwap);
         const waitingModel = waitingOnModel(live, chat, v.events, liveTurns, chat.knownProjects);
-        // #3413 D1: strictly one resize handle between the upper pane and
-        // the composer. Deliberately scoped to upperPaneSwap/centralFullScreen
-        // only, NOT also "whenever Waiting-on happens to be empty" in the
-        // ordinary (hood-closed) layout -- test/v6-b1-ui-shell.test.js (out
-        // of scope) pins composer-top always rendering right before #v6ChatForm
-        // in that ordinary case, empty Waiting-on or not; the "duplicate
-        // resize bar" this hides is specifically hood-bottom and
-        // composer-top landing adjacent once the upper-pane swap collapses
-        // everything stream-shaped between them, not every empty-waiting-on
-        // chat.
         const hideComposerTopResizer = upperPaneSwap || centralFullScreen;
         return offlineBody ? `${offlineBody}${offlineUnderHoodMarkup(chat)}` : `${chatWrapStopMarkup(name, ownRow)}${upperPaneSwap ? '' : stream}
-      <details id="v6ChatUnderHood" class="v6-chat-under-hood${chat.hideHoodTraffic !== false ? ' is-traffic-hidden' : ''}"${chat.hoodOpen ? ' open' : ' hidden'}${
+      <details id="v6ChatActivityDetails" class="v6-chat-activity-details"${chat.hoodOpen ? ' hidden' : ''}>
+        <summary>Chat activity <span id="v6ChatTuckedCount" class="v6-chat-tucked-count">${tuckedCountText(tuckedTurns(liveTurns, chat.verbosity).length)}</span></summary>
+        <div id="v6ChatActivityList" class="v6-chat-activity-list">
+        ${verbosityMarkup(chat.verbosity)}
+        <section class="v6-chat-tucked" aria-label="Replies tucked away">
+          <h3 class="v6-chat-switchboard-title">Tucked away</h3>
+          <ol id="v6ChatTucked" class="v6-chat-tucked-list">${tuckedMarkup(tuckedTurns(liveTurns, chat.verbosity), chat.thumbs, chat.unfurls)}</ol>
+        </section>
+        <section class="v6-chat-switchboard" aria-label="Switchboard and Medusa traffic">
+          <h3 class="v6-chat-switchboard-title">Switchboard &amp; Medusa traffic</h3>
+          <ol id="v6ChatSwitchboard" class="v6-chat-switchboard-list" tabindex="-1">${switchboardMarkup(switchboardItems(v.events, live))}</ol>
+        </section>
+        </div>
+      </details>
+      <details id="v6ChatUnderHood" class="v6-chat-under-hood"${chat.hoodOpen ? ' open' : ' hidden'}${
         legacyFullScreenOverlay ? ' style="position:fixed;inset:0;z-index:9000;width:100%;height:100%;max-width:none;max-height:none;'
           + 'margin:0;background:#0b0f0c;color:#e8f0e2;overflow:auto;padding:16px;box-sizing:border-box;"' : ''
       }>
-        <summary>🔧 Under the Hood (Raw CLI &amp; Tool Activity) <span id="v6ChatTuckedCount" class="v6-chat-tucked-count"${chat.hideHoodTraffic !== false ? ' hidden' : ''}>${tuckedCountText(tuckedTurns(liveTurns, chat.verbosity).length)}</span>
+        <summary>True Raw CLI
           <span id="v6UthStatus" class="v6-uth-status${chatBusyLabel(chat) ? ' v6-uth-status--busy' : ''}" aria-hidden="true">${chatBusyLabel(chat) ? 'Working' : ''}</span>
           <button type="button" id="v6ChatHoodFullScreen" class="btn btn-secondary btn-small v6-chat-hood-fullscreen"
             title="${chat.hoodFullScreen ? 'Exit Full Screen' : 'Full Screen'}" aria-label="${chat.hoodFullScreen ? 'Exit Full Screen' : 'Full Screen'}">
             <span aria-hidden="true">${chat.hoodFullScreen ? '⤡ Exit Full Screen' : '⤢ Full Screen'}</span></button>
-          <button type="button" id="v6ChatHoodInteractive" class="btn btn-secondary btn-small v6-chat-hood-interactive"
-            aria-pressed="${chat.hoodInteractive ? 'true' : 'false'}"
-            title="Interactive CLI: type directly into THIS drawer's own live pane below — not the chat composer, and not &gt;_ Open Hood's separate Classic View page"
-            aria-label="Interactive CLI: type directly into this drawer's own live pane">
-            <span aria-hidden="true">⌨ Interactive</span></button>
         </summary>
-        ${chatPaneResizerMarkup('v6ChatHoodResizeTop', 'hood-top', 'top', 'Resize Under the Hood (top)')}
-        ${verbosityMarkup(chat.verbosity, chat.hideHoodTraffic)}
-        <section class="v6-chat-tucked" aria-label="Replies tucked away"${chat.hideHoodTraffic !== false ? ' hidden' : ''}>
-          <h3 class="v6-chat-switchboard-title">Tucked away</h3>
-          <ol id="v6ChatTucked" class="v6-chat-tucked-list">${tuckedMarkup(tuckedTurns(liveTurns, chat.verbosity), chat.thumbs, chat.unfurls)}</ol>
-        </section>
-        <section class="v6-chat-switchboard" aria-label="Switchboard and Medusa traffic"${chat.hideHoodTraffic !== false ? ' hidden' : ''}>
-          <h3 class="v6-chat-switchboard-title">Switchboard &amp; Medusa traffic</h3>
-          <ol id="v6ChatSwitchboard" class="v6-chat-switchboard-list" tabindex="-1">${switchboardMarkup(switchboardItems(v.events, live))}</ol>
-        </section>
-        ${chat.hoodInteractive ? hoodLiveTerminalMarkup(name) : ''}
-        <pre id="v6ChatPeek" class="v6-chat-peek" tabindex="0"${chat.hoodInteractive ? ' hidden' : ''}>${chatPeekMarkup(chat.peek, { hideTraffic: chat.hideHoodTraffic !== false })}</pre>
-        ${chatPaneResizerMarkup('v6ChatHoodResizeBottom', 'hood-bottom', 'bottom', 'Resize Under the Hood (bottom)')}
+        ${chatPaneResizerMarkup('v6ChatHoodResizeTop', 'hood-top', 'top', 'Resize True Raw CLI (top)')}
+        ${hoodLiveTerminalMarkup(name, chat.hoodInteractive)}
+        ${chatPaneResizerMarkup('v6ChatHoodResizeBottom', 'hood-bottom', 'bottom', 'Resize True Raw CLI (bottom)')}
       </details>
       ${centralFullScreen ? '' : waitingOnMarkup(waitingModel, chat.collapsedWaitingOn)}
       ${centralFullScreen ? '' : chatActivityMarkup(chatBusyLabel(chat), chat.activityElapsed)}
@@ -7411,12 +7381,8 @@
    * @param {object} [verbosity]
    * @returns {string} HTML.
    */
-  function verbosityMarkup(verbosity, hideHoodTraffic) {
+  function verbosityMarkup(verbosity) {
     const v = isVerbosity(verbosity) ? verbosity : VERBOSITY_DEFAULT;
-    // #3191: checked by default — anything other than an explicit `false`
-    // (never seen, never saved) keeps the drawer's Medusa/fleet chatter
-    // tucked away until the operator opts in.
-    const hideTraffic = hideHoodTraffic !== false;
     const box = (id, key, label) => `<label class="v6-chat-verbosity-option"><input type="checkbox" id="${id}" data-verbosity="${key}"${v[key] ? ' checked' : ''}> ${label}</label>`;
     return `<fieldset class="v6-chat-verbosity">
           <legend>Switchboard &amp; fleet-chatter filters</legend>
@@ -7425,8 +7391,6 @@
           ${box('v6ChatShowMilestones', 'milestones', 'Milestones')}
           ${box('v6ChatShowChatter', 'chatter', 'Fleet chatter')}
           ${box('v6ChatVerbosityThoughts', 'thoughts', 'Thoughts')}
-          <span class="v6-chat-verbosity-fixed">In Peek Under the Hood's raw output —</span>
-          <label class="v6-chat-verbosity-option v6-chat-verbosity-option--traffic"><input type="checkbox" id="v6ChatHideHoodTraffic"${hideTraffic ? ' checked' : ''}> Hide Medusa &amp; fleet chatter</label>
         </fieldset>`;
   }
 
@@ -7865,7 +7829,7 @@
       `<button type="button" class="v6-chat-gate-action" data-gate-key="${escapeHtml(o.key)}"${gate.kind === 'trust' ? ' data-gate-kind="trust"' : ''}>${escapeHtml(o.label)}</button>`
     )).join('');
     return `<p class="v6-chat-gate-card"><span class="v6-chat-question-text">${escapeHtml(gate.text)}</span>
-      <span class="v6-chat-gate-actions">${chips}<button type="button" class="v6-chat-gate-hood">🔧 Under the Hood</button>
+      <span class="v6-chat-gate-actions">${chips}<button type="button" class="v6-chat-gate-hood">True Raw CLI</button>
       <button type="button" class="v6-chat-gate-dismiss" data-gate-text="${escapeHtml(gate.text)}" title="Dismiss this card — not a real CLI prompt" aria-label="Dismiss this gate card"><span aria-hidden="true">✕</span></button></span></p>`;
   }
 
@@ -8315,7 +8279,7 @@
     const inbound = Math.max(0, Number(medusa.inbound) || 0);
     const outbound = Math.max(0, Number(medusa.outbound) || 0);
     const tip = `Medusa: ${MEDUSA_STATE_LABELS[state]}${state === 'error' && medusa.lastError ? ` (${medusa.lastError})` : ''}`
-      + ` · ${unread} unread · on screen: ${inbound} in, ${outbound} out — open Under the Hood for the traffic`;
+      + ` · ${unread} unread · on screen: ${inbound} in, ${outbound} out — open Chat activity for the traffic`;
     const flow = (medusa.flowIn ? ' is-flow-in' : '') + (medusa.flowOut ? ' is-flow-out' : '');
     return {
       className: `v6-chat-medusa is-${state}${flow}`,
@@ -8338,7 +8302,7 @@
   function medusaIndicatorMarkup(medusa) {
     if (!medusa || medusa.enabled === false) return '';
     const parts = medusaIndicatorParts(medusa);
-    return `<button type="button" id="v6ChatMedusa" class="${parts.className}" aria-controls="v6ChatUnderHood"
+    return `<button type="button" id="v6ChatMedusa" class="${parts.className}" aria-controls="v6ChatActivityDetails"
         title="${escapeHtml(parts.tip)}" aria-label="${escapeHtml(parts.tip)}">
         <img class="v6-medusa-head v6-medusa-head--in" src="/medusa-head-left.webp" alt="" width="16" height="19">
         <span id="v6ChatMedusaBadge" class="${parts.badgeClass}" aria-hidden="true">${escapeHtml(parts.badge)}</span>
@@ -9231,81 +9195,6 @@
   const CHAT_SEND_KINDS = Object.freeze(['pending', 'ok', 'warning', 'error']);
 
   /**
-   * A `tc message` command the operator typed or the pane echoed (#3191):
-   * read, send, ack or owed — the ones the switchboard protocol asks a
-   * session to run on every wake, which read as noise once the operator
-   * has already turned on "Hide Medusa & fleet chatter".
-   */
-  const TC_MESSAGE_COMMAND_RE = /^\$?\s*tc message (read|send|ack|owed)\b/i;
-
-  /**
-   * A Medusa switchboard receipt line (#3191): what `tc message send`/`read`/
-   * `ack` themselves print back, as opposed to the wake notice a project
-   * receives (that is {@link SWITCHBOARD_TEXT}, filtered separately).
-   */
-  const MEDUSA_RECEIPT_RE = /^Message to .+: received\. Exchange mx_|^Reported \d+ message id\(s\) handled|^Your switchboard inbox is empty|^\d+ message\(s\) in your inbox:|^Reading does NOT mark these handled\b/i;
-
-  /**
-   * Drop Medusa/fleet traffic from Under the Hood's raw output (#3191),
-   * for "Hide Medusa & fleet chatter": a switchboard wake notice and
-   * whatever of its own wrapped continuation lines still {@link fitsNotice}
-   * (the same incremental check `extractLiveTurns` uses for the identical
-   * wrapping, so a notice recognized as one place is recognized in the
-   * other), a `tc message` command, and a Medusa receipt line. Pure —
-   * exposed as `global.tcV6FilterPeekTrafficLines`, called from
-   * {@link chatPeekMarkup} wherever it renders.
-   * @param {string[]|null} lines
-   * @param {boolean} hideTraffic
-   * @returns {string[]}
-   */
-  function filterPeekTrafficLines(lines, hideTraffic) {
-    const list = Array.isArray(lines) ? lines : [];
-    if (!hideTraffic) return list;
-    const out = [];
-    let wakeSoFar = null;
-    list.forEach((raw) => {
-      const text = String(raw);
-      const trimmed = text.trim();
-      if (wakeSoFar !== null) {
-        // #3287/#3261 audit: a real terminal hard-wraps wherever the pane's
-        // width falls, words included, with NO guaranteed leading
-        // whitespace on the continuation row (that is exactly why
-        // `fitsNotice` itself compares with all whitespace stripped,
-        // per its own doc comment) — gating this on `/^\s/.test(text)`,
-        // as a prior version of this function did, meant a plain
-        // unindented continuation line (the common case) was never even
-        // offered to `fitsNotice`, so only a wake notice's FIRST line was
-        // ever recognized and every wrapped continuation leaked straight
-        // through. Always try extending the match; `fitsNotice`'s own
-        // strict prefix check is what keeps this from swallowing a
-        // genuinely unrelated next line.
-        const joined = `${wakeSoFar} ${trimmed}`;
-        if (fitsNotice(joined)) { wakeSoFar = joined; return; }
-        wakeSoFar = null;
-      }
-      if (SWITCHBOARD_TEXT.test(trimmed)) { wakeSoFar = trimmed; return; }
-      if (TC_MESSAGE_COMMAND_RE.test(trimmed) || MEDUSA_RECEIPT_RE.test(trimmed)) return;
-      out.push(raw);
-    });
-    return out;
-  }
-
-  /**
-   * The live output panel's text: the session's last lines, escaped, or what
-   * stands in for them. #3191: `hideTraffic` runs the lines through
-   * {@link filterPeekTrafficLines} first, for "Hide Medusa & fleet chatter".
-   * @param {{lines?: string[], error?: string}|null} peek
-   * @param {{hideTraffic?: boolean}} [opts]
-   * @returns {string} HTML-escaped text for a `<pre>`.
-   */
-  function chatPeekMarkup(peek, opts) {
-    if (!peek) return 'Waiting for output…';
-    if (peek.error) return `Could not read live output: ${escapeHtml(peek.error)}`;
-    const lines = filterPeekTrafficLines(Array.isArray(peek.lines) ? peek.lines : [], Boolean(opts && opts.hideTraffic));
-    return lines.length ? lines.map((l) => escapeHtml(l)).join('\n') : 'No output yet.';
-  }
-
-  /**
    * What a key press in the chat composer means: Enter sends; Shift+Enter
    * is a newline, and a key pressed mid IME composition belongs to the IME.
    * @param {{key?: string, shiftKey?: boolean, isComposing?: boolean}|null} evt
@@ -9318,31 +9207,12 @@
     return 'send';
   }
 
-  /**
-   * The ttyd terminal URL for one session's tmux pane — the same stable
-   * per-project URL Classic's session terminal loads (`public/session.js`).
-   * @param {string} sessionName - The project/session name.
-   * @returns {string}
-   */
-  function hoodTerminalUrl(sessionName) {
-    return `/terminal/?arg=${encodeURIComponent(String(sessionName || ''))}`;
-  }
-
-  /**
-   * Under the Hood's Interactive CLI bar and terminal slot (#3699): a clear
-   * LIVE indicator, an unmistakable Exit control, and the empty slot the
-   * shell mounts a real ttyd terminal into. The slot is drawn empty on
-   * purpose — the terminal iframe is kept OUT of this markup and carried
-   * across redraws by the shell (see `syncHoodTerminal`), so a redraw never
-   * reloads it, drops its websocket or steals its focus.
-   * @param {string} name - The chat target's project name.
-   * @returns {string} HTML.
-   */
-  function hoodLiveTerminalMarkup(name) {
-    return `<div id="v6ChatHoodLiveBar" class="v6-chat-hood-live-bar" role="group" aria-label="Interactive CLI">
-          <span id="v6ChatHoodLiveIndicator" class="v6-chat-hood-live-indicator">LIVE CLI — typing goes straight to ${escapeHtml(name)}'s terminal</span>
-          <button type="button" id="v6ChatHoodExit" class="btn btn-secondary btn-small v6-chat-hood-exit"
-            aria-label="Exit Interactive CLI and return to Under the Hood">✕ Exit Interactive CLI</button>
+  /** Raw output exists only in the attached terminal, never in this markup. */
+  function hoodLiveTerminalMarkup(name, input) {
+    return `<div class="v6-chat-hood-live-bar">
+          <span id="v6ChatHoodLiveIndicator" role="status">${input ? 'Input enabled' : 'View only'} · ${escapeHtml(name)}</span>
+          <button type="button" id="v6ChatHoodInteractive" class="btn btn-secondary btn-small">${input ? 'Stop input' : 'Enable input'}</button>
+          <button type="button" id="v6ChatHoodExit" class="btn btn-secondary btn-small v6-chat-hood-exit">Back to Chat</button>
         </div>
         <div id="v6ChatHoodTerminalSlot" class="v6-chat-hood-terminal"></div>`;
   }
@@ -9979,9 +9849,6 @@
       const queuedPrompts = (extras && extras.queuedPrompts) || [];
       const pending = (extras && extras.pending) || null;
       const verbosity = (extras && extras.verbosity) || VERBOSITY_DEFAULT;
-      // #3191: checked by default — `extras` omitting it entirely (an
-      // older caller, or a test fixture) must still default to hidden.
-      const hideHoodTraffic = !(extras && extras.hideHoodTraffic === false);
       // #3139: "Show preview by default" — global, off unless the operator turned it on.
       const autoPreview = Boolean(extras && extras.autoPreview);
       // #3413 D3: the SAME GET /api/usage/sessions array loadUsage() already
@@ -9994,7 +9861,7 @@
         chat: Object.assign({}, v.chat, {
           draft, hoodOpen, hoodFullScreen, hoodInteractive, streamPinned, fleetArmed, sidebarCollapsed, activityElapsed, telemetry, rename,
           dismissedQuestions, dismissedTodoItems, dismissedFleetTargets, dismissedGates, collapsedWaitingOn, knownProjects,
-          queuedPrompts, pending, verbosity, autoPreview, hideHoodTraffic, usageSessions
+          queuedPrompts, pending, verbosity, autoPreview, usageSessions
         })
       }));
     }
@@ -14683,18 +14550,10 @@
     // seeded from storage (so a reload doesn't drop an in-progress draft),
     // pruned of any oversized leftover on the way in — see persistChatDrafts.
     const chatDrafts = new Map(Object.entries(pruneStaleChatDrafts(prefs.get('tc_v6_chat_drafts', {}, isStringMap))));
-    // #3052: whether the raw-output drawer is open, kept across re-renders,
-    // polls and visits; and which chat was last scrolled to its bottom, so a
-    // chat opens at its newest line once and is then left where the operator puts it.
-    let chatHoodOpen = prefs.get('tc_v6_chat_under_hood_open', false, isBoolean);
-    // #3135: Under the Hood's own Full-Screen toggle and Interactive CLI
-    // Mode — view-only state, never persisted, so a reload always starts
-    // with neither. #3699: while Interactive, `hoodTerminal` holds the live
-    // ttyd iframe and the session it is attached to; it lives outside any
-    // markup string, so a redraw carries it instead of rebuilding it.
+    // Per-attachment intent. Nothing from a previous page can reopen Raw.
+    let chatHoodOpen = false;
     let hoodFullScreen = false;
     let hoodInteractive = false;
-    /** @type {{frame: object, session: string}|null} */
     let hoodTerminal = null;
     // #3610: the live controller's Medusa Hub refresher (setMedusaHubRefresher).
     let medusaHubRefresher = null;
@@ -14708,8 +14567,6 @@
     // all, so without the default underneath it `verbosity.thoughts`
     // would read `undefined`, not the intended `false`.
     let verbosity = Object.assign({}, VERBOSITY_DEFAULT, prefs.get('tc_v6_chat_verbosity', VERBOSITY_DEFAULT, isVerbosity));
-    // #3191: Medusa/fleet chatter tucked away by default, kept across visits.
-    let hideHoodTraffic = prefs.get('tc_v6_chat_hide_hood_traffic', true, (x) => typeof x === 'boolean');
     // #3139: global — off by default (Ruling A752's click-to-reveal stays
     // the floor) — whether a chat link auto-unfurls instead of waiting for
     // its own "👁 Preview" click.
@@ -14912,6 +14769,7 @@
      */
     function setWorkspaceMode(mode, opts) {
       if (!isWorkspaceMode(mode)) return;
+      if (mode !== 'chat' && chatHoodOpen) closeRaw();
       // #3749 (PRR-A/PRR-B R-Gate): `loadWorkspacePanel(mode)` below only
       // runs for a mode whose panel is actually shown (`shown.panel`) --
       // `sprint -> chat` (Chat hides `#v6WorkspacePanel` entirely) never
@@ -15147,7 +15005,7 @@
     // turns this off, never a poll or a redraw.
     let streamPinned = true;
     // #3191: the Under the Hood group's own follow-bottom state —
-    // #v6ChatPeek, #v6ChatSwitchboard, #v6ChatTucked and #v6ChatUnderHood
+    // #v6ChatActivityList, #v6ChatSwitchboard, #v6ChatTucked and #v6ChatUnderHood
     // itself all pin or unpin together, off the SAME upward-scroll-only
     // tracking `wireStreamPin`'s own listener uses for `streamPinned`,
     // replacing the old one-shot `isAtBottom(peekEl)` check (which read
@@ -15168,7 +15026,7 @@
     let pointerSelectionCooldownUntil = 0;
     const POINTER_SELECTION_COOLDOWN_MS = 300;
     // #3327: a short window after a genuine 'wheel'/'touchmove'/'pointerdown'
-    // on `#v6ChatStream`/`#v6ChatPeek` themselves, used to tell a real user
+    // on `#v6ChatStream`/`#v6ChatActivityList` themselves, used to tell a real user
     // scroll apart from a 'scroll' event the browser fires for some other
     // reason (a resize, an async thumbnail/unfurl growing the pane's content
     // underneath an untouched scrollTop) — see `wireStreamPin`/`wirePeekPin`.
@@ -16348,24 +16206,24 @@
     function pinStream(el) { pinTracked(el, 'stream'); }
 
     /**
-     * Pin `#v6ChatPeek`, `#v6ChatSwitchboard`, `#v6ChatTucked` and
+     * Pin `#v6ChatActivityList`, `#v6ChatSwitchboard`, `#v6ChatTucked` and
      * `#v6ChatUnderHood` itself to their own bottom (#3191) — synchronously
      * and, since an unfurl card or a thumbnail can still be expanding one
      * of them after paint, once more on the next frame. Called only while
      * `peekPinned` is true; callers check that themselves so a caller that
      * also needs to know whether it ran doesn't have to re-check it here.
-     * Only `#v6ChatPeek` is actually tracked for the upward-scroll-only
+     * Only `#v6ChatActivityList` is actually tracked for the upward-scroll-only
      * unpin check (it is the group's representative pane) — the other 3
      * get `pinToBottom` with no tracking at all, same as a plain
      * `pinToBottom` call would, since nothing reads a "last scroll" for them.
      */
     function pinPeekGroup() {
-      const ids = ['v6ChatPeek', 'v6ChatSwitchboard', 'v6ChatTucked', 'v6ChatUnderHood'];
-      ids.forEach((id) => pinTracked(doc.getElementById(id), id === 'v6ChatPeek' ? 'peek' : null));
+      const ids = ['v6ChatActivityList', 'v6ChatSwitchboard', 'v6ChatTucked'];
+      ids.forEach((id) => pinTracked(doc.getElementById(id), id === 'v6ChatActivityList' ? 'peek' : null));
       if (raf) {
         raf(() => {
           if (!peekPinned) return;
-          ids.forEach((id) => pinTracked(doc.getElementById(id), id === 'v6ChatPeek' ? 'peek' : null));
+          ids.forEach((id) => pinTracked(doc.getElementById(id), id === 'v6ChatActivityList' ? 'peek' : null));
         });
       }
     }
@@ -16385,53 +16243,20 @@
       if (peekPinned) pinPeekGroup();
     }
 
-    /**
-     * Re-arm `peekPinned` and jump the whole Under the Hood group back to
-     * the bottom (#3191): wired to the drawer's own `toggle` (opening it
-     * should always start at the newest line, never wherever it happened
-     * to be scrolled before it closed) and to `#v6ChatHideHoodTraffic`
-     * changing (revealing or hiding the fleet-chatter sections changes
-     * each pane's content height outright).
-     */
+    // Reopening Chat activity starts at the newest traffic.
     function rearmPeekPin() {
       peekPinned = true;
       pinPeekGroup();
     }
 
     /**
-     * Open or close `#v6ChatUnderHood` (#3328): closed means completely
-     * `hidden` (no summary bar, no resize handle, zero vertical space taken
-     * in the center stack between `#v6ChatStream` and the composer); open
-     * means `hidden` cleared and the `<details>` itself opened. Both the new
-     * top-header toggle (`#v6ChatToggleUnderHood`) and every existing way
-     * the drawer opens (the Medusa badge, a Waiting-On jump) go through
-     * here, so none of them can clear `open` without also clearing
-     * `hidden` (or set it without setting `hidden` back).
-     * @param {boolean} open
-     */
-    function setUnderHoodOpen(open) {
-      const next = Boolean(open);
-      const hood = doc.getElementById('v6ChatUnderHood');
-      if (hood) {
-        hood.open = next;
-        hood.hidden = !next;
-        if (typeof hood.setAttribute === 'function' && typeof hood.removeAttribute === 'function') {
-          if (next) hood.removeAttribute('hidden'); else hood.setAttribute('hidden', '');
-          if (next) hood.setAttribute('open', ''); else hood.removeAttribute('open');
-        }
-      }
-      chatHoodOpen = next;
-      prefs.set('tc_v6_chat_under_hood_open', next);
-    }
-
-    /**
      * The Under the Hood group's own follow-bottom state (#3191, fixed
      * #3327 the same way as {@link wireStreamPin} — see its doc comment):
-     * tracked off `#v6ChatPeek`'s own scroll as the group's representative
+     * tracked off `#v6ChatActivityList`'s own scroll as the group's representative
      * pane, plus the drawer's `toggle` event re-arming the whole group.
      */
     function wirePeekPin() {
-      const peekEl = doc.getElementById('v6ChatPeek');
+      const peekEl = doc.getElementById('v6ChatActivityList');
       if (peekEl) {
         lastPeekScrollTop = peekEl.scrollTop;
         const markUserScroll = () => { peekUserScrollUntil = Date.now() + USER_SCROLL_WINDOW_MS; };
@@ -16445,8 +16270,8 @@
           lastPeekScrollTop = peekEl.scrollTop;
         });
       }
-      const hood = doc.getElementById('v6ChatUnderHood');
-      if (hood) hood.addEventListener('toggle', rearmPeekPin);
+      const activity = doc.getElementById('v6ChatActivityDetails');
+      if (activity) activity.addEventListener('toggle', rearmPeekPin);
     }
 
     /**
@@ -16506,44 +16331,149 @@
       return project ? String(project.name || '') : '';
     }
 
-    /**
-     * Unmount and forget the live terminal (#3699). Navigating the frame to
-     * `about:blank` first closes ttyd's websocket cleanly instead of leaving
-     * it to time out after the element is gone.
-     */
-    function disposeHoodTerminal() {
-      if (!hoodTerminal) return;
-      const { frame } = hoodTerminal;
-      hoodTerminal = null;
-      try { frame.src = 'about:blank'; } catch (_) { /* a torn-down frame has nothing left to close */ }
-      if (typeof frame.remove === 'function') frame.remove();
-    }
-
-    /**
-     * Move a node to a new parent, keeping a live iframe's document,
-     * websocket and focus intact where the browser can (`moveBefore`,
-     * Chrome 133+); elsewhere a plain move, which reloads the frame — ttyd
-     * then simply reattaches to the same tmux pane.
-     * @param {object} parent
-     * @param {object} node
-     */
-    function moveNodeInto(parent, node) {
-      if (!parent || !node || node.parentNode === parent) return;
-      if (typeof parent.moveBefore === 'function' && node.isConnected && parent.isConnected !== false) {
-        try { parent.moveBefore(node, null); return; } catch (_) { /* not movable state-preservingly here — fall through to a plain move */ }
+    function rawAllowed() {
+      const html = doc.documentElement;
+      try {
+        const saved = win.localStorage.getItem('tc_privacyBlur');
+        return (saved === '0' || saved === null) && doc.visibilityState === 'visible' &&
+          html.getAttribute('data-tc-raw-allowed') === 'yes' && !html.classList.contains('tc-privacy-blur');
+      } catch {
+        return false;
       }
-      parent.appendChild(node);
     }
 
-    /**
-     * Take the live terminal out of `root` just before a full redraw
-     * replaces everything inside it (#3699), parking it on `<body>` so the
-     * redraw cannot destroy it; {@link syncHoodTerminal} moves it back into
-     * the fresh slot right after, in the same task, before anything paints.
-     */
+    function sameRawTarget(item) {
+      const view = detail?.view;
+      return item && hoodTerminal === item && workspaceMode === 'chat' && rawAllowed() &&
+        item.session === hoodSessionName() && item.sessionId === view?.sessionId &&
+        item.projectId === view?.project?.id && view?.chat?.status !== 'offline';
+    }
+
+    async function rawPost(item, body, signal) {
+      const url = `/api/sessions/${encodeURIComponent(item.session)}/raw-terminal`;
+      const response = await win.tcFetch(url, { method: 'POST', cache: 'no-store', signal,
+        headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      if (!response.ok) throw new Error('Raw unavailable');
+      return response.json();
+    }
+
+    function disposeHoodTerminal() {
+      const old = hoodTerminal;
+      hoodTerminal = null;
+      hoodInteractive = false;
+      chatHoodOpen = false;
+      hoodFullScreen = false;
+      if (!old) return;
+      if (old.frame) {
+        old.frame.hidden = true;
+        old.frame.inert = true;
+        old.frame.takeRawTicket = null;
+        old.frame.bindRawSocket = null;
+        old.frame.remove();
+      }
+      win.clearTimeout(old.timeout);
+      old.abort.abort();
+      old.socket?.close();
+      if (old.view) rawPost(old, { cancel: old.view }).catch(() => {}); // Already disconnected or expired.
+    }
+
+    function closeRaw() {
+      if (!chatHoodOpen && !hoodTerminal) return;
+      disposeHoodTerminal();
+      render();
+    }
+
+    function stopHiddenRaw() {
+      if (!rawAllowed()) closeRaw();
+    }
+    doc.documentElement?.addEventListener?.('tc:raw-stop', closeRaw);
+    doc.addEventListener?.('visibilitychange', stopHiddenRaw);
+    win?.addEventListener?.('pagehide', closeRaw);
+    win?.addEventListener?.('offline', closeRaw);
+
+    function rawUnavailable(item) {
+      if (hoodTerminal !== item) return;
+      closeRaw();
+      const status = doc.getElementById('v6ChatStatus');
+      if (status) status.textContent = 'Raw CLI unavailable. Check your sign-in, privacy setting and live session.';
+    }
+
+    async function openRaw(mode) {
+      const view = detail?.view;
+      if (!view || !hoodSessionName()) return;
+      if (view.chat?.status === 'offline') {
+        chatHoodOpen = true;
+        render();
+        return;
+      }
+      if (mode === 'input' && (!sameRawTarget(hoodTerminal) || hoodTerminal.socket?.readyState !== 1)) return;
+      if (view.sessionId == null || !rawAllowed() || !win?.tcFetch || !win.AbortController || !win.confirm) return rawUnavailable(hoodTerminal);
+      if (!hoodTerminal && !win.confirm('True Raw CLI displays live terminal output, which can include secrets. Open view-only?')) return;
+      if (mode === 'input' && !win.confirm('Enable input for this connection? Keystrokes and pasted text go directly to the live session.')) return;
+      disposeHoodTerminal();
+      const item = { session: hoodSessionName(), sessionId: view.sessionId, projectId: view.project.id,
+        abort: new win.AbortController(), binding: {}, mode };
+      hoodTerminal = item;
+      chatHoodOpen = true;
+      hoodInteractive = mode === 'input';
+      if (!sameRawTarget(item)) return closeRaw();
+      render();
+      item.timeout = win.setTimeout(() => rawUnavailable(item), 16000);
+      try {
+        const grant = await rawPost(item, { mode, projectId: item.projectId, sessionId: item.sessionId }, item.abort.signal);
+        if (!/^[a-f0-9]{32}$/.test(grant?.view)) return rawUnavailable(item);
+        item.view = grant.view;
+        if (!sameRawTarget(item) || grant.mode !== mode || grant.projectId !== item.projectId ||
+          grant.sessionId !== item.sessionId || !/^[a-f0-9]{64}$/.test(grant.ticket)) {
+          if (hoodTerminal === item) rawUnavailable(item);
+          else rawPost(item, { cancel: item.view }).catch(() => {});
+          return;
+        }
+        let ticket = grant.ticket;
+        const frame = doc.createElement('iframe');
+        frame.id = 'v6ChatHoodTerminal';
+        frame.className = 'v6-chat-hood-terminal-frame';
+        frame.title = mode === 'view' ? 'True Raw CLI (view only)' : 'True Raw CLI (input enabled)';
+        frame.setAttribute('data-raw-mode', mode);
+        frame.referrerPolicy = 'no-referrer';
+        frame.inert = mode === 'view';
+        frame.tabIndex = mode === 'view' ? -1 : 0;
+        frame.takeRawTicket = () => {
+          if (!sameRawTarget(item) || !frame.isConnected || frame.contentWindow.location.href !== frame.src) return null;
+          const proof = ticket;
+          ticket = null;
+          return proof;
+        };
+        frame.bindRawSocket = (socket) => {
+          if (!sameRawTarget(item) || item.socket) return socket.close();
+          item.socket = socket;
+          socket.addEventListener('open', () => {
+            if (!sameRawTarget(item)) return socket.close();
+            win.clearTimeout(item.timeout);
+            const toggle = doc.getElementById('v6ChatHoodInteractive');
+            if (toggle) toggle.disabled = false;
+            if (mode === 'input') frame.focus();
+          });
+          socket.addEventListener('close', () => { if (hoodTerminal === item) closeRaw(); });
+          socket.addEventListener('error', () => rawUnavailable(item));
+        };
+        frame.src = `/raw-terminal/${item.view}/`;
+        item.frame = frame;
+        syncHoodTerminal();
+      } catch {
+        rawUnavailable(item);
+      }
+    }
+
+    // Ordinary reparenting reloads iframes. Fail closed on browsers without
+    // state-preserving moves rather than reconnecting on a redraw.
     function parkHoodTerminal() {
-      if (!hoodTerminal || !doc.body) return;
-      moveNodeInto(doc.body, hoodTerminal.frame);
+      const item = hoodTerminal;
+      if (!item) return;
+      if (!sameRawTarget(item)) return disposeHoodTerminal();
+      if (!item.frame) return;
+      item.frame.hidden = true;
+      try { doc.body.moveBefore(item.frame, null); } catch { disposeHoodTerminal(); }
     }
 
     /** Inspect only an already-mounted CLI for this exact conversation. */
@@ -16553,50 +16483,23 @@
       const host = global.tcWakeNoticeAfter(doc, row, 'v6ChatWakeBlock');
       const id = detail?.view?.sessionId;
       global.tcPaintWakeBlock(doc, host, medusa && medusa.wakeBlock, () => {
-        if (!hoodInteractive || !chatHoodOpen || !hoodTerminal || id == null
-          || hoodTerminal.sessionId !== id || detail?.view?.sessionId !== id
-          || hoodTerminal.session !== hoodSessionName()) return null;
-        return { frame: hoodTerminal.frame, arg: hoodTerminal.session };
+        const item = hoodTerminal;
+        if (!sameRawTarget(item) || !chatHoodOpen || item.sessionId !== id || item.socket?.readyState !== 1) return null;
+        return { frame: item.frame, arg: item.session, rawView: item.view, mode: item.mode, binding: item.binding };
       });
     }
 
-    /**
-     * Keep the live terminal in step with Interactive Mode (#3699): mount a
-     * real ttyd iframe for the open session into `#v6ChatHoodTerminalSlot`,
-     * carry the SAME iframe into each fresh slot a redraw draws, remount it
-     * when the conversation moves to another session, and dispose of it
-     * once Interactive Mode is off or no conversation is open. Every
-     * terminal is wired through the shared `tcWireTerminalFrame` pipeline
-     * (theme, copy/paste, touch scroll, and the #3729 leave-alert guard).
-     * @returns {object|null} The mounted iframe, or null.
-     */
     function syncHoodTerminal() {
-      const session = hoodSessionName();
-      if (!hoodInteractive || !session) { disposeHoodTerminal(); return null; }
+      const item = hoodTerminal;
+      if (!item?.frame) return;
       const slot = doc.getElementById('v6ChatHoodTerminalSlot');
-      if (!slot) return hoodTerminal ? hoodTerminal.frame : null;
-      if (hoodTerminal && hoodTerminal.session !== session) disposeHoodTerminal();
-      if (!hoodTerminal) {
-        if (typeof doc.createElement !== 'function') return null;
-        const frame = doc.createElement('iframe');
-        frame.id = 'v6ChatHoodTerminal';
-        frame.className = 'v6-chat-hood-terminal-frame';
-        frame.title = `Live terminal for ${session}`;
-        if (typeof frame.setAttribute === 'function') frame.setAttribute('allow', 'clipboard-read; clipboard-write');
-        if (typeof global.tcWireTerminalFrame === 'function') {
-          global.tcWireTerminalFrame(win || global, frame, () => {
-            const el = doc.documentElement;
-            const theme = el && typeof el.getAttribute === 'function' ? el.getAttribute('data-theme') : null;
-            return theme || 'dark';
-          });
-        }
-        hoodTerminal = { frame, session, sessionId: detail.view.sessionId };
-        slot.appendChild(frame);
-        frame.src = hoodTerminalUrl(session);
-        return frame;
+      if (!slot || !sameRawTarget(item)) return disposeHoodTerminal();
+      const frame = item.frame;
+      if (!frame.isConnected) slot.appendChild(frame);
+      else if (frame.parentNode !== slot) {
+        try { slot.moveBefore(frame, null); } catch { return disposeHoodTerminal(); }
       }
-      moveNodeInto(slot, hoodTerminal.frame);
-      return hoodTerminal.frame;
+      frame.hidden = false;
     }
 
     /**
@@ -16676,18 +16579,6 @@
       if (newName) newName.addEventListener('change', () => { setConvert({ sourceNewName: String(newName.value || '') }); redrawConvertPreview(); });
       const groupMode = doc.getElementById('v6WizardConvertGroupMode');
       if (groupMode) groupMode.addEventListener('change', () => { setConvert({ groupMode: String(groupMode.value || 'inherit') }); render(); });
-    }
-
-    /**
-     * Enter or leave Interactive CLI Mode (#3699), redraw, and on entering
-     * put keyboard focus straight into the live terminal.
-     * @param {boolean} on
-     */
-    function setHoodInteractive(on) {
-      hoodInteractive = Boolean(on);
-      if (!hoodInteractive) disposeHoodTerminal();
-      render();
-      if (hoodInteractive && hoodTerminal && typeof hoodTerminal.frame.focus === 'function') hoodTerminal.frame.focus();
     }
 
     /**
@@ -17441,17 +17332,12 @@
       const toggleUnderHoodBtn = doc.getElementById('v6ChatToggleUnderHood');
       if (toggleUnderHoodBtn) {
         toggleUnderHoodBtn.addEventListener('click', () => {
-          const opening = !chatHoodOpen;
-          // #3760: this toggle lives in the docked header, visible on every
-          // workspace tab (dockChatHeader) — opening it while a data tab
-          // (Docs, Sprint, Roadmap) is active flipped the state of a pane
-          // sitting behind #v6ShellDetail's own `hidden`, with nothing
-          // visible to show for it. Switch to Chat first so the drawer it
-          // opens is the one actually on screen.
-          if (opening && workspaceMode !== 'chat') setWorkspaceMode('chat');
-          setUnderHoodOpen(opening); // #3328
-          if (opening) rearmPeekPin(); // newly opened: start at the newest line, same as the Medusa badge/Waiting-On jump do.
-          render();
+          if (chatHoodOpen) return closeRaw();
+          if (workspaceMode !== 'chat') {
+            setWorkspaceMode('chat');
+            render();
+          }
+          openRaw('view');
         });
       }
       const form = doc.getElementById('v6ChatForm');
@@ -17465,21 +17351,8 @@
       wireComposerResize();
       const hood = doc.getElementById('v6ChatUnderHood');
       if (hood) {
-        hood.addEventListener('toggle', (evt) => {
-          // #3328: closed and hidden are now the same state — collapsing
-          // the drawer by its own <summary> (not just the top-header
-          // toggle or the Medusa badge) hides it completely too, so there
-          // is one source of truth (`chatHoodOpen`) for all three entry
-          // points instead of `hidden` drifting out of sync with `open`.
-          chatHoodOpen = Boolean(evt && evt.target && evt.target.open);
-          prefs.set('tc_v6_chat_under_hood_open', chatHoodOpen);
-          const target = evt && evt.target;
-          if (target) {
-            target.hidden = !chatHoodOpen;
-            if (typeof target.setAttribute === 'function' && typeof target.removeAttribute === 'function') {
-              if (chatHoodOpen) target.removeAttribute('hidden'); else target.setAttribute('hidden', '');
-            }
-          }
+        hood.addEventListener('toggle', () => {
+          if (hood === doc.getElementById('v6ChatUnderHood') && !hood.open) closeRaw();
         });
         // #3135: Escape closes Full Screen — UNLESS Interactive Mode just
         // consumed it as a raw key instead (that handler, below, stops the
@@ -17504,16 +17377,15 @@
       }
       const hoodInteractiveBtn = doc.getElementById('v6ChatHoodInteractive');
       if (hoodInteractiveBtn) {
+        hoodInteractiveBtn.disabled = !hoodInteractive && hoodTerminal?.socket?.readyState !== 1;
         hoodInteractiveBtn.addEventListener('click', (evt) => {
           if (evt && typeof evt.stopPropagation === 'function') evt.stopPropagation();
           if (evt && typeof evt.preventDefault === 'function') evt.preventDefault();
-          setHoodInteractive(!hoodInteractive);
+          openRaw(hoodInteractive ? 'view' : 'input');
         });
       }
-      // #3699: the Interactive bar's own Exit — unmounts the live terminal
-      // and returns to the ordinary Under the Hood view.
       const hoodExit = doc.getElementById('v6ChatHoodExit');
-      if (hoodExit) hoodExit.addEventListener('click', () => setHoodInteractive(false));
+      if (hoodExit) hoodExit.addEventListener('click', closeRaw);
       // #3610: the Settings view's Medusa Hub Refresh.
       const medusaHubRefresh = doc.getElementById('v6SettingsMedusaHubRefresh');
       if (medusaHubRefresh) medusaHubRefresh.addEventListener('click', () => { if (medusaHubRefresher) medusaHubRefresher(); });
@@ -17522,15 +17394,6 @@
         listableProjects(detail.view.projects).forEach((pr) => {
           const box = doc.getElementById(`v6FolderTrust-${pr.id}`);
           if (box) box.addEventListener('change', () => { if (folderTrustSetter) folderTrustSetter(pr.id, Boolean(box.checked)); });
-        });
-      }
-      const peek = doc.getElementById('v6ChatPeek');
-      if (peek) {
-        // #3135: double-click activates it (the ✎-style "click to edit" a
-        // button also offers). The raw pane is hidden while Interactive, so
-        // leaving goes through the Exit control or the ⌨ toggle instead.
-        peek.addEventListener('dblclick', () => {
-          if (!hoodInteractive) setHoodInteractive(true);
         });
       }
       const chat = detail && detail.kind === 'conversation' && detail.view ? detail.view.chat : null;
@@ -17551,7 +17414,7 @@
           // or not the operator had scrolled up to read something older.
           scrolledChatKey = null;
           pinToBottom(doc.getElementById('v6ChatStream'));
-          pinToBottom(doc.getElementById('v6ChatPeek'));
+          pinToBottom(doc.getElementById('v6ChatActivityList'));
           options.onRefreshChat();
         });
       }
@@ -17897,7 +17760,7 @@
      * Force sends it now while its ✕ drops it from the queue.
      */
     function wireWaitingOn() {
-      const openHood = () => setUnderHoodOpen(true); // #3328: also clears `hidden`.
+      const openHood = () => { if (!chatHoodOpen) openRaw('view'); };
       // Once per element (#3626): paintIfChanged leaves an unchanged slot's
       // buttons in place, and this runs on every 4s poll, so without the
       // marker each poll stacked one more listener and a click sent its
@@ -18294,7 +18157,6 @@
       // summary's — otherwise it only ever updates on a full render(),
       // which #3327's own no-op fix makes rare, leaving it
       // stuck for the life of a long conversation.
-      paintIfChanged(doc.getElementById('v6ChatToggleUnderHoodCount'), escapeHtml(tuckedCountText(tucked.length)));
       // #3107 (PRR-A R1 C1/C2): this innerHTML assignment destroys whatever
       // listeners wireControls()'s last full render attached to any
       // .v6-chat-unfurl-btn/.v6-chat-local-ref-copy inside #v6ChatTucked —
@@ -18308,44 +18170,7 @@
       pinIfPinned();
     }
 
-    /**
-     * Apply a new `hideHoodTraffic` value in place (#3191): the drawer's
-     * own class, the two fleet-chatter sections' `hidden` (and the tucked
-     * count badge's), the raw peek re-filtered, and the whole Under the
-     * Hood group re-armed to the bottom — revealing or hiding a section
-     * changes every pane's own content height, the same as the drawer's
-     * own open/close does.
-     * @param {boolean} next
-     */
-    function applyHideHoodTraffic(next) {
-      hideHoodTraffic = Boolean(next);
-      prefs.set('tc_v6_chat_hide_hood_traffic', hideHoodTraffic);
-      const hood = doc.getElementById('v6ChatUnderHood');
-      if (hood && hood.classList) hood.classList.toggle('is-traffic-hidden', hideHoodTraffic);
-      const tuckedSection = typeof doc.querySelector === 'function' ? doc.querySelector('.v6-chat-tucked') : null;
-      if (tuckedSection) tuckedSection.hidden = hideHoodTraffic;
-      const switchboardSection = typeof doc.querySelector === 'function' ? doc.querySelector('.v6-chat-switchboard') : null;
-      if (switchboardSection) switchboardSection.hidden = hideHoodTraffic;
-      const count = doc.getElementById('v6ChatTuckedCount');
-      if (count) count.hidden = hideHoodTraffic;
-      const peekEl = doc.getElementById('v6ChatPeek');
-      const view = detail && detail.kind === 'conversation' ? detail.view : null;
-      if (peekEl && view) {
-        peekEl.innerHTML = chatPeekMarkup(view.chat ? view.chat.peek : null, { hideTraffic: hideHoodTraffic });
-      }
-      rearmPeekPin();
-    }
-
-    /**
-     * Each verbosity checkbox (#3082) shows or tucks its kind of reply, in
-     * place, and is remembered. `#v6ChatHideHoodTraffic` (#3191) is the odd
-     * one out — it doesn't filter `#v6ChatLive`/tucked turns at all, so it
-     * goes through {@link applyHideHoodTraffic} instead of the shared
-     * verbosity-key branch below.
-     */
     function wireVerbosity() {
-      const traffic = doc.getElementById('v6ChatHideHoodTraffic');
-      if (traffic) traffic.addEventListener('change', (evt) => applyHideHoodTraffic(Boolean(evt && evt.target ? evt.target.checked : traffic.checked)));
       // #3361: v6ChatVerbosityThoughts joins the same shared handler — its
       // own `data-verbosity="thoughts"` attribute is what `key` below
       // reads, so the id-keyed fallback map never needs a `thoughts`
@@ -18440,19 +18265,16 @@
     }
 
     /**
-     * The Medusa indicator opens Under the Hood at the switchboard's traffic (#3076).
+     * The Medusa indicator opens Chat activity at the switchboard's traffic (#3076).
      */
     function wireMedusa() {
       const btn = doc.getElementById('v6ChatMedusa');
       if (!btn) return;
       btn.addEventListener('click', () => {
-        setUnderHoodOpen(true); // #3328: also clears `hidden`.
-        // #3191: the operator clicked THIS to see the traffic — reveal it,
-        // even if "Hide Medusa & fleet chatter" was (as it is by default) on.
-        if (hideHoodTraffic) applyHideHoodTraffic(false);
-        else rearmPeekPin(); // opening the drawer re-arms the pin either way
-        const checkbox = doc.getElementById('v6ChatHideHoodTraffic');
-        if (checkbox) checkbox.checked = false;
+        if (chatHoodOpen) closeRaw();
+        const activity = doc.getElementById('v6ChatActivityDetails');
+        if (activity) activity.open = true;
+        rearmPeekPin();
         const list = doc.getElementById('v6ChatSwitchboard');
         if (list && typeof list.focus === 'function') list.focus();
       });
@@ -18644,8 +18466,8 @@
     function wireComposerResize() {
       const input = doc.getElementById('v6ChatInput');
       const stream = doc.getElementById('v6ChatStream');
-      if (!input || !stream) return;
-      const hood = doc.getElementById('v6ChatPeek');
+      if (!input || (!stream && !chatHoodOpen)) return;
+      const hood = doc.getElementById('v6ChatHoodTerminalSlot');
       const viewportH = () => (win && typeof win.innerHeight === 'number' ? win.innerHeight : 0);
       const savedInputHeight = prefs.get('tc_v6_chat_input_height', null, isFiniteNumber);
       const savedHoodHeight = prefs.get('tc_v6_chat_uth_height', null, isFiniteNumber);
@@ -18689,7 +18511,7 @@
       // it, which is a separate mechanism.
       const underHood = doc.getElementById('v6ChatUnderHood');
       const currentHeights = () => ({
-        stream: stream.offsetHeight || V6_CHAT_STREAM_MIN_HEIGHT,
+        stream: stream?.offsetHeight || V6_CHAT_STREAM_MIN_HEIGHT,
         input: (input.style && parseFloat(input.style.height)) || input.offsetHeight || V6_CHAT_INPUT_MIN_HEIGHT,
         hood: hood ? ((hood.style && parseFloat(hood.style.height)) || hood.offsetHeight || V6_CHAT_UTH_MIN_HEIGHT) : V6_CHAT_UTH_MIN_HEIGHT,
         hoodOpen: Boolean(underHood && underHood.open)
@@ -18698,7 +18520,7 @@
         const result = tradeChatPaneHeights(baseline, boundary, deltaY, viewportH());
         if (input.style && result.input !== null) input.style.height = `${result.input}px`;
         if (hood && hood.style && result.hood !== null) hood.style.height = `${result.hood}px`;
-        // The drawer itself (not just its own `#v6ChatPeek` pane) can carry
+        // The drawer itself (not just its own `#v6ChatActivityList` pane) can carry
         // a stale inline height from an older resize scheme — clear it so
         // <summary> is never trapped below the fold by it.
         if (underHood && underHood.style && typeof underHood.style.removeProperty === 'function') underHood.style.removeProperty('height');
@@ -18902,7 +18724,7 @@
       const selection = focusId && typeof active.selectionStart === 'number'
         ? [active.selectionStart, active.selectionEnd] : null;
       const streamEl = doc.getElementById('v6ChatStream');
-      const peekEl = doc.getElementById('v6ChatPeek');
+      const peekEl = doc.getElementById('v6ChatActivityList');
       const inputEl = doc.getElementById('v6ChatInput');
       // #3741: a folder-trust save redraws Settings. Back at the top, a phone
       // would show neither the switch nor the reason it was not saved.
@@ -18911,6 +18733,7 @@
         : null;
       return {
         scrollTop: (sidebar && sidebar.scrollTop) || 0, focusId, selection, settingsScroll,
+        activityKey: scrolledChatKey, activityOpen: doc.getElementById('v6ChatActivityDetails')?.open,
         // #3191: the exact position, not just an at-bottom boolean — a
         // pane the operator genuinely scrolled away from returns to where
         // they left it across a full render, instead of only ever
@@ -18946,7 +18769,9 @@
       // conversation fetch actually lands.
       const key = chatTargetKey();
       const streamEl = doc.getElementById('v6ChatStream');
-      const peekEl = doc.getElementById('v6ChatPeek');
+      const peekEl = doc.getElementById('v6ChatActivityList');
+      const activity = doc.getElementById('v6ChatActivityDetails');
+      if (activity && saved.activityKey === key && saved.activityOpen) activity.open = true;
       const view = detail && detail.kind === 'conversation' ? detail.view : null;
       const loaded = Boolean(streamEl) && Boolean(view)
         && ((Array.isArray(view.events) && view.events.length > 0) || Boolean(view.chat && view.chat.peek));
@@ -19261,7 +19086,7 @@
             knownProjects: [...projectRows.values()],
             queuedPrompts: chatQueues.get(chatTargetKey()) || [],
             pending: pendingSends.filter((p) => p.key === chatTargetKey()),
-            verbosity, autoPreview, hideHoodTraffic,
+            verbosity, autoPreview,
             usageSessions: (usage && usage.sessions && Array.isArray(usage.sessions.sessions)) ? usage.sessions.sessions : [],
             lifecycleAudit, overviewRows: overviewRows(), overviewStatuses
           })}</div>
@@ -19720,6 +19545,7 @@
           nextDetail = Object.assign({}, nextDetail, { view: Object.assign({}, nextDetail.view, { chat: Object.assign({}, nextDetail.view.chat, { unfurls: detail.view.chat.unfurls }) }) });
         }
         detail = nextDetail || null;
+        if (chatHoodOpen && (!hoodTerminal || !sameRawTarget(hoodTerminal))) disposeHoodTerminal();
         detailPending = false;
         // #3066: an open history panel follows the chat to another member (or
         // this one renamed); a reload of the same chat, which passes through a
@@ -19797,10 +19623,6 @@
         // selection inside the switchboard list on every 4s live poll.
         paintIfChanged(doc.getElementById('v6ChatSwitchboard'), switchboardMarkup(switchboardItems(detail.view.events, live)));
         paintMedusa(medusa);
-        // #3699: the raw pane only — the Interactive CLI's LIVE bar and its
-        // terminal sit outside `#v6ChatPeek`, so this 4s repaint never
-        // touches them (or the terminal's focus).
-        paintIfChanged(doc.getElementById('v6ChatPeek'), chatPeekMarkup(peek, { hideTraffic: hideHoodTraffic }));
         paintTucked(live);
         paintRecorded(); // The live turns too, and it re-wires the link previews in them (#3107).
         paintQuestions();
@@ -20195,7 +20017,10 @@
         detachMemberActionsDocListeners();
         // #3699: a live Interactive CLI terminal (in its slot, or parked on
         // <body> mid-redraw) must not outlive the shell, nor its websocket.
-        hoodInteractive = false;
+        doc.documentElement?.removeEventListener?.('tc:raw-stop', closeRaw);
+        doc.removeEventListener?.('visibilitychange', stopHiddenRaw);
+        win?.removeEventListener?.('pagehide', closeRaw);
+        win?.removeEventListener?.('offline', closeRaw);
         disposeHoodTerminal();
         frictionShellGone = true;
         if (frictionDialog) frictionDialog.close();
@@ -20247,7 +20072,6 @@
   global.tcV6ResolveRouteProject = resolveRouteProject;
   global.tcV6ResolveDelegateProject = resolveDelegateProject;
   global.tcV6ChatKeyAction = chatKeyAction;
-  global.tcV6HoodTerminalUrl = hoodTerminalUrl;
   global.tcV6HoodLiveTerminalMarkup = hoodLiveTerminalMarkup;
   global.tcV6FormatElapsed = formatElapsed;
   global.tcV6ExtractLiveTurns = extractLiveTurns;
@@ -20307,7 +20131,6 @@
   global.tcV6UsageProbeFootnote = usageProbeFootnote;
   global.tcV6UsageProbeMarkup = usageProbeMarkup;
   global.tcV6ExtractCliGates = extractCliGates;
-  global.tcV6FilterPeekTrafficLines = filterPeekTrafficLines;
   global.tcV6ExtractMultiChoice = extractMultiChoice;
   global.tcV6ExtractOperatorTodo = extractOperatorTodo;
   global.tcV6OpenQueuedPrompts = openQueuedPrompts;
