@@ -169,3 +169,95 @@ describe('sendJson', () => {
     assert.deepEqual(JSON.parse(r.body.toString('utf8')), data);
   });
 });
+
+// #4395: a route whose answer stays the same across polls keeps it prepared,
+// and sends the same bytes again without serialising or compressing them anew.
+describe('prepareJson / sendPrepared', () => {
+  /** A compressor that counts its calls and may be told to fail. */
+  function countingGzip() {
+    const c = { calls: 0, fail: false };
+    c.gzip = async (body) => {
+      c.calls += 1;
+      if (c.fail) throw new Error('zlib exploded');
+      return zlib.gzipSync(body);
+    };
+    return c;
+  }
+
+  it('prepares the body once: its size and validator are those sendJson would send', () => {
+    const data = fleet(50);
+    const prep = delivery.prepareJson(data);
+    const body = JSON.stringify(data);
+    assert.equal(prep.body, body);
+    assert.equal(prep.rawBytes, Buffer.byteLength(body));
+    assert.equal(prep.etag, delivery.etagFor(body));
+    assert.equal(prep.gzip, null, 'nothing is compressed before a caller asks for it');
+  });
+
+  it('sends exactly what sendJson sends, in every form: plain, gzip and 304', async () => {
+    const data = fleet(80);
+    const etag = delivery.etagFor(JSON.stringify(data));
+    for (const headers of [{}, { 'accept-encoding': 'gzip' }, { 'accept-encoding': 'gzip', 'if-none-match': etag }, { 'accept-encoding': 'identity' }]) {
+      const viaJson = res();
+      const viaPrepared = res();
+      const a = await delivery.sendJson(req(headers), viaJson, 200, data); // eslint-disable-line no-await-in-loop
+      const b = await delivery.sendPrepared(req(headers), viaPrepared, 200, delivery.prepareJson(data)); // eslint-disable-line no-await-in-loop
+      assert.deepEqual(b, a, JSON.stringify(headers));
+      assert.equal(viaPrepared.status, viaJson.status);
+      assert.deepEqual(viaPrepared.headers, viaJson.headers, JSON.stringify(headers));
+      assert.ok(viaPrepared.body.equals(viaJson.body), JSON.stringify(headers));
+    }
+  });
+
+  it('compresses a kept body once, however many callers it is sent to, including callers at the same moment', async () => {
+    const c = countingGzip();
+    const prep = delivery.prepareJson(fleet(80));
+    const first = res();
+    await delivery.sendPrepared(req({ 'accept-encoding': 'gzip' }), first, 200, prep, { gzip: c.gzip });
+    const together = [res(), res(), res()];
+    await Promise.all(together.map((r) => delivery.sendPrepared(req({ 'accept-encoding': 'gzip' }), r, 200, prep, { gzip: c.gzip })));
+    assert.equal(c.calls, 1, 'one compression for four answers');
+    for (const r of together) {
+      assert.equal(r.headers['Content-Encoding'], 'gzip');
+      assert.ok(r.body.equals(first.body), 'the same compressed bytes');
+    }
+    const plain = res();
+    await delivery.sendPrepared(req({}), plain, 200, prep, { gzip: c.gzip });
+    assert.equal(plain.body.toString('utf8'), prep.body, 'a client that takes no gzip still gets the plain body');
+    assert.equal(c.calls, 1);
+  });
+
+  it('forgets a compression that failed: that answer goes out plain, and the next caller tries again', async () => {
+    const c = countingGzip();
+    c.fail = true;
+    const prep = delivery.prepareJson(fleet(50));
+    const failed = res();
+    const out = await delivery.sendPrepared(req({ 'accept-encoding': 'gzip' }), failed, 200, prep, { gzip: c.gzip });
+    assert.equal(out.encoding, null);
+    assert.equal(failed.headers['Content-Encoding'], undefined);
+    assert.equal(prep.gzip, null, 'the failure is not kept');
+    c.fail = false;
+    const retried = res();
+    const again = await delivery.sendPrepared(req({ 'accept-encoding': 'gzip' }), retried, 200, prep, { gzip: c.gzip });
+    assert.equal(again.encoding, 'gzip');
+    assert.equal(c.calls, 2);
+    assert.deepEqual(JSON.parse(zlib.gunzipSync(retried.body).toString('utf8')), JSON.parse(prep.body));
+  });
+
+  it('a compressor that throws at once, not in its promise, is a failure like any other', async () => {
+    const prep = delivery.prepareJson(fleet(50));
+    const r = res();
+    const out = await delivery.sendPrepared(req({ 'accept-encoding': 'gzip' }), r, 200, prep, { gzip: () => { throw new Error('sync'); } });
+    assert.equal(out.encoding, null);
+    assert.equal(r.body.toString('utf8'), prep.body);
+  });
+
+  it('never compresses a small kept body', async () => {
+    const c = countingGzip();
+    const prep = delivery.prepareJson({ ok: true });
+    const r = res();
+    await delivery.sendPrepared(req({ 'accept-encoding': 'gzip' }), r, 200, prep, { gzip: c.gzip });
+    assert.equal(c.calls, 0);
+    assert.equal(r.headers['Content-Encoding'], undefined);
+  });
+});

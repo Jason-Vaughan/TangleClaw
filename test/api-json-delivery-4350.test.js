@@ -225,6 +225,37 @@ describe('large JSON reads travel compressed, validated and 304-able (#4350)', (
     assert.equal(JSON.parse(zlib.gunzipSync(changed.body).toString('utf8')).stamp, 'second');
   });
 
+  it('answers a later poll of the same usage pass with a 304 although the hours until the reset moved, and the whole answer for the next pass (#4395)', async () => {
+    const windows = { byProviderModel: bigUsage('pass').providers, bySession: {} };
+    let hours = 34;
+    usageWindows.readUsageWindows = async () => ({
+      generatedAt: '2026-12-26T00:00:00.000Z',
+      resetSchedule: { nextWeeklyResetAt: '2026-12-31T08:00:00.000Z', hoursUntilWeeklyReset: (hours -= 0.01) },
+      byProviderModel: windows.byProviderModel,
+      bySession: windows.bySession,
+      calibration: {},
+      recommendedPolicy: {},
+      complete: true
+    });
+    try {
+      const first = await raw('/api/usage/windows', { 'Accept-Encoding': 'gzip' });
+      assert.equal(first.status, 200);
+      assert.equal(first.headers['content-encoding'], 'gzip');
+      const again = await raw('/api/usage/windows', { 'Accept-Encoding': 'gzip', 'If-None-Match': first.headers.etag });
+      assert.equal(again.status, 304, 'the same pass is the same answer');
+      assert.equal(again.body.length, 0);
+      const plain = await raw('/api/usage/windows', {});
+      assert.equal(plain.headers.etag, first.headers.etag, 'one validator for both encodings');
+      assert.deepEqual(JSON.parse(plain.body.toString('utf8')), JSON.parse(zlib.gunzipSync(first.body).toString('utf8')));
+      windows.byProviderModel = bigUsage('next pass').providers;
+      const next = await raw('/api/usage/windows', { 'Accept-Encoding': 'gzip', 'If-None-Match': first.headers.etag });
+      assert.equal(next.status, 200, 'a new pass is a new answer');
+      assert.notEqual(next.headers.etag, first.headers.etag);
+    } finally {
+      usageWindows.readUsageWindows = async () => usageAnswer;
+    }
+  });
+
   it('answers a poll that already holds the pane lines, or the port list, with a bodiless 304', async () => {
     for (const p of ['/api/sessions/delivery-aware-0/peek?full=true', '/api/ports']) {
       const first = await raw(p, { 'Accept-Encoding': 'gzip' }); // eslint-disable-line no-await-in-loop
