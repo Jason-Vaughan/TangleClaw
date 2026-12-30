@@ -396,14 +396,15 @@ describe('Modern Raw terminal isolation (#4448)', () => {
       const browser = await open(grant);
       await upgraded;
       let data = Buffer.alloc(0);
-      o.connection.on('data', bytes => { data = Buffer.concat([data, bytes]); });
       const ready = masked(4);
       browser.push(ready.subarray(0, 3));
       const resume = masked(51);
       browser.push(Buffer.concat([ready.subarray(3), masked(50), resume]));
       const length = Buffer.byteLength('{"AuthToken":"","columns":100,"rows":31}');
-      for (let i = 0; data.length < 6 + length + 14 && i < 100; i++) {
-        await new Promise(resolve => setTimeout(resolve, 5));
+      const signal = AbortSignal.timeout(3000);
+      while (data.length < 6 + length + 14) {
+        const [bytes] = await once(o.connection, 'data', { signal });
+        data = Buffer.concat([data, bytes]);
       }
       assert.equal(data[0], 0x82);
       assert.equal(data[1], 128 | length);

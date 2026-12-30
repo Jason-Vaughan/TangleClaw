@@ -413,15 +413,10 @@
         "POST /api/sessions/:project",
         "POST /api/sessions/:project/command",
         "GET /api/sessions/:project/peek",
+        "POST /api/sessions/:project/raw-terminal",
         "GET /api/sessions/:project/status",
         "GET /api/sidecar/:project/processes",
         "GET /api/sidecar/connection/:connId/processes"
-      ]
-    },
-    {
-      "anchor": "modern-live-terminal",
-      "members": [
-        "POST /api/sessions/:project/raw-terminal"
       ]
     },
     {

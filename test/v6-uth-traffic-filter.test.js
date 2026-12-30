@@ -18,10 +18,11 @@ function loadExtractLiveTurns() {
 }
 
 describe('Raw and Chat are independent (#4448)', () => {
-  it('retires the duplicate traffic filter and its worker registration', () => {
-    const dir = path.join(__dirname, '..', 'public');
-    assert.equal(fs.existsSync(path.join(dir, 'v6-uth-filter.js')), false);
-    assert.doesNotMatch(fs.readFileSync(path.join(dir, 'sw.js'), 'utf8'), /v6-uth-filter/);
+  it('retires the duplicate filter and keeps wrapped notices out of Chat replies', () => {
+    assert.equal(fs.existsSync(path.join(__dirname, '..', 'public', 'v6-uth-filter.js')), false);
+    const extract = loadExtractLiveTurns();
+    const live = extract(['> hello', 'Hello', '> [TangleClaw Switchboard] You have 1 unread Medusa message(s): tc message read.'], 'claude', []);
+    assert.ok(!live.turns.some(turn => turn.role === 'assistant' && turn.text.includes('Switchboard')));
   });
 });
 

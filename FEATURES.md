@@ -295,7 +295,7 @@ further down this file (#3290).
 
 - **Interactive-choice and confirmation prompt module** (#3259) — `public/v6-interactive-choices.js`: standalone audited detection for numbered menus, selector dialogs, folder-trust prompts, and multi-choice questions with an explicit free-form option. Live V6 chat wiring remains a follow-up.
 - **Conversation readability** (#3260) — `public/style.css`: more legible line spacing and spacing around embedded link previews.
-- **Peek Under the Hood traffic filter** (#3261) — `public/v6-shell.js`, `public/v6-uth-filter.js`: hard-wrapped switchboard notices stay hidden when the filter is active; labels clarify the filter scopes.
+- **Peek Under the Hood traffic filter** (#3261) — The filter once hid hard-wrapped switchboard notices. Modern Chat now groups them in Chat activity. True Raw CLI shows the live terminal unfiltered (#4448, `public/v6-shell.js#hoodLiveTerminalMarkup`).
 - **Per-engine health indicators** (#3269) — `public/api-helper.js`: usage cards show each engine's healthy, degraded, unavailable, or unknown status.
 - **Chat selection and scroll stability** (#3287) — `public/v6-shell.js`: background polling preserves active text selection and avoids unnecessary redraws.
 - **Wrapped URL continuity** (#3291) — `public/v6-shell.js`: URL fragments split by terminal wrapping are rejoined without inserting a space.
@@ -357,7 +357,7 @@ further down this file (#3290).
 
 ## v6.5.7 — Under the Hood traffic filter, scroll pinning, and multi-tab fleet sync
 
-- **UTH traffic filter, scroll pinning, multi-tab fleet sync** (#3191) — `public/v6-shell.js#filterPeekTrafficLines` (exported as `global.tcV6FilterPeekTrafficLines`), `#verbosityMarkup`/`#chatPeekMarkup` (`#v6ChatHideHoodTraffic`): a default-checked "Hide Medusa & fleet chatter" toggle filters switchboard/Medusa traffic out of the raw Under the Hood pane, not just the tucked-away list. `peekPinned` (mirroring `streamPinned`), `captureViewState`/`restoreViewState`: every scrollable chat pane stays pinned to its newest line across polls, redraws, and reopening instead of drifting from it. `#activeLogicalProjectId`: reconciles the Fleet sidebar's `selectedGroups` back to the active conversation's fleet so another tab's `tc_v6_selected_groups` write no longer strands this tab's sidebar on the wrong fleet after reload.
+- **UTH traffic filter, scroll pinning, multi-tab fleet sync** (#3191) — #4448 retired the snapshot filter and moved tucked replies and switchboard traffic to Chat activity (`public/v6-shell.js#verbosityMarkup`). `peekPinned` (mirroring `streamPinned`), `captureViewState`/`restoreViewState`: every scrollable chat pane stays pinned to its newest line across polls, redraws, and reopening instead of drifting from it. `#activeLogicalProjectId`: reconciles the Fleet sidebar's `selectedGroups` back to the active conversation's fleet so another tab's `tc_v6_selected_groups` write no longer strands this tab's sidebar on the wrong fleet after reload.
 - **UTH traffic toggle styling** (#3192) — `public/style.css` (`.v6-chat-verbosity-option--traffic`, `.v6-chat-under-hood.is-traffic-hidden`): the traffic-hide checkbox renders as a distinct pill set apart by a divider and brand-accent tint; a hidden Medusa/fleet-chatter section takes zero vertical space instead of reserving a gap.
 
 ## v6.5.6 — Two-way Gobble & Fill chat pane resizers and a sticky Under the Hood toggle

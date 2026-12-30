@@ -2122,6 +2122,8 @@ function rawHeaders(res) {
 
 route('POST', '/api/sessions/:project/raw-terminal', async (req, res, params, body) => {
   rawHeaders(res);
+  const target = store.projects.getByName(params.project);
+  if (target && coordinatorGateRefused(req, res, target.id, 'session-command')) return;
   const session = req.tcSession;
   if (!rawBrowser(req, req.tcGateState, session) || _operatorProofOf(req).clearance !== 'operator-verified') {
     return errorResponse(res, 403, 'Use the signed-in dashboard to open a terminal.', 'OPERATOR_REQUIRED');
@@ -2150,7 +2152,7 @@ route('POST', '/api/sessions/:project/raw-terminal', async (req, res, params, bo
   } catch {
     if (!res.destroyed) return errorResponse(res, 409, 'Raw terminal unavailable for this session.', 'RAW_UNAVAILABLE');
   }
-}, { maxBodySize: 1024, signedInOperator: { action: 'open a Raw terminal' } });
+}, { maxBodySize: 1024, signedInOperator: { action: 'open a Raw terminal' }, gatedAction: 'session-command' });
 
 // POST /api/auth/logout — end this session.
 //

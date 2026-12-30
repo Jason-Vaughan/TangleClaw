@@ -124,6 +124,8 @@ describe('operator routes that grant authority need a signed-in operator (#2378)
   function classA() {
     const r = (method, pattern, url, body) => ({ method, pattern, url, body });
     return [
+      r('POST', '/api/sessions/:project/raw-terminal', `/api/sessions/${alpha.name}/raw-terminal`,
+        { mode: 'view', projectId: alpha.id, sessionId: -1 }),
       r('POST', '/api/session-rules', '/api/session-rules', { projectId: alpha.id, content: 'An operator rule.' }),
       r('PUT', '/api/session-rules/:id', `/api/session-rules/${proposal.id}`, { content: 'Changed by the operator.' }),
       r('DELETE', '/api/session-rules/:id', `/api/session-rules/${proposal.id}`),
@@ -261,7 +263,7 @@ describe('operator routes that grant authority need a signed-in operator (#2378)
       .sort();
     const tested = classA().map((r) => `${r.method} ${r.pattern}`).filter((k) => k !== 'PATCH /api/projects/:name').sort();
     assert.deepEqual(tested, registered);
-    assert.equal(classA().length, 34);
+    assert.equal(classA().length, 35);
   });
 
   describe('the release-lease routes (#3831) are Class A and fail closed behind their own policy gate', () => {
