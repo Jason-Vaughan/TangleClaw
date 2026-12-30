@@ -4861,7 +4861,8 @@ route('GET', '/api/update/verification', (req, res) => {
   // GET bypasses the launch binding guard, including its signedInOperator option.
   if (!_requireSignedInOperator(req, res, { action: 'verify the database after an update' })) return;
   if ([sharedDocsAccess.LAUNCH_HEADER, sharedDocsAccess.PROJECT_HEADER, sharedDocsAccess.ROLE_HEADER,
-    sharedDocsAccess.AUTHORITY_GENERATION_HEADER].some((key) => Object.hasOwn(req.headers, key))) {
+    sharedDocsAccess.AUTHORITY_GENERATION_HEADER, 'x-tangleclaw-engine-thread', 'x-tangleclaw-workspace-id']
+    .some((key) => Object.hasOwn(req.headers, key))) {
     return errorResponse(res, 403, 'Use the signed-in dashboard without launch headers.', 'MIXED_CALLER');
   }
   if (reqUrl(req).search) {

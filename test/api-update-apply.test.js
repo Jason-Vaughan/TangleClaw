@@ -277,12 +277,22 @@ describe('GET /api/update/verification (#4463)', () => {
     const info = t.mock.method(serverInfo, 'getServerInfo', () => boot);
     for (const headers of [
       {}, operatorHeaders(listener), { Authorization: 'Bearer ' + store.config.load().serviceToken }, projectHeaders,
-      { ...signedIn, ...projectHeaders }, { ...signedIn, 'x-tangleclaw-role': 'master' },
-      { ...signedIn, 'x-tangleclaw-launch-id': '' }, { ...signedIn, 'x-tangleclaw-project-id': '1' }
+      { ...signedIn, ...projectHeaders }
     ]) {
       const { status, data } = await read(headers);
       assert.ok([401, 403].includes(status), String(status));
       assert.doesNotMatch(JSON.stringify(data), /quickCheck|schemaVersion|counts|private-project/);
+    }
+    for (const header of [
+      'x-tangleclaw-launch-id', 'x-tangleclaw-project-id', 'x-tangleclaw-role',
+      'x-tangleclaw-authority-generation', 'x-tangleclaw-engine-thread', 'x-tangleclaw-workspace-id'
+    ]) {
+      for (const value of ['', '1']) {
+        const { status, data } = await read({ ...signedIn, [header]: value });
+        assert.equal(status, 403, header);
+        assert.equal(data.code, 'MIXED_CALLER', header);
+        assert.doesNotMatch(JSON.stringify(data), /quickCheck|schemaVersion|counts|private-project/);
+      }
     }
     assert.equal(info.mock.callCount(), 0);
   });
