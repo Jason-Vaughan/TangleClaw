@@ -103,7 +103,13 @@ describe('the settings registry (docs/settings-registry.json)', () => {
       ports: 'the landing page keeps PortHub\'s leases and a display model for the lease-import banner under this name; the import itself (the dashboard\'s importLeaseProjects) posts {names} only, never ports.',
       setupComplete: 'the setup wizard marks itself finished; its entry is internal and says so.'
     };
-    const unexplained = writes.filter((w) => !lookalikes[w.key]);
+    // #4456: only this nested global master write shares the file-only
+    // project key. Prove its destination with the real Save handler below.
+    const masterNoticeWrite = (w) => w.key === 'suppressNonActionableWakes'
+      && w.file === 'public/api-helper.js'
+      && w.text === 'masterPatch.suppressNonActionableWakes = skipDocs.checked;';
+    assert.equal(writes.filter(masterNoticeWrite).length, 1);
+    const unexplained = writes.filter((w) => !lookalikes[w.key] && !masterNoticeWrite(w));
     assert.deepEqual(unexplained, [], `entries with no dashboard control that a dashboard script writes (make them ui with their uiSurface, or name the lookalike with its reason):\n${unexplained.map((w) => `  ${w.file}:${w.line} ${w.key}: ${w.text}`).join('\n')}`);
     for (const key of Object.keys(lookalikes)) assert.ok(writes.some((w) => w.key === key), `${key} is listed as a lookalike but no longer matches: drop the row`);
     const setup = helpIndex.entryFor(registry, 'global', 'setupComplete');
@@ -123,6 +129,29 @@ describe('the settings registry (docs/settings-registry.json)', () => {
       // The body was built inside the sandbox realm, so compare its JSON, not its prototype.
       assert.deepEqual(JSON.parse(JSON.stringify(calls)), [{ url: '/api/projects/import', method: 'POST', body: { names: ['alpha', 'beta'] } }]);
     });
+  });
+
+  it('Admin Fleet Settings writes the wake preference only under global master, leaving the project key file-only', async () => {
+    assert.equal(helpIndex.entryFor(registry, 'project', 'suppressNonActionableWakes').exposure, 'file');
+    assert.equal(helpIndex.entryFor(registry, 'global', 'master').exposure, 'ui');
+    const apiHelperSource = fs.readFileSync(path.join(ROOT, 'public/api-helper.js'), 'utf8');
+    const calls = [];
+    const skipDocs = { disabled: false, defaultChecked: true, checked: false };
+    const sandbox = {
+      document: {
+        querySelector: () => null,
+        getElementById: (id) => id === 'masterSkipRoutineDocs' ? skipDocs : null
+      },
+      apiMutate: async (url, method, body) => { calls.push({ url, method, body }); return { ok: true }; },
+      _setMasterRulesStatus() {}, onSaved() {}, adoptSavedMasterSettings: async () => {}
+    };
+    vm.runInNewContext(liftDeclaration(apiHelperSource, 'async function saveMasterSettings()'), sandbox);
+    await sandbox.saveMasterSettings();
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, '/api/config');
+    assert.equal(calls[0].method, 'PATCH');
+    assert.deepEqual(Object.keys(calls[0].body), ['master']);
+    assert.equal(calls[0].body.master.suppressNonActionableWakes, false);
   });
 
   it('a ui setting has a control in the file it names: that file writes its key, or calls a route of the setting\'s own', () => {

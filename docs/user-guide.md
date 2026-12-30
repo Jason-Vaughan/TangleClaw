@@ -866,6 +866,8 @@ Sending through a project's or the Admin-PM's Medusa route requires a current ve
 
 A project can set `replyGuidance` to replace the default reply instructions in its Medusa prime, wake nudge, and engine-private carrier. With `suppressNonActionableWakes` enabled, an inbox containing only `shared_doc_updated` system notices stays readable without waking an idle session; a peer-authored message does not qualify for that skip (#2402).
 
+Admin-PM has its own **Skip routine shared document updates** switch in **Admin Fleet Settings**. By default it keeps new routine notices out of the Admin-PM inbox and skips wakes for older notices alone. Saved settings survive upgrades. Turn the switch on and choose **Save** if an older installation still receives these updates. This leaves project subscriptions, direct messages, escalations and requests for your decision unchanged.
+
 **Wake nudges.** When mail arrives for a session that is sitting idle, a wake monitor types a short nudge into its terminal telling it to check the inbox — but only when the pane is *provably* idle: a moving transcript, a running subagent fleet, or a half-typed line in the composer all block the nudge (your unsent draft is preserved, not submitted). A busy session is never interrupted; it simply finds its mail when it next checks.
 
 **Nothing goes missing silently.** Every nudge outcome — delivered, failed, or skipped and why — lands in a delivery ledger. `GET /api/medusa/deliveries` answers the fleet question "whose newest mail was never announced," so an unannounced inbox and an empty one are distinguishable.

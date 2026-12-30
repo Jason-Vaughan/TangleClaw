@@ -390,9 +390,24 @@ describe('shared-doc broadcasts stay inside the doc\'s group (#1222)', () => {
    */
   const setMasterScope = (scope) => {
     const config = store.config.load();
-    config.master = { ...(config.master || {}), scope };
+    // These cases exercise delivery after the Operator chose to receive updates.
+    config.master = { ...(config.master || {}), scope, suppressNonActionableWakes: false };
     store.config.save(config);
   };
+
+  it('skips Admin-PM by default while a subscribed project still receives the same revision (#4456)', async () => {
+    const original = store.config.load();
+    try {
+      store.config.save({ ...original, master: { scope: 'all' } });
+      masterListens();
+      subscribe(inGroup);
+      const res = await change();
+      assert.equal(res.status, 200);
+      assert.deepEqual(sent.map((m) => m.to), [wsFor(inGroup)]);
+    } finally {
+      store.config.save(original);
+    }
+  });
 
   it('notifies the Master when it is listening and its scope is \'all\' (#1084), even with no project recipient', async () => {
     masterListens();
