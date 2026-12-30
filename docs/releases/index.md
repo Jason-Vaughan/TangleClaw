@@ -2,7 +2,7 @@
 
 Known issue since v6.8.27: in the launch modes Interactive and Full Auto, Codex's sandbox gives the commands of a Codex 0.180.0 session no network access, with Codex's standard settings. So a start can wait for an approval or not become ready, and a message can stay unread. Since v6.8.29 TangleClaw names the sandbox as the cause; it does not open it ([#4344](https://github.com/Jason-Vaughan/TangleClaw/issues/4344), [#4367](https://github.com/Jason-Vaughan/TangleClaw/issues/4367)). Sessions in the launch mode Bypass are not affected. In v6.8.29 the launch dialog followed the installation default. When that default was another engine, Codex projects lacked the sandbox note. Starting in v6.9.0 it follows the project's engine (#4302).
 
-On busy computers, earlier versions could pause while reading session screens. Version 6.9.1 moves routine session peeks and status checks into the background (#4417) and delays connection alerts during short stalls (#4418). The release notes describe the limits of these changes.
+On busy computers, earlier versions could pause while reading session screens. Version 6.9.1 moves routine session peeks and status checks into the background (#4417) and delays connection alerts during short stalls (#4418). The live hour had no pauses of a second or more. A full hour under heavy load is still needed to assess pane reads and inbox processing (#4419). The median response time for usage totals at the proxy was 51.1 ms, above the target of under 50 ms (#4395).
 
 ## Current release
 
