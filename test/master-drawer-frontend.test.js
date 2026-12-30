@@ -358,6 +358,75 @@ describe('Admin attachment retirement (#4482)', () => {
     }
   });
 
+  it('keeps unresolved seats detached through startup, Wrap refresh and reconnect (#4482)', async () => {
+    const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'session.js'), 'utf8');
+    const name = 'Admin-Codex';
+    const state = { project: null, session: { active: true, project: name, sessionId: 41 } };
+    const writes = [], frames = [], notices = [], views = [];
+    const frame = {
+      set src(url) { writes.push(url); },
+      contentWindow: { term: { paste: () => assert.fail('input while unresolved') } },
+      blur() {}, removeAttribute(key) { assert.equal(key, 'src'); }
+    };
+    let resume;
+    const ctx = {
+      sessionState: state, projectName: name,
+      document: { getElementById: id => id === 'terminalFrame' ? frame : {} },
+      window: {
+        location: { search: '' }, tcWireVisualViewport() {}, tcWireTerminalFrame() {},
+        tcAdminRaw(_id, options) {
+          return {
+            stop() { frame.inert = true; }, inspect: () => ({ mode: 'view' }),
+            view() { assert.ok(options.current(options.target())); views.push(options.target()); }
+          };
+        }
+      },
+      api: async () => null, tcFetch: async () => ({ ok: true, json: async () => ({ releaseMode: 'off' }) }),
+      loadSetting: (_key, value) => value, loadEngines: () => new Promise(resolve => { resume = resolve; }),
+      loadConfig() {}, loadVersion() {}, loadBannerUser() {}, loadUpdateStatus: async () => null,
+      bindEvents() {}, syncWrapReleaseControls() {}, cancelReconnectEpisode() {},
+      showBannerActionToast: message => notices.push(message), requestAnimationFrame: fn => frames.push(fn),
+      applyWebuiMode() {}, undoWebuiMode() {}
+    };
+    const decls = ['async function initSession(', 'async function loadProject(', 'async function refreshWrapReleaseMode(',
+      'function bindUtilityTerminal(', 'function setupTerminal(', 'function reattachTerminalForStatus(',
+      'function _sessionTerm(', 'function insertPasteText(', 'function canSendSessionCommand('];
+    const page = new Function(...Object.keys(ctx), 'let terminalSetupStarted = false;\n' +
+      decls.map(decl => liftDeclaration(source, decl)).join('\n') +
+      '\nreturn {initSession, refreshWrapReleaseMode, bindUtilityTerminal, setupTerminal, reattachTerminalForStatus, insertPasteText, canSendSessionCommand};')(...Object.values(ctx));
+    const loading = page.initSession();
+    assert.equal(frame.inert, true);
+    assert.equal(await page.refreshWrapReleaseMode(), true);
+    assert.equal(state.wrapReleaseMode, 'off');
+    assert.equal(state.project, null);
+    resume();
+    await loading;
+    assert.match(notices.at(-1), /unavailable.*reload/i);
+    for (const partial of [{ releaseMode: 'off' }, { name }, { name, id: '1' }, { name, id: 0 },
+      { name, id: -1 }, { name: 'other', id: 1 }]) {
+      state.project = partial;
+      page.bindUtilityTerminal(partial);
+      page.setupTerminal();
+      page.reattachTerminalForStatus(state.session);
+      page.reattachTerminalForStatus({ sessionMode: 'webui', iframeUrl: '/unverified' });
+      assert.equal(frame.inert, true);
+      assert.equal(state.terminalAttachedSessionId, null);
+      assert.equal(page.insertPasteText('blocked'), false);
+      assert.equal(page.canSendSessionCommand(), false);
+    }
+    assert.deepEqual(frames, []);
+    assert.deepEqual(writes, []);
+    state.project = { name, id: 18, adminUtilitySeat: 'admin-codex' };
+    page.bindUtilityTerminal(state.project);
+    page.setupTerminal();
+    state.session.sessionId++;
+    page.reattachTerminalForStatus(state.session);
+    assert.deepEqual(views, [{ projectId: 18, sessionId: 41 }, { projectId: 18, sessionId: 42 }]);
+    assert.equal(page.canSendSessionCommand(), false);
+    assert.deepEqual(writes, []);
+    assert.deepEqual(frames, []);
+  });
+
   it('selects only verified utility projects and fails closed on stale status and collisions', () => {
     const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'session.js'), 'utf8');
     for (const name of ['Admin-Claude', 'Admin-Codex', 'Admin-AGY', 'Admin-Grok', 'Admin-Other']) {

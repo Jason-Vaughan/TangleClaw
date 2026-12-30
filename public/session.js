@@ -609,7 +609,11 @@ function setConnected(connected) {
 // Only the server can establish the provisioned seat (including its home).
 // Reserve the four names even on a redacted, old or conflicting response.
 function bindUtilityTerminal(project) {
-  if (!project?.name || !Number.isSafeInteger(project.id)) return;
+  if (!project?.name || project.name !== projectName || !Number.isSafeInteger(project.id) || project.id <= 0) {
+    sessionState.utilityRaw?.stop();
+    sessionState.utilityRaw = undefined;
+    return;
+  }
   const keys = new Map([['Admin-Claude', 'admin-claude'], ['Admin-Codex', 'admin-codex'],
     ['Admin-AGY', 'admin-agy'], ['Admin-Grok', 'admin-grok']]);
   const key = keys.get(project.name);
@@ -628,13 +632,13 @@ function bindUtilityTerminal(project) {
       live.sessionId === target.sessionId && !sessionState.ended && !sessionState.wrapping &&
       !sessionState.masterOpen && !sessionState.advisorOpen);
   };
-  sessionState.utilityRaw = window.tcAdminRaw('terminalFrame', {
+  sessionState.utilityRaw = window.tcAdminRaw?.('terminalFrame', {
     url: '/api/sessions/' + encodeURIComponent(project.name) + '/raw-terminal',
     target: () => ({ projectId: project.id, sessionId: sessionState.session?.sessionId }),
     current, theme: () => sessionState.config?.theme || 'dark', onReady: () => applyTerminalLayout(),
     onStop: () => { ctrlArmed = false; paintCtrlKey(); }
-  });
-  sessionState.utilityRaw.stop(false);
+  }) ?? undefined;
+  sessionState.utilityRaw?.stop(false);
 }
 
 // Command handlers are wired before the initial parallel reads complete.
@@ -2209,7 +2213,7 @@ async function pollStatus() {
       if (sessionState.ended || reconnectTimer || reconnectExhausted
         || sessionState.terminalAttachedSessionId !== data.sessionId
         || sessionState.session?.sessionId !== data.sessionId || !data.tmuxSession) return null;
-      if (sessionState.utilityRaw) return sessionState.utilityRaw.inspect();
+      if (sessionState.utilityRaw !== null) return sessionState.utilityRaw?.inspect() || null;
       return { frame: document.getElementById('terminalFrame'), arg: projectName };
     });
   }
@@ -3237,19 +3241,31 @@ function attachAdvisorDrawerFrame() {
  */
 function setupTerminal(iframeUrl) {
   const frame = document.getElementById('terminalFrame');
+  if (sessionState.utilityRaw === undefined) {
+    terminalSetupStarted = false;
+    sessionState.terminalAttachedSessionId = null;
+    frame.inert = true;
+    frame.blur();
+    frame.removeAttribute('src');
+    showBannerActionToast('Terminal unavailable. Reload to retry the project lookup.', true);
+    return;
+  }
   terminalSetupStarted = true;
   sessionState.terminalAttachedSessionId = (sessionState.session && sessionState.session.sessionId) || null;
   cancelReconnectEpisode();
   // Shared readiness-retry pipeline (api-helper.js): theme + the #431 ⌥+drag
   // local-selection override + the #443 touch-scroll shim + #445 drag-copy.
-  if (sessionState.utilityRaw) {
+  if (sessionState.utilityRaw !== null) {
     sessionState.utilityRaw.stop(false);
     sessionState.utilityRaw.view();
     return;
   }
+  frame.inert = false;
   window.tcWireTerminalFrame(window, frame,
     () => (sessionState.config && sessionState.config.theme) || 'dark', () => applyTerminalLayout());
   requestAnimationFrame(() => {
+    // A deferred navigation must still belong to a confirmed ordinary project.
+    if (sessionState.utilityRaw !== null || document.getElementById('terminalFrame') !== frame) return;
     if (iframeUrl) {
       frame.src = iframeUrl;
     } else {
@@ -4172,6 +4188,7 @@ function toggleTerminalText() {
  */
 function _sessionTerm() {
   const frame = document.getElementById('terminalFrame');
+  if (frame?.inert) return null;
   if (frame?._adminRaw && frame._adminRaw.inspect()?.mode !== 'input') return null;
   try {
     const win = frame && frame.contentWindow;
@@ -4812,7 +4829,7 @@ function openWrapModal() {
  */
 function syncWrapReleaseControls() {
   const project = sessionState.project || {};
-  const mode = project.releaseMode;
+  const mode = project.releaseMode ?? sessionState.wrapReleaseMode;
   const releaseGroup = document.getElementById('wrapReleaseGroup');
   const offNote = document.getElementById('wrapReleaseOff');
   const bumpGroup = document.getElementById('wrapBumpGroup');
@@ -4858,9 +4875,12 @@ async function refreshWrapReleaseMode() {
     return false;
   }
   if (!fresh || typeof fresh.releaseMode !== 'string') return false;
-  if (!sessionState.project) sessionState.project = {};
-  if (sessionState.project.releaseMode === fresh.releaseMode) return false;
-  sessionState.project.releaseMode = fresh.releaseMode;
+  // A Wrap probe can finish before initial project discovery. It supplies
+  // release settings only and must never create an attachable project.
+  const current = sessionState.project?.releaseMode ?? sessionState.wrapReleaseMode;
+  if (current === fresh.releaseMode) return false;
+  if (sessionState.project) sessionState.project.releaseMode = fresh.releaseMode;
+  else sessionState.wrapReleaseMode = fresh.releaseMode;
   syncWrapReleaseControls();
   return true;
 }
@@ -5040,7 +5060,7 @@ async function confirmWrap() {
     // choices before anything is sent.
     if (await refreshWrapReleaseMode()) {
       const errEl = document.getElementById('wrapError');
-      errEl.textContent = `This project's release mode is now ${sessionState.project.releaseMode}. Check Release, then press Wrap again.`;
+      errEl.textContent = `This project's release mode is now ${sessionState.project?.releaseMode ?? sessionState.wrapReleaseMode}. Check Release, then press Wrap again.`;
       errEl.classList.remove('hidden');
       return;
     }
@@ -9157,6 +9177,7 @@ async function initSession() {
   // Keep the terminal's prompt above the soft keyboard (#1570): the shared
   // listener publishes the visible area while the keyboard is up.
   window.tcWireVisualViewport(window, document);
+  document.getElementById('terminalFrame').inert = true;
   bindEvents();
   // Not awaited: who is signed in has nothing to do with loading the session.
   loadBannerUser();
@@ -9176,13 +9197,12 @@ async function initSession() {
     })]);
   loadVersion();
 
-  if (!sessionState.project) {
-    // Project not found
+  bindUtilityTerminal(sessionState.project);
+  if (sessionState.utilityRaw === undefined) {
     document.getElementById('bannerName').textContent = 'Not Found';
+    setupTerminal();
     return;
   }
-
-  bindUtilityTerminal(sessionState.project);
 
   // Capability-gate UI elements based on engine
   applyCapabilityGates();
