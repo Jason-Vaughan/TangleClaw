@@ -448,13 +448,15 @@ describe('the export for the website and the manual agree (#4409)', () => {
     assert.deepEqual(listed.filter(({ id }) => !exported.includes(id)).map((page) => page.path), [], 'the export has to hold each guide');
   });
 
-  it('holds the guides and the settings, in the order of the manual, for this version', () => {
+  it('holds the API Guide, help guides and settings in manual order for this version', () => {
     const files = build();
     const inBundle = (file) => JSON.parse(files[file]);
     const { snapshot } = helpIndex.buildHelpKnowledgeBase({ version });
     assert.deepEqual(snapshot.missingPages, []);
     const settings = Object.values(helpIndex.VIRTUAL_PAGES).map(({ id }) => id);
-    const wanted = [...pages.filter((page) => page.path.startsWith(GUIDES)).map(({ id }) => id), ...settings];
+    const api = pages.filter((p) => p.id === 'api-guide' || p.path === 'docs/api-guide.md');
+    assert.deepEqual(api.map(({ id, path }) => [id, path]), [['api-guide', 'docs/api-guide.md']]);
+    const wanted = [...pages.filter((page) => page === api[0] || page.path.startsWith(GUIDES)).map(({ id }) => id), ...settings];
     assert.deepEqual(inBundle('manifest.json').pages.map(({ id }) => id), wanted);
     assert.deepEqual(inBundle('search-index.json').sections.map(({ citation }) => citation),
       snapshot.sections.filter(({ pageId }) => wanted.includes(pageId)).map(({ citation }) => citation));
@@ -462,18 +464,17 @@ describe('the export for the website and the manual agree (#4409)', () => {
   });
 
   // What a guide says about a command or a screen in its own words is meant to be there.
-  it('holds neither the lists of commands, operations and screens nor the two reference pages', () => {
+  it('includes the exact API Guide but excludes the CLI reference and machine indexes', () => {
     const files = build();
-    assert.deepEqual(Object.keys(files).filter((file) => /cli|api|route|screen|surface/.test(file)), []);
+    assert.deepEqual(Object.keys(files).filter((file) => /cli|api|route|screen|surface/.test(file)), ['pages/api-guide.md']);
+    assert.deepEqual(Buffer.from(files['pages/api-guide.md']), fs.readFileSync(path.join(ROOT, 'docs/api-guide.md')));
     const all = Object.values(files).join('\n');
     for (const list of ['docs/cli-help-index.json', 'docs/api-route-index.json', SCREENS]) {
       const { schema } = JSON.parse(read(list));
       assert.ok(schema && !all.includes(schema), `${list} is for this repository`);
     }
-    for (const id of ['tc-cli-reference', 'api-guide']) {
-      const page = pages.find((entry) => entry.id === id);
-      assert.ok(page, id);
-      assert.ok(!all.includes(`"${id}#`) && !all.includes(read(page.path).split('\n')[0]), `${page.path} is for the manual inside the product`);
-    }
+    const cli = pages.find((entry) => entry.id === 'tc-cli-reference');
+    assert.ok(cli);
+    assert.ok(!all.includes('"tc-cli-reference#') && !all.includes(read(cli.path).split('\n')[0]), `${cli.path} is for the manual inside the product`);
   });
 });
