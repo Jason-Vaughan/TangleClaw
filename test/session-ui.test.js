@@ -412,7 +412,7 @@ describe('#2011 the terminal reattaches on a new session and recovers from an or
     const pendingTimeouts = [];
     const intervals = [];
     const apiCalls = [];
-    const sessionState = { ended: false, wrapping: false, session: null, terminalAttachedSessionId: null };
+    const sessionState = { ended: false, wrapping: false, session: null, terminalAttachedSessionId: null, utilityRaw: null };
     const ctx = vm.createContext({
       document: { getElementById: (id) => { if (!els[id]) els[id] = genericEl(); return els[id]; } },
       sessionState,

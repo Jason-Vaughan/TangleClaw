@@ -266,15 +266,17 @@ Questions a session cannot go on without, and requests for a permission, kept un
 
 ## Sessions
 
-Start, watch, type into and end a project's session.
+Start, inspect, command or end a session.
 
-**Who uses it:** The operator, on the session page, and coordinators that have authority over the project.
+**Who uses it:** Operators and authorized project coordinators.
 
-**How to use it:** `POST` starts one and `DELETE` ends it. `status` says whether it works or waits, and `peek` returns what the terminal shows. A line that starts with `/` is typed only for the operator or under an authorized clear (`SLASH_COMMAND_OPERATOR_ONLY`). The process lists are for OpenClaw.
+**How to use it:** POST starts, DELETE ends. Read `status` or `peek`. Slash commands require operator or clear authority (`SLASH_COMMAND_OPERATOR_ONLY`). Process lists cover OpenClaw.
 
-Active session status shows `wakeBlock` after at least two checks at least 90 seconds apart find the same wake blocked. The UTC timestamps `since`, `reasonSince` and `observedAt` mark the start of the wait, the start of the current reason and the last observation. Null or absent means no current warning.
+Two blocked checks ≥90 seconds apart set `wakeBlock` in active status. UTC `since`, `reasonSince`, `observedAt` mark wait, reason and observation. Null or absent means no warning.
 
-**Paths:** `/api/sessions/:project`, `/api/sessions/:project/status`, `/api/sessions/:project/peek`, `/api/sessions/:project/command`
+Raw requires a signed-in operator, same origin and CSRF. POST `mode` (`view` or `input`) with projectId and sessionId for projects or `seat` (master or advisor) for Admin Fleet. Use the ticket once within 15 seconds. POST only `cancel` with the view label to close.
+
+**Paths:** `/api/admin-fleet/raw-terminal`, `/api/sessions/:project`, `/api/sessions/:project/status`, `/api/sessions/:project/peek`, `/api/sessions/:project/command`, `/api/sessions/:project/raw-terminal`
 
 ## Release leases and receipts
 
@@ -332,7 +334,7 @@ A queue that lands pull requests in order, one step at a time, and watches that 
 
 **Who uses it:** The session of the queue's owner submits and advances with `tc queue`; the operator makes a queue and records its own gate. A session watches with `tc check`.
 
-**How to use it:** The server reads the pull request and its checks from GitHub itself. Nothing lands without `advance`. A queue that stopped has to be cleared by the operator. A watch belongs to the project that made it.
+**How to use it:** The server reads PRs and checks from GitHub. Only `advance` lands work. The operator clears a stopped queue. On `POST /api/tc/check-watches`, omit `repo` for the project's origin or specify an approved sibling as `owner/name`. Other selectors return 403 (`CHECK_WATCH_REPO_DENIED`). The project owns the watch. `hostNudge` reports prompts separately from mail. `authorizationHold` names the blocked step. See [check watches](check-watch.md).
 
 **Paths:** `/api/merge-queue`, `/api/merge-queue/entries`, `/api/merge-queue/advance`, `/api/tc/check-watches`
 

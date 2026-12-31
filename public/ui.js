@@ -10869,6 +10869,11 @@ function toggleMaster() {
   state.masterOpen = !state.masterOpen;
   const panel = document.getElementById('masterPanel');
   const toggle = document.getElementById('masterToggle');
+  panel.inert = !state.masterOpen;
+  if (!state.masterOpen) {
+    state.masterRaw?.stop();
+    if (toggle.getClientRects?.().length) toggle.focus();
+  } else state.advisorRaw?.stop();
   panel.classList.toggle('open', state.masterOpen);
   toggle.classList.toggle('active', state.masterOpen);
   toggle.setAttribute('aria-expanded', state.masterOpen);
@@ -10990,6 +10995,7 @@ async function relaunchMaster() {
     + 'Its durable notes under memory/ survive; the conversation it is holding does not.'
   )) return;
   state.masterEnsuring = true;
+  state.masterRaw?.stop();
   setMasterStatus('pending', 'Relaunching the Admin-PM session…');
   try {
     await api('/api/master/kill', { method: 'POST' });
@@ -11041,7 +11047,7 @@ function addMasterRelaunchButton(prefix) {
 }
 
 /**
- * Point the master iframe at the ttyd attach URL (once per page load). The
+ * Prepare the Admin-PM viewer without opening a terminal. The
  * shared readiness-retry pipeline (api-helper.js tcWireTerminalFrame) pushes
  * the operator theme + the ⌥+drag local-selection override (#431) + the
  * mobile touch-scroll shim (#443) + plain-drag/long-press copy (#445) into
@@ -11049,35 +11055,20 @@ function addMasterRelaunchButton(prefix) {
  */
 function attachMasterFrame() {
   const frame = document.getElementById('masterFrame');
-  if (frame.dataset.attached === 'true') return;
-  frame.dataset.attached = 'true';
-  window.tcWireTerminalFrame(window, frame,
-    () => (state.config && state.config.theme) || 'dark');
-  frame.src = '/terminal/?arg=tangleclaw-master';
+  if (frame._adminRaw) return frame._adminRaw;
+  const theme = () => (state.config && state.config.theme) || 'dark';
+  window.tcWireTerminalFrame(window, frame, theme);
+  state.masterRaw = window.tcAdminRaw?.('masterFrame', {
+    theme, target: () => ({ seat: 'master' }),
+    current: () => state.masterOpen && !state.masterEnsuring,
+    onStop: cancelMasterReadback
+  });
+  return state.masterRaw;
 }
 
-/**
- * Force a fresh ttyd connection into `#masterFrame` after the server has
- * just killed and recreated the Admin-PM tmux session underneath it
- * (#3696) — `relaunchMaster()` and `wrapAndRelaunchMaster()` both call
- * this once their API call reports the new session live. Unlike {@link
- * attachMasterFrame}, which is a once-per-page-load no-op past its first
- * call, this always re-navigates: the old iframe's websocket died with
- * the session it was attached to and is stuck on ttyd's own "Hit return
- * to reconnect", and re-assigning `frame.src` to the SAME URL string does
- * not make a browser reload an iframe, so a cache-busting query param
- * forces the real navigation. The new document gets its own fresh
- * `contentWindow`, so the theme/selection/touch-scroll/copy wiring is
- * pushed in again exactly as the first attach did.
- * @returns {void}
- */
+// Relaunch invalidates both the visible grant and the old chat generation.
 function reattachMasterFrame() {
-  const frame = document.getElementById('masterFrame');
-  if (!frame) return;
-  frame.dataset.attached = 'true';
-  window.tcWireTerminalFrame(window, frame,
-    () => (state.config && state.config.theme) || 'dark');
-  frame.src = `/terminal/?arg=tangleclaw-master&r=${Date.now()}`;
+  state.masterRaw?.stop();
 }
 
 // ── Admin Fleet / Admin-PM: governed Wrap & Relaunch, attachments (#3137) ──
@@ -11133,6 +11124,7 @@ async function wrapAndRelaunchMaster() {
     + 'in its place. Its durable notes under memory/ survive; the conversation it is holding does not.'
   )) return;
   state.masterEnsuring = true;
+  state.masterRaw?.stop();
   setMasterStatus('pending', 'Wrapping and relaunching Admin-PM…');
   try {
     const result = await api('/api/master/wrap', { method: 'POST' });
@@ -11445,9 +11437,10 @@ function readMasterTerminalSnapshot(term) {
  * stream unresolved at a time — so a send made while another is still
  * active queues here instead, and {@link _dispatchNextQueuedMasterSend}
  * pastes it for real only once the turn ahead of it has retired.
- * @type {string[]}
+ * @type {{text: string, binding: object, term: object}[]}
  */
 let _masterSendQueue = [];
+let _masterDeliveryUnconfirmed = false;
 
 /**
  * The turn currently in flight — at most one entry, by construction of
@@ -12001,7 +11994,7 @@ function _partitionMasterTerminalDelta(delta, turns) {
  * @returns {void}
  */
 function syncMasterAssistantTurnsFromTerminal(term) {
-  if (_masterActiveTurns.length === 0) return;
+  if (!_masterActiveTurns.length || _masterActiveTurns[0].pending) return;
   const now = readMasterTerminalSnapshot(term);
   const delta = _masterTerminalLineDelta(_masterActiveBaseline, now);
   const buckets = _partitionMasterTerminalDelta(delta, _masterActiveTurns);
@@ -12101,7 +12094,9 @@ function syncMasterAssistantTurnsFromTerminal(term) {
  * @returns {void}
  */
 function _armMasterSettleTimer(term) {
+  const turn = _masterActiveTurns[0];
   _masterSettleTimer = setTimeout(() => {
+    if (_masterActiveTurns[0] !== turn) return;
     _masterSettleTimer = null;
     const freshNow = readMasterTerminalSnapshot(term);
     if (_isMasterEngineBlocking(freshNow)) { _armMasterSettleTimer(term); return; }
@@ -12119,7 +12114,9 @@ function _armMasterSettleTimer(term) {
  * @returns {void}
  */
 function _armMasterNoReplyTimer(term) {
+  const turn = _masterActiveTurns[0];
   _masterNoReplyTimer = setTimeout(() => {
+    if (_masterActiveTurns[0] !== turn) return;
     _masterNoReplyTimer = null;
     const freshNow = readMasterTerminalSnapshot(term);
     if (_isMasterEngineBlocking(freshNow)) { _armMasterNoReplyTimer(term); return; }
@@ -12145,12 +12142,19 @@ function _armMasterNoReplyTimer(term) {
  */
 async function _dispatchNextQueuedMasterSend(term) {
   if (_masterActiveTurns.length > 0) return;
-  const text = _masterSendQueue.shift();
-  if (text === undefined) {
+  const queued = _masterSendQueue[0];
+  if (!queued) {
     if (typeof _masterActiveDispose === 'function') _masterActiveDispose();
     _masterActiveDispose = null;
     return;
   }
+  // Retirement can run from a timer after the viewer has been replaced.
+  const viewer = document.getElementById('masterFrame')?._adminRaw?.inspect();
+  if (!viewer || viewer.binding !== queued.binding || viewer.term !== queued.term || viewer.term !== term) {
+    cancelMasterReadback('Viewer disconnected or changed. Queued messages were cancelled. Check Admin-PM before resending.');
+    return;
+  }
+  const { text } = _masterSendQueue.shift();
   _masterActiveBaseline = readMasterTerminalSnapshot(term);
   // Marked busy SYNCHRONOUSLY, before the delivery await below: pushing
   // this only after the await let a second call made while the first was
@@ -12158,32 +12162,30 @@ async function _dispatchNextQueuedMasterSend(term) {
   // still empty, shift the next queued text, and fire a second concurrent
   // request into the same live pane, which is exactly the single-in-flight
   // invariant #3218 R-Gate R6 BLOCKING 1 established `_masterSendQueue` to
-  // prevent. Popped back off below if delivery turns out to have failed,
-  // since no turn actually started.
-  const turn = { sentText: text, assistantTurnEl: null, _lastContent: '', _sawBusy: false };
+  // prevent. Ignore terminal events until this request is confirmed.
+  const turn = { sentText: text, pending: true, assistantTurnEl: null, _lastContent: '', _sawBusy: false };
   _masterActiveTurns.push(turn);
-  let delivered = false;
-  // Without an attached terminal there is nothing to read a reply back
-  // from, so the turn could never be tracked even if the server accepted
-  // it — refused here, before the request, the same way the old
-  // `term.paste`-less path always refused it client-side.
-  if (term) {
-    try {
-      const result = await api('/api/master/command', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ command: text })
-      });
-      delivered = Boolean(result && result.ok);
-    } catch (err) {
-      delivered = false;
-    }
-  }
-  if (!delivered) {
-    _masterActiveTurns.pop();
-    const reason = api.lastError ? ` (${api.lastError})` : '';
-    appendMasterChatTurn('assistant', `Could not deliver that to Admin-PM${reason} — open Under the Hood and type it there directly.`);
-    _dispatchNextQueuedMasterSend(term);
+  let result, refusal;
+  try {
+    result = await api('/api/master/command', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ command: text })
+    }, (status, body) => {
+      if ((status === 400 && body.code === 'BAD_REQUEST') ||
+          (status === 404 && body.code === 'MASTER_NOT_RUNNING') ||
+          (status === 409 && ['MASTER_PANE_BUSY', 'MASTER_COMPOSER_OCCUPIED'].includes(body.code))) {
+        refusal = body.error || 'Command refused';
+      }
+    });
+  } catch { /* A missing response cannot prove non-delivery. */ }
+  if (_masterActiveTurns[0] !== turn) return;
+  turn.pending = false;
+  if (result?.ok !== true) {
+    _masterDeliveryUnconfirmed = !refusal;
+    cancelMasterReadback(refusal
+      ? `Admin-PM refused the message. ${refusal}. Queued messages were cancelled.`
+      : 'Delivery unconfirmed. Check Under the Hood before retrying to avoid sending twice. Queued messages were cancelled.');
     return;
   }
   _armMasterNoReplyTimer(term);
@@ -12192,8 +12194,12 @@ async function _dispatchNextQueuedMasterSend(term) {
     const hook = term && typeof term.onWriteParsed === 'function' ? term.onWriteParsed.bind(term)
       : term && typeof term.onRender === 'function' ? term.onRender.bind(term) : null;
     if (hook) {
-      const disposable = hook(() => syncMasterAssistantTurnsFromTerminal(term));
-      _masterActiveDispose = disposable && typeof disposable.dispose === 'function' ? disposable.dispose.bind(disposable) : null;
+      let disposable;
+      const dispose = () => disposable?.dispose?.();
+      _masterActiveDispose = dispose;
+      disposable = hook(() => {
+        if (_masterActiveDispose === dispose) syncMasterAssistantTurnsFromTerminal(term);
+      });
     }
   }
 }
@@ -12222,26 +12228,55 @@ async function _dispatchNextQueuedMasterSend(term) {
  */
 async function sendMasterChatMessage() {
   const input = document.getElementById('masterChatInput');
-  if (!input) return;
+  if (!input || input.readOnly) return;
   const text = input.value.trim();
   if (!text) return;
+  const frame = document.getElementById('masterFrame');
+  const raw = frame?._adminRaw;
+  if (raw && !raw.inspect()) {
+    input.readOnly = true;
+    try {
+      const viewer = await raw.view();
+      if (!viewer || !raw.inspect() || input.value.trim() !== text) {
+        appendMasterChatTurn('assistant', 'Message not sent. Reopen the terminal and check your draft.');
+        return;
+      }
+    } finally {
+      input.readOnly = false;
+    }
+  }
+  const viewer = raw?.inspect();
+  if (!viewer?.term || !viewer.binding) {
+    appendMasterChatTurn('assistant', 'Message not sent. Reopen the terminal and check your draft.');
+    return;
+  }
+  if (_masterDeliveryUnconfirmed) {
+    if (!window.confirm('Previous delivery unconfirmed. Have you checked Admin-PM and verified it is safe to send?')) return;
+    _masterDeliveryUnconfirmed = false;
+  }
   appendMasterChatTurn('user', text);
   input.value = '';
+  _masterSendQueue.push({ text, binding: viewer.binding, term: viewer.term });
+  await _dispatchNextQueuedMasterSend(viewer.term);
+}
 
-  const frame = document.getElementById('masterFrame');
-  const win = frame && frame.contentWindow;
-  const term = win && (win.term || win.terminal);
-
-  _masterSendQueue.push(text);
-  await _dispatchNextQueuedMasterSend(term);
+function cancelMasterReadback(message) {
+  if (_masterActiveTurns[0]?.pending) _masterDeliveryUnconfirmed = true;
+  _clearMasterTurnTimers();
+  if (_masterActiveDispose) _masterActiveDispose();
+  _masterActiveDispose = null;
+  if (_masterActiveTurns.length || _masterSendQueue.length) {
+    appendMasterChatTurn('assistant', message || 'Terminal closed. Check delivery before resending. Queued messages were cancelled.');
+  }
+  _masterActiveTurns.length = 0;
+  _masterSendQueue.length = 0;
+  _masterActiveBaseline = [];
 }
 
 /**
  * Mount the Admin Fleet V6 Chat workspace (#3218 Req 1): a conversation
- * stream, a collapsible "Under the Hood" bar hiding/showing the already-
- * attached `#masterFrame` ttyd terminal (never re-pointing its `src` —
- * {@link attachMasterFrame} owns that, untouched, idempotent via
- * `dataset.attached`), and a composer. Plain DOM injection into
+ * stream, a collapsible "Under the Hood" bar for a visible read-only viewer,
+ * and a composer. Plain DOM injection into
  * `#masterPanel`, the same technique {@link addMasterRelaunchButton},
  * {@link addMasterFleetRow} and {@link addMasterAttachmentStrip} already
  * use — no new file, no `public/style.css` dependency beyond the real V6
@@ -12300,7 +12335,10 @@ function addMasterChatWorkspace() {
       const next = !expanded;
       toggle.setAttribute('aria-expanded', String(next));
       const frame = document.getElementById('masterFrame');
-      if (frame) frame.classList.toggle('hidden', !next);
+      if (state.masterRaw) {
+        if (next) state.masterRaw.view();
+        else { state.masterRaw.stop(); toggle.focus(); }
+      } else if (frame) frame.classList.toggle('hidden', !next);
     });
   }
 
@@ -12345,6 +12383,11 @@ function toggleAdvisor() {
   state.advisorOpen = !state.advisorOpen;
   const panel = document.getElementById('advisorPanel');
   const toggle = document.getElementById('advisorToggle');
+  panel.inert = !state.advisorOpen;
+  if (!state.advisorOpen) {
+    state.advisorRaw?.stop();
+    if (toggle.getClientRects?.().length) toggle.focus();
+  } else state.masterRaw?.stop();
   panel.classList.toggle('open', state.advisorOpen);
   toggle.classList.toggle('active', state.advisorOpen);
   toggle.setAttribute('aria-expanded', state.advisorOpen);
@@ -12455,19 +12498,19 @@ async function ensureAdvisorAttached() {
 }
 
 /**
- * Point the Advisor iframe at the ttyd attach URL (once per page load).
+ * Prepare the Advisor viewer without opening a terminal.
  * Same shared readiness-retry pipeline every terminal surface gets.
  */
 function attachAdvisorFrame() {
   const frame = document.getElementById('advisorFrame');
-  if (frame.dataset.attached === 'true') return;
-  frame.dataset.attached = 'true';
-  window.tcWireTerminalFrame(window, frame,
-    () => (state.config && state.config.theme) || 'dark');
-  // Hardcoded the same way `attachMasterFrame` hardcodes 'tangleclaw-master':
-  // the reserved tmux session name is a stable constant
-  // (`lib/advisor.js`'s `ADVISOR_TMUX_SESSION`), not a per-install value.
-  frame.src = '/terminal/?arg=tangleclaw-advisor';
+  if (frame._adminRaw) return frame._adminRaw;
+  const theme = () => (state.config && state.config.theme) || 'dark';
+  window.tcWireTerminalFrame(window, frame, theme);
+  state.advisorRaw = window.tcAdminRaw?.('advisorFrame', {
+    theme, target: () => ({ seat: 'advisor' }),
+    current: () => state.advisorOpen && !state.advisorEnsuring
+  });
+  return state.advisorRaw;
 }
 
 /**
@@ -12585,10 +12628,8 @@ async function sendAdvisorChatMessage() {
 
 /**
  * Mount the Advisor's own V6 Chat workspace (#3445): a conversation stream,
- * a collapsible "Under the Hood" bar hiding/showing the already-attached
- * `#advisorFrame` ttyd terminal (never re-pointing its `src` —
- * {@link attachAdvisorFrame} owns that, untouched, idempotent via
- * `dataset.attached`), and a composer. Plain DOM injection into
+ * a collapsible "Under the Hood" bar for a visible read-only viewer,
+ * and a composer. Plain DOM injection into
  * `#advisorPanel`, the same technique {@link addMasterChatWorkspace} uses —
  * reuses its `.master-chat-workspace`/`.master-chat-stream`/
  * `.master-chat-composer` classes directly (already theme-safe, not
@@ -12647,7 +12688,10 @@ function addAdvisorChatWorkspace() {
       const next = !expanded;
       toggle.setAttribute('aria-expanded', String(next));
       const hoodFrame = document.getElementById('advisorFrame');
-      if (hoodFrame) hoodFrame.classList.toggle('hidden', !next);
+      if (state.advisorRaw) {
+        if (next) state.advisorRaw.view();
+        else { state.advisorRaw.stop(); toggle.focus(); }
+      } else if (hoodFrame) hoodFrame.classList.toggle('hidden', !next);
     });
   }
 
@@ -12776,6 +12820,8 @@ async function refreshMasterDot() {
       if (chip.disabled) return;
       const originalTitle = chip.title;
       chip.disabled = true;
+      state.masterRaw?.stop();
+      state.advisorRaw?.stop();
       chip.title = 'Starting…';
       let succeeded = false;
       try {
@@ -13151,16 +13197,7 @@ masterBar = window.tcCreateMasterControlBar({
   isPopout: isMasterPopout,
   onRetry: ensureMasterAttached,
   wakeTarget() {
-    const frame = document.getElementById('masterFrame');
-    const toggle = document.getElementById('masterUnderHoodToggle');
-    if (!state.masterOpen || state.masterEnsuring || !toggle || !frame || frame.dataset.attached !== 'true') return null;
-    return {
-      frame, arg: 'tangleclaw-master',
-      reveal() {
-        frame.classList.remove('hidden');
-        toggle.setAttribute('aria-expanded', 'true');
-      }
-    };
+    return state.masterRaw?.inspect() || null;
   },
   onOpenSettings: () => { masterBar.setError(''); masterSettings.open(); },
   // #3137 — the bar's own Wrap/Upload buttons (newly un-pended) delegate their
@@ -13350,6 +13387,8 @@ $('filterClear').addEventListener('click', () => {
   renderProjects();
 });
 
+attachMasterFrame();
+attachAdvisorFrame();
 if (isMasterPopout) enterMasterPopoutMode(document, toggleMaster);
 
 // ── Medusa upstream & local Hub drift (#2956) ──

@@ -689,9 +689,17 @@
     /** @param {Event} e A field being typed in, or fields a script has filled. */
     const onInput = (e) => { if (e.target && e.target.tagName) scan([e.target]); };
 
+    // Raw is unavailable until storage has been read successfully. Hide first,
+    // then notify the shell synchronously, before scanning or redrawing the page.
+    const allowRaw = (allow) => {
+      doc.documentElement.setAttribute('data-tc-raw-allowed', allow ? 'yes' : 'no');
+      if (!allow) doc.documentElement.dispatchEvent(new win.Event('tc:raw-stop'));
+    };
+
     /** Start masking. */
     const start = () => {
       doc.documentElement.classList.add('tc-privacy-blur');
+      allowRaw(false);
       if (paints) win.CSS.highlights.set('tc-private', highlight);
       const host = win.location.hostname;
       learn(`https://${host}`);
@@ -722,6 +730,7 @@
       if (want !== Boolean(observer)) (want ? start : stop)();
       try {
         if (env.storage) env.storage.setItem(PRIVACY_KEY, want ? '1' : '0');
+        if (!want && env.storage && env.storage.getItem(PRIVACY_KEY) === '0') allowRaw(true);
       } catch (err) {
         console.warn('The privacy mask choice could not be saved', err.message);
       }
@@ -731,13 +740,20 @@
     const restore = () => {
       let saved = null;
       try {
-        saved = env.storage ? env.storage.getItem(PRIVACY_KEY) : null;
+        if (!env.storage) return allowRaw(false);
+        saved = env.storage.getItem(PRIVACY_KEY);
       } catch (err) {
         console.warn('The privacy mask choice could not be read', err.message);
+        return allowRaw(false);
       }
-      if (saved === '1') start();
+      if (saved === '1' && !observer) start();
+      else allowRaw(!observer && (saved === null || saved === '0'));
     };
 
+    win.addEventListener('storage', (event) => {
+      if (event.key === PRIVACY_KEY || event.key === null) restore();
+    });
+    win.addEventListener('pageshow', restore);
     return { on: () => Boolean(observer), set, restore };
   }
 

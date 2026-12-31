@@ -25,6 +25,7 @@ const launchSequence = require('../lib/launch-sequence');
 const launchPage = require('../lib/launch-page');
 const tmux = require('../lib/tmux');
 const enginesModule = require('../lib/engines');
+const { detectWithCodex, standInCodex } = require('./_codex-launchable');
 
 require('./_tmux-guard').installTmuxGuard();
 
@@ -80,7 +81,7 @@ describe('launch sequence (Train 21, Chunk 01)', () => {
     tmux.createSession = opts.createSession || (() => true);
     tmux.hasSession = opts.hasSession || (() => false);
     tmux.killSession = opts.killSession || (() => true);
-    enginesModule.detectEngine = () => ({ available: true, path: '/usr/bin/fake-engine' });
+    enginesModule.detectEngine = detectWithCodex('/usr/bin/fake-engine');
     try {
       return sessions.launchSession(name, opts.launchOptions || {});
     } finally {
@@ -219,6 +220,102 @@ describe('launch sequence (Train 21, Chunk 01)', () => {
       // stage ships rather than describing what it once was. It is empty now:
       // the recovery gate was the last stage this protocol served without.
       assert.deepEqual(assumedStatus.pending.stages, []);
+    });
+
+    for (const id of ['codex', 'grok']) {
+      it(`keeps ${id} optional content frozen through ACK, READY and review (#4426)`, async (t) => {
+        if (id === 'codex') t.after(standInCodex(require('../lib/startup-control-codex')));
+        const { VERB_ROSTER, renderRules } = require('../lib/tc-verbs');
+        const project = makeProject(`frozen-${id}`, id);
+        const learning = 'Retain this launch learning. '.repeat(20).trim();
+        store.learnings.create({ projectId: project.id, content: learning, tier: 'active' });
+        store.sessionRules.create({ projectId: project.id, content: 'Binding startup rule.' });
+        const result = launch(project.name);
+        assert.equal(result.error, null);
+        const sequence = store.launchSequences.getBySession(result.session.id);
+        const binding = { launchId: sequence.launchId, projectId: project.id };
+        const start = VERB_ROSTER.find((v) => v.id === 'start');
+        const push = result.primePrompt;
+        assert.match(push, /## Active Learnings\n.*governance step/);
+        assert.ok(!push.includes(learning));
+        const steps = store.launchSequences.listSteps(sequence.id, 1);
+        assert.ok(steps[1].content.includes(learning));
+        assert.match(steps[1].content, /Binding startup rule/);
+        const exchange = [];
+        let page;
+        const run = async (argv) => {
+          const response = await start.run({
+            argv, env: {}, getJson: async () => ({}),
+            postJson: async (url, body) => {
+              const answer = url === '/api/tc/start/ready'
+                ? launchSequence.ready({ ...binding, artifact: body })
+                : next({ ...binding, ...body });
+              assert.equal(answer.status, 200, answer.body.error);
+              page = answer.body;
+              return page;
+            }
+          });
+          assert.equal(response.code, 0, response.stderr);
+          exchange.push('tc start ' + argv.join(' '), response.stdout);
+        };
+        const acknowledged = [];
+        await run(['next']);
+        while (page.step) {
+          assert.ok(exchange.length < 200, 'the sequence advances');
+          if (page.ack) acknowledged.push(page.step.id);
+          await run(page.ack ? page.ack.command.split(' ').slice(2) : ['next']);
+        }
+        assert.deepEqual(acknowledged, ['identity', 'governance', 'state', 'task']);
+        assert.equal(page.next, 'ready');
+        await run(['ready', '--verdict', sequence.preflight.verdict, '--first-action', 'Read the plan']);
+        assert.match(exchange.at(-1), /attested READY/);
+        assert.ok(exchange.join('\n').includes(learning));
+        assert.deepEqual(store.launchSequences.listSteps(sequence.id, 1).map((s) => s.content), steps.map((s) => s.content));
+
+        // Count every review wrapper and command, too. A re-entry still
+        // reads the same frozen pages even if the push used references.
+        const review = ['tc start review'];
+        let cursor = binding;
+        for (let i = 0; i < 100; i++) {
+          const answer = launchSequence.review(cursor);
+          assert.equal(answer.status, 200);
+          const { body } = answer;
+          review.push(launchPage.renderReviewPage(body));
+          if (!body.nextRef) break;
+          review.push(body.nextRef.command);
+          cursor = { ...binding, step: body.nextRef.step, page: body.nextRef.page };
+        }
+        assert.match(review.at(-1), /step 4\/4/);
+        assert.ok(review.join('\n').includes(learning));
+
+        // Compare controlled UTF-8 carriers, including a post-READY
+        // reread. This measures rendered text, never the engine window.
+        const rules = { rules: [
+          { id: 1, status: 'active', enabled: true, kind: 'startup', content: 'Binding startup rule.' },
+          { id: 2, status: 'retired', enabled: false, kind: 'startup', content: 'Archived. '.repeat(100) }
+        ] };
+        const inline = push.replace(/## Active Learnings\n[^\n]+\n/, `## Active Learnings\n- ${learning}\n`);
+        const bytes = (parts) => parts.reduce((n, s) => n + Buffer.byteLength(s), 0);
+        const common = bytes([...exchange, ...review, 'tc rules']);
+        const before = common + Buffer.byteLength(inline) + Buffer.byteLength(renderRules(rules, { all: true }));
+        const after = common + Buffer.byteLength(push) + Buffer.byteLength(renderRules(rules));
+        assert.ok(after < before && Buffer.byteLength(push) < Buffer.byteLength(inline));
+        t.diagnostic(`${id} controlled UTF-8 bytes ${before} -> ${after}, push ${Buffer.byteLength(inline)} -> ${Buffer.byteLength(push)}, `
+          + `through READY after push ${bytes(exchange)}, review ${bytes(review)}, rules ${Buffer.byteLength(renderRules(rules, { all: true }))} -> ${Buffer.byteLength(renderRules(rules))}`);
+      });
+    }
+
+    it('restores the full Grok push when freezing the pull fails', (t) => {
+      const project = makeProject('grok-no-snapshot', 'grok');
+      const learning = 'Never rely on a missing step. '.repeat(5).trim();
+      store.learnings.create({ projectId: project.id, content: learning, tier: 'active' });
+      store.sessionRules.create({ projectId: project.id, content: 'Rule without a sequence.' });
+      t.mock.method(store.globalRules, 'load', () => { throw new Error('global rules unreadable'); });
+      const result = launch(project.name);
+      assert.equal(result.error, null);
+      assert.equal(store.launchSequences.getBySession(result.session.id).applicability, 'not-applicable');
+      assert.ok(result.primePrompt.includes(learning));
+      assert.match(result.primePrompt, /Rule without a sequence/);
     });
 
     it('a launch survives steps that cannot be rendered, and says why it has no sequence', () => {

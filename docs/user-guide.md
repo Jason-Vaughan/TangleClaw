@@ -538,9 +538,21 @@ with `tc capabilities`, which reports it read-only.
 
 ## Sessions
 
-In the Fleet Shell you talk to a session in its **Chat**, with the terminal under the hood; **Chat history and recents** finds earlier conversations. The Classic View opens the **Session page** with the terminal itself. Its **Session tools** are the command bar, peek, copy and paste, upload and the secure clipboard. **Kill session** ends a session at once, without a wrap.
+In the Fleet Shell you talk to a session in its **Chat**, with an optional **True Raw CLI** view; **Chat history and recents** finds earlier conversations. The Classic View opens the **Session page** with the terminal itself. Its **Session tools** are the command bar, peek, copy and paste, upload and the secure clipboard. **Kill session** ends a session at once, without a wrap.
+
+Admin-Claude, Admin-Codex, Admin-AGY and Admin-Grok open read-only, even from a direct link. Select **Enable input** and confirm before typing, pasting or sending a command. Switching seats or hiding the page ends that permission. Select **Open read-only** to reconnect.
 
 Sessions are the core of TangleClaw — they're how you interact with AI engines on your projects.
+
+### Seeing the live CLI in Modern
+
+Chat opens by default. Expand **Chat activity** for tucked replies, reply filters and Switchboard traffic. The Medusa indicator takes you there.
+
+Choose **True Raw CLI** for the live terminal of a running session. **Anyone looking at your screen can see unfiltered output, including secrets.** Check who can see your screen before confirming. The first connection is view only. **Full Screen** gives the terminal more room. Choose **Enable input** and confirm separately to send keystrokes and pasted text directly to the session. **Stop input** closes that connection and requests a new view-only connection. **Back to Chat** closes the terminal.
+
+Screen-Share Privacy Mode blocks access and closes an open terminal. Changing sessions, hiding the tab, losing the connection or reloading also ends access. Reopen deliberately each time. The dashboard never remembers permission to type.
+
+This view requires a signed-in operator, a verified managed terminal runtime and one tmux window in the current launch. Split panes in that window are supported. Sessions with multiple tmux windows are unavailable because attaching could resize another window. The Classic terminal remains a separate control. When a wake warning offers **Inspect CLI**, it scrolls to the already connected terminal.
 
 ### Launching a Session
 

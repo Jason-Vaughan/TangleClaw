@@ -770,6 +770,61 @@ describe('sessions — generatePrimePrompt', () => {
       assert.equal(prompt.includes('## Current Phase:'), false, 'prime should not carry current phase heading');
     });
 
+    it('points only sequenced Grok/Codex pushes at duplicate optional material (#4426)', () => {
+      const dir = path.join(sandbox.projectsDir, 'step-references');
+      fs.mkdirSync(dir);
+      const project = store.projects.create({ name: 'step-references', path: dir, engine: 'codex' });
+      const plans = path.join(dir, '.tangleclaw', 'plans');
+      fs.mkdirSync(plans, { recursive: true });
+      fs.writeFileSync(path.join(plans, 'retained-plan.md'), '# Retained');
+      const learning = 'Check the current owner before writing. '.repeat(6);
+      const summary = 'Previous session narrative. '.repeat(10);
+      store.learnings.create({ projectId: project.id, content: learning, tier: 'active' });
+      store.sessionRules.create({ projectId: project.id, content: 'Mandatory rule marker.' });
+      const previous = store.sessions.start({ projectId: project.id, engineId: 'codex' });
+      store.sessions.wrap(previous.id, summary);
+      const options = { launchSequence: true, operatorHost: 'operator.example.test' };
+      for (const id of ['codex', 'grok']) {
+        const engine = store.engines.get(id);
+        const push = sessions.generatePrimePrompt(project, engine, options);
+        const steps = sessions.renderLaunchSteps(project, engine, options);
+        assert.match(push, /## Active Learnings\n.*governance step/);
+        assert.match(push, /## Last Session Summary\n.*not a handoff.*state step/);
+        assert.doesNotMatch(push, /Check the current owner|Previous session narrative/);
+        assert.match(push, /operating primer -- worker/);
+        assert.match(push, /Chunk-Boundary Protocol/);
+        assert.match(push, /tc start next/);
+        assert.ok(steps.governance.includes(learning.trim()));
+        assert.ok(steps.state.includes(summary.trim()));
+        assert.match(steps.governance, /Mandatory rule marker/);
+        assert.match(steps.governance, /Chunk-Boundary Protocol/);
+        assert.match(steps.task, /retained-plan\.md/);
+        const handoffResume = {
+          publicationId: 'pub_0123456789abcdef', digest: 'a'.repeat(64), kind: 'wrap',
+          sessionId: previous.id, stagedAt: '2026-12-25T00:00:00Z', verdict: 'ok',
+          resume: { currentState: 'Working', nextAction: 'Review the owner list', freshness: { sha: 'abc1234' } }
+        };
+        const resume = sessions.generatePrimePrompt(project, engine, { ...options, handoffResume });
+        assert.match(resume, /Review the owner list/);
+        assert.doesNotMatch(resume, /Last Session Summary/);
+        const fallback = sessions.generatePrimePrompt(project, engine, { ...options, launchSequence: false });
+        assert.match(fallback, /Mandatory rule marker/);
+        assert.match(fallback, /Previous session narrative/);
+        assert.match(fallback, /Check the current owner/);
+        const unsupported = { ...engine, capabilities: { ...engine.capabilities, launchSequence: { supported: false } } };
+        assert.match(sessions.generatePrimePrompt(project, unsupported, options), /Check the current owner/);
+      }
+      const control = sessions.generatePrimePrompt(project, store.engines.get('gemini'), options);
+      assert.match(control, /Check the current owner/);
+      assert.match(control, /Previous session narrative/);
+      store.projectConfig.save(dir, { launchSequence: { pasteRules: 'paste' } });
+      for (const id of ['codex', 'grok']) {
+        const paste = sessions.generatePrimePrompt(project, store.engines.get(id), options);
+        assert.match(paste, /Mandatory rule marker/);
+        assert.match(paste, /Check the current owner/);
+      }
+    });
+
     it('includes active learnings', () => {
       const project = store.projects.getByName('prime-test');
       const engine = store.engines.get('claude');

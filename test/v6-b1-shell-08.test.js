@@ -400,8 +400,7 @@ describe('the verbosity filter on Under the Hood (#3082)', () => {
     assert.match(live, /Shall I rebase\?/);
     assert.match(live, /Direct answer\./);
     assert.doesNotMatch(live, /Acked and routed/);
-    // #3191: "Hide Medusa & fleet chatter" defaults to checked, hiding the badge itself too.
-    assert.match(html, /<span id="v6ChatTuckedCount" class="v6-chat-tucked-count" hidden>1 tucked<\/span>/);
+    assert.match(html, /<span id="v6ChatTuckedCount" class="v6-chat-tucked-count">1 tucked<\/span>/);
     assert.match(html, /<li class="v6-chat-tucked-item is-chatter"><span class="v6-chat-tucked-kind">Fleet chatter<\/span> <span class="v6-conversation-content">Acked and routed to INT\.<\/span>/);
     assert.match(html, /<input type="checkbox" id="v6ChatShowBlockers" data-verbosity="blockers" checked>/);
     assert.match(html, /<input type="checkbox" id="v6ChatShowMilestones" data-verbosity="milestones" checked>/);

@@ -191,3 +191,248 @@ describe('wake warning in a conversation (#4457)', () => {
     assert.ok(!m.calls.some((url) => /ensure|input|terminal|command|acknowledge/.test(url)));
   });
 });
+
+describe('Inspect CLI on a live Modern attachment (#4457, #4448)', () => {
+  function fixture() {
+    const g = require('./_api-helper-globals')();
+    const { doc, ids } = makeDocument(['alert']);
+    const host = ids.alert;
+    host.isConnected = true;
+    doc.visibilityState = 'visible';
+    doc.documentElement = doc.body;
+    doc.body.setAttribute('data-tc-raw-allowed', 'yes');
+    g.URL = URL;
+    g.location = { origin: 'https://local.test' };
+    g.localStorage = { getItem: () => '0' };
+    const calls = [];
+    const rawView = 'a'.repeat(32);
+    const url = g.location.origin + '/raw-terminal/' + rawView + '/';
+    const frame = Object.assign(doc.createElement('iframe'), {
+      src: url, isConnected: true, contentDocument: { readyState: 'complete' },
+      contentWindow: { location: { href: url }, term: { options: {} } },
+      scrollIntoView() { calls.push('scroll'); }, focus() { calls.push('focus'); }
+    });
+    frame.setAttribute('data-raw-mode', 'view');
+    const target = { frame, rawView, arg: 'example', binding: {}, mode: 'view', reveal: () => calls.push('reveal') };
+    const block = { reason: 'input', since: new Date(Date.now() - 90000).toISOString(), observedAt: new Date().toISOString() };
+    const paint = () => g.tcPaintWakeBlock(doc, host, block, () => target);
+    return { doc, host, target, frame, calls, paint };
+  }
+
+  it('only scrolls and keeps the view label out of text and the notice key', () => {
+    const m = fixture();
+    m.paint();
+    const button = m.host.childNodes[0];
+    m.paint();
+    assert.equal(m.host.childNodes[0], button);
+    assert.ok(!(m.host.textContent + button.textContent + m.host._wakeNotice.key).includes(m.target.rawView));
+    button.dispatch('click');
+    assert.deepEqual(m.calls, ['scroll']);
+  });
+
+  for (const [reason, change] of Object.entries({
+    mask: m => m.doc.body.setAttribute('data-tc-raw-allowed', 'no'),
+    hidden: m => { m.frame.hidden = true; },
+    mode: m => { m.target.mode = 'input'; },
+    label: m => { m.target.rawView = 'c'.repeat(32); },
+    query: m => { m.frame.contentWindow.location.href += '?extra'; },
+    'cross-origin': m => { m.frame.contentWindow.location.href = 'https://other.test/raw-terminal/' + m.target.rawView + '/'; },
+    switched: m => { m.target.binding = {}; },
+    expired: m => { m.frame.isConnected = false; }
+  })) {
+    it('withdraws Inspect when evidence changes before click — ' + reason, () => {
+      const m = fixture();
+      m.paint();
+      const button = m.host.childNodes[0];
+      change(m);
+      button.dispatch('click');
+      assert.deepEqual(m.calls, []);
+      assert.ok(!m.host._wakeNotice?.frame);
+    });
+  }
+});
+
+describe('True Raw CLI and Chat lifecycle (#3135, #4448)', () => {
+  const { loadV6Shell, makeFakeWindow, makeStorage, TWO_GROUP_TREE } = require('./helpers/v6-shell');
+  const liveChatView = { project: { id: 12, name: 'TC-Lane-A' }, sessionId: 1, events: [],
+    chat: { mode: 'direct', status: 'active', members: [] } };
+
+  /**
+   * A mounted shell whose every element's 'keydown' listener is captured
+   * by id as it is wired, since the mini-dom's `dispatch` carries no key —
+   * the same trick the chat-header rename tests above use.
+   */
+  function mountLiveHood() {
+    const { doc } = makeDocument([]);
+    doc.documentElement = doc.createElement('html');
+    const root = withIdParsingInnerHTML(doc.createElement('div'), doc);
+    doc.body.appendChild(root);
+    const win = makeFakeWindow('#/projects/tc-lane');
+    const shell = loadV6Shell().tcCreateV6Shell(doc, { root, window: win, tree: TWO_GROUP_TREE, storage: null });
+    const m = { doc, root, win, shell };
+    const keydowns = new Map();
+    const register = m.doc._register.bind(m.doc);
+    m.doc._register = (el) => {
+      const add = el.addEventListener.bind(el);
+      el.addEventListener = (type, fn) => { if (type === 'keydown') keydowns.set(el.id, fn); return add(type, fn); };
+      return register(el);
+    };
+    // The mount above already rendered once, with the UNpatched _register;
+    // force a fresh render now so every element's listeners are captured.
+    m.shell.setDetail({ kind: 'conversation', view: liveChatView });
+    return Object.assign(m, { keydowns });
+  }
+
+  function mountRaw() {
+    const m = mountLiveHood();
+    const { doc, win } = m;
+    const requests = [];
+    const prompts = [];
+    const create = doc.createElement.bind(doc);
+    doc.visibilityState = 'visible';
+    doc.documentElement.setAttribute('data-tc-raw-allowed', 'yes');
+    const movable = el => {
+      el.moveBefore = child => { child.remove(); el.appendChild(child); };
+      return el;
+    };
+    movable(doc.body);
+    const register = doc._register.bind(doc);
+    doc._register = el => register(movable(el));
+    doc.createElement = tag => {
+      const el = movable(create(tag));
+      if (tag === 'iframe') {
+        Object.defineProperty(el, 'isConnected', { get: () => Boolean(el.parentNode) });
+        el.contentWindow = { location: { get href() { return el.src; } } };
+      }
+      return el;
+    };
+    Object.assign(win, { AbortController, localStorage: makeStorage(), setTimeout: () => 1, clearTimeout() {},
+      confirm(text) { prompts.push(text); return true; },
+      async tcFetch(url, opts) {
+        const body = JSON.parse(opts.body);
+        requests.push({ url, body, signal: opts.signal });
+        return { ok: true, json: async () => ({ ...body, view: 'a'.repeat(32), ticket: 'b'.repeat(64) }) };
+      }
+    });
+    const click = id => doc.getElementById(id).dispatch('click');
+    const frame = () => doc.getElementById('v6ChatHoodTerminalSlot')?.childNodes[0];
+    const settle = () => new Promise(resolve => setImmediate(resolve));
+    const connect = async (id = 'v6ChatToggleUnderHood') => {
+      click(id);
+      await settle();
+      const element = frame();
+      assert.ok(element);
+      assert.equal(element.takeRawTicket(), 'b'.repeat(64));
+      assert.equal(element.takeRawTicket(), null);
+      const socket = create('socket');
+      socket.readyState = 1;
+      socket.close = () => { socket.readyState = 3; socket.dispatch('close'); };
+      element.bindRawSocket(socket);
+      socket.dispatch('open');
+      return { element, socket };
+    };
+    return { ...m, click, connect, frame, requests, prompts, settle };
+  }
+
+  it('discloses secrets before connecting and defaults to a non-focusable view', async () => {
+    const m = mountRaw();
+    assert.equal(m.requests.length, 0);
+    const { element } = await m.connect();
+    assert.match(m.prompts[0], /secrets.*view-only/);
+    assert.equal(m.requests[0].url, '/api/sessions/TC-Lane-A/raw-terminal');
+    assert.deepEqual(m.requests[0].body, { projectId: 12, sessionId: 1, mode: 'view' });
+    assert.equal(element.src, '/raw-terminal/' + 'a'.repeat(32) + '/');
+    assert.equal(element.inert, true);
+    assert.equal(element.tabIndex, -1);
+    assert.notEqual(m.doc.activeElement, element);
+    assert.doesNotMatch(m.root.innerHTML, /bbbbbbbb|<pre id="v6ChatPeek"/);
+  });
+
+  it('refusal, a mask and unreadable privacy state each prevent the POST', () => {
+    const m = mountRaw();
+    m.win.confirm = () => false;
+    m.click('v6ChatToggleUnderHood');
+    m.win.confirm = () => true;
+    m.doc.documentElement.classList.add('tc-privacy-blur');
+    m.click('v6ChatToggleUnderHood');
+    m.doc.documentElement.classList.remove('tc-privacy-blur');
+    m.win.localStorage.getItem = () => { throw new Error('blocked'); };
+    m.click('v6ChatToggleUnderHood');
+    assert.deepEqual(m.requests, []);
+  });
+
+  it('requires separate confirmation and a new connection for input, then drops write access', async () => {
+    const m = mountRaw();
+    const view = await m.connect();
+    const allow = m.win.confirm;
+    m.win.confirm = () => false;
+    m.click('v6ChatHoodInteractive');
+    assert.equal(view.socket.readyState, 1);
+    assert.equal(m.requests.length, 1);
+    m.win.confirm = allow;
+    const input = await m.connect('v6ChatHoodInteractive');
+    assert.match(m.prompts[1], /Keystrokes/);
+    assert.equal(view.socket.readyState, 3);
+    assert.equal(input.element.inert, false);
+    assert.equal(m.doc.activeElement, input.element);
+    await m.connect('v6ChatHoodInteractive');
+    assert.equal(input.socket.readyState, 3);
+    assert.deepEqual(m.requests.map(r => r.body.mode || 'cancel'), ['view', 'cancel', 'input', 'cancel', 'view']);
+    m.click('v6ChatHoodExit');
+    assert.equal(m.frame(), undefined);
+  });
+
+  it('preserves the same frame through polling, full screen and Escape without a second grant', async () => {
+    const m = mountRaw();
+    const { element } = await m.connect();
+    m.shell.setLive({ peek: { lines: ['private snapshot'] }, live: { turns: [] } });
+    m.click('v6ChatHoodFullScreen');
+    assert.match(m.root.innerHTML, /Exit Full Screen/);
+    assert.equal(m.frame(), element);
+    m.keydowns.get('v6ChatUnderHood')({ key: 'Escape' });
+    assert.doesNotMatch(m.root.innerHTML, /Exit Full Screen|private snapshot/);
+    assert.equal(m.frame(), element);
+    assert.equal(m.requests.length, 1);
+  });
+
+  for (const [event, stop] of Object.entries({
+    privacy: m => m.doc.documentElement.dispatch('tc:raw-stop'),
+    switch: m => m.shell.setDetail({ kind: 'conversation', view: { ...liveChatView, sessionId: 2 } }),
+    reload: m => m.win.dispatch('pagehide'),
+    disconnect: (m, socket) => socket.close(),
+    teardown: m => m.shell.destroy()
+  })) {
+    it(event + ' destroys the writable frame and never reconnects', async () => {
+      const m = mountRaw();
+      await m.connect();
+      const { element, socket } = await m.connect('v6ChatHoodInteractive');
+      stop(m, socket);
+      assert.equal(element.parentNode, null);
+      assert.equal(element.takeRawTicket, null);
+      assert.equal(socket.readyState, 3);
+      assert.deepEqual(m.requests.map(r => r.body.mode || 'cancel'), ['view', 'cancel', 'input', 'cancel']);
+    });
+  }
+
+  it('cancels late grants after a privacy change without mounting', async () => {
+    const m = mountRaw();
+    m.click('v6ChatToggleUnderHood');
+    m.doc.documentElement.dispatch('tc:raw-stop');
+    await m.settle();
+    assert.equal(m.requests[0].signal.aborted, true);
+    assert.deepEqual(m.requests[1].body, { cancel: 'a'.repeat(32) });
+    assert.equal(m.frame(), undefined);
+  });
+  it('a poll keeps the stream pinned via the live streamPinned state, not a one-shot isAtBottom read (PRR-B R1 blocking 2b)', () => {
+    const { doc, shell } = mountLiveHood();
+    const stream = doc.getElementById('v6ChatStream');
+    stream.scrollHeight = 900; stream.clientHeight = 300; stream.scrollTop = 900;
+    // Simulate async content (an unfurl, a thumbnail) growing the stream
+    // earlier in the SAME poll, before this read — scrollTop now reads far
+    // from the bottom, exactly what the OLD one-shot isAtBottom(stream)
+    // check would have read as "scrolled away" and left alone.
+    stream.scrollTop = 0;
+    shell.setLive({ peek: null, live: { turns: [{ role: 'assistant', text: 'new line' }] } });
+    assert.equal(doc.getElementById('v6ChatStream').scrollTop, 900, 'streamPinned (never touched by the scroll above) re-pinned it regardless');
+  });
+});

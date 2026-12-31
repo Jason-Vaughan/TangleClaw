@@ -32,7 +32,7 @@
  */
 
 const path = require('node:path');
-const { VERB_ROSTER, renderUsage, renderFamilyHelp, renderHelpManifest, receiptVerbLabel, renderBodyTooLarge, renderControlBanner, bridgeCredentialHeader, readPaneEnvironment, judgePaneIdentity, readPaneStartCommand, renderPaneMismatch, requestTimeoutMs } = require(path.join(__dirname, '..', 'lib', 'tc-verbs.js'));
+const { VERB_ROSTER, renderUsage, renderFamilyHelp, renderHelpManifest, helpRequestPath, receiptVerbLabel, renderBodyTooLarge, renderControlBanner, bridgeCredentialHeader, readPaneEnvironment, judgePaneIdentity, readPaneStartCommand, renderPaneMismatch, requestTimeoutMs } = require(path.join(__dirname, '..', 'lib', 'tc-verbs.js'));
 
 async function main() {
   const verb = process.argv[2];
@@ -70,11 +70,9 @@ async function main() {
     return;
   }
 
-  // `tc help --json` (#2070): reads only VERB_ROSTER, so it answers the same
-  // way `--help` does above — before the environment check below, not after
-  // it. A caller discovering what `tc` can do should never need a live
-  // launch to ask.
-  if (verb === 'help') {
+  // Only valid KB reads enter normal pane validation and HTTP dispatch.
+  // The manifest and usage errors still work without a launch (#2070).
+  if (verb === 'help' && !helpRequestPath(argv)) {
     const result = await entry.run({ argv });
     if (result.stdout) process.stdout.write(result.stdout);
     if (result.stderr) process.stderr.write(result.stderr);

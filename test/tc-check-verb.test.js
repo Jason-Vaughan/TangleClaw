@@ -98,7 +98,7 @@ describe('tc check (#2323)', () => {
       ['watch'], ['watch', 'abc', '--sha', SHA, '--name', 'test', '--due', '30'], ['watch', '0', '--sha', SHA, '--name', 'test', '--due', '30'],
       ['watch', '2341', '--sha', SHA, '--name', 'test'], ['watch', '2341', '--sha', SHA, '--due', '30'], ['watch', '2341', '--name', 'test', '--due', '30'],
       ['watch', '2341', '--sha', SHA, '--name', 'test', '--due', 'soon'], ['watch', '2341', '--sha', SHA, '--name', 'test', '--due', '0'],
-      ['watch', '2341', '--sha', SHA, '--name', 'test', '--due', '1.5'], ['watch', '2341', '--sha', SHA, '--name', 'test', '--due', '30', '--repo', 'a/b'],
+      ['watch', '2341', '--sha', SHA, '--name', 'test', '--due', '1.5'], ['watch', '2341', '--sha', SHA, '--name', 'test', '--due', '30', '--repo', 'https://github.com/a/b'],
       ['watch', '2341', '--sha', SHA, '--sha', SHA, '--name', 'test', '--due', '30'], ['watch', '2341', '--sha'],
       ['list', 'extra'], ['list', '--project'], ['list', '--project', 'builder-a'], ['list', '--all', '1'],
       ['show'], ['show', 'a', 'b'], ['cancel'], ['cancel', 'a', 'b']
@@ -110,6 +110,15 @@ describe('tc check (#2323)', () => {
       assert.match(out.stderr, /usage: tc check watch/, argv.join(' '));
       assert.equal(calls.length, 0, `${argv.join(' ')} sent a request`);
     }
+  });
+
+  it('passes an explicit owner/name selector without changing the owner project', async () => {
+    const { ctx, calls } = fakeCtx(['watch', '2341', '--name', 'tests', '--due', '45', '--sha', SHA,
+      '--repo', 'Fleet/Code'], { post: { watch: watch(), monitored: true } });
+    assert.equal((await check.run(ctx)).code, 0);
+    assert.deepEqual(calls, [['POST', '/api/tc/check-watches', {
+      prNumber: 2341, headSha: SHA, checkName: 'tests', dueInMinutes: 45, repo: 'Fleet/Code'
+    }]]);
   });
 
   it('watch sends the pull request, the exact commit, the check name and the minutes, and nothing else', async () => {
@@ -190,6 +199,8 @@ describe('tc check (#2323)', () => {
     assert.match(out.stdout, /^Check watch of project builder-a \(7\), registered 2026-10-12T12:00:00\.000Z:\n/);
     assert.match(out.stdout, /last read of GitHub: failed at 2026-10-12T12:02:00\.000Z \(gh api exited 1\)/);
     assert.match(out.stdout, /History:\n {4}2026-10-12T12:00:00\.000Z {2}registered\n {4}2026-10-12T12:02:00\.000Z {2}read-failed\n {4}2026-10-12T12:11:00\.000Z {2}resolved \[success\]\n/);
+    const held = renderCheckWatch({ watch: watch({ authorizationHold: 'reconciliation' }), projectName: null, facts: [], monitored: true });
+    assert.match(held, /repository authorization held: reconciliation/);
     const unread = renderCheckWatch({ watch: watch(), projectName: null, facts: [], monitored: false });
     assert.match(unread, /GitHub has not been read for it\./);
     assert.match(unread, /project unknown \(7\)/);

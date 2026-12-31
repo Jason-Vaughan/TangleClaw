@@ -138,9 +138,10 @@ describe('Project Master pane — landing page (chunk G slice 2, #331)', () => {
       assert.match(js, /onRetry: ensureMasterAttached/);
     });
 
-    it('the iframe attaches to the reserved tmux session, once per page load', () => {
-      assert.match(masterSection, /frame\.src = '\/terminal\/\?arg=tangleclaw-master';/);
-      assert.match(masterSection, /if \(frame\.dataset\.attached === 'true'\) return;/);
+    it('reserves the master seat and never constructs a writable ttyd URL', () => {
+      assert.doesNotMatch(masterSection, /terminal\/\?arg=tangleclaw-master/);
+      assert.match(masterSection, /target: \(\) => \(\{ seat: 'master' \}\)/);
+      assert.match(masterSection, /state\.masterRaw\.view\(\)/);
     });
 
     it('re-ensure is re-entrant-guarded', () => {
@@ -724,6 +725,11 @@ describe('Project Master pane — landing page (chunk G slice 2, #331)', () => {
         const { doc, ids } = makeDocument(['masterPanel', 'masterFrame', 'masterUtilitySeatsRow', 'masterAttachmentStrip']);
         withStyleAndInsertBeforeStub(doc, ids);
         ids.masterFrame.contentWindow = frameTerm ? { term: frameTerm } : {};
+        const binding = {};
+        ids.masterFrame._adminRaw = {
+          inspect: () => frameTerm && { term: frameTerm, binding },
+          view: async () => frameTerm
+        };
         // #3696: delivery goes through POST /api/master/command now, not
         // term.paste/term.input directly. This fake records into the SAME
         // term.pasted array (Enter-suffixed with '\r') the pre-#3696
@@ -737,10 +743,12 @@ describe('Project Master pane — landing page (chunk G slice 2, #331)', () => {
           return { ok: true };
         });
         if (!('lastError' in api)) api.lastError = null;
-        const sandbox = new Function('document', 'api', `
+        const window = { confirm: () => false };
+        const sandbox = new Function('document', 'api', 'window', `
           ${liftDeclaration(js, 'function appendMasterChatTurn(')}
           ${liftDeclaration(js, 'function readMasterTerminalSnapshot(')}
           let _masterSendQueue = [];
+          let _masterDeliveryUnconfirmed = false;
           let _masterActiveTurns = [];
           let _masterActiveBaseline = [];
           let _masterActiveDispose = null;
@@ -775,11 +783,112 @@ describe('Project Master pane — landing page (chunk G slice 2, #331)', () => {
           ${liftDeclaration(js, 'async function _dispatchNextQueuedMasterSend(')}
           ${liftDeclaration(js, 'async function sendMasterChatMessage(')}
           ${liftDeclaration(js, 'function addMasterChatWorkspace(')}
-          return { addMasterChatWorkspace, sendMasterChatMessage };
-        `)(doc, api);
+          ${liftDeclaration(js, 'function cancelMasterReadback(')}
+          return { addMasterChatWorkspace, sendMasterChatMessage, cancelMasterReadback };
+        `)(doc, api, window);
         sandbox.addMasterChatWorkspace();
-        return { doc, ids, sandbox };
+        return { doc, ids, sandbox, window };
       }
+
+      for (const loss of ['missing response', 'unreadable JSON', 'thrown request']) {
+        it('stops after acceptance with ' + loss + ' even while the viewer stays connected (#4482)', async () => {
+          const term = makeFakeTerm([]);
+          let finish;
+          const win = loadApiHelperGlobals();
+          win.console = { error() {} };
+          const accept = async (_url, opts) => {
+            term.pasted.push(JSON.parse(opts.body).command);
+            await new Promise(resolve => { finish = resolve; });
+          };
+          win.fetch = async (...args) => {
+            await accept(...args);
+            if (loss === 'missing response') throw new TypeError('Failed to fetch');
+            return { status: 200, ok: true, json: async () => { throw new SyntaxError('truncated'); } };
+          };
+          const api = loss === 'thrown request'
+            ? async (...args) => { await accept(...args); throw new Error('lost'); }
+            : win.tcCreateApi({ requestTracker: null });
+          const { doc, sandbox, window } = mountChatWorkspace(term, api);
+          const input = doc.getElementById('masterChatInput');
+          input.value = 'first';
+          const sending = sandbox.sendMasterChatMessage();
+          input.value = 'second';
+          await sandbox.sendMasterChatMessage();
+          finish();
+          await sending;
+          term.fireWrite();
+          const notice = doc.getElementById('masterChatStream').childNodes.at(-1);
+          assert.match(notice.querySelector('.v6-conversation-content').text, /unconfirmed.*check.*before retrying.*cancelled/i);
+          let checks = 0;
+          window.confirm = () => { checks++; return false; };
+          input.value = 'first';
+          await sandbox.sendMasterChatMessage();
+          assert.equal(checks, 1);
+          assert.equal(input.value, 'first');
+          assert.deepEqual(term.pasted, ['first']);
+          assert.equal(term._hooks.length, 0);
+        });
+      }
+
+      for (const loss of ['disconnect', 'different binding', 'different term']) {
+        it('cancels the queue on ' + loss + ' before timer retirement (#4482)', async () => {
+          const term = makeFakeTerm([]);
+          const { doc, ids, sandbox } = mountChatWorkspace(term);
+          const input = doc.getElementById('masterChatInput');
+          input.value = 'first';
+          await sandbox.sendMasterChatMessage();
+          input.value = 'second';
+          await sandbox.sendMasterChatMessage();
+          const raw = ids.masterFrame._adminRaw;
+          const before = raw.inspect();
+          raw.inspect = () => loss === 'disconnect' ? null :
+            loss === 'different term' ? { ...before, term: makeFakeTerm([]) } : { ...before, binding: {} };
+          await waitForNoReply();
+          assert.deepEqual(term.pasted, ['first\r']);
+          assert.equal(term._hooks.length, 0);
+          const notice = doc.getElementById('masterChatStream').childNodes.at(-1);
+          assert.match(notice.querySelector('.v6-conversation-content').text, /Viewer.*cancelled/);
+        });
+      }
+
+      it('waits for visible readback once and keeps the draft if the attachment is lost (#4482)', async () => {
+        const term = makeFakeTerm([]);
+        const { doc, ids, sandbox } = mountChatWorkspace(term);
+        let finish;
+        let calls = 0;
+        ids.masterFrame._adminRaw = {
+          inspect: () => null,
+          view: () => { calls++; return new Promise(resolve => { finish = resolve; }); }
+        };
+        const input = doc.getElementById('masterChatInput');
+        input.value = 'keep this draft';
+        const sending = sandbox.sendMasterChatMessage();
+        await sandbox.sendMasterChatMessage();
+        assert.equal(calls, 1);
+        finish(null);
+        await sending;
+        assert.equal(input.value, 'keep this draft');
+        assert.equal(input.readOnly, false);
+        assert.deepEqual(term.pasted, []);
+      });
+
+      it('cancels queued sends and ignores a late command answer after close (#4482)', async () => {
+        const sent = [];
+        let finish;
+        const { doc, sandbox } = mountChatWorkspace(makeFakeTerm([]), (url, opts) => {
+          sent.push(JSON.parse(opts.body).command);
+          return new Promise(resolve => { finish = resolve; });
+        });
+        const input = doc.getElementById('masterChatInput');
+        input.value = 'first';
+        const pending = sandbox.sendMasterChatMessage();
+        input.value = 'second';
+        await sandbox.sendMasterChatMessage();
+        sandbox.cancelMasterReadback();
+        finish({ ok: true });
+        await pending;
+        assert.deepEqual(sent, ['first']);
+      });
 
       it('a) sends text + "\\r" to term.paste and renders a .is-user bubble', async () => {
         const term = makeFakeTerm([]);
@@ -816,21 +925,21 @@ describe('Project Master pane — landing page (chunk G slice 2, #331)', () => {
         const stream = doc.getElementById('masterChatStream');
         const assistantTurns = stream.childNodes.filter((li) => li.classList.contains('is-assistant'));
         assert.equal(assistantTurns.length, 1);
-        assert.match(assistantTurns[0].querySelector('.v6-conversation-content').text, /Could not deliver/);
+        assert.match(assistantTurns[0].querySelector('.v6-conversation-content').text, /Message not sent.*draft/);
+        assert.equal(doc.getElementById('masterChatInput').value, 'hello?');
       });
 
       // #3696: a genuinely new failure mode once delivery is server-mediated
       // -- a real terminal IS attached, but the server itself refuses the
-      // command (the real api() helper resolves null and sets its own
-      // lastError side-channel on any such refusal, same contract every
-      // other api() caller in this file relies on).
+      // command. Only a request-specific preflight refusal proves this.
       it('c2) a real server rejection renders the delivery-failure notice with the server\'s own reason', async () => {
         const term = makeFakeTerm(['$ ']);
-        const api = async () => {
-          api.lastError = 'The Project Master is not running';
-          return null;
-        };
-        api.lastError = null;
+        const win = loadApiHelperGlobals();
+        win.console = { error() {} };
+        win.fetch = async () => ({ status: 404, ok: false, json: async () => ({
+          code: 'MASTER_NOT_RUNNING', error: 'The Project Master is not running'
+        }) });
+        const api = win.tcCreateApi({ requestTracker: null });
         const { doc, sandbox } = mountChatWorkspace(term, api);
         doc.getElementById('masterChatInput').value = 'hello?';
         await sandbox.sendMasterChatMessage();
@@ -838,7 +947,7 @@ describe('Project Master pane — landing page (chunk G slice 2, #331)', () => {
         const assistantTurns = stream.childNodes.filter((li) => li.classList.contains('is-assistant'));
         assert.equal(assistantTurns.length, 1);
         assert.equal(assistantTurns[0].querySelector('.v6-conversation-content').text,
-          'Could not deliver that to Admin-PM (The Project Master is not running) — open Under the Hood and type it there directly.');
+          'Admin-PM refused the message. The Project Master is not running. Queued messages were cancelled.');
       });
 
       // #3218 R-Gate R4 BLOCKING 3 — a Set-based diff drops a genuinely new

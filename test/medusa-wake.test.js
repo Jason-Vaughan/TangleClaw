@@ -1069,7 +1069,9 @@ describe('medusa-wake — _assessPane: a row that starts with the prompt glyph b
     describe('Antigravity: a wrap that starts a continuation row with the glyph', () => {
       // The nudge text holds `>`. Cut there, a continuation row starts with the
       // glyph. The composer's border, not the nearest glyph, marks its first row.
-      const held = composerHolding('>', ' ', NUDGE, NUDGE.indexOf('>'));
+      const width = NUDGE.indexOf('>');
+      assert.ok(width > 0, 'need a wrap point inside the nudge');
+      const held = composerHolding('>', ' ', NUDGE, width);
       const live = ['  DONE', RULE, ...held.rows, RULE, AG_FOOTER];
       /** The text as the reader returns it: one row per line, glyph, indent and trailing blanks removed. */
       const asRead = (rows) => rows.map((row) => row.slice(2).trimEnd()).join('\n');
@@ -1366,9 +1368,18 @@ describe('medusa-wake — a live 167x27 Antigravity pane whose composer hides th
       assert.deepEqual(wake._assessPane(lines, ANTIGRAVITY, cursor), { idle: false, reason: 'not-at-rest' });
     });
 
-    it('a draft that is not the nudge', () => {
+    it('refuses a confirmed draft as input even without the idle hint (#4482)', () => {
       const { lines, cursor } = holding(['> please look at the failing test before you reply']);
-      assert.deepEqual(wake._assessPane(lines, ANTIGRAVITY, cursor), { idle: false, reason: 'not-at-rest' });
+      assert.deepEqual(wake._assessPane(lines, ANTIGRAVITY, cursor), { idle: false, reason: 'composer-has-input' });
+      for (const uncertain of [
+        lines.slice(0, -2), lines.slice(0, -1), lines.slice(UPPER + 1),
+        [...lines, '> Yes', '  No'], [...lines, 'Tab to select'], [...lines, 'Esc to exit']
+      ]) {
+        assert.deepEqual(wake._assessPane(uncertain, ANTIGRAVITY, cursor), { idle: false, reason: 'not-at-rest' });
+      }
+      for (const [marker, reason] of [['esc to cancel', 'turn-in-flight'], ['  ◯ builder  Working', 'agents-running']]) {
+        assert.deepEqual(wake._assessPane([...lines.slice(0, -1), marker], ANTIGRAVITY, cursor), { idle: false, reason });
+      }
     });
 
     it('a composer whose lower border was not seen', () => {
@@ -1670,7 +1681,7 @@ describe('medusa-wake — nudge injection', () => {
     // (#1976): every further mention of the base costs the encoded project
     // name again against the composer's verbatim-paste limit.
     assert.match(cmd, /tc message read/);
-    assert.match(cmd, /tc message ack <message-id>/);
+    assert.match(cmd, /tc message ack <id>/);
     assert.match(cmd, /API at \S+\/api\/sessions\/proj-a\/medusa: GET \/messages; POST \/send \(inReplyTo\) and \/read need launch headers\./);
   });
 
@@ -1788,13 +1799,13 @@ describe('medusa-wake — #2402 reply-guidance override and non-actionable-notic
   it('keeps the default instruction when replyGuidance is unset', () => {
     const world = installWorld();
     tickThroughDebounce();
-    assert.match(world.injected[0].command, /tc message send --in-reply-to <message-id>/);
+    assert.match(world.injected[0].command, /tc message send --in-reply-to <id>/);
   });
 
   it('keeps the default instruction when replyGuidance is invalid (e.g. multi-line), rather than injecting something unvalidated', () => {
     const world = installWorld({ config: { medusaWake: true, replyGuidance: 'two\nlines' } });
     tickThroughDebounce();
-    assert.match(world.injected[0].command, /tc message send --in-reply-to <message-id>/);
+    assert.match(world.injected[0].command, /tc message send --in-reply-to <id>/);
   });
 
   /**
@@ -2758,7 +2769,7 @@ describe('medusa-wake — the Project Master is scanned like any session (#996)'
     // carries its launch headers (#1976). The raw reply route stays, named once
     // relative to the one API base, with what a raw reply must carry.
     const line = wake._nudgeLineFor('/api/sessions/p/medusa', 1, 'http://localhost:3102');
-    assert.match(line, /tc message send --in-reply-to <message-id> <sender-workspace-id> "<reply>"/);
+    assert.match(line, /tc message send --in-reply-to <id> <from> "<reply>"/);
     assert.match(line, /API at http:\/\/localhost:3102\/api\/sessions\/p\/medusa: GET \/messages; POST \/send \(inReplyTo\) and \/read need launch headers\./);
     assert.equal(line.split('/api/sessions/p/medusa').length - 1, 1, 'the base is named once');
     assert.match(line, /initiator closes the exchange/);
@@ -2771,9 +2782,9 @@ describe('medusa-wake — the Project Master is scanned like any session (#996)'
     // (EXCHANGE_BINDING_REQUIRED), and one sent without inReplyTo records no
     // reply, so following the nudge left the initiator blocked either way.
     const line = wake._nudgeLineFor('/api/sessions/p/medusa', 1, 'http://localhost:3102');
-    assert.match(line, /tc message send --in-reply-to <message-id>/);
+    assert.match(line, /tc message send --in-reply-to <id>/);
     assert.match(line, /launch headers/, 'the raw path names what it needs');
-    assert.match(line, /tc message ack <message-id>/);
+    assert.match(line, /Start approved work or flag blockers\. tc message ack <id>/);
     assert.ok(line.indexOf('--in-reply-to') < line.indexOf('tc message ack'), 'reply comes before the ack');
     assert.match(line, /tc message owed/);
     assert.match(line, /Never use \/clear as an acknowledgement/);
@@ -4976,6 +4987,41 @@ describe('sustained wake blockage (#4457)', () => {
       scan(90000);
       assert.equal(wake.wakeBlockFor(masterRecord).reason, 'input');
       assert.deepEqual(w.masterInjected, []);
+    });
+  }
+
+  for (const master of [false, true]) {
+    it('warns on a missing-hint draft and recovers after ' + (master ? 'Admin-PM drain' : 'project clearance'), () => {
+      const session = master
+        ? { ...antigravitySession(), id: 'master', isMaster: true, medusaWake: true }
+        : antigravitySession();
+      const rule = '─'.repeat(80);
+      const line = '> pending draft';
+      const w = installWorld({
+        sessions: master ? [] : [session], masterRecord: master ? session : null,
+        pane: [rule, line, rule, ' '.repeat(60) + 'Gemini 3.8 Flash'],
+        cursor: { line, x: line.length }
+      });
+      scan();
+      scan(89999);
+      assert.equal(wake.wakeBlockFor(session), null);
+      scan(1);
+      assert.equal(wake.wakeBlockFor(session).reason, 'input');
+      assert.deepEqual([...w.masterInjected, ...w.injected], []);
+      if (master) {
+        w.status.unread = 0;
+        w.inbox.length = 0;
+        scan(5000);
+        assert.deepEqual(w.masterInjected, []);
+      } else {
+        w.pane = AG_IDLE_PANE;
+        w.cursor = null;
+        scan(5000); // Changed transcript resets the idle streak.
+        assert.equal(w.injected.length, 0);
+        tickThroughDebounce();
+        assert.equal(w.injected.length, 1);
+      }
+      assert.equal(wake.wakeBlockFor(session), null);
     });
   }
 

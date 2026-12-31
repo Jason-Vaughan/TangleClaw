@@ -63,6 +63,12 @@
       ]
     },
     "lib/tc-verbs.js": {
+      "helpRequestPath": [
+        "help search"
+      ],
+      "helpRequestPath setting": [
+        "help setting"
+      ],
       "runSessions": [
         "sessions isolation"
       ],
@@ -95,6 +101,9 @@
       ],
       "runDocs attest": [
         "docs attest"
+      ],
+      "runRules": [
+        "rules"
       ],
       "parseCanonicalMessageFlag": [
         "message send"
@@ -300,7 +309,7 @@
       "runCheck list": [
         "check list"
       ],
-      "runCheck": [
+      "runCheck watch": [
         "check watch"
       ],
       "runBridge nickname": {

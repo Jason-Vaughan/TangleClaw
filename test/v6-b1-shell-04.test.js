@@ -221,8 +221,10 @@ describe('Above-the-Hood chat view (#3052)', () => {
     // #3328: closed now also carries `hidden` -- zero summary bar sits in the
     // center stack between the stream and the composer until the operator
     // opens it from the new top-header toggle (or the Medusa badge).
-    assert.match(closed, /<details id="v6ChatUnderHood" class="v6-chat-under-hood is-traffic-hidden" hidden>\s*<summary>🔧 Under the Hood \(Raw CLI &amp; Tool Activity\) <span id="v6ChatTuckedCount" class="v6-chat-tucked-count" hidden><\/span>\s*<span id="v6UthStatus" class="v6-uth-status" aria-hidden="true"><\/span>\s*<button type="button" id="v6ChatHoodFullScreen"[\s\S]*?<\/button>\s*<button type="button" id="v6ChatHoodInteractive"[\s\S]*?<\/button>\s*<\/summary>\s*<div id="v6ChatHoodResizeTop"[^>]*data-chat-resizer="hood-top"[^>]*>[\s\S]*?<\/div>\s*<fieldset class="v6-chat-verbosity">[\s\S]*?<\/fieldset>\s*<section class="v6-chat-tucked" aria-label="Replies tucked away" hidden>[\s\S]*?<\/section>\s*<section class="v6-chat-switchboard" aria-label="Switchboard and Medusa traffic" hidden>[\s\S]*?<\/section>\s*<pre id="v6ChatPeek"/);
-    assert.match(G.tcV6ConversationViewMarkup(view({ peek: { lines: [] }, hoodOpen: true })), /<details id="v6ChatUnderHood" class="v6-chat-under-hood is-traffic-hidden" open>/);
+    assert.match(closed, /id="v6ChatActivityDetails"[^>]*>\s*<summary>Chat activity[\s\S]*v6ChatSwitchboard/);
+    assert.match(closed, /<details id="v6ChatUnderHood" class="v6-chat-under-hood" hidden>\s*<summary>True Raw CLI/);
+    assert.doesNotMatch(closed, /v6ChatPeek|v6ChatHideHoodTraffic/);
+    assert.match(G.tcV6ConversationViewMarkup(view({ peek: { lines: [] }, hoodOpen: true })), /<details id="v6ChatUnderHood" class="v6-chat-under-hood" open>/);
   });
 
   // #3328: the top-header toggle button mirrors the drawer's own open state
@@ -327,17 +329,18 @@ describe('Above-the-Hood chat, live in the shell (#3052)', () => {
     assert.equal(m.doc.getElementById('v6ChatActivity').innerHTML, '', 'nor read as a prompt still being worked on');
   });
 
-  it('the Under the Hood drawer stays open across re-renders once the operator opens it', async () => {
+  it('opening details directly cannot authorize an attachment across renders', async () => {
     const m = mountLiveChat([PANES.claude]);
     await m.settle();
     const hood = m.doc.getElementById('v6ChatUnderHood');
     hood.open = true;
     hood.dispatch('toggle');
     m.shell.setTelemetry(null);
-    assert.match(m.root.innerHTML, /<details id="v6ChatUnderHood" class="v6-chat-under-hood is-traffic-hidden" open>/);
+    assert.match(m.root.innerHTML, /<details id="v6ChatUnderHood" class="v6-chat-under-hood" hidden>/);
+    assert.equal(m.doc.getElementById('v6ChatHoodTerminal'), null);
   });
 
-  it('scrolls the conversation and the raw output to the bottom on first render', async () => {
+  it('scrolls the conversation and Chat activity to the bottom on first render', async () => {
     const G = loadV6Shell();
     const { doc } = makeDocument([]);
     const root = doc.createElement('div');
@@ -346,7 +349,7 @@ describe('Above-the-Hood chat, live in the shell (#3052)', () => {
     const realGet = doc.getElementById;
     doc.getElementById = (id) => {
       const el = realGet(id);
-      if (el && (id === 'v6ChatStream' || id === 'v6ChatPeek') && el.scrollHeight === undefined) {
+      if (el && (id === 'v6ChatStream' || id === 'v6ChatActivityList') && el.scrollHeight === undefined) {
         el.scrollHeight = 900; el.clientHeight = 300; el.scrollTop = 0;
       }
       return el;
@@ -355,7 +358,7 @@ describe('Above-the-Hood chat, live in the shell (#3052)', () => {
     shell.setDetail({ kind: 'conversation', view: { project: { id: 12, name: 'TC-Lane-PM' }, sessionId: 1, events: [],
       chat: { status: 'active', peek: { lines: ['x'] } } } });
     assert.equal(doc.getElementById('v6ChatStream').scrollTop, 900);
-    assert.equal(doc.getElementById('v6ChatPeek').scrollTop, 900);
+    assert.equal(doc.getElementById('v6ChatActivityList').scrollTop, 900);
   });
 });
 

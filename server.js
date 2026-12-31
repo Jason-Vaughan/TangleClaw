@@ -2094,6 +2094,80 @@ function _signIn(req, res, user) {
   return session;
 }
 
+// A terminal belongs to the HTTP server that admitted the operator. The
+// private path never enters the shared Classic terminal proxy.
+const rawBrokers = new WeakMap();
+
+function rawBrowser(req, gate, session, read = false) {
+  if (gate !== authGate.GATE_STATES.ARMED || !session || !_hostIsAllowed(req.headers.host)) return false;
+  if (Object.keys(req.headers).some(key => key === 'authorization' ||
+    (key.startsWith('x-tangleclaw-') && key !== 'x-tangleclaw-client'))) return false;
+  const site = req.headers['sec-fetch-site'];
+  if (site !== undefined && site !== 'same-origin') return false;
+  if (read && !req.headers.origin) return site === 'same-origin';
+  const protocol = authSession.isSecureRequest(req) ? 'https' : 'http';
+  return req.headers.origin === `${protocol}://${req.headers.host}`;
+}
+
+// Keep per-attachment labels out of shared refusal logs.
+function logPath(pathname) {
+  return pathname.startsWith('/raw-terminal/') ? '/raw-terminal/' : pathname;
+}
+
+function rawHeaders(res) {
+  res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+}
+
+route('POST', '/api/admin-fleet/raw-terminal', (req, res, _params, body) => {
+  // Fixed seats have no project id. Fence a rotating caller before the
+  // independent browser-only refusal, just like other caller-keyed writes.
+  if (coordinatorGateRefused(req, res, _callerProjectId(req), 'session-command')) return;
+  return serveRawGrant(req, res, null, body);
+}, { maxBodySize: 1024, signedInOperator: { action: 'open an Admin Fleet terminal' }, gatedAction: 'session-command' });
+
+route('POST', '/api/sessions/:project/raw-terminal', async (req, res, params, body) => {
+  return serveRawGrant(req, res, params.project, body);
+}, { maxBodySize: 1024, signedInOperator: { action: 'open a Raw terminal' }, gatedAction: 'session-command' });
+
+async function serveRawGrant(req, res, project, body) {
+  rawHeaders(res);
+  const fixed = project === null;
+  const target = fixed ? null : store.projects.getByName(project);
+  if (target && coordinatorGateRefused(req, res, target.id, 'session-command')) return;
+  const session = req.tcSession;
+  if (!rawBrowser(req, req.tcGateState, session) || _operatorProofOf(req).clearance !== 'operator-verified') {
+    return errorResponse(res, 403, 'Use the signed-in dashboard to open a terminal.', 'OPERATOR_REQUIRED');
+  }
+  const broker = rawBrokers.get(req.socket.server);
+  const keys = Object.keys(body || {}).sort().join(',');
+  const cancelling = keys === 'cancel' && typeof body.cancel === 'string' && /^[a-f0-9]{32}$/.test(body.cancel);
+  const validTarget = fixed
+    ? keys === 'mode,seat' && ['master', 'advisor'].includes(body.seat)
+    : keys === 'mode,projectId,sessionId' && Number.isSafeInteger(body.projectId) && Number.isSafeInteger(body.sessionId);
+  if (!cancelling && (!validTarget || !['view', 'input'].includes(body.mode))) {
+    return errorResponse(res, 400, 'Choose a live session and a terminal mode.', 'BAD_REQUEST');
+  }
+  try {
+    if (cancelling) {
+      broker.cancel(body.cancel, session, fixed);
+      return jsonResponse(res, 200, { ok: true });
+    }
+    const token = authSession.tokenFromRequest(req);
+    const authenticated = () => store.authSessions.resolve(token)?.id === session.id &&
+      authGate.resolveGateState(_gateConfig, store.authSessions, _gateIngress, () => false) === authGate.GATE_STATES.ARMED;
+    const abort = new AbortController();
+    res.once('close', () => { if (!res.writableFinished) abort.abort(); });
+    if (res.destroyed) return;
+    const grant = await broker.mint(fixed ? body : { project, ...body }, session, authenticated, abort.signal);
+    if (res.destroyed) return broker.cancel(grant.view, session, fixed);
+    return jsonResponse(res, 200, grant);
+  } catch {
+    if (!res.destroyed) return errorResponse(res, 409, 'Raw terminal unavailable for this session.', 'RAW_UNAVAILABLE');
+  }
+}
+
 // POST /api/auth/logout — end this session.
 //
 // Answers 200 whether or not a session was found. A logout that 404s on an
@@ -2104,6 +2178,7 @@ function _signIn(req, res, user) {
 // exactly this route.
 route('POST', '/api/auth/logout', (req, res) => {
   const token = authSession.tokenFromRequest(req);
+  if (req.tcSession) rawBrokers.get(req.socket.server)?.logout(req.tcSession.id);
   if (token) store.authSessions.destroy(token);
   const secure = authSession.isSecureRequest(req);
   res.setHeader('Set-Cookie', [
@@ -2754,6 +2829,7 @@ route('POST', '/api/auth/logout-everywhere', (req, res) => {
     action: 'sign out everywhere'
   });
   if (!session) return;
+  rawBrokers.get(req.socket.server)?.logoutUser(session.userId);
   const ended = store.authSessions.destroyForUser(session.username);
   store.viewAccess.endForApprover(session.userId);
   log.warn('Signed out everywhere', { username: session.username, sessionsEnded: ended });
@@ -5616,6 +5692,8 @@ route('GET', '/api/projects/:name', async (req, res, params) => {
   // them — and only then is the clone measured at all. Cached; never waits.
   if (projectView.seesWhole(reader, project)) {
     project.checkout = checkoutFreshness.projectCheckout(project, { config: store.config.load() });
+    const seat = ttydAttach.utilityIdentity(project);
+    if (seat) project.adminUtilitySeat = seat;
   }
   jsonResponse(res, 200, projectView.shapeProject(reader, project));
 });
@@ -8897,7 +8975,7 @@ function _gateIdentity(req, socket, pathname) {
       session = store.authSessions.resolve(sessionToken);
     } catch (err) {
       log.error('Session lookup failed — treating the request as unauthenticated', {
-        method: req.method, path: pathname, error: err.message
+        method: req.method, path: logPath(pathname), error: err.message
       });
       session = null;
     }
@@ -8953,7 +9031,7 @@ function _gateIdentity(req, socket, pathname) {
       && _gateConfigCache.value.machineClientRequiresServiceToken === true);
     serviceTokenValid = false;
     log.error('Config read failed while resolving machine-client identity — using the last known requirement for the #1973 carve-out', {
-      method: req.method, path: pathname, error: err.message, requireServiceToken
+      method: req.method, path: logPath(pathname), error: err.message, requireServiceToken
     });
   }
   const machineClient = authGate.isMachineClient({
@@ -9006,10 +9084,10 @@ function _refuseInboundIdentity(req, where) {
   const refused = authIdentity.refuseInboundIdentity(req.headers);
   if (!refused.present) return;
   if (refused.proxied) {
-    log.debug('Dropped an X-Auth-User header forwarded by a proxy; identity comes from the session', { path: where });
+    log.debug('Dropped an X-Auth-User header forwarded by a proxy; identity comes from the session', { path: logPath(where) });
   } else {
     log.warn('Refused an X-Auth-User header that did not come through a proxy — identity comes from the session', {
-      path: where
+      path: logPath(where)
     });
   }
 }
@@ -9153,7 +9231,7 @@ function _dispatchUpgrade(req, socket, head, urlObj) {
   // Passing it is not being let in: the session gate below still decides.
   const origin = req.headers.origin;
   if (origin && !_isSameOriginUpgrade(origin, req.headers.host)) {
-    log.warn('Refused cross-origin WebSocket upgrade', { path: urlObj.pathname, origin });
+    log.warn('Refused cross-origin WebSocket upgrade', { path: logPath(urlObj.pathname), origin });
     socket.destroy();
     return;
   }
@@ -9177,7 +9255,7 @@ function _dispatchUpgrade(req, socket, head, urlObj) {
     // a `--writable` ttyd.
     if (!_hostIsAllowed(req.headers.host, wsAllowlist)) {
       log.warn('Refused WebSocket upgrade for an unserved Host', {
-        path: urlObj.pathname, origin, host: req.headers.host
+        path: logPath(urlObj.pathname), origin, host: req.headers.host
       });
       socket.destroy();
       return;
@@ -9214,7 +9292,7 @@ function _dispatchUpgrade(req, socket, head, urlObj) {
     // first question an operator with a dead terminal asks. The value is never
     // logged.
     log.info('Unauthenticated WebSocket upgrade refused', {
-      path: urlObj.pathname, hadCookie: upgradeIdentity !== null && upgradeIdentity.sessionToken !== null
+      path: logPath(urlObj.pathname), hadCookie: upgradeIdentity !== null && upgradeIdentity.sessionToken !== null
     });
     // A raw socket with no 'error' listener turns a client that resets while
     // this is being written into an uncaught exception in the 'upgrade'
@@ -9302,6 +9380,12 @@ function _dispatchUpgrade(req, socket, head, urlObj) {
     }
     socket.destroy();
     return;
+  }
+
+  if (urlObj.pathname.startsWith('/raw-terminal/')) {
+    const broker = rawBrokers.get(socket.server);
+    if (!broker || !rawBrowser(req, upgradeGateState, upgradeIdentity?.session)) return socket.destroy();
+    return broker.upgrade(req, socket, head, upgradeIdentity.session);
   }
 
   if (!urlObj.pathname.startsWith('/terminal')) {
@@ -9489,7 +9573,7 @@ async function _answerViewRequest(req, res, { method, pathname, startTime }) {
    */
   const refuse = (refusal) => {
     log.info('Refused a view-only request', {
-      method, path: pathname, code: refusal.code, gateState, ...(refusal.error ? { error: refusal.error } : {})
+      method, path: logPath(pathname), code: refusal.code, gateState, ...(refusal.error ? { error: refusal.error } : {})
     });
     if (isApi) return errorResponse(res, refusal.status, refusal.message, refusal.code);
     res.writeHead(refusal.status, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
@@ -9523,7 +9607,7 @@ async function _answerViewRequest(req, res, { method, pathname, startTime }) {
       return;
     }
   }
-  log.info(`${method} ${pathname}`, {
+  log.info(`${method} ${logPath(pathname)}`, {
     status: res.statusCode, duration: `${Date.now() - startTime}ms`, viewSession: verdict.session.requestId
   });
 }
@@ -9668,14 +9752,14 @@ function _passSessionGate(req, res, { method, dispatchMethod, pathname, looksLik
     });
     if (verdict.action === 'refuse-csrf') {
       log.warn('Refused session-authenticated write with no valid CSRF token', {
-        method, path: pathname, username: tcSession.username
+        method, path: logPath(pathname), username: tcSession.username
       });
       errorResponse(res, 403,
         'This request is missing a valid CSRF token.', 'CSRF_TOKEN_INVALID');
       return false;
     }
     if (verdict.action === 'challenge') {
-      log.info('Unauthenticated request refused', { method, path: pathname, gateState });
+      log.info('Unauthenticated request refused', { method, path: logPath(pathname), gateState });
       const setup = verdict.for === 'account-setup';
       if (verdict.as === 'json') {
         if (setup) {
@@ -9960,7 +10044,7 @@ async function _dispatchRequest(req, res, urlObj) {
   // re-cited: CSRF is now in scope, with all three guards and their residuals
   // recorded there.
   if (CSRF_UNSAFE_METHODS.has(method) && req.headers['sec-fetch-site'] === 'cross-site') {
-    log.warn('Refused cross-site state-changing request', { method, path: pathname });
+    log.warn('Refused cross-site state-changing request', { method, path: logPath(pathname) });
     return errorResponse(res, 403,
       'Cross-site requests may not change server state.', 'CROSS_SITE_FORBIDDEN');
   }
@@ -10055,7 +10139,7 @@ async function _dispatchRequest(req, res, urlObj) {
     if (!_setupRouteNeedingHostExemption(pathname, cfg)
         && !_hostIsAllowed(req.headers.host, allowlist)) {
       log.warn('Refused state-changing request for an unserved Host', {
-        method, path: pathname, host: req.headers.host
+        method, path: logPath(pathname), host: req.headers.host
       });
       return errorResponse(res, 403,
         'This server does not answer to that host name.', 'HOST_NOT_SERVED');
@@ -10186,6 +10270,21 @@ async function _dispatchRequest(req, res, urlObj) {
     const duration = Date.now() - startTime;
     log.info(`${method} ${pathname}`, { status: res.statusCode, duration: `${duration}ms`, ..._admittedAs(binding) });
     return;
+  }
+
+  if (pathname.startsWith('/raw-terminal/')) {
+    rawHeaders(res);
+    res.setHeader('Content-Security-Policy', "frame-ancestors 'self'; base-uri 'none'; form-action 'none'");
+    if (method !== 'GET' || !rawBrowser(req, req.tcGateState, req.tcSession, true)) {
+      return errorResponse(res, 403, 'Raw terminal unavailable.', 'OPERATOR_REQUIRED');
+    }
+    try {
+      const page = await rawBrokers.get(req.socket.server).page(req.url, req.tcSession);
+      res.writeHead(200, { 'Content-Type': page.type });
+      return res.end(page.body);
+    } catch {
+      return errorResponse(res, 404, 'Raw terminal unavailable.', 'RAW_UNAVAILABLE');
+    }
   }
 
   // Terminal reverse proxy — forward /terminal/* to ttyd
@@ -15199,6 +15298,9 @@ function createServer(options = {}) {
     server = http.createServer(handleRequest);
   }
   server.keepAliveTimeout = IDLE_CONNECTION_TIMEOUT_MS;
+  const raw = ttydAttach.createRawTerminals({ store });
+  rawBrokers.set(server, raw);
+  server.once('close', raw.shutdown);
   server.on('upgrade', handleUpgrade);
   return server;
 }
@@ -15989,6 +16091,7 @@ if (require.main === module) {
       }
     }
     clearInterval(_lockExpiryInterval);
+    rawBrokers.get(server)?.shutdown();
     server.close();
     // Shared-doc notices already on their way are given a bounded moment to
     // settle, so a planned restart does not leave them `interrupted`; one that

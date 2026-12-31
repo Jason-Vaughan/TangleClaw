@@ -171,9 +171,9 @@ describe('session.js — send surfaces say why a message was too long (#1514)', 
     const { api, apiMutate } = refusing413(TOO_LARGE);
     const toasts = [];
     const input = { value: 'long command' };
-    const ctx = lift(['async function sendCommand('], {
+    const ctx = lift(['function canSendSessionCommand(', 'async function sendCommand('], {
       api, apiMutate, projectName: 'demo', window: G,
-      sessionState: { ended: false },
+      sessionState: { ended: false, utilityRaw: null },
       document: { getElementById: () => input },
       addToHistory: () => assert.fail('a refused command is not history'),
       showBannerActionToast: (msg, isError) => toasts.push({ msg, isError })

@@ -34,6 +34,13 @@ const BARE_ENV = { HOME: home };
 
 describe('buildOperatingPrimer — role parity against the live VERB_ROSTER', () => {
   for (const role of Object.keys(ROLE_VERB_IDS)) {
+    it(`"${role}" discovers live help and the offline roster in one compact line (#4447)`, () => {
+      const line = buildOperatingPrimer(role).split('\n').find((s) => s.startsWith('- `tc help --json'));
+      assert.ok(line && Buffer.byteLength(line) < 160);
+      assert.match(line, /tc help search/);
+      assert.match(line, /tc help setting/);
+    });
+
     it(`"${role}" names only verbs that exist in VERB_ROSTER`, () => {
       for (const id of ROLE_VERB_IDS[role]) {
         assert.ok(VERB_IDS.has(id), `role "${role}" names "${id}", which VERB_ROSTER does not have`);
@@ -157,6 +164,14 @@ describe('SUBVERB_MANIFEST — the structured command/subcommand schema (Archite
     }
   });
 
+  it('advertises the same active default and --all history in the roster and manifest', () => {
+    const entry = VERB_ROSTER.find((v) => v.id === 'rules');
+    const [view] = subverbsFor('rules');
+    assert.equal(entry.usage, 'tc rules [--all]');
+    assert.equal(view.syntax, entry.usage);
+    for (const text of [entry.summary, view.purpose]) assert.match(text, /enabled active.*--all/);
+  });
+
   it('subverbsFor refuses a verb id VERB_ROSTER does not have', () => {
     assert.throws(() => subverbsFor('definitely-not-a-real-verb'), /not in VERB_ROSTER/);
   });
@@ -214,6 +229,27 @@ describe('tc help --json', () => {
     const r = run();
     assert.equal(r.status, 0, `tc help --json exited ${r.status}: ${r.stderr}`);
     assert.ok(fs.existsSync(path.join(home, '.tangleclaw', 'tc-cli-staged', 'bin', 'tc')), 'an install that sets no TANGLECLAW_HOME stages where it always did');
+  });
+
+  it('retains the offline form alongside all four KB reads (#4447)', () => {
+    const help = JSON.parse(run().stdout).find((entry) => entry.id === 'help');
+    assert.deepEqual(help.subverbs.map((s) => s.id), [null, 'search', 'topics', 'topic', 'setting']);
+    assert.equal(help.subverbs[0].syntax, 'tc help --json');
+  });
+
+  it('requires a launch for valid reads, but rejects malformed calls before looking for one', () => {
+    const invoke = (...args) => spawnSync(process.execPath, [TC_BIN, 'help', ...args], { env: BARE_ENV, encoding: 'utf8' });
+    for (const args of [['topics'], ['topic', 'help-engines'], ['search', 'engine'], ['setting', 'theme']]) {
+      const r = invoke(...args);
+      assert.equal(r.status, 1);
+      assert.match(r.stderr, /TANGLECLAW_API is not set/);
+    }
+    for (const args of [['--json', 'extra'], ['search', ''], ['topic', '../x'], ['setting', 'theme', '--project']]) {
+      const r = invoke(...args);
+      assert.equal(r.status, 1);
+      assert.match(r.stderr, /HELP_USAGE/);
+      assert.equal(r.stdout, '');
+    }
   });
 
   it('is valid JSON listing every VERB_ROSTER entry by id, usage and summary', () => {
@@ -286,4 +322,12 @@ describe('family help -- tc <verb> --help', () => {
       assert.ok(r.stdout.includes(entry.summary), `tc ${entry.id} --help is missing its own summary`);
     }
   });
+});
+
+it('documents the separate mail and task checks in help (#4460)', () => {
+  const purpose = (verb, id) => subverbsFor(verb).find((s) => s.id === id).purpose;
+  assert.match(purpose('message', 'read'), /sender only.*authorized assignments or report blockers/);
+  assert.match(purpose('message', 'ack'), /required replies.*unfinished tasks/);
+  assert.match(purpose('message', 'owed'), /tc workload show separately/);
+  assert.match(purpose('workload', 'show'), /reconcile governed tasks, grants and results/);
 });

@@ -101,6 +101,19 @@ describe('medusa-exchanges (#1839)', () => {
     mx._setRetention();
   });
 
+  it('keeps private host evidence out of mail projection, nonce matching and rearm', () => {
+    const x = sendPmToBuilder();
+    const facts = store.medusaExchanges.facts(x.exchange_id);
+    const ordinary = { fact_seq: 6, fact: 'wake_attempted', at: x.created_at, detail_json: '{"nonce":"mail"}' };
+    const mixed = [...facts, ordinary, ...['wake_pending', 'wake_attempted', 'wake_not_accepted'].map((fact, n) => ({
+      fact_seq: 7 + n, fact, proof: 'check-watch-host-v1', actor: 'system', at: '2031-01-01T00:00:00.000Z'
+    }))];
+    assert.deepEqual(mx.project(x, mixed), mx.project(x, [...facts, ordinary]));
+    assert.equal(mx.wakeStanding(mixed).attempt, ordinary);
+    assert.equal(mx.rearmTrigger(mixed), null);
+    assert.equal(mx.checkHostState(x.exchange_id, clock), 'unavailable');
+  });
+
   describe('validateSendMeta', () => {
     it('defaults to normal, no reply required, and records an unbound sender as unverified', () => {
       const m = mx.validateSendMeta({}, UNBOUND, 10);
