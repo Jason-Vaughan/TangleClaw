@@ -64,22 +64,41 @@ describe('the retired names stay out of active copy (#4423)', () => {
     return { root, write };
   }
 
-  const card = 'website/src/app/page.tsx';
-  const copy = '<h1>Project Master</h1>';
-
-  it('accepts the retired root website both absent and present without reading its copy', (t) => {
+  it('scans returning website source but skips private files and build residue (#4444)', (t) => {
     const { root, write } = sourceFixture(t);
-    const active = readSources(root);
-    assert.deepEqual(scan(active), []);
-    write(card, copy);
-    write('website/src/other.tsx', copy);
-    assert.deepEqual(readSources(root), active);
+    const absent = readSources(root);
+    assert.deepEqual(scan(absent), []);
+    for (const file of ['.next/cache.js', '.vercel/project.json', '.env.local.json', 'secrets.json',
+      'secrets.dev.json', 'node_modules/pkg/index.js', 'next-env.d.ts', 'build/main.js',
+      'out/index.html', 'output/page.html', 'coverage/report.html']) {
+      write('website/' + file, 'Project Master');
+    }
+    assert.deepEqual(readSources(root), absent);
+
+    write('website/src/app/page.tsx', '<h1>Project Master</h1>');
+    const hits = scan(readSources(root));
+    assert.equal(hits.length, 1);
+    assert.ok(hits[0].startsWith('website/src/app/page.tsx:1: "Project Master"'));
   });
 
-  it('flags the same copy in active files and nested website directories', (t) => {
+  it('does not follow links at or within the optional website root', (t) => {
     const { root, write } = sourceFixture(t);
-    write(card, copy);
-    const paths = ['docs/website/guide.md', 'lib/website/src/app/page.tsx', 'public/index.html', 'public/' + card];
+    write('outside/page.tsx', 'Project Master');
+    const link = path.join(root, 'website');
+    fs.symlinkSync('outside', link, 'dir');
+    assert.deepEqual(scan(readSources(root)), []);
+    fs.unlinkSync(link);
+    write('website/src/index.js');
+    fs.symlinkSync('../outside', path.join(link, 'linked'), 'dir');
+    fs.symlinkSync('../outside/page.tsx', path.join(link, 'copy.tsx'));
+    assert.deepEqual(scan(readSources(root)), []);
+  });
+
+  it('flags retired names in active files, including nested website directories', (t) => {
+    const { root, write } = sourceFixture(t);
+    const copy = '<h1>Project Master</h1>';
+    const paths = ['docs/website/guide.md', 'lib/website/src/app/page.tsx', 'public/index.html',
+      'public/website/src/app/page.tsx'];
     for (const file of paths) write(file, copy);
     assert.deepEqual(scan(readSources(root)).map((hit) => hit.split('. Use ')[0]),
       paths.map((file) => `${file}:1: "Project Master"`));

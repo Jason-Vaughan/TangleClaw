@@ -164,6 +164,47 @@ The wrap picks the bump level from what is in `[Unreleased]`:
 | Any `### Added`, `### Changed`, `### Removed`, `### Deprecated` | minor |
 | Only `### Fixed`, `### Security`, `### Internal` | patch |
 
+## Website Sync Gate at release exit
+
+Starting with v6.9.1, the release owner keeps **every release open until its website
+sync has shipped and been verified live**. The site lives in
+`Jason-Vaughan/TangleClaw-Website`. A tag, an export or a merged PR alone leaves this
+gate open. Record the issue link and the live checks in the release record.
+
+At each release cut, find or open **one** issue in that repository titled
+`Sync tangleclaw.com for TangleClaw vX.Y.Z` with the `tc-release-sync` label.
+Check closed issues too before retrying. Use this checklist in the issue.
+
+- [ ] Link the release tag and commit. Summarize user-facing features, changes and
+      removals in plain English for the home page, feature callouts and tips.
+- [ ] From the tagged checkout, run `node scripts/export-public-help-kb.js --out <empty-dir>
+      --private-names <local-json> --version X.Y.Z` with a fresh destination outside
+      both checkouts. Stop on any scan refusal and fix the source. Link the reviewed
+      bundle and its digest for `/docs`, including the exported `docs/help/*.md` pages,
+      sanitized `settings-registry.json`, `search-index.json` and manifests. Keep the
+      private-name input local.
+- [ ] List each added, changed or removed control or setting and its screenshot and
+      `hotspots.json` updates for the Settings Atlas at `/docs#atlas`, or write **none**.
+- [ ] Link the reviewed sync PR, green CI and shipped revision. TangleClaw owns routine
+      Tier 1 additions, changes, removals and bundle refreshes. Escalate major visual,
+      screen or video changes to TangleVision with `needs-tv-design`.
+- [ ] Verify the live `VersionBadge` and its release link against the tag. Compare live
+      feature and engine names, docs pages, search results, Atlas screenshots and
+      hotspots with the shipped app. Record URLs, date and results in the issue.
+      Resolve any drift and recheck before closing the issue and release.
+
+### Recurring website parity audit
+
+For every minor release or after roughly 3–5 patches since the last audit, the PM
+opens a separate `Audit: tangleclaw.com parity vs vX.Y.Z` issue in the website
+repository. Compare the latest shipped tag against the same live checks above.
+Record each mismatch with an owner and link the correction and live recheck.
+
+Every Monday at 17:00 UTC the PM also performs a manual parity check against the
+latest release. Record findings on the relevant sync or audit issue and follow
+through on outstanding drift. This weekly check supplements both release checks
+and requires no cron job or scheduling service.
+
 ## Update evidence at Gate 0
 
 Before requesting release approval, record the expected version, full commit, schema and count comparison criteria. Map each required proof to an authorized source and verify access, including the operator handoff below. Stop if a source is missing or requires opening the live database or its sidecars outside the server.
@@ -263,11 +304,6 @@ code (including log messages and primers), scripts, product data, active docs,
 root Markdown and changelog fragments. It recognizes changes in case, spacing,
 punctuation, line breaks and simple string concatenation. It checks source text.
 Review computed labels in the running interface as well.
-
-The live site moved to `Jason-Vaughan/TangleClaw-Website`. Until #4444 in
-milestone #180 deletes the retired `website/` tree at the repository root,
-the guard neither scans nor requires that tree. Nested paths such as
-`public/website/` remain in scope. Remove this temporary note with #4444.
 
 - Exit 0 means the check found no retired names outside reviewed exceptions.
 - Exit 1 lists the file, first line and spelling of each finding. Correct the

@@ -1,8 +1,8 @@
 'use strict';
 
 /*
- * #2258 — a push to `gh-pages` (the roadmap publisher's branch, which has no
- * `website` root directory) must start no Vercel deployment. The decision
+ * #2258 — a push to the roadmap publisher's gh-pages branch must skip
+ * Vercel deployment, even with a staged guard directory. The decision
  * lives in lib/roadmap-vercel-guard.js; scripts/vercel-ignore-gh-pages.sh is
  * the shell entry point Vercel's "Ignored Build Step" setting would call.
  */
@@ -14,12 +14,12 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
+const { initRepo } = require('./_temp-repo');
 const guard = require('../lib/roadmap-vercel-guard');
 
 const REPO_ROOT = path.join(__dirname, '..');
 const SCRIPT = path.join(REPO_ROOT, 'scripts', 'vercel-ignore-gh-pages.sh');
 const ROOT_VERCEL_CONFIG = path.join(REPO_ROOT, 'vercel.json');
-const WEBSITE_VERCEL_CONFIG = path.join(REPO_ROOT, 'website', 'vercel.json');
 
 /**
  * A fresh temp directory, optionally with a `website` subdirectory.
@@ -85,8 +85,17 @@ describe('decide (#2258)', () => {
     assert.equal(guard.decide({ VERCEL_GIT_COMMIT_REF: 'gh-pages' }, tempRoot(true)), true);
   });
 
-  it('proceeds for main with a real checkout that has website', () => {
-    assert.equal(guard.decide({ VERCEL_GIT_COMMIT_REF: 'main' }, REPO_ROOT), false);
+  it('skips main after retirement, including checkouts with generated files (#4444)', (t) => {
+    assert.equal(guard.decide({ VERCEL_GIT_COMMIT_REF: 'main' }, REPO_ROOT), true);
+    const root = tempRoot(true);
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    fs.mkdirSync(path.join(root, 'website', '.next'));
+    fs.writeFileSync(path.join(root, 'website', '.next', 'package.json'), '{}');
+    fs.writeFileSync(path.join(root, 'website', 'next-env.d.ts'), '');
+    assert.equal(guard.decide({ VERCEL_GIT_COMMIT_REF: 'main' }, root), true);
+    fs.writeFileSync(path.join(root, 'website', 'package.json'), '{}');
+    assert.equal(guard.decide({ VERCEL_GIT_COMMIT_REF: 'main' }, root), false);
+    assert.equal(guard.decide({ VERCEL_GIT_COMMIT_REF: 'gh-pages' }, root), true);
   });
 
   it('skips when VERCEL_GIT_COMMIT_REF is unset and the checkout has no website', () => {
@@ -170,35 +179,48 @@ describe('formatGhPagesCommitMessage (#3116)', () => {
   });
 });
 
+describe('retired website checkout (#4444)', () => {
+  it('keeps private and generated residue ignored while new source remains visible', (t) => {
+    const root = tempRoot(false);
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const env = { PATH: process.env.PATH, HOME: root, GIT_CONFIG_NOSYSTEM: '1' };
+    initRepo(root, [], { env });
+    fs.copyFileSync(path.join(REPO_ROOT, '.gitignore'), path.join(root, '.gitignore'));
+    const ignored = [
+      '.env.local', '.env.example', '.vercel/project.json', '.next/cache/file', 'next-env.d.ts',
+      'node_modules/pkg/index.js', 'out/index.html', 'build/app.js', 'coverage/index.html',
+      '.pnp.cjs', '.yarn/cache/pkg.zip', 'local.pem', 'npm-debug.log.1', 'app.tsbuildinfo'
+    ].map((file) => 'website/' + file);
+    const visible = ['website/package.json', 'website/src/app/page.tsx', 'website/vercel.json',
+      'website/README.md', 'docs/website/next-env.d.ts', '.env.example'];
+    const result = execFileSync('git', ['check-ignore', '--no-index', '--', ...ignored, ...visible],
+      { cwd: root, env, encoding: 'utf8' });
+    assert.deepEqual(result.trim().split('\n'), ignored);
+  });
+});
+
 describe('Vercel repository wiring (#2258)', () => {
-  function readConfig(file) {
-    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  /** Read the retained root settings inside each test. */
+  function readConfig() {
+    return JSON.parse(fs.readFileSync(ROOT_VERCEL_CONFIG, 'utf8'));
   }
 
-  it('disables gh-pages deployments at both possible Vercel project roots', () => {
-    for (const file of [ROOT_VERCEL_CONFIG, WEBSITE_VERCEL_CONFIG]) {
-      const config = readConfig(file);
-      assert.equal(config.$schema, 'https://openapi.vercel.sh/vercel.json');
-      assert.equal(config.git.deploymentEnabled['gh-pages'], false);
-    }
+  it('disables gh-pages deployments at the repository root', () => {
+    const config = readConfig();
+    assert.equal(config.$schema, 'https://openapi.vercel.sh/vercel.json');
+    assert.equal(config.git.deploymentEnabled['gh-pages'], false);
   });
 
-  it('runs the guard before a root build and keeps the website-root fallback self-contained', () => {
-    assert.equal(readConfig(ROOT_VERCEL_CONFIG).ignoreCommand, 'bash scripts/vercel-ignore-gh-pages.sh');
-    assert.equal(
-      readConfig(WEBSITE_VERCEL_CONFIG).ignoreCommand,
-      'test "$VERCEL_GIT_COMMIT_REF" = gh-pages'
-    );
+  it('runs the guard before a root build', () => {
+    assert.equal(readConfig().ignoreCommand, 'bash scripts/vercel-ignore-gh-pages.sh');
   });
 
-  it('preserves legacy flat sprint-report paths at either project root', () => {
-    for (const file of [ROOT_VERCEL_CONFIG, WEBSITE_VERCEL_CONFIG]) {
-      assert.deepEqual(readConfig(file).redirects, [{
-        source: '/sprint-:version.html',
-        destination: '/reports/:version/',
-        permanent: true
-      }]);
-    }
+  it('preserves legacy flat sprint-report paths', () => {
+    assert.deepEqual(readConfig().redirects, [{
+      source: '/sprint-:version.html',
+      destination: '/reports/:version/',
+      permanent: true
+    }]);
   });
 });
 
@@ -272,9 +294,22 @@ describe('scripts/vercel-ignore-gh-pages.sh (#2258)', () => {
     assert.match(out, /skipping build \(ref=gh-pages\)/);
   });
 
-  it('exits non-zero and says it is proceeding, for main', () => {
+  it('skips the retired main checkout (#4444)', () => {
+    const out = execFileSync(SCRIPT, [], { env: { ...process.env, VERCEL_GIT_COMMIT_REF: 'main' }, encoding: 'utf8' });
+    assert.match(out, /skipping build \(ref=main\)/);
+  });
+
+  it('still proceeds on main with a package in the legacy build root', (t) => {
+    const root = tempRoot(true);
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const script = path.join(root, 'scripts', path.basename(SCRIPT));
+    fs.mkdirSync(path.dirname(script));
+    fs.mkdirSync(path.join(root, 'lib'));
+    fs.copyFileSync(SCRIPT, script);
+    fs.copyFileSync(require.resolve('../lib/roadmap-vercel-guard'), path.join(root, 'lib', 'roadmap-vercel-guard.js'));
+    fs.writeFileSync(path.join(root, 'website', 'package.json'), '{}');
     assert.throws(
-      () => execFileSync(SCRIPT, [], { env: { ...process.env, VERCEL_GIT_COMMIT_REF: 'main' }, encoding: 'utf8' }),
+      () => execFileSync(script, [], { env: { ...process.env, VERCEL_GIT_COMMIT_REF: 'main' }, encoding: 'utf8' }),
       (err) => {
         assert.equal(err.status, 1);
         assert.match(err.stdout, /proceeding with build \(ref=main\)/);

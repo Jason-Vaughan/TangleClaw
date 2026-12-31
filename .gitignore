@@ -224,3 +224,28 @@ test-results.xml
 .prawduct/.pr-review-dispatch.json
 scratch/
 data/
+
+# Legacy site checkouts can retain private files and generated output after #4444.
+# Keep source files visible if the directory reappears.
+/website/**/.env*
+/website/**/.vercel
+/website/.next/
+/website/next-env.d.ts
+/website/node_modules/
+/website/build/
+/website/out/
+/website/output/
+/website/coverage/
+/website/.pnp
+/website/.pnp.*
+/website/.yarn/*
+!/website/.yarn/patches
+!/website/.yarn/plugins
+!/website/.yarn/releases
+!/website/.yarn/versions
+/website/**/*.tsbuildinfo
+/website/**/*.pem
+/website/**/npm-debug.log*
+/website/**/yarn-debug.log*
+/website/**/yarn-error.log*
+/website/**/.pnpm-debug.log*
