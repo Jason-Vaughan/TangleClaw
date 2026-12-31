@@ -41,6 +41,96 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 <!-- Older entries live in .prawduct/change-log-archive/YYYY-MM.md, moved there verbatim by `prawduct-hook archive-change-log`. -->
 
+## 2026-12-31 — Include the API Guide in public Help exports, v6.9.2 PR #4486
+
+<!-- prawduct: type=feat | scope=website-sync-4468 -->
+
+- The export includes searchable API Guide sections and a SHA-256 integrity value. The release notification helper supports offline checks. Automatic website sync remains disabled (#4468).
+
+## 2026-12-31 — Retire the legacy website, v6.9.2 PR #4474
+
+<!-- prawduct: type=chore | scope=website-retirement-4444 -->
+
+- The root `website/` directory is gone, ending the temporary exclusion described in #4423. Release owners check the standalone site’s version, Help content and Settings Atlas before closing a release (#4444).
+
+## 2026-12-30 — Control input in Admin Fleet terminals, v6.9.2 PR #4485
+
+<!-- prawduct: type=fix | scope=admin-terminal-4482 -->
+
+- Terminals open read-only. Closing or collapsing a terminal ends input access and releases keyboard focus. Switchboard identifies confirmed Antigravity drafts that block delivery and leaves the text intact (#4482).
+
+## 2026-12-30 — Search and cite Help from the CLI, v6.9.2 PR #4481
+
+<!-- prawduct: type=feat | scope=help-kb-cli-4447 -->
+
+- Sessions and Admin-PM can use `tc help search`, `tc help topics`, `tc help topic` and `tc help setting` for read-only results. The command roster remains available offline (#4447).
+
+## 2026-12-30 — Stage both CLI documentation manifests, v6.9.2 PR #4480
+
+<!-- prawduct: type=fix | scope=staged-doc-manifests-4464 -->
+
+- After staging, `tc docs manual list` and `tc docs router role worker` work outside the repository. Restaging repairs stale or missing copies. Explicit `--file` paths still work (#4464).
+
+## 2026-12-30 — Watch checks in an approved sibling repository, v6.9.2 PR #4479
+
+<!-- prawduct: type=feat | scope=sibling-check-watch-4465 -->
+
+- A planning project can use `tc check watch --repo owner/name` for a sibling in its group on the operator’s `checkWatch.siblingRepositories` list. The list starts empty. Only the registering session can receive the idle wake. Recover results with `tc check show` (#4465).
+
+## 2026-12-30 — Open a live terminal in Modern Chat, v6.9.2 PR #4477
+
+<!-- prawduct: type=feat | scope=true-raw-cli-4448 -->
+
+- Signed-in operators can open **True Raw CLI** on a managed terminal with one tmux window. Each connection starts view-only. Select **Enable input** to type. The privacy mask closes the terminal because output can expose secrets (#4448).
+
+## 2026-12-30 — Reduce repeated launch instructions, v6.9.2 PR #4478
+
+<!-- prawduct: type=fix | scope=startup-context-4426 -->
+
+- Sequenced Grok and Codex launches repeat less text. `tc rules` shows enabled active rules and counts omissions. Use `tc rules --all` for history and replacement links (#4426).
+
+## 2026-12-30 — Resume an authorized assignment after reading mail, v6.9.2 PR #4476
+
+<!-- prawduct: type=fix | scope=superior-dispatch-4460 -->
+
+- Switchboard and CLI guidance explain how to verify an assignment, begin work and report a blocker. Workload and mail commands help recover unfinished tasks after acknowledgement (#4460).
+
+## 2026-12-30 — Inspect a blocked Switchboard wake, v6.9.2 PR #4475
+
+<!-- prawduct: type=fix | scope=wake-blockage-4457 -->
+
+- Two blocked checks at least 90 seconds apart trigger a warning. **Inspect CLI** shows an available terminal without typing, clearing a draft or marking mail read (#4457).
+
+## 2026-12-30 — Reuse unchanged usage responses, v6.9.2 PR #4473
+
+<!-- prawduct: type=fix | scope=usage-windows-cache-4395 -->
+
+- Unchanged responses reuse their prepared bytes and validator. A matching conditional request receives a bodyless 304. The time until the weekly reset can be up to 20 seconds old. Live timing remains to be measured (#4395).
+
+## 2026-12-30 — Verify an update from the running server, v6.9.2 PR #4471
+
+<!-- prawduct: type=fix | scope=post-update-verification-4463 -->
+
+- A signed-in operator can use `/api/update/verification` to check the running version, startup commit, SQLite quick check, schema and seven table counts without opening a second connection to the live database (#4463).
+
+## 2026-12-30 — Choose which document notices reach Admin-PM, v6.9.2 PR #4472
+
+<!-- prawduct: type=fix | scope=admin-pm-routine-notices-4456 -->
+
+- Admin Fleet Settings skips routine shared document notices by default and preserves saved choices. Direct messages, escalations and project inboxes are unaffected (#4456).
+
+## 2026-12-30 — Set merge permission for a standalone project, v6.9.2 PR #4470
+
+<!-- prawduct: type=feat | scope=may-merge-prs-4446 -->
+
+- In Project Settings → Fleet & Authority, a signed-in Operator can enable or revoke **May merge PRs** and see whether it applies to the repository. The audited switch defaults to off, even for projects previously authorized by name. Merge method limits still apply (#4446).
+
+## 2026-12-30 — Resume deferred coordinator rotations, v6.9.2 PR #4469
+
+<!-- prawduct: type=fix | scope=rotation-resume-4467 -->
+
+- Rotation recognizes both schema 90 deferral table layouts so it can finish the decision and wake the session after a refresh (#4467).
+
 ## 2026-12-29 — v6.9.1 live checks and exit records
 
 <!-- prawduct: type=docs | scope=release-v691 -->
