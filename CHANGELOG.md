@@ -4,6 +4,37 @@ All notable changes to TangleClaw are documented in this file.
 
 ## [Unreleased]
 
+## [6.9.2] - 2026-12-31
+
+See the [v6.9.2 release notes](https://github.com/Jason-Vaughan/TangleClaw/blob/v6.9.2/docs/releases/v6.9.2.md) for installation guidance and known limits.
+
+### Added
+- A signed-in Operator can turn on **May merge PRs** for a standalone project in Project Settings → Fleet & Authority. The audited switch starts off, including for projects previously allowed by name. Existing merge-method limits still apply (#4446).
+- Sessions and Admin-PM can search and cite live documentation with `tc help search`, browse it with `tc help topics` and `tc help topic`, and inspect permitted settings with `tc help setting`. The command roster remains available offline (#4447).
+- Planning projects can watch CI in an operator-approved sibling repository with `tc check watch --repo owner/name`. An idle registering session can receive the outcome even after its project mail has been read (#4465).
+- The public Help export now includes the API Guide with searchable sections
+  and a SHA-256 checksum. Website release notifications remain disabled (#4468).
+
+### Changed
+- Modern Chat adds True Raw CLI for signed-in operators using the managed terminal runtime.
+  It opens view-only and requires a separate choice to enable input on each connection.
+  The privacy mask closes the terminal because live output can contain secrets.
+  Sessions with multiple tmux windows are unsupported (#4448).
+
+### Fixed
+- Usage windows reuse the prepared response and its validator while the data stays unchanged. A matching conditional request gets a 304 with no body. The time until the weekly reset can be up to 20 seconds old (#4395).
+- Reduced duplicate startup text on sequenced Grok and Codex launches. `tc rules` now shows enabled active rules and counts omitted rows. Use `tc rules --all` for the full review history and replacement links (#4426).
+- Admin-PM now skips routine shared document updates by default. Admin Fleet Settings lets you change this without affecting project inboxes, direct messages or escalations. Upgrades keep saved choices (#4456).
+- Project sessions and Admin-PM now warn when a switchboard wake stays blocked. Inspect CLI brings an available terminal into view without typing, clearing a draft or marking mail read (#4457).
+- Switchboard wakes and CLI guidance now prompt sessions to start authorized assignments, report blockers and recover unfinished work after mail is handled (#4460).
+- Operators can verify the running release, SQLite quick check, schema version and seven table counts after a restart without opening the live database from another process (#4463).
+- The staged CLI now includes both documentation manifests. After staging, `tc docs manual list` and `tc docs router role worker` work from any project directory without `--file`. Staging again refreshes changed manifests and repairs missing or stale copies (#4464).
+- Fixed coordinator rotation on upgraded databases where a deferred refresh could leave a decision open and skip the session wake (#4467).
+- Admin Fleet terminals open read-only and release keyboard focus when hidden. Switchboard now identifies confirmed Antigravity drafts blocking delivery without changing their contents (#4482).
+
+### Internal
+- Retired the legacy marketing site from this repository. Release owners now verify the standalone site's version, documentation and Settings Atlas before closing each release (#4444).
+
 ## [6.9.1] - 2026-12-29
 
 See the [v6.9.1 release notes](https://github.com/Jason-Vaughan/TangleClaw/blob/v6.9.1/docs/releases/v6.9.1.md) for installation guidance and known limits.

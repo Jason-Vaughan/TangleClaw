@@ -4,7 +4,11 @@ Known issue since v6.8.27: in the launch modes Interactive and Full Auto, Codex'
 
 On busy computers, earlier versions could pause while reading session screens. Version 6.9.1 moves routine session peeks and status checks into the background (#4417) and delays connection alerts during short stalls (#4418). The live hour had no pauses of a second or more. A full hour under heavy load is still needed to assess pane reads and inbox processing (#4419). The median response time for usage totals at the proxy was 51.1 ms, above the target of under 50 ms (#4395).
 
+Version 6.9.2 reuses unchanged usage responses. Live measurements on the server and proxy are pending (#4395).
+
 ## Current release
+
+- [v6.9.2 — Live Terminals, Searchable CLI Help and Switchboard Warnings](v6.9.2.md)
 
 - [v6.9.1 — Background Pane Reads, Connection Alerts and Cross-Fleet Messages](v6.9.1.md)
 

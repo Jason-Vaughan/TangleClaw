@@ -41,6 +41,13 @@ Tag-line conventions (ART-4K9M, ratified 2026-07-17):
 
 <!-- Older entries live in .prawduct/change-log-archive/YYYY-MM.md, moved there verbatim by `prawduct-hook archive-change-log`. -->
 
+## 2026-12-31 — Prepare v6.9.2 for release
+
+<!-- prawduct: type=chore | scope=release-v692 -->
+
+- Compile all 15 changelog fragments, record the release notes and update the version and installation instructions.
+- Keep #4395, #4426 and #4468 open for live measurement and website work.
+
 ## 2026-12-31 — Include the API Guide in public Help exports, v6.9.2 PR #4486
 
 <!-- prawduct: type=feat | scope=website-sync-4468 -->
