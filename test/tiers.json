@@ -333,6 +333,7 @@
     "test/tick-meter.test.js",
     "test/timer-duration-guard.test.js",
     "test/transcript.test.js",
+    "test/trigger-website-release-sync.test.js",
     "test/ttyd-attach-sync.test.js",
     "test/ttyd-attach.test.js",
     "test/ttyd-bind.test.js",

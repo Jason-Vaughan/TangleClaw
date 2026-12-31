@@ -343,6 +343,7 @@ files = [
   "test/tick-meter.test.js",
   "test/timer-duration-guard.test.js",
   "test/transcript.test.js",
+  "test/trigger-website-release-sync.test.js",
   "test/ttyd-attach-sync.test.js",
   "test/ttyd-attach.test.js",
   "test/ttyd-bind.test.js",
@@ -493,7 +494,7 @@ checkouts = ["test/ci-status*", "test/gh*", "test/git-probe*", "test/github*"]
 system = ["test/logger*", "test/server-pauses*"]
 tc = ["test/tc*"]
 dashboard-ux = ["test/public*"]
-tooling = ["test/cli-docs*", "test/release-certification*", "test/soak*", "test/test-results*"]
+tooling = ["test/cli-docs*", "test/release-certification*", "test/soak*", "test/test-results*", "test/trigger*"]
 config = ["test/config*"]
 external-code-security = ["test/untrusted*"]
 fleet-views = ["test/fleet-workload*", "test/switchboard*"]
