@@ -350,6 +350,7 @@
       "why": "Repository scripts, release certification, soak harnesses, the Vercel build guard and the docs/screenshot parity signal.",
       "paths": [
         "scripts/**",
+        "scripts/trigger-website-release-sync.js",
         "lib/release-certification/**",
         "lib/soak/**",
         "lib/test-results.js",

@@ -6,7 +6,7 @@
  * look-ahead car `V690-W2-C`, Architect `A690-LA-W1B R1`).
  *
  * The bundle is what a public site (TangleClaw-Website's `/docs`) serves:
- * the `docs/help/*.md` guides, the sanitized settings registry, and a
+ * the `docs/help/*.md` guides, the API Guide, the sanitized settings registry, and a
  * client-side `search-index.json` whose sections and slugs are exactly the
  * ones the in-product knowledge base uses. It is built from an **allowlist of
  * inputs** and nothing else, and it **fails closed**: a leak is a reason to
@@ -15,10 +15,10 @@
  * Inputs (the allowlist, resolved by realpath; a symlink is refused, and so is
  * a `docs/help` that is itself a link to a folder elsewhere):
  * - `docs/manual-manifest.json`, but only its pages whose path resolves inside
- *   `docs/help/`, each with an id of `a-z`, `0-9` and `-`, because the id names
+ *   `docs/help/` or match PUBLIC_EXTRA_PAGES, each with an id of `a-z`, `0-9` and `-`, because the id names
  *   the file written; every other page (user guide, configuration reference, CLI
  *   reference, release notes) is neither read nor walked.
- * - those `docs/help/*.md` files.
+ * - those `docs/help/*.md` files and exactly `docs/api-guide.md`.
  * - `docs/settings-registry.json` (#3484).
  * Nothing under `.tangleclaw/`, `data/`, plans, charters, roadmaps, sprint
  * reports or git history is ever opened.
@@ -89,6 +89,8 @@
  */
 
 const fs = require('node:fs');
+const { createHash } = require('node:crypto');
+const { isUtf8 } = require('node:buffer');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
@@ -105,6 +107,11 @@ const EXIT = Object.freeze({ OK: 0, UNEXPECTED: 1, USAGE: 2, REFUSED: 3 });
 
 /** The one directory help pages may live in, repo-relative. */
 const HELP_DIR = 'docs/help';
+
+/** Required exceptions to HELP_DIR. Each identity reserves both its id and its path. */
+const PUBLIC_EXTRA_PAGES = Object.freeze([
+  Object.freeze({ id: 'api-guide', path: 'docs/api-guide.md' })
+]);
 
 /**
  * Hostnames public documentation may name, in a web address or an email
@@ -550,9 +557,23 @@ function _inside(child, parent) {
 }
 
 /**
- * Resolve the allowlisted inputs: the help pages the manifest names, each
- * proven to live inside `docs/help/` by realpath, and the registry. Pages of
- * the manifest outside `docs/help/` are dropped here and never read.
+ * Validate reserved identities before reading any page. Compare aliases as
+ * strings so unrelated manifest paths are never probed on disk.
+ * @param {object[]} pages
+ */
+function validateExtraPages(pages) {
+  for (const required of PUBLIC_EXTRA_PAGES) {
+    const matches = pages.filter((page) =>
+      page.id.toLowerCase() === required.id ||
+      path.posix.normalize(page.path.replaceAll('\\', '/')).toLowerCase() === required.path);
+    if (matches.length !== 1 || matches[0].id !== required.id || matches[0].path !== required.path) {
+      throw new ExportRefused('BAD_INPUT', `expected exactly one ${required.id} at ${required.path}`);
+    }
+  }
+}
+
+/**
+ * Resolve only the help pages, required public extras and registry.
  * @param {string} root - The repository checkout (absolute)
  * @returns {{manifest: object, helpManifest: object, pages: Array<{id: string, path: string, file: string}>, registry: object}}
  * @throws {ExportRefused} `BAD_INPUT`
@@ -564,9 +585,26 @@ function resolveInputs(root) {
   try { realHelpDir = fs.realpathSync.native(helpDir); } catch { throw new ExportRefused('BAD_INPUT', `${HELP_DIR} is missing under ${realRoot}`); }
   if (realHelpDir !== helpDir) throw new ExportRefused('BAD_INPUT', `${HELP_DIR} is a link to another folder and is refused: ${realHelpDir}`);
   const manifestFile = _realFile(path.join(realRoot, helpIndex.MANIFEST_PATH), 'the manual manifest');
-  const manifest = productManual.readManualManifest(manifestFile);
+  let manifest;
+  try {
+    manifest = productManual.readManualManifest(manifestFile);
+  } catch (err) {
+    if (!(err instanceof productManual.ProductManualError)) throw err;
+    throw new ExportRefused('BAD_INPUT', err.message);
+  }
+  validateExtraPages(manifest.pages);
   const pages = [];
+  let helpCount = 0;
   for (const page of manifest.pages) {
+    if (PUBLIC_EXTRA_PAGES.some((extra) => extra.id === page.id)) {
+      const expected = path.join(realRoot, page.path);
+      const file = _realFile(expected, page.id);
+      if (file !== expected || path.dirname(file) !== path.join(realRoot, 'docs')) {
+        throw new ExportRefused('BAD_INPUT', `${page.id} must resolve to ${page.path}`);
+      }
+      pages.push({ id: page.id, path: page.path, file });
+      continue;
+    }
     if (!page.path.startsWith(`${HELP_DIR}/`)) continue;
     if (!/^[a-z0-9-]+$/.test(page.id)) throw new ExportRefused('BAD_INPUT', `help page id may hold only a-z, 0-9 and "-": ${JSON.stringify(page.id)}`);
     if (Object.values(helpIndex.VIRTUAL_PAGES).some((v) => v.id === page.id)) throw new ExportRefused('BAD_INPUT', `help page id belongs to a page made from the registry: ${page.id}`);
@@ -579,8 +617,9 @@ function resolveInputs(root) {
       throw new ExportRefused('BAD_INPUT', `help page ${page.id} resolves outside ${HELP_DIR}/: ${file}`);
     }
     pages.push({ id: page.id, path: page.path, file });
+    helpCount += 1;
   }
-  if (pages.length === 0) throw new ExportRefused('BAD_INPUT', `the manifest names no page under ${HELP_DIR}/`);
+  if (helpCount === 0) throw new ExportRefused('BAD_INPUT', `the manifest names no page under ${HELP_DIR}/`);
   const registryFile = _realFile(path.join(realRoot, helpIndex.REGISTRY_PATH), 'the settings registry');
   if (!_inside(registryFile, realRoot)) throw new ExportRefused('BAD_INPUT', `the settings registry resolves outside the checkout: ${registryFile}`);
   const registry = helpIndex.loadRegistry(registryFile);
@@ -659,11 +698,15 @@ function buildBundle(options) {
   }
   const { manifest, helpManifest, pages, registry } = resolveInputs(options.root);
   const contents = {};
-  for (const page of pages) contents[page.path] = fs.readFileSync(page.file, 'utf8');
+  for (const page of pages) {
+    const bytes = fs.readFileSync(page.file);
+    if (!isUtf8(bytes)) throw new ExportRefused('BAD_INPUT', `${page.path} must be UTF-8`);
+    contents[page.path] = bytes.toString('utf8');
+  }
   for (const id of Object.keys(options.videos || {})) {
     if (!pages.some((page) => page.id === id)) throw new ExportRefused('BAD_VIDEO_PAGE', `--videos names no help page of this export: ${id}`);
   }
-  // One snapshot, through #3484's own composition: help pages + the registry's virtual pages.
+  // One snapshot for all public Markdown and the registry's virtual pages.
   const snapshot = helpIndex.buildHelpSnapshot(helpManifest, contents, registry, options.version);
   if (snapshot.missingPages.length > 0) throw new ExportRefused('BAD_INPUT', `pages without text: ${snapshot.missingPages.join(', ')}`);
 
@@ -691,6 +734,10 @@ function buildBundle(options) {
         audience: [...p.audience],
         sections: snapshot.sections.filter((s) => s.pageId === p.id).map((s) => ({ anchor: s.anchor, heading: s.heading, citation: s.citation }))
       };
+      if (p.id === 'api-guide') {
+        // Hash the exact UTF-8 page, including its original line endings.
+        entry.integrity = 'sha256-' + createHash('sha256').update(contents[source.path]).digest('base64');
+      }
       const videoUrl = isVirtual ? null : _videoFor(p.id, contents[source.path], options.videos || {});
       if (videoUrl) entry.videoUrl = videoUrl;
       return entry;
@@ -873,6 +920,7 @@ module.exports = {
   BUNDLE_SCHEMA,
   EXIT,
   HELP_DIR,
+  PUBLIC_EXTRA_PAGES,
   PUBLIC_EXAMPLE_HOSTS,
   PUBLIC_TANGLECLAW_PATHS,
   PUBLIC_HOME_PATHS,
